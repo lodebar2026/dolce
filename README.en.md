@@ -105,7 +105,7 @@ The interface is available in **English and Chinese**: it follows your browser l
   from the book's vector objects (`-f` picks the format, MusicXML by default).
 - **Command-line conversion & export.** `dolce convert scores… -f format -o out` batch-converts between
   123, ABC, jcx, JPWABC, text notation, jianpu-ly, MusicXML, MXL and MIDI, and exports standard **MIDI**
-  (expanded in singing order with part names and per-verse lyrics) as well as typeset **vector PDF, PNG, SVG, and vector PPTX** (`--view=jianpu|expanded|staff|mixed`, `--paper`, `--dpi`, etc.).
+  (expanded in singing order with part names and per-verse lyrics) as well as typeset **vector PDF, PNG, SVG, and vector PPTX** (`--view=jianpu|expanded|staff|mixed`, `--paper`, `--style` (layer an extra .ss style sheet), `--dpi`, etc.).
 
 **Typesetting**
 - **Four views:**

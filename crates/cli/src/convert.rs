@@ -70,6 +70,7 @@ pub fn usage() -> String {
       排版：--view=auto|jianpu|expanded|staff|mixed（缺省 auto：五线谱/MIDI 走 staff，其余走 jianpu；pptx 固定 expanded）
             --paper=<纸名>（A4 / A5 / B5 / Letter / 150×216mm / 155×240mm / 长图 / long / 16:9 / 4:3）
             --landscape（横向）  --dpi=300 / --scale=N（PNG 分辨率）
+            --style=<样式表.ss>（叠在主题与纸张之上，如 `@jianpu {{ system-gap: 3.8em; }}` 加大行距；目前只管简谱 / 展开档）
             --source-breaks  --hide-bar-number  --jianpu-part=1（混排下方简谱声部，1 起）
             --no-layout（转 musicxml 时不附带五线谱版面坐标）
       MIDI：--song=1（多曲文件取第几首，1 起）  --tempo=BPM  --no-lyrics  --metronome  --midi-grid=16t|16|32
@@ -234,6 +235,8 @@ struct Opts {
     view: ViewMode,
     paper: Option<String>,
     landscape: bool,
+    /// `--style`：另叠一份样式表（.ss，在主题与纸张之上；目前只作用于简谱 / 展开档）
+    style: Option<PathBuf>,
     dpi: f64,
     scale: Option<f64>,
     song: usize, // 0-based
@@ -257,6 +260,7 @@ impl Default for Opts {
             view: ViewMode::Auto,
             paper: None,
             landscape: false,
+            style: None,
             dpi: 300.0,
             scale: None,
             song: 0,
@@ -319,6 +323,7 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             }
             "--paper" => o.paper = Some(need(a, it.next())?),
             "--landscape" => o.landscape = true,
+            "--style" => o.style = Some(need(a, it.next())?.into()),
             "--dpi" => o.dpi = parse_pos_f64("--dpi", &need(a, it.next())?)?,
             "--scale" => o.scale = Some(parse_pos_f64("--scale", &need(a, it.next())?)?),
             "--song" => o.song = parse_one_based("--song", &need(a, it.next())?)?,
@@ -738,6 +743,10 @@ fn layout_for_export(
                     when: None,
                     set: json!({ "page": { "orientation": "landscape" } }),
                 }]);
+            }
+            if let Some(path) = &o.style {
+                let src = std::fs::read_to_string(path).map_err(|e| format!("读样式表 {} 失败：{e}", path.display()))?;
+                extra_layers.push(dolce_engrave::style::ss::parse_ss(&src).map_err(|e| format!("样式表 {}：{e:?}", path.display()))?);
             }
             let mut layer_refs: Vec<&[StyleRule]> = Vec::with_capacity(1 + extra_layers.len());
             layer_refs.push(base);
