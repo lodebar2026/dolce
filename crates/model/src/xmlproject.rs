@@ -7,11 +7,12 @@
 //! 副本先清掉全部 `Oid`（同 TS `structuredClone` 后表层 / 版面挂不上），投影期间给小节编临时号，投影完再清掉。
 
 use crate::breaks::{apply_breaks, drop_empty_print, ApplyBreaksOptions, LineStart, MidMode, PageMode};
-use crate::deconames::{deco_key, notehead_of, rehearsal_of, tremolo_strokes};
+use crate::deconames::{deco_key, notehead_of, rehearsal_of, tempo_of, tremolo_strokes};
+use crate::formats::abc::fields::{parse_tempo, parse_tempo_beat, TempoPart};
 use crate::doc::*;
 use crate::helpers::{clear_oids, distinct_numbers, inline_break_of};
 use crate::innervoice::layers_to_voices;
-use crate::jianpu::{c_major, quarter_tempos, AccidentalCarry, StaffAccidentalCarry};
+use crate::jianpu::{c_major, AccidentalCarry, StaffAccidentalCarry};
 use crate::keyshift::{key_fifths, song_fifths};
 use crate::marknames::{is_dynamic_name, term_text};
 use crate::pagemeta::apply_page_meta_to_defaults;
@@ -255,14 +256,20 @@ fn unit_of_den(d: f64) -> Option<NoteType> {
 /// 曲首的速度 direction（首小节已有 metronome 的不加，调用方判）
 fn tempo_direction(song: &Song) -> Option<Direction> {
     let tempos = song.tempos.as_ref()?;
-    let i = tempos.iter().position(|t| matches!(t, Tempo::Bpm(n) if *n >= 20.0 && *n <= 400.0))?;
-    let Tempo::Bpm(bpm) = tempos[i] else { unreachable!() };
-    let qpm = match quarter_tempos(song).get(i) {
-        Some(Tempo::Bpm(n)) => *n,
-        _ => f64::NAN,
+    let bpm = tempos.iter().find_map(|t| match t {
+        Tempo::Bpm(n) if *n >= 20.0 && *n <= 400.0 => Some(*n),
+        _ => None,
+    })?;
+    Some(metronome_direction(bpm, song.tempo_beat.as_ref()))
+}
+
+/// 速度 `<metronome>` + `<sound tempo>`。`beat` 是拍单位占几分之几全音符，缺省四分
+fn metronome_direction(bpm: f64, b: Option<&Ratio>) -> Direction {
+    let qpm = match b {
+        Some(b) if b.num * 4.0 != b.den => js::round((bpm * 4.0 * b.num) / b.den),
+        _ => bpm,
     };
     // 拍单位：附点四分（3/8）→ quarter + beat-unit-dot；其余只认单纯音符，认不出的按四分
-    let b = song.tempo_beat.as_ref();
     let dotted = b.is_some_and(|b| b.num == 3.0);
     let unit = b.and_then(|b| unit_of_den(if dotted { b.den / 2.0 } else { b.den / b.num }));
     let mut d = Direction::of("metronome");
@@ -274,7 +281,7 @@ fn tempo_direction(song: &Song) -> Option<Direction> {
         ..Default::default()
     });
     d.sound = Some(Sound { tempo: Some(qpm), ..Default::default() });
-    Some(d)
+    d
 }
 
 // ───────────────────────── 房号（由演唱顺序反推） ─────────────────────────
@@ -1766,6 +1773,16 @@ fn project_ornaments(ch: &mut Chord, dirs: &mut Vec<Direction>, pos: f64) {
         if let Some(head) = notehead_of(name) {
             for nt in &mut ch.notes {
                 nt.notehead = Some(head.clone());
+            }
+            continue;
+        }
+        if let Some(q) = tempo_of(name) {
+            if let Some(bpm) = parse_tempo(q).into_iter().find_map(|p| match p {
+                TempoPart::Num(n) if n > 0.0 => Some(n),
+                _ => None,
+            }) {
+                let beat = parse_tempo_beat(q).map(|(num, den)| Ratio { num, den });
+                push_dir(dirs, pos, metronome_direction(bpm, beat.as_ref()));
             }
             continue;
         }

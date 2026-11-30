@@ -15,7 +15,9 @@ use dolce_engrave::stack::{stack_bottom, stack_top as stack_top_of, StackStyle};
 use dolce_engrave::tuplet::tuplet_digits;
 use dolce_engrave::upperband::{stack_upper_band, BandItem};
 use dolce_model::base::geom::{Point, Rect};
-use dolce_model::deconames::{rehearsal_bracketed, rehearsal_of};
+use dolce_model::deconames::{rehearsal_bracketed, rehearsal_of, tempo_of, tempo_text};
+use dolce_engrave::glyph;
+use crate::tempo::{split_tempo, DOT_GAP_EM, EQ_PAD_EM};
 use dolce_model::marknames::term_text;
 use dolce_model::view::ast::{MarkType, MusicElement};
 
@@ -676,6 +678,8 @@ fn place_directions(
         let mut group = Group { ts: vec![] };
         let mut pen = 0.0;
         let mut level: f64 = 0.0;
+        // 这组以速度记号起头：与音左对齐（照速度记号的惯例），不居中
+        let mut lead_tempo = false;
         for orn in orns {
             let dyn_g = dynamic(&orn.name);
             let term = term_text(&orn.name);
@@ -683,6 +687,30 @@ fn place_directions(
             let t: PlacedText;
             if let Some(mark) = rehearsal_of(&orn.name) {
                 rehearsals.push((at, mark));
+                continue;
+            } else if let Some(tt) = tempo_of(&orn.name).and_then(tempo_text) {
+                // 曲中换速度「♩=132」：与页眉同一种画法（`crate::tempo`），几样字各占一个 PlacedText、同组排
+                let Some(tp) = split_tempo(&tt) else { continue };
+                lead_tempo |= group.ts.is_empty();
+                let fs = m.style.size.chord;
+                let pad = fs * EQ_PAD_EM;
+                let mut right = pen;
+                for (k, g) in std::iter::once(glyph(tp.note)).chain(tp.dot.then(|| glyph("metAugmentationDot"))).enumerate() {
+                    let r = ink.smufl(&g, fs);
+                    let x = if k == 0 { pen - r.left } else { right + fs * DOT_GAP_EM - r.left };
+                    right = x + r.right;
+                    group.ts.push(PlacedText { kind: TextKind::Direction, at, text: g, face: Face::Music, size: fs, x, y: 0.0, ink: r.offset(x, 0.0), xs: None, boxed: false, bold: false });
+                }
+                for part in ["=", tp.value] {
+                    let r = ink.text(part, InkTextRole::Term).ink;
+                    let x = right + pad - r.left;
+                    right = x + r.right;
+                    group.ts.push(PlacedText { kind: TextKind::Direction, at, text: part.to_string(), face: Face::Text, size: fs, x, y: 0.0, ink: r.offset(x, 0.0), xs: None, boxed: false, bold: false });
+                }
+                pen = right + size * 0.25;
+                if orn.below != Some(true) {
+                    level = max(level, orn.level);
+                }
                 continue;
             } else if let Some(g) = dyn_g {
                 let fs = m.style.size.note * DYNAMIC_SIZE;
@@ -730,6 +758,8 @@ fn place_directions(
         let bar_left = bars.iter().rev().find(|b| b.right <= it.x - if at_bar { 1e-6 } else { 0.0 }).copied();
         let mut x = match (at_bar, bar_right) {
             (true, Some(br)) => br.right - gw,
+            // 左缘不越过左边的小节线，与和弦让小节线同一个空
+            _ if lead_tempo => max(it.x - nh / 2.0, bar_left.map_or(f64::NEG_INFINITY, |b| b.right + m.style.size.chord * 0.28)),
             _ => it.x - gw / 2.0,
         };
         x = max(0.0, min(x, width_or_inf(width) - gw));
@@ -850,7 +880,7 @@ fn lift_texts_over(boxes: &mut [BBox], texts: &mut [PlacedText], x0: f64, x1: f6
     }
 }
 
-/// 排练号：大一号的字母套方框，抬到这一段里一切墨迹之上一道空
+/// 排练号：大一号的字母套方框，抬到这一段里一切墨迹与本行小节线顶端之上一道空；左缘不越过左边的小节线（不压在小节线正上方）
 #[allow(clippy::too_many_arguments)]
 fn place_rehearsal(at: usize, mark: &str, items: &[PlacedItem], boxes: &mut Vec<BBox>, texts: &mut Vec<PlacedText>, m: &JianpuGrid, ink: &Ink, width: f64) {
     let it = &items[at];
@@ -861,7 +891,22 @@ fn place_rehearsal(at: usize, mark: &str, items: &[PlacedItem], boxes: &mut Vec<
     let pad = if framed { fs * 0.25 } else { 0.0 };
     let w = (r.ink.right - r.ink.left) * k + pad * 2.0;
     let nh = m.ink.note_height;
-    let x0 = max(0.0, min(it.x - nh / 2.0, width_or_inf(width) - w));
+    let mut x0 = max(0.0, min(it.x - nh / 2.0, width_or_inf(width) - w));
+    // 起头那个音左边紧挨着小节线时，排练号与音左对齐会伸过小节线：挪到小节线右边，与和弦让小节线同一个空
+    let bar_gap = m.style.size.chord * 0.28;
+    // （排练号挂在小节线上时——前面有转调，`at` 就是那条小节线——从它自己算起）
+    let bar_right = items[..=at]
+        .iter()
+        .rev()
+        .take_while(|o| !matches!(o.element, MusicElement::Note(_)))
+        .filter_map(|o| {
+            let MusicElement::Barline(bl) = &o.element else { return None };
+            barline_box(bl, m).map(|b| o.x + b.right)
+        })
+        .next();
+    if let Some(r) = bar_right.filter(|&r| r + bar_gap > x0) {
+        x0 = r + bar_gap;
+    }
     let x1 = x0 + w;
     let gap = m.style.vertical.slur_gap;
     let a0 = x0 - nh / 2.0;
@@ -883,6 +928,12 @@ fn place_rehearsal(at: usize, mark: &str, items: &[PlacedItem], boxes: &mut Vec<
     for t in texts.iter() {
         if t.ink.right > x0 && t.ink.left < x1 {
             top = min(top, t.ink.top);
+        }
+    }
+    // 竖向也不与小节线重叠：下沿在本行小节线顶端之上（排练号紧挨着小节线，横向让开了、竖向仍要分开）
+    for o in items {
+        if matches!(o.element, MusicElement::Barline(_)) {
+            top = min(top, barline_span(m).0 + o.dy.unwrap_or(0.0));
         }
     }
     let bottom = top - gap;

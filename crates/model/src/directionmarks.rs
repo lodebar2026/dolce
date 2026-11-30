@@ -3,9 +3,10 @@
 //!   - 挂哪个符号：按**拍位**找——力度、术语、segno/coda、文字、渐强起点挂在拍位上（或之后）的第一个占时值的符号；
 //!     渐强收尾挂在拍位**之前**的最后一个；
 //!   - Fine / D.C. / D.S.：挂本小节的右线；
-//!   - 不是术语的文字当段落词。
+//!   - 不是术语的文字当段落词；
+//!   - 速度 `<metronome>`（曲首那个先由 [`lift_lead_tempo`] 提到页眉）→ 挂在音上的 `Q:1/4=132`。
 
-use crate::deconames::deco_key;
+use crate::deconames::{deco_key, tempo_name};
 use crate::doc::*;
 use crate::jianpu::melody_lane;
 use crate::marknames::{is_dynamic_name, TERMS};
@@ -148,6 +149,11 @@ pub fn direction_marks(mea: &Measure) -> DirectionMarks {
     };
     for dir in dirs {
         let p = pos_of(dir);
+        let tempos = std::iter::once((dir.kind.as_str(), dir.tempo.as_ref())).chain(dir.more.iter().flatten().map(|x| (x.kind.as_str(), x.tempo.as_ref())));
+        for t in tempos.filter(|(k, t)| is_tempo(k, *t)).filter_map(|x| x.1) {
+            let b = metronome_beat(t);
+            push(&mut out, at_or_after(p), &tempo_name(t.per_minute.unwrap(), (b.num, b.den)));
+        }
         for (kind, text, span, wedge) in parts_of(dir) {
             if kind == "wedge" {
                 match (span, wedge) {
@@ -286,13 +292,21 @@ pub fn lead_tempo(song: &Song) -> Option<(f64, Ratio)> {
     let (pi, mi, i, k) = lead_tempo_at(song)?;
     let d = &song.parts[pi].measures[mi].directions.as_ref().unwrap()[i];
     let t = if k == 0 { d.tempo.as_ref() } else { d.more.as_ref().unwrap()[k - 1].tempo.as_ref() }.unwrap();
+    Some((t.per_minute.unwrap(), metronome_beat(t)))
+}
+
+/// `<metronome>` 的拍单位占几分之几全音符（附点乘 3/2；认不出的按四分）
+fn metronome_beat(t: &Metronome) -> Ratio {
     let (num, den) = beat_unit(t.beat_unit.as_ref().map_or("quarter", |u| u.as_str())).unwrap_or((1.0, 4.0));
-    let beat = if t.beat_unit_dot == Some(true) { Ratio { num: num * 3.0, den: den * 2.0 } } else { Ratio { num, den } };
-    Some((t.per_minute.unwrap(), beat))
+    if t.beat_unit_dot == Some(true) {
+        Ratio { num: num * 3.0, den: den * 2.0 }
+    } else {
+        Ratio { num, den }
+    }
 }
 
 /// 曲首的速度 `<metronome>` → 歌的 `tempos`。已有 `tempos` 或头一个速度不在头两小节里的不动。
-fn lift_lead_tempo(song: &mut Song) {
+pub fn lift_lead_tempo(song: &mut Song) {
     if song.tempos.as_ref().is_some_and(|t| !t.is_empty()) {
         return;
     }

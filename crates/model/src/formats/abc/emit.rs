@@ -16,7 +16,7 @@ use super::u16s::enc;
 use crate::base::js::{self, num_to_string as ns, repeat_count};
 use crate::base::SourceSpan;
 use crate::beatgroup::{beat_group_index, beat_group_size};
-use crate::deconames::{chord_notehead, rehearsal_of};
+use crate::deconames::{chord_notehead, rehearsal_of, tempo_of};
 use crate::directionmarks::directions_as_marks;
 use crate::emitutil::{arcs_to_next_note, beam_level1, nest_arcs_in_tuplets, own_ids, own_marks, part_ranges, system_ranges, SystemRange};
 use crate::harmony::chord_suffix_form;
@@ -840,6 +840,10 @@ impl Emitter {
     fn rehearsal_marks(&self) -> bool {
         self.d == Dialect::J123
     }
+    /// 曲中换速度写行内 `[Q:…]`（Muse 只认文件头的 `Q:`）
+    fn inline_tempo(&self) -> bool {
+        self.d != Dialect::Jcx
+    }
     fn bow_and_tremolo(&self) -> bool {
         self.d != Dialect::Jcx
     }
@@ -1309,7 +1313,11 @@ impl Emitter {
                 s.push_str(&self.annotation_text(w));
             }
             for a in c.notations.as_ref().and_then(|n| n.articulations.as_ref()).into_iter().flatten() {
-                if self.rehearsal_marks() || rehearsal_of(a).is_none() {
+                if let Some(q) = tempo_of(a) {
+                    if self.inline_tempo() {
+                        s.push_str(&format!("[Q:{q}]"));
+                    }
+                } else if self.rehearsal_marks() || rehearsal_of(a).is_none() {
                     s.push_str(&format!("!{a}!"));
                 }
             }
@@ -1765,6 +1773,14 @@ impl Emitter {
             for name in self.sections_before.get(&el.id()).into_iter().flatten() {
                 s.push_str(&format!("[P:{name}]"));
             }
+            let nt = match el {
+                Element::Chord(c) => c.notations.as_ref(),
+                Element::Space(sp) => sp.notations.as_ref(),
+            };
+            // 曲中换速度写在音前
+            for q in nt.and_then(|n| n.articulations.as_ref()).into_iter().flatten().filter_map(|a| tempo_of(a)).filter(|_| self.inline_tempo()) {
+                s.push_str(&format!("[Q:{q}]"));
+            }
             let chord_text = el.harmony().map_or(String::new(), |h| self.harmony_symbols(h));
             let word: Option<&str> = ch.and_then(|c| {
                 c.section_word.as_deref().or_else(|| c.sustains.iter().flatten().find_map(|su| su.section_word.as_deref()))
@@ -1777,14 +1793,13 @@ impl Emitter {
             if let Some(w) = word.filter(|_| !self.annotation_before_chord()) {
                 s.push_str(&self.annotation_text(w));
             }
-            let nt = match el {
-                Element::Chord(c) => c.notations.as_ref(),
-                Element::Space(sp) => sp.notations.as_ref(),
-            };
             if nt.and_then(|n| n.fermata) == Some(true) {
                 s.push_str("!fermata!");
             }
             for a in nt.and_then(|n| n.articulations.as_ref()).into_iter().flatten() {
+                if tempo_of(a).is_some() {
+                    continue;
+                }
                 if self.rehearsal_marks() || rehearsal_of(a).is_none() {
                     s.push_str(&format!("!{a}!"));
                 }

@@ -1,8 +1,10 @@
 //! 页眉：标题、副标题、词曲、调号拍号、TL/TR、XL/XR（照 `compose/header.ts`）。位置由 `place/header.rs` 定，这里只照它画。
 
 use dolce_engrave::keysig::{key_name_of, KeyLabel, KeyLabelStyle};
-use dolce_engrave::prims::text_item;
+use dolce_engrave::prims::{music_ink, music_text, text_item};
+use dolce_engrave::glyph;
 use dolce_engrave::spacing::{AccidentalSide, EQ_PAD_EM};
+use crate::tempo::{split_tempo, DOT_GAP_EM};
 use dolce_engrave::timesig::{TimeSigGlyph, TimeSigStyle};
 use dolce_engrave::Env;
 use dolce_model::base::geom::Rect;
@@ -155,7 +157,11 @@ fn paint_header_items(c: &Ctx, root: &mut Node, head: &PlacedHeader, song_index:
             Anchor::Center => c.page_width / 2.0 - c.page_shift_x,
             Anchor::Right => c.page_width - m.page.margin.right - c.page_shift_x,
         };
-        root.push(text(&l.text, a + l.dx, l.baseline, header_role_font(m, l.role, head.scale), c.ink, env));
+        let f = header_role_font(m, l.role, head.scale);
+        if l.role == HeaderTextRole::Tempo && paint_tempo(c, root, &l.text, a + l.dx, l.baseline, &f) {
+            continue;
+        }
+        root.push(text(&l.text, a + l.dx, l.baseline, f, c.ink, env));
     }
 
     let key_y = head.key_baseline;
@@ -204,6 +210,32 @@ fn paint_header_items(c: &Ctx, root: &mut Node, head: &PlacedHeader, song_index:
     for it in &mut root.k[meter_from..] {
         it.add_class("hdr-time");
     }
+}
+
+/// 速度记号「♩=112」：拆法与间距见 [`crate::tempo`]。不是「音符=…」开头的返回 false，照普通文字画。
+fn paint_tempo(c: &Ctx, root: &mut Node, s: &str, x: f64, baseline: f64, f: &Font) -> bool {
+    let Some(tp) = split_tempo(s) else { return false };
+    let env = c.env;
+    let mf = Font { family: "Bravura".into(), size: f.size, bold: false, italic: false };
+    let pad = f.size * EQ_PAD_EM;
+    let mut ink_right = x;
+    for (k, g) in std::iter::once(glyph(tp.note)).chain(tp.dot.then(|| glyph("metAugmentationDot"))).enumerate() {
+        let ink = music_ink(&g, &mf, true, env);
+        let gx = if k == 0 { x - ink.left } else { ink_right + f.size * DOT_GAP_EM - ink.left };
+        let mut n = music_text(&g, mf.clone(), c.ink);
+        n.set_x(gx);
+        n.set_y(baseline);
+        root.push(n);
+        ink_right = gx + ink.right;
+    }
+    // 「=」与后面的字都按墨迹左缘对齐到上一样墨迹右缘 + pad
+    for part in ["=", tp.value] {
+        let ink = f.char_bound(env.mc, part);
+        let px = ink_right + pad - ink.left;
+        root.push(text(part, px, baseline, f.clone(), c.ink, env));
+        ink_right = px + ink.right;
+    }
+    true
 }
 
 /// 分数式拍号。返回占用的宽度

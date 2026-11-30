@@ -12,5 +12,6 @@ pub mod model;
 pub mod paginate;
 pub mod place;
 pub mod placedjson;
+pub mod tempo;
 pub mod util;
 pub mod view;

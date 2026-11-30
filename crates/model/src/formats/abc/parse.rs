@@ -1330,7 +1330,7 @@ fn slur_end(ctx: &mut Ctx, pb: &mut PartBuild, cur: &mut Cur, marks: &mut Vec<Ma
     }
 }
 
-/// `[K:…]` `[M:…]` `[L:…]` `[P:…]`
+/// `[K:…]` `[M:…]` `[L:…]` `[P:…]` `[Q:…]`
 fn inline_field(ctx: &mut Ctx, pb: &mut PartBuild, t: &Token) {
     let v = t.value.clone().unwrap_or_default();
     // `^([A-Za-z])\s*[:：]\s*(.*)$`
@@ -1343,6 +1343,14 @@ fn inline_field(ctx: &mut Ctx, pb: &mut PartBuild, t: &Token) {
         return;
     }
     let name = n0.to_ascii_uppercase();
+    // 曲中换速度：挂到下一个音上（`Q:1/4=132` 记号）
+    if name == 'Q' {
+        let v = js::trim(&val);
+        if !v.is_empty() {
+            pb.pending.decos.push(format!("Q:{v}"));
+        }
+        return;
+    }
     if name == 'P' {
         let v = js::trim(&val);
         if ctx.d != Dialect::Jcx && !v.is_empty() {

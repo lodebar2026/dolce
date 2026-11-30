@@ -90,9 +90,55 @@ pub fn rehearsal_bracketed(text: &str) -> bool {
     t.strip_prefix('【').and_then(|r| r.strip_suffix('】')).is_some_and(|m| !m.is_empty() && !m.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
 }
 
+/// 曲中换速度：挂在音上的记号名 `Q:1/4=132`（123 / ABC 写成音前的 `[Q:1/4=132]`，MusicXML 是 `<metronome>`）→ `1/4=132`
+pub fn tempo_of(name: &str) -> Option<&str> {
+    name.strip_prefix("Q:").map(crate::base::js::trim).filter(|s| !s.is_empty())
+}
+
+/// 速度 → 挂在音上的记号名（[`tempo_of`] 的反向）。`beat` 是拍单位占几分之几全音符
+pub fn tempo_name(per_minute: f64, beat: (f64, f64)) -> String {
+    let ns = crate::base::js::num_to_string;
+    format!("Q:{}/{}={}", ns(beat.0), ns(beat.1), ns(per_minute))
+}
+
+/// 拍单位 → 速度记号里的音符字（附点四分写 `♩.`）
+pub fn beat_char(num: f64, den: f64) -> &'static str {
+    let ns = crate::base::js::num_to_string;
+    match (ns(num).as_str(), ns(den).as_str()) {
+        ("1", "4") => "♩",
+        ("1", "2") => "𝅗𝅥",
+        ("1", "8") => "♪",
+        ("3", "8") => "♩.",
+        ("3", "4") => "𝅗𝅥.",
+        ("1", "1") => "𝅝",
+        _ => "♩",
+    }
+}
+
+/// `Q:` 的值 `1/4=132` → 谱面上印的 `♩=132`；没有速度数字的（只有文字）返回 None
+pub fn tempo_text(q: &str) -> Option<String> {
+    use crate::formats::abc::fields::{parse_tempo, parse_tempo_beat, TempoPart};
+    let n = parse_tempo(q).into_iter().find_map(|p| match p {
+        TempoPart::Num(n) if n > 0.0 => Some(n),
+        _ => None,
+    })?;
+    let (num, den) = parse_tempo_beat(q).unwrap_or((1.0, 4.0));
+    Some(format!("{}={}", beat_char(num, den), crate::base::js::num_to_string(n)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tempo() {
+        assert_eq!(tempo_of("Q:1/4=132"), Some("1/4=132"));
+        assert_eq!(tempo_of("Q: "), None);
+        assert_eq!(tempo_name(132.0, (1.0, 4.0)), "Q:1/4=132");
+        assert_eq!(tempo_text("1/4=132").as_deref(), Some("♩=132"));
+        assert_eq!(tempo_text("3/8=60").as_deref(), Some("♩.=60"));
+        assert_eq!(tempo_text("\"Allegro\""), None);
+    }
 
     #[test]
     fn names() {

@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::base::{js, SourceSpan};
 use crate as dm;
-use crate::deconames::{chord_notehead, deco_key, notehead_of, tremolo_strokes};
+use crate::deconames::{beat_char, chord_notehead, deco_key, notehead_of, tremolo_strokes};
 use crate::directionmarks::{direction_marks, lead_tempo, WedgeEdge};
 use crate::innervoice::{has_inner_voice, inner_layer_measures, lanes_of, Lane};
 use crate::jianpu::{key_spelling, note_height, quarter_tempos, top_note};
@@ -1122,19 +1122,6 @@ fn row_voltas(measures_by_row: &[&[&Measure]], rows: &[RowBuild]) -> Vec<Vec<fq:
         }
     }
     out
-}
-
-/// 拍单位 → 速度记号里的音符字（附点四分写 `♩.`）
-fn beat_char(num: f64, den: f64) -> &'static str {
-    match (js::num_to_string(num).as_str(), js::num_to_string(den).as_str()) {
-        ("1", "4") => "♩",
-        ("1", "2") => "𝅗𝅥",
-        ("1", "8") => "♪",
-        ("3", "8") => "♩.",
-        ("3", "4") => "𝅗𝅥.",
-        ("1", "1") => "𝅝",
-        _ => "♩",
-    }
 }
 
 /// `print_tempo`：把速度数字印出来（`♩=144`）。文本谱的 `J:`、`.jpwabc` 的速度数字简谱档不印，只给别的来源。

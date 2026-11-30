@@ -3,7 +3,7 @@
 //!
 //! TS 按 `Song` 对象缓存（WeakMap）；这里不缓存，调用方自己留结果。
 
-use crate::directionmarks::carry_late_directions;
+use crate::directionmarks::{carry_late_directions, lift_lead_tempo};
 use crate::doc::*;
 use crate::helpers::{clear_oids, hidden_rest};
 use crate::jianpu::{harmony_text, jianpu_shape, nominal_quarters};
@@ -55,6 +55,8 @@ pub fn project_for_jianpu(src: &Song) -> Cow<'_, Song> {
     if xml {
         creators_from_credits(&mut song);
         header_from_credits(&mut song);
+        // 曲首速度进页眉，剩下的 `<metronome>` 是曲中换速度、挂到音上
+        lift_lead_tempo(&mut song);
         // 落在小节末的力度、文字挂到下一小节头
         carry_late_directions(&mut song);
     } else {

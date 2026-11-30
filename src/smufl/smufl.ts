@@ -117,7 +117,10 @@ export const GlyphCodes = {
   dynamicZ: String.fromCharCode(0xe525),
   dynamicNiente: String.fromCharCode(0xe526),
   // Metronome（节拍记号音符）
+  metNoteWhole: String.fromCharCode(0xeca2),
+  metNoteHalfUp: String.fromCharCode(0xeca3),
   metNoteQuarterUp: String.fromCharCode(0xeca5),
+  metNote8thUp: String.fromCharCode(0xeca7),
   metAugmentationDot: String.fromCharCode(0xecb7),
   // 波音、颤音、弓法、单音震音（五线谱谱表上方与符干上的记号）
   ornamentTrill: String.fromCharCode(0xe566),
@@ -227,7 +230,10 @@ const codeToName: Record<string, string> = {
   [GlyphCodes.dynamicSforzando]: "dynamicSforzando",
   [GlyphCodes.dynamicZ]: "dynamicZ",
   [GlyphCodes.dynamicNiente]: "dynamicNiente",
+  [GlyphCodes.metNoteWhole]: "metNoteWhole",
+  [GlyphCodes.metNoteHalfUp]: "metNoteHalfUp",
   [GlyphCodes.metNoteQuarterUp]: "metNoteQuarterUp",
+  [GlyphCodes.metNote8thUp]: "metNote8thUp",
   [GlyphCodes.metAugmentationDot]: "metAugmentationDot",
   [GlyphCodes.ornamentTrill]: "ornamentTrill",
   [GlyphCodes.ornamentTurn]: "ornamentTurn",
