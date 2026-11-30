@@ -132,6 +132,7 @@ export const EXAMPLES_123_TEXT_EN: { title: string; body: string[] }[] = [
     title: "Chords, annotations and marks",
     body: [
       "Write a chord name **before** its note, separated by a space: `F 1 3`. Quote non-standard names: `\"N.C.\"`.",
+      "**Two rows of chords**: write two chords in a row before a note; the first prints on the upper row, the second next to the note (as in ABC): `G F 1`. The lower row is the main chord and is what plays. With only an upper row, hold the lower place with `\"\"`. `G(Em)` is an alternate chord in parentheses (ABC style), printed on the same row and not played; parentheses holding extensions, as in `E7(#9)`, don't count.",
       "Annotations go in quotes with a position prefix: `\"^rit.\"` above, `\"_…\"` below. Several in a row before one note (`\"^欢快\"\"^pizz\"1`) print on separate lines, the first on top.",
       "Note marks go in `!…!` before the note, in several spellings: `!fermata!`, `!延长!` and `!yc!` are all fermatas; `!>!` and `!accent!` are accents. Dynamics: `!p!` `!mf!` `!f!`.",
     ],
