@@ -635,6 +635,7 @@ export const zh = {
   // 另存为丢失清单（convert/capability.ts）
   "feat.harmony": "和弦符号",
   "feat.harmonyOffset": "长音中间不在整拍上的和弦（会提前到音符上）",
+  "feat.harmonyRows": "双排和弦的上排（替代和弦，折成同排括号或不写）",
   "feat.multiVoice": "多声部",
   "feat.noteStack": "同一声部里同时发声的音（和音、和弦内音，只留简谱印的最高音）",
   "feat.innerVoice": "同一谱表上的第二声部（只留简谱印的第一声部）",
@@ -751,6 +752,7 @@ export const zh = {
   "diag.j123.arcNextNoAfter": "`~` 后面没有音符",
   "diag.j123.arcNextNoBefore": "`~` 前面没有音符",
   "diag.j123.badChordGroup": "和音 `{text}` 写法不对：方括号里放两个以上的音（或全是节奏音符 `X`），不放休止、不带时值（时值写在 `]` 后面）",
+  "diag.j123.chordThirdRow": "同一个音前连写了三个以上的和弦：只认最后两个（上排 + 下排），更早的丢掉",
   "diag.j123.chordTieNoMatch": "和音里单连的音（123 的 `~`、ABC 的 `-`），下一个和音里没有同音",
   "diag.j123.emptyTuplet": "多连音里没有音符",
   "diag.j123.extraParen": "多余的 `)`",

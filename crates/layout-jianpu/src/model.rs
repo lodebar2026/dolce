@@ -118,6 +118,8 @@ pub struct PlacedVoice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
     Chord,
+    /// 双排和弦的上排（替代和弦）
+    ChordUpper,
     SectionWord,
     KeyLabel,
     Direction,
@@ -128,6 +130,7 @@ impl TextKind {
     pub fn as_str(self) -> &'static str {
         match self {
             TextKind::Chord => "chord",
+            TextKind::ChordUpper => "chord-upper",
             TextKind::SectionWord => "section-word",
             TextKind::KeyLabel => "key-label",
             TextKind::Direction => "direction",

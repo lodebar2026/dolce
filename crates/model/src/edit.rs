@@ -2318,10 +2318,13 @@ pub fn set_lyric(doc: &mut ScoreDoc, id: ElementId, verse: f64, text: &str, hyph
 pub fn set_harmony(doc: &mut ScoreDoc, id: ElementId, text: &str) -> ModelEdit {
     let Some(l) = locate(doc, id) else { return err("me.noNote") };
     let c = l.chord_mut(doc);
-    c.harmony = if text.is_empty() {
-        None
-    } else {
-        Some(Harmony { root: HarmonyStep { step: "C".into(), alter: 0.0, alter_left: None }, kind: String::new(), text: Some(text.into()), ..Default::default() })
+    // 改的是贴着音符的主和弦：双排的上排留着（`G(Em)` 这种同排括号照新原文重拆）；清空主和弦时只有上排的留成空串
+    let upper = c.harmony.as_ref().and_then(|h| crate::harmony::upper_row(h)).cloned();
+    c.harmony = match (text.is_empty(), upper) {
+        (true, None) => None,
+        (true, Some(u)) => Some(Harmony { alt: Some(Box::new(u)), ..crate::harmony::text_harmony("") }),
+        (false, Some(u)) => Some(Harmony { alt: Some(Box::new(u)), ..crate::harmony::text_harmony(text) }),
+        (false, None) => Some(crate::harmony::text_harmony(text)),
     };
     ModelEdit::Select(vec![c.id])
 }

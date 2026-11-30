@@ -1019,11 +1019,15 @@ pub fn draw_harmony(score: &StaffLayout, container: &mut Node, data: PmId, sub_s
             continue;
         }
         let mixed_offset_for_rest = if measure_rest && hl.offset.compare_to(&Fraction::int(0.0)) == 0 { 15.0 } else { 0.0 };
-        let segs = harmony_segs(score, h);
-        let width = harmony_width(&segs, &word_font, &music_font, env);
-        let mut grp = layout_harmony_segs(&segs, &word_font, &music_font, BLACK, env);
-        grp.m = Matrix33::from_affine([1.0, 0.0, 0.0, 1.0, hl.x - width / 2.0 + 6.5 + mixed_offset_for_rest, -hl.y + word_font.metrics(env.mc).descent]);
-        container.push(grp);
+        // 双排和弦：上排与本条同一横坐标；只有上排的主和弦（空串）不画
+        for (k, y) in [(Some(h).filter(|_| !hl.blank()), hl.y), (hl.upper, hl.upper.map_or(0.0, |u| score[u].y))] {
+            let Some(k) = k else { continue };
+            let segs = harmony_segs(score, k);
+            let width = harmony_width(&segs, &word_font, &music_font, env);
+            let mut grp = layout_harmony_segs(&segs, &word_font, &music_font, BLACK, env);
+            grp.m = Matrix33::from_affine([1.0, 0.0, 0.0, 1.0, hl.x - width / 2.0 + 6.5 + mixed_offset_for_rest, -y + word_font.metrics(env.mc).descent]);
+            container.push(grp);
+        }
     }
 }
 

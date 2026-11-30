@@ -536,7 +536,8 @@ fn artic_of_ornament(name: &str) -> Option<&'static str> {
 /// 简谱档才要的那几样：和弦、段落词、奏法、力度 / 术语 / 跳转记号（原 TS `decorateChord`）
 fn decorate_chord(ch: &mut JChord, el: &NoteElement) {
     if let Some(c) = el.chord.as_ref().filter(|c| !c.is_empty()) {
-        ch.harmony = Some(c.clone());
+        // `chords=` 只有一套：同排括号里的替代和弦（`G(Em)`）不写（能力表 HarmonyRows）
+        ch.harmony = Some(crate::harmony::split_alt_paren(c).map_or(c.as_str(), |(m, _)| m).to_owned());
     }
     if let Some(a) = el.annotation.as_ref().filter(|a| !a.is_empty()) {
         ch.section_word = Some(a.clone());

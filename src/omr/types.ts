@@ -60,10 +60,12 @@ export interface JpNum {
   // 两音符之间的拍点上，故不能只表达「挂在某音符」。模型那路（omr/todoc.ts）正落在某条增时线那拍上就挂增时线，
   // 否则就近挂本音符；文本谱 `"hx:"` 挂不住偏移，同样就近挂到本音符（有损）。
   chordOffset?: number;
+  // 双排和弦的上排（印在 chord 上面一排的替代和弦）；只有上排时 chord 为空串
+  chordUpper?: string;
   // 同一音符时值内的**后续**和弦（长音上第二、第三拍各换一个和弦时用），offset 同上为 0..1 比例。
   // 谱面上它们印在增时线上方，模型里没有独立元素可挂，只能连同 offset 挂回起头的那个音符。
   // → 对应那条增时线的 `Sustain.harmony`（123 `-"G"`）；文本谱挂到对应的那条增时线上（`- "hx:…"`）。
-  extraChords?: { tok: string; offset: number }[];
+  extraChords?: { tok: string; offset: number; upper?: string }[];
   // 圆滑线/连音线（音符上方弧形 ⌒）。一个音符可同时是上一条的结束与下一条的开始，故起止分开记。
   // slur 记的是**条数**而非布尔：两条弧嵌套时（外弧罩三音、内弧罩后两音）末音要同时收两条，
   // 见 slur.ts::splitNestedArcs。tie 没有嵌套之说，仍是布尔。

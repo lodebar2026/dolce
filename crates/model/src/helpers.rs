@@ -150,6 +150,26 @@ pub fn each_chord(song: &Song) -> impl Iterator<Item = (&Part, &Measure, &Chord)
     each_element(song).filter_map(|(p, m, e)| e.as_chord().map(|c| (p, m, c)))
 }
 
+/// 逐个和弦符号：音符上的、长音中途的（`later_harmonies`）、增时线上的、占位符上的。替代和弦不单列（随主和弦）
+pub fn each_harmony(song: &Song) -> impl Iterator<Item = &crate::Harmony> {
+    each_element(song).flat_map(|(_, _, e)| -> Box<dyn Iterator<Item = &crate::Harmony> + '_> {
+        match e {
+            Element::Chord(c) => Box::new(
+                c.harmony.iter().chain(c.later_harmonies.iter().flatten()).chain(c.sustains.iter().flatten().filter_map(|s| s.harmony.as_ref())),
+            ),
+            Element::Space(s) => Box::new(s.harmony.iter()),
+        }
+    })
+}
+
+/// 和弦符号连同它的替代和弦的身份
+fn harmony_oid(h: &mut crate::Harmony, f: &mut impl FnMut(&mut Oid)) {
+    f(&mut h.oid);
+    if let Some(a) = &mut h.alt {
+        f(&mut a.oid);
+    }
+}
+
 /// 逐音符。休止没有 `notes`，自然跳过。
 pub fn each_note(song: &Song) -> impl Iterator<Item = (&Part, &Measure, &Chord, &Note)> {
     each_chord(song).flat_map(|(p, m, c)| c.notes.iter().map(move |n| (p, m, c, n)))
@@ -700,16 +720,16 @@ fn each_measure_oid(ms: &mut [Measure], f: &mut impl FnMut(&mut Oid)) {
                         f(&mut n.oid);
                     }
                     if let Some(h) = &mut c.harmony {
-                        f(&mut h.oid);
+                        harmony_oid(h, f);
                     }
                     for h in c.later_harmonies.iter_mut().flatten() {
-                        f(&mut h.oid);
+                        harmony_oid(h, f);
                     }
                     each_lyric_oid(&mut c.lyrics, f);
                     each_inline_oid(&mut c.before, f);
                     for su in c.sustains.iter_mut().flatten() {
                         if let Some(h) = &mut su.harmony {
-                            f(&mut h.oid);
+                            harmony_oid(h, f);
                         }
                         each_lyric_oid(&mut su.lyrics, f);
                         each_inline_oid(&mut su.before, f);
@@ -717,7 +737,7 @@ fn each_measure_oid(ms: &mut [Measure], f: &mut impl FnMut(&mut Oid)) {
                 }
                 Element::Space(sp) => {
                     if let Some(h) = &mut sp.harmony {
-                        f(&mut h.oid);
+                        harmony_oid(h, f);
                     }
                     each_lyric_oid(&mut sp.lyrics, f);
                 }

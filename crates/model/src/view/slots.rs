@@ -271,6 +271,7 @@ fn note_of(ch: &Chord, grace_before: Vec<fq::NoteElement>) -> fq::NoteElement {
         multi_rest: None,
         annotation: None,
         chord: None,
+        chord_upper: None,
         key_label: None,
         annotation_source: None,
         chord_source: None,
@@ -296,13 +297,20 @@ fn note_of(ch: &Chord, grace_before: Vec<fq::NoteElement>) -> fq::NoteElement {
     if ch.placeholder == Some(true) {
         n.placeholder = Some(true);
     }
-    if let Some(t) = ch.harmony.as_ref().and_then(|h| h.text.clone()) {
-        n.chord = Some(t);
+    if let Some(h) = &ch.harmony {
+        (n.chord, n.chord_upper) = chord_texts(h);
     }
     if let Some(w) = &ch.section_word {
         n.annotation = Some(w.clone());
     }
     n
+}
+
+/// 谱面印的和弦文字：（贴着音符那排, 上排）。同排括号的替代和弦拼成 `G(Em)` 一串；只有上排时主和弦为空串
+fn chord_texts(h: &dm::Harmony) -> (Option<String>, Option<String>) {
+    let upper = crate::harmony::upper_row(h).and_then(|u| u.text.clone()).filter(|t| !t.is_empty());
+    let main = if upper.is_some() { h.text.clone() } else { h.text.as_ref().map(|_| crate::harmony::folded_text(h, |x| x.text.clone().unwrap_or_default())) };
+    (main, upper)
 }
 
 fn sustain_of(
@@ -317,7 +325,8 @@ fn sustain_of(
         lyric_anchor: lyric_anchor.unwrap_or(false),
         ornaments: fanqie_ornaments(ornaments),
         annotation: section_word.cloned(),
-        chord: harmony.and_then(|h| h.text.clone()),
+        chord: harmony.and_then(|h| chord_texts(h).0),
+        chord_upper: harmony.and_then(|h| chord_texts(h).1),
         annotation_source: None,
         chord_source: None,
         code: "-".into(),
@@ -518,14 +527,17 @@ fn build_row<'a>(
                         multi_rest: None,
                         annotation: None,
                         chord: None,
+                        chord_upper: None,
                         key_label: None,
                         annotation_source: None,
                         chord_source: None,
                         code: sp.spacer.as_str().to_owned(),
                         source: sp.source.unwrap_or(ZERO),
                     };
-                    if let Some(t) = sp.harmony.as_ref().and_then(|h| h.text.clone()).filter(|t| !t.is_empty()) {
-                        n.chord = Some(t);
+                    if let Some(h) = &sp.harmony {
+                        let (c, u) = chord_texts(h);
+                        n.chord = c.filter(|t| !t.is_empty() || u.is_some());
+                        n.chord_upper = u;
                     }
                     if !pending_grace.is_empty() {
                         n.grace_before = std::mem::take(&mut pending_grace);

@@ -139,6 +139,8 @@ pub struct JpVertical {
     pub voice_gap: f64,
     /// 和弦基线离音符墨迹顶
     pub chord_gap: f64,
+    /// 双排和弦两排之间的空（上排墨迹底到下排墨迹顶）。0 = 按和弦字号推
+    pub chord_row_gap: f64,
     /// 房号括线的「脚」。0 = 按字号推
     pub bracket_foot: f64,
     /// 小节线上下缘相对数字基线。0 = 按字号推

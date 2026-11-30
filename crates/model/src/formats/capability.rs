@@ -18,7 +18,7 @@ use crate::formats::fanqie::plan::{fanqie_arc_losses, short_open_voltas};
 use crate::beatgroup::{beat_group_index, beat_group_size};
 use crate::deconames::{chord_notehead, deco_key, notehead_of, rehearsal_of, tremolo_strokes};
 use crate::emitutil::{arcs_to_next_note, beam_level1, nest_arcs_in_tuplets};
-use crate::helpers::{each_chord, inline_break_of, verse_count};
+use crate::helpers::{each_chord, each_harmony, inline_break_of, verse_count};
 use crate::jianpu::melody_lane;
 use crate::jianpuproject::project_for_jianpu;
 use crate::pagemeta::{song_header_fonts, song_lyric_size, song_page, song_staff_size};
@@ -41,7 +41,7 @@ macro_rules! features {
 }
 
 features! {
-    Harmony = "harmony", HarmonyOffset = "harmonyOffset", MultiVoice = "multiVoice", NoteStack = "noteStack",
+    Harmony = "harmony", HarmonyOffset = "harmonyOffset", HarmonyRows = "harmonyRows", MultiVoice = "multiVoice", NoteStack = "noteStack",
     InnerVoice = "innerVoice", InnerVoiceLyrics = "innerVoiceLyrics", ExtraStaff = "extraStaff", CrossStaff = "crossStaff",
     OctaveShift = "octaveShift", BeamGroup = "beamGroup", RhythmStack = "rhythmStack", RhythmPosition = "rhythmPosition",
     GraceArc = "graceArc", Dynamics = "dynamics", PlayOrder = "playOrder", SingOrder = "singOrder", SectionOrder = "sectionOrder",
@@ -92,6 +92,8 @@ const FANQIE_GONE: &[Feature] = &[
     // `{dsb…}` 并排块里不跟词
     F::InnerVoiceLyrics,
     F::BeamGroup, F::OctaveShift, F::Style, F::PlayOrder, F::SingOrder, F::SectionOrder, F::HarmonyOffset, F::Layouts,
+    // 双排和弦：`hx:` 一个音只挂一个，折成同排括号 `主(替)` 写（`G(Em)` 那种本来就同排的不算丢）
+    F::HarmonyRows,
     F::Meta, F::Paper, F::NoteStack, F::ExtraStaff, F::RhythmStack, F::RhythmPosition, F::GraceArc, F::NestedArc, F::OddTuplet,
     // 文本谱的记号表里没有这几样（番茄脚本规范同；用户定 2026-10-21 不扩，要的走 123）
     F::Tremolo, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Notehead,
@@ -154,6 +156,8 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
                 F::BeamGroup, F::OctaveShift, F::RhythmStack, F::RhythmPosition, F::InnerVoice, F::ExtraStaff, F::MultiVoice, F::MultiSong, F::Meta,
                 F::Paper, F::Style, F::PageText, F::PlayOrder, F::SingOrder, F::SectionOrder, F::LayoutDirectives, F::Dynamics, F::VerseLabel,
                 F::TonicDegree, F::Layouts,
+                // `chords=` 一行只有一套和弦，替代和弦（双排的上排、`G(Em)` 的括号里）写不出
+                F::HarmonyRows,
             ],
             EXT_123,
         ],
@@ -165,6 +169,8 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
                 F::BeamGroup, F::OctaveShift, F::RhythmStack, F::RhythmPosition, F::InnerVoice, F::ExtraStaff, F::MultiSong, F::Style, F::PlayOrder,
                 F::SingOrder, F::SectionOrder, F::Meta, F::Paper, F::PageText, F::LayoutDirectives, F::Dynamics, F::VerseLabel, F::LyricOnRest,
                 F::HarmonyOffset, F::PageBreak, F::TonicDegree, F::Layouts,
+                // 双排和弦：同一个音前的第二个和弦 Muse 当注记，折成同排括号 `主(替)` 写
+                F::HarmonyRows,
             ],
             EXT_123,
         ],
@@ -441,6 +447,9 @@ pub fn features_used(doc: &ScoreDoc, surface: Option<&Surface>) -> Vec<Feature> 
         let later = |s: &Song| each_chord(s).any(|(_, _, c)| c.later_harmonies.as_ref().is_some_and(|v| !v.is_empty()));
         if later(song) && later(&projected) {
             add(F::HarmonyOffset);
+        }
+        if each_harmony(song).any(|h| crate::harmony::upper_row(h).is_some()) {
+            add(F::HarmonyRows);
         }
         // 跨出多连音的弧：连到下一个音的写成 `~`，不算；判据与写出端同一份
         let is_arc = |m: &Mark| m.kind == MarkType::Slur || m.kind == MarkType::Tied;

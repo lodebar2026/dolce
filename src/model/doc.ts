@@ -283,6 +283,10 @@ export interface Harmony {
   staff?: number;
   /** [五线谱] 见 `Chord.onset`。缺省 = 所挂元素的起点 */
   onset?: number;
+  /** 替代和弦：双排和弦印在上排的那个，或 ABC `"G(Em)"` 括号里那个（`altInline`）。只印不奏；本和弦 `text` 为空串时只有上排 */
+  alt?: Harmony;
+  /** 替代和弦印在同一排、加括号（`G(Em)`）；缺省印成上下两排 */
+  altInline?: boolean;
 }
 
 export interface Lyric {
@@ -372,7 +376,7 @@ export type InlineItem =
  *  一个记号一条；同名记号写了两次就是两条。 */
 export interface AttachedSource {
   /** `harmony` 和弦名 · `deco` 装饰/记号（`!fermata!`、`&xx`）· `annotation` 段落词/注记 · `dynamic` 力度 */
-  kind: "harmony" | "deco" | "annotation" | "dynamic";
+  kind: "harmony" | "harmonyUpper" | "deco" | "annotation" | "dynamic";
   /** 记号名（装饰名、力度名；和弦名与注记为原文） */
   name: string;
   source: SourceSpan;

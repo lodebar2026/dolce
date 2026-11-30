@@ -916,7 +916,7 @@ impl Emitter {
         for su in ch.sustains.iter().flatten() {
             s.push_str(&"(".repeat(mi.and_then(|m| m.slur_start.get(&su.id)).copied().unwrap_or(0)));
             match &su.harmony {
-                Some(h) => s.push_str(&format!(" {}-", self.chord_symbol_text(&harmony_text(h)))),
+                Some(h) => s.push_str(&format!(" {}-", self.harmony_symbols(h))),
                 None => s.push('-'),
             }
             s.push_str(&")".repeat(mi.and_then(|m| m.slur_end.get(&su.id)).copied().unwrap_or(0)));
@@ -1046,6 +1046,18 @@ impl Emitter {
         }
     }
 
+    /// 一个和弦挂点的全部和弦符号：双排先写上排、再写贴着音符的主和弦（照 abc2svg / abcm2ps 叠印，先写的在上）；
+    /// 同排括号 `G(Em)` 照原样一个符号。jcx 不认双排，折成 `主(替)`（丢失清单另报）
+    fn harmony_symbols(&self, h: &crate::Harmony) -> String {
+        if self.d != Dialect::Jcx {
+            if let Some(up) = crate::harmony::upper_row(h) {
+                return self.chord_symbol_text(&harmony_text(up)) + &self.chord_symbol_text(&harmony_text(h));
+            }
+        }
+        let text = crate::harmony::folded_text(h, harmony_text);
+        if text.is_empty() { String::new() } else { self.chord_symbol_text(&text) }
+    }
+
     fn chord_symbol_text(&self, text: &str) -> String {
         if self.d == Dialect::J123 {
             return if is_bare_chord(&enc(text)) { format!("{text} ") } else { format!("\"{text}\"") };
@@ -1101,7 +1113,7 @@ impl Emitter {
                         .enumerate()
                         .map(|(i, g)| {
                             let h = match (&g.0, i > 0) {
-                                (Some(h), true) => self.chord_symbol_text(&harmony_text(h)),
+                                (Some(h), true) => self.harmony_symbols(h),
                                 _ => String::new(),
                             };
                             format!("{h}{body}{}", length_suffix(g.1))
@@ -1753,7 +1765,7 @@ impl Emitter {
             for name in self.sections_before.get(&el.id()).into_iter().flatten() {
                 s.push_str(&format!("[P:{name}]"));
             }
-            let chord_text = el.harmony().map_or(String::new(), harmony_text);
+            let chord_text = el.harmony().map_or(String::new(), |h| self.harmony_symbols(h));
             let word: Option<&str> = ch.and_then(|c| {
                 c.section_word.as_deref().or_else(|| c.sustains.iter().flatten().find_map(|su| su.section_word.as_deref()))
             });
@@ -1761,9 +1773,7 @@ impl Emitter {
             if let Some(w) = word.filter(|_| self.annotation_before_chord()) {
                 s.push_str(&self.annotation_text(w));
             }
-            if !chord_text.is_empty() {
-                s.push_str(&self.chord_symbol_text(&chord_text));
-            }
+            s.push_str(&chord_text);
             if let Some(w) = word.filter(|_| !self.annotation_before_chord()) {
                 s.push_str(&self.annotation_text(w));
             }
@@ -2453,5 +2463,70 @@ mod tests {
         let out = emit_123(&doc);
         let body = out.lines().find(|l| l.contains('&')).unwrap();
         assert!(body.contains("& x 5 |"), "{body}");
+    }
+
+    fn harmonies(doc: &ScoreDoc) -> Vec<crate::Harmony> {
+        let mut out = vec![];
+        for m in &doc.songs[0].parts[0].measures {
+            for el in &m.elements {
+                if let Some(h) = el.harmony() {
+                    out.push(h.clone());
+                }
+                if let Some(c) = el.as_chord() {
+                    out.extend(c.sustains.iter().flatten().filter_map(|s| s.harmony.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// 双排和弦：音前连写两个，先写的是上排（替代和弦）、后写的贴着音符；增时线上、只有上排的也照写回
+    #[test]
+    fn stacked_chords_roundtrip() {
+        let src = "X:1\nK:1=C\nM:4/4\nD C 5 A/C# G/B 6 Bm Am 1 A G - |\nD \"\" 5 3 2 1 |\n";
+        let doc = parse_123(src);
+        let hs = harmonies(&doc);
+        let pairs: Vec<(String, String)> = hs.iter().map(|h| (h.alt.as_ref().and_then(|a| a.text.clone()).unwrap_or_default(), h.text.clone().unwrap_or_default())).collect();
+        assert_eq!(
+            pairs,
+            [("D", "C"), ("A/C#", "G/B"), ("Bm", "Am"), ("A", "G"), ("D", "")].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec()
+        );
+        let out = emit_123(&doc);
+        assert!(out.contains("D C 5 A/C# G/B 6 Bm Am 1 A G -"), "{out}");
+        assert!(out.contains("D \"\"5"), "{out}");
+        assert_eq!(harmonies(&parse_123(&out)), hs);
+    }
+
+    /// ABC §4.18 `G(Em)`：拆成主 + 同排替代和弦并原样写回；括号里是扩展音的不拆；`"D;C"` 读成双排
+    #[test]
+    fn alt_paren_chords() {
+        let doc = parse_123("X:1\nK:1=C\nM:4/4\nG(Em) 5 \"C/E(D/F#)\" 3 E7(#9) 2 C(add9) 1 |\n\"D;C\" 1 - - - |\n");
+        let hs = harmonies(&doc);
+        assert_eq!(hs[0].text.as_deref(), Some("G"));
+        assert_eq!(hs[0].alt.as_ref().and_then(|a| a.text.as_deref()), Some("Em"));
+        assert_eq!(hs[0].alt_inline, Some(true));
+        assert_eq!(hs[1].text.as_deref(), Some("C/E"));
+        assert_eq!(hs[1].alt.as_ref().and_then(|a| a.text.as_deref()), Some("D/F#"));
+        assert_eq!(hs[2].text.as_deref(), Some("E7(#9)"));
+        assert!(hs[2].alt.is_none() && hs[3].alt.is_none());
+        assert_eq!(hs[4].text.as_deref(), Some("C"));
+        assert_eq!(hs[4].alt.as_ref().and_then(|a| a.text.as_deref()), Some("D"));
+        assert_eq!(hs[4].alt_inline, None);
+        let out = emit_123(&doc);
+        assert!(out.contains("G(Em) 5 \"C/E(D/F#)\"3 E7(#9) 2 C(add9) 1"), "{out}");
+        assert!(out.contains("D C 1"), "{out}");
+    }
+
+    /// MusicXML：替代和弦写成紧跟主和弦的 `<harmony type="alternate">`，读回挂回主和弦（只有上排的也照回）
+    #[test]
+    fn alternate_harmony_musicxml() {
+        let doc = parse_123("X:1\nK:1=C\nM:4/4\nD C 5 A/C# G/B 6 D \"\" 1 G(Em) 2 |\n");
+        let xml = crate::toxml::score_doc_to_music_xml(&doc, None, &Default::default()).unwrap();
+        assert_eq!(xml.matches("<harmony type=\"alternate\"").count(), 4, "{xml}");
+        let back = crate::fromxml::load_score_doc(&xml).unwrap().doc;
+        let hs = harmonies(&back);
+        let txt = |h: &crate::Harmony| crate::jianpu::harmony_text(h);
+        let got: Vec<(String, String)> = hs.iter().map(|h| (h.alt.as_deref().map(txt).unwrap_or_default(), txt(h))).collect();
+        assert_eq!(got, [("D", "C"), ("A/C#", "G/B"), ("D", ""), ("Em", "G")].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec());
     }
 }

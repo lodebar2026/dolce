@@ -61,6 +61,7 @@ export const JIANPU_KEYS: Record<string, KeyDef> = {
   "lyric-baseline": { kind: "len", jianpu: "vertical.lyricBaseline" },
   "lyric-stack": { kind: "len", jianpu: "vertical.lyricStack", book: "metrics.lyricToLyricEm" },
   "chord-gap": { kind: "len", jianpu: "vertical.chordGap", book: "metrics.chordToNoteEm" },
+  "chord-row-gap": { kind: "len", jianpu: "vertical.chordRowGap", note: "双排和弦上下两排之间的空；混排与成书不读" },
   // 歌词标点挤压：halfwidth（半身式）/ clreq（全身式 + 上下文挤压）/ none
   "lrc-punct-compress": { kind: "word", jianpu: "look.punctCompress", mixed: "punctCompress" },
   "chord-plain": { kind: "bool", jianpu: "look.chordPlain", mixed: "chordPlain", book: "metrics.chordPlain" },

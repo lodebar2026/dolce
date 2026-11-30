@@ -636,6 +636,7 @@ export const en: Record<MsgKey, string> = {
   // 另存为丢失清单（convert/capability.ts）
   "feat.harmony": "Chord symbols",
   "feat.harmonyOffset": "Chords in the middle of a long note off the beat (moved onto the note)",
+  "feat.harmonyRows": "Upper row of two-row chord symbols (alternate chords; folded into parentheses or dropped)",
   "feat.multiVoice": "Multiple parts",
   "feat.noteStack": "Simultaneous notes in one part (double stops, chord tones — only the top printed note is kept)",
   "feat.innerVoice": "Second voice on the same staff (only the first voice is kept)",
@@ -752,6 +753,7 @@ export const en: Record<MsgKey, string> = {
   "diag.j123.arcNextNoAfter": "`~` has no note after it",
   "diag.j123.arcNextNoBefore": "`~` has no note before it",
   "diag.j123.badChordGroup": "Malformed chord `{text}`: put two or more notes (or only rhythm notes `X`) inside the brackets, no rests and no durations (write the duration after `]`)",
+  "diag.j123.chordThirdRow": "More than two chord symbols before one note: only the last two are kept (upper + lower row), earlier ones are dropped",
   "diag.j123.chordTieNoMatch": "The note tied on its own inside a chord (`~` in 123, `-` in ABC) has no matching note in the next chord",
   "diag.j123.emptyTuplet": "Tuplet has no notes",
   "diag.j123.extraParen": "Unmatched `)`",

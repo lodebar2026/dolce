@@ -136,7 +136,17 @@ impl BBox {
 }
 
 /// 带里算「字」的那几种
-const TEXT_KINDS: [&str; 4] = ["chord", "section-word", "key", "direction"];
+const TEXT_KINDS: [&str; 5] = ["chord", "chord-upper", "section-word", "key", "direction"];
+
+/// 双排和弦上排所在的层：和弦、段落词（1）之上，松叶（1.5）、转调标签（2）之下
+const UPPER_CHORD_LAYER: f64 = 1.2;
+
+/// 双排和弦上下两排的基线距：一个字身（和弦字号）加排距；排距缺省取字号的 0.3
+fn chord_row_step(m: &JianpuGrid) -> f64 {
+    let size = text_size(m);
+    let gap = if m.style.vertical.chord_row_gap > 0.0 { m.style.vertical.chord_row_gap } else { size * 0.3 };
+    size + gap
+}
 
 /// 并排块下行上的东西不为上行让位
 const LOWER_ROW: [&str; 1] = ["split"];
@@ -268,13 +278,17 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
         base: f64,
     }
     let mut words: Vec<Word> = vec![];
-    let push_chord = |texts: &mut Vec<PlacedText>, boxes: &mut Vec<BBox>, at: usize, cx: f64, base: f64, chord: &str, dy: f64| {
+    // 双排和弦：上排基线比下排高一个字身加排距（`chord-row-gap`，缺省按和弦字号推）；同一行的上排随下排整排取齐（见下面堆叠）
+    let row_step = chord_row_step(m);
+    let push_chord = |texts: &mut Vec<PlacedText>, boxes: &mut Vec<BBox>, at: usize, cx: f64, base: f64, chord: &str, dy: f64, upper: bool| {
         let (advance, r) = ink.chord(chord);
         let Some(r) = r else { return };
         let x = cx - advance / 2.0;
-        let t = PlacedText { kind: TextKind::Chord, at, text: chord.to_string(), face: Face::Text, size: m.style.size.chord, x, y: base, ink: r.offset(x, base), xs: None, boxed: false, bold: false };
-        let mut bx = BBox::new(KeyRef::Text(texts.len()), t.ink.left, t.ink.right, t.ink.top, t.ink.bottom, 1.0, Some(0.0), "chord");
-        bx.spread = Some("chord");
+        let kind = if upper { TextKind::ChordUpper } else { TextKind::Chord };
+        let t = PlacedText { kind, at, text: chord.to_string(), face: Face::Text, size: m.style.size.chord, x, y: base, ink: r.offset(x, base), xs: None, boxed: false, bold: false };
+        let (layer, bk) = if upper { (UPPER_CHORD_LAYER, "chord-upper") } else { (1.0, "chord") };
+        let mut bx = BBox::new(KeyRef::Text(texts.len()), t.ink.left, t.ink.right, t.ink.top, t.ink.bottom, layer, Some(0.0), bk);
+        bx.spread = Some(bk);
         if dy != 0.0 {
             bx.skip_kinds = LOWER_ROW.to_vec();
         }
@@ -308,7 +322,10 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
                 }
                 let base = art_top - m.style.vertical.chord_gap + dy;
                 if let Some(c) = n.chord.as_deref().filter(|c| !c.is_empty()) {
-                    push_chord(&mut texts, &mut boxes, item_index, it.x, base, c, dy);
+                    push_chord(&mut texts, &mut boxes, item_index, it.x, base, c, dy, false);
+                }
+                if let Some(c) = n.chord_upper.as_deref().filter(|c| !c.is_empty()) {
+                    push_chord(&mut texts, &mut boxes, item_index, it.x, base - row_step, c, dy, true);
                 }
                 let mut key: Option<usize> = None;
                 if let Some(label) = n.key_label.as_deref().filter(|s| !s.is_empty()) {
@@ -341,7 +358,10 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
             MusicElement::Sustain(s) => {
                 let base = -nh / 2.0 - m.style.vertical.chord_gap + dy;
                 if let Some(c) = s.chord.as_deref().filter(|c| !c.is_empty()) {
-                    push_chord(&mut texts, &mut boxes, item_index, it.x, base, c, dy);
+                    push_chord(&mut texts, &mut boxes, item_index, it.x, base, c, dy, false);
+                }
+                if let Some(c) = s.chord_upper.as_deref().filter(|c| !c.is_empty()) {
+                    push_chord(&mut texts, &mut boxes, item_index, it.x, base - row_step, c, dy, true);
                 }
                 if s.annotation.as_deref().is_some_and(|a| !a.is_empty()) {
                     words.push(Word { i: item_index, base });
@@ -351,7 +371,8 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
         }
     }
 
-    spread_chords(items, &mut texts, &mut boxes, m, width);
+    spread_chords(items, &mut texts, &mut boxes, m, width, TextKind::Chord);
+    spread_chords(items, &mut texts, &mut boxes, m, width, TextKind::ChordUpper);
 
     // ---- 段落词 ----
     let mut lane_words: Vec<(usize, f64)> = vec![];
@@ -409,17 +430,30 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
 
     // ---- 堆叠，dy 回填 ----
     let box_of_text = |boxes: &[BBox], ti: usize| boxes.iter().position(|b| b.key == KeyRef::Text(ti));
-    let lane_chords: Vec<usize> = (0..texts.len())
-        .filter(|&ti| texts[ti].kind == TextKind::Chord && !box_of_text(&boxes, ti).is_some_and(|b| boxes[b].skip_kinds.contains(&"split")))
-        .collect();
+    let in_lane = |texts: &[PlacedText], boxes: &[BBox], kind: TextKind| -> Vec<usize> {
+        (0..texts.len()).filter(|&ti| texts[ti].kind == kind && !box_of_text(boxes, ti).is_some_and(|b| boxes[b].skip_kinds.contains(&"split"))).collect()
+    };
+    let lane_chords = in_lane(&texts, &boxes, TextKind::Chord);
+    // 双排的上排：整排取齐在下排之上一个排距（下排被弧顶高了跟着抬）；本行没有下排的，上排自己取齐
+    let lane_uppers = in_lane(&texts, &boxes, TextKind::ChordUpper);
     let mut lift: Vec<f64>;
-    if !lane_chords.is_empty() {
-        let mut lane = min_of(lane_chords.iter().map(|&t| texts[t].y));
+    if !lane_chords.is_empty() || !lane_uppers.is_empty() {
+        let lane_of = |texts: &[PlacedText], ts: &[usize], lift: Option<&[f64]>, boxes: &[BBox]| {
+            min_of(ts.iter().map(|&t| texts[t].y + lift.and_then(|l| box_of_text(boxes, t).map(|b| l[b])).unwrap_or(0.0)))
+        };
+        let mut lane = lane_of(&texts, &lane_chords, None, &boxes);
+        let mut lane_u = lane_of(&texts, &lane_uppers, None, &boxes);
         lift = vec![];
         for _ in 0..6 {
-            let all: Vec<(usize, f64)> = lane_chords.iter().map(|&t| (t, f64::INFINITY)).chain(lane_words.iter().copied()).collect();
-            for (t, wb) in all {
-                let d = min(lane, wb) - texts[t].y;
+            let upper_at = if lane_chords.is_empty() { lane_u } else { min(lane - row_step, lane_u) };
+            let all: Vec<(usize, f64)> = lane_chords
+                .iter()
+                .map(|&t| (t, lane))
+                .chain(lane_words.iter().map(|&(t, wb)| (t, min(lane, wb))))
+                .chain(lane_uppers.iter().map(|&t| (t, upper_at)))
+                .collect();
+            for (t, to) in all {
+                let d = to - texts[t].y;
                 if d == 0.0 {
                     continue;
                 }
@@ -429,11 +463,18 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
                 boxes[b].bottom += d;
             }
             lift = run_stack(&boxes, gap);
-            let next = min_of(lane_chords.iter().map(|&t| texts[t].y + box_of_text(&boxes, t).map_or(0.0, |b| lift[b])));
-            if next >= lane - 0.01 {
+            let next = lane_of(&texts, &lane_chords, Some(&lift), &boxes);
+            let next_u = lane_of(&texts, &lane_uppers, Some(&lift), &boxes);
+            let settled = |a: f64, b: f64| !a.is_finite() || a >= b - 0.01;
+            if settled(next, lane) && settled(next_u, upper_at) {
                 break;
             }
-            lane = next;
+            if next.is_finite() {
+                lane = min(lane, next);
+            }
+            if next_u.is_finite() {
+                lane_u = min(upper_at, next_u);
+            }
         }
     } else {
         lift = run_stack(&boxes, gap);
@@ -865,7 +906,7 @@ fn place_rehearsal(at: usize, mark: &str, items: &[PlacedItem], boxes: &mut Vec<
 }
 
 /// 和弦横向让位（堆叠之前跑）
-fn spread_chords(items: &[PlacedItem], texts: &mut [PlacedText], boxes: &mut [BBox], m: &JianpuGrid, width: f64) {
+fn spread_chords(items: &[PlacedItem], texts: &mut [PlacedText], boxes: &mut [BBox], m: &JianpuGrid, width: f64, kind: TextKind) {
     let size = m.style.size.chord;
     if size <= 0.0 {
         return;
@@ -873,7 +914,7 @@ fn spread_chords(items: &[PlacedItem], texts: &mut [PlacedText], boxes: &mut [BB
     let right = width_or_inf(width);
     let gap = size * 0.28;
     let limit = size * 1.2;
-    let mut chords: Vec<usize> = (0..texts.len()).filter(|&i| texts[i].kind == TextKind::Chord).collect();
+    let mut chords: Vec<usize> = (0..texts.len()).filter(|&i| texts[i].kind == kind).collect();
     if chords.is_empty() {
         return;
     }

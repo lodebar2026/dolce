@@ -3,7 +3,7 @@ import type { Msg, SourceSpan } from "./base.gen";
 
 export type Accidental = "sharp" | "flat" | "natural" | "double-sharp" | "double-flat";
 
-export type AttachedKind = "harmony" | "deco" | "annotation" | "dynamic";
+export type AttachedKind = "harmony" | "harmonyUpper" | "deco" | "annotation" | "dynamic";
 
 /**
  * 挂在元素上的记号**在原文里的位置**。只给编辑用（可视化编辑选中、删除），排版与写出端都不读。
@@ -136,20 +136,20 @@ continued?: boolean, before?: Array<InlineItem>,
  */
 lineBreakAfter?: BreakKind, 
 /**
- * [五线谱] `<cue/>`
+ * \[五线谱\] `<cue/>`
  */
 cue?: boolean, 
 /**
- * [五线谱] `<type size>`：cue / grace-cue / large…
+ * \[五线谱\] `<type size>`：cue / grace-cue / large…
  */
 typeSize?: string, 
 /**
- * [五线谱] 小节内起点（divisions）。**缺省 = 前一个元素的终点**；只在与缺省不同时写
+ * \[五线谱\] 小节内起点（divisions）。**缺省 = 前一个元素的终点**；只在与缺省不同时写
  */
 onset?: number, attachedSources?: Array<AttachedSource>, source?: SourceSpan, };
 
 /**
- * [五线谱] `<clef>`
+ * \[五线谱\] `<clef>`
  */
 export type Clef = { sign: ClefSign, line?: number, 
 /**
@@ -209,7 +209,7 @@ justify?: HAlign, halign?: HAlign,
 valign?: VAlign, page?: number, };
 
 /**
- * [五线谱] `<defaults>` 里跨格式有人读写的几项：纸、scaling、歌词字号。
+ * \[五线谱\] `<defaults>` 里跨格式有人读写的几项：纸、scaling、歌词字号。
  * `<system-layout>`、`<staff-layout>`、`<music-font>`、`<word-font>` 等是表层。
  */
 export type Defaults = { scaling?: Scaling, pageLayout?: PageLayout, 
@@ -270,15 +270,15 @@ text?: string, tempo?: Metronome,
  */
 spanType?: SpanType, wedgeType?: WedgeType, shift?: OctaveShift, placement?: Placement, sound?: Sound, voice?: number, staff?: number, 
 /**
- * [五线谱] `<pedal line>`
+ * \[五线谱\] `<pedal line>`
  */
 line?: boolean, 
 /**
- * [五线谱] 同一 `<direction>` 里其余的子元素（多行诗文写成几个 `<words>`）
+ * \[五线谱\] 同一 `<direction>` 里其余的子元素（多行诗文写成几个 `<words>`）
  */
 more?: Array<DirectionPart>, 
 /**
- * [五线谱] 见 `Chord.onset`
+ * \[五线谱\] 见 `Chord.onset`
  */
 onset?: number, source?: SourceSpan, };
 
@@ -339,7 +339,7 @@ captionless?: boolean,
  */
 collapsed?: boolean, 
 /**
- * [五线谱] `<ending print-object="no">`：只记遍次、不画
+ * \[五线谱\] `<ending print-object="no">`：只记遍次、不画
  */
 printObject?: boolean, };
 
@@ -390,7 +390,7 @@ kindText?: string, bass?: HarmonyStep, degrees?: Array<HarmonyDegree>,
  */
 text?: string, 
 /**
- * [五线谱] 字号（pt，`<root-step font-size>`）
+ * \[五线谱\] 字号（pt，`<root-step font-size>`）
  */
 fontSize?: number, 
 /**
@@ -398,17 +398,26 @@ fontSize?: number,
  */
 offset?: number, 
 /**
- * [五线谱] `<kind use-symbols>` / `<kind parentheses-degrees>`
+ * \[五线谱\] `<kind use-symbols>` / `<kind parentheses-degrees>`
  */
 useSymbols?: boolean, parenthesesDegrees?: boolean, 
 /**
- * [五线谱] `<harmony staff>`
+ * \[五线谱\] `<harmony staff>`
  */
 staff?: number, 
 /**
- * [五线谱] 见 `Chord.onset`。缺省 = 所挂元素的起点
+ * \[五线谱\] 见 `Chord.onset`。缺省 = 所挂元素的起点
  */
-onset?: number, };
+onset?: number, 
+/**
+ * 替代和弦（MusicXML `<harmony type="alternate">`）：双排和弦印在本和弦**上面一排**的那个，
+ * 或 ABC `"G(Em)"` 括号里那个（`alt_inline`）。只印不奏；本和弦 `text` 为空串时只有上排没有下排
+ */
+alt?: Harmony, 
+/**
+ * 替代和弦照 ABC `"G(Em)"` 印在同一排的括号里（缺省 = 上下两排）
+ */
+altInline?: boolean, };
 
 export type HarmonyDegree = { value: number, alter: number, type: DegreeType, };
 
@@ -459,7 +468,7 @@ display?: string,
  */
 explicitAccidentals?: Array<ExplicitAccidental>, 
 /**
- * [五线谱] `<cancel>`：转调时先印的还原号个数（带号，同 `fifths` 口径）
+ * \[五线谱\] `<cancel>`：转调时先印的还原号个数（带号，同 `fifths` 口径）
  */
 cancel?: number, };
 
@@ -523,19 +532,19 @@ numberTo?: number, text: string, syllabic?: Syllabic,
  */
 extend?: boolean, 
 /**
- * [五线谱] `<extend type>`。有 stop 的谱按起止两两配对，裸 `<extend/>` 不写
+ * \[五线谱\] `<extend type>`。有 stop 的谱按起止两两配对，裸 `<extend/>` 不写
  */
 extendType?: SpanType, 
 /**
- * [五线谱] `<lyric number>` 不是纯数字时的原文
+ * \[五线谱\] `<lyric number>` 不是纯数字时的原文
  */
 numberText?: string, 
 /**
- * [五线谱] `<lyric name>`
+ * \[五线谱\] `<lyric name>`
  */
 name?: string, 
 /**
- * [五线谱] `<lyric placement>`：`above` = 这一行词印在谱表上方
+ * \[五线谱\] `<lyric placement>`：`above` = 这一行词印在谱表上方
  */
 placement?: Placement, 
 /**
@@ -589,7 +598,7 @@ export type Mark = { type: MarkType,
  */
 number?: number, start: number, end: number, 
 /**
- * [五线谱] 起止写在和弦的第几个音上（缺省 0）
+ * \[五线谱\] 起止写在和弦的第几个音上（缺省 0）
  */
 startNote?: number, endNote?: number, 
 /**
@@ -597,11 +606,11 @@ startNote?: number, endNote?: number,
  */
 level?: number, placement?: Placement, 
 /**
- * [五线谱] `<slur orientation>` / `<tied orientation>`
+ * \[五线谱\] `<slur orientation>` / `<tied orientation>`
  */
 orientation?: Orientation, 
 /**
- * [五线谱] `<tuplet bracket>`
+ * \[五线谱\] `<tuplet bracket>`
  */
 bracket?: boolean, 
 /**
@@ -653,11 +662,11 @@ export type Measure = {
  */
 number: string, 
 /**
- * [五线谱] `<measure implicit="yes">`
+ * \[五线谱\] `<measure implicit="yes">`
  */
 implicit?: boolean, 
 /**
- * [五线谱] 小节时长（divisions）。**只在比元素的最远终点更长时写**
+ * \[五线谱\] 小节时长（divisions）。**只在比元素的最远终点更长时写**
  */
 duration?: number, 
 /**
@@ -665,7 +674,7 @@ duration?: number,
  */
 attrs?: MeasureAttrs, 
 /**
- * [五线谱] 小节中间的 `<attributes>`。**简谱侧只看 `attrs`**
+ * \[五线谱\] 小节中间的 `<attributes>`。**简谱侧只看 `attrs`**
  */
 laterAttrs?: Array<LaterAttrs>, 
 /**
@@ -683,15 +692,15 @@ trailing?: Array<InlineItem>, source?: SourceSpan, };
 
 export type MeasureAttrs = { divisions?: number, key?: Key, time?: Time, 
 /**
- * [五线谱]
+ * \[五线谱\]
  */
 clefs?: Array<Clef>, 
 /**
- * [五线谱] 本小节起的谱表数
+ * \[五线谱\] 本小节起的谱表数
  */
 staves?: number, 
 /**
- * [五线谱]
+ * \[五线谱\]
  */
 transpose?: Transpose, 
 /**
@@ -721,7 +730,7 @@ export type Notations = {
  */
 articulations?: Array<string>, 
 /**
- * [五线谱] 奏法记号写明的上下，键是 `articulations` 里的名字
+ * \[五线谱\] 奏法记号写明的上下，键是 `articulations` 里的名字
  */
 articPlacement?: { [key in string]: Placement }, 
 /**
@@ -737,11 +746,11 @@ tremolo?: number,
  */
 tremoloPos?: XY, 
 /**
- * [五线谱] `<technical>`
+ * \[五线谱\] `<technical>`
  */
 technical?: Array<string>, fermata?: boolean, 
 /**
- * [五线谱] `<fermata type="inverted">`
+ * \[五线谱\] `<fermata type="inverted">`
  */
 fermataInverted?: boolean, arpeggiate?: boolean, glissando?: boolean, };
 
@@ -754,7 +763,7 @@ export type Note = { pitch?: Pitch, degree?: Degree,
  */
 accidental?: Accidental, 
 /**
- * [五线谱] `<accidental parentheses="yes">`
+ * \[五线谱\] `<accidental parentheses="yes">`
  */
 accidentalParentheses?: boolean, 
 /**
@@ -762,15 +771,15 @@ accidentalParentheses?: boolean,
  */
 tie?: Tie, 
 /**
- * [五线谱] `<notehead>`
+ * \[五线谱\] `<notehead>`
  */
 notehead?: string, 
 /**
- * [五线谱] 节奏音符的这个音画在谱表哪个位置（`<unpitched><display-step/octave>`）
+ * \[五线谱\] 节奏音符的这个音画在谱表哪个位置（`<unpitched><display-step/octave>`）
  */
 unpitched?: Unpitched, 
 /**
- * [五线谱] 这个音自己的 `<type size>`
+ * \[五线谱\] 这个音自己的 `<type size>`
  */
 typeSize?: string, };
 
@@ -808,7 +817,7 @@ id: string, name?: string, abbrev?: string,
  */
 nameSize?: number, 
 /**
- * [五线谱] 多谱表（钢琴谱）
+ * \[五线谱\] 多谱表（钢琴谱）
  */
 staffCount?: number, 
 /**
@@ -829,7 +838,7 @@ breakSources?: Array<BreakSource>,
 museAttrs?: string, };
 
 /**
- * [五线谱] `<part-group>`：SATB 的括号分组。← 123 的 `%%score {(S A) (T B)}`
+ * \[五线谱\] `<part-group>`：SATB 的括号分组。← 123 的 `%%score {(S A) (T B)}`
  */
 export type PartGroup = { number: string, symbol?: GroupSymbol, name?: string, abbrev?: string, 
 /**
@@ -997,11 +1006,11 @@ tempos?: Array<Tempo>,
  */
 tempoBeat?: Ratio, 
 /**
- * [五线谱]
+ * \[五线谱\]
  */
 defaults?: Defaults, 
 /**
- * [五线谱]
+ * \[五线谱\]
  */
 partGroups?: Array<PartGroup>, parts: Array<Part>, marks: Array<Mark>, playOrder?: Array<PlayPass>, 
 /**
@@ -1128,7 +1137,7 @@ parenthesized?: boolean, };
 export type TimeMod = { actual: number, normal: number, normalType?: NoteType, };
 
 /**
- * [五线谱] `<transpose>`：移调乐器
+ * \[五线谱\] `<transpose>`：移调乐器
  */
 export type Transpose = { diatonic?: number, chromatic: number, octaveChange?: number, };
 

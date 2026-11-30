@@ -2464,7 +2464,7 @@ pub fn chords_above(ink: &Ink, row: &RowFrame, vruns: &VRuns, rn: &mut RowNotes,
         }
     }
     let mut cands: Vec<ChordCand> = Vec::new();
-    for (y0, y1) in cut_lines(ink, &claims, row.band.slope, ya, yb, (0, ink.w() as i64), h * 0.35, None) {
+    for (line, (y0, y1)) in cut_lines(ink, &claims, row.band.slope, ya, yb, (0, ink.w() as i64), h * 0.35, None).into_iter().enumerate() {
         let chars = read_line(ink, &claims, ocr, row.band.slope, y0, y1, 0, ink.w() as i64, None);
         let text: String = chars.iter().map(|c| c.ch).collect();
         if std::env::var("OMR_JP_DEBUG").is_ok() {
@@ -2618,10 +2618,60 @@ pub fn chords_above(ink: &Ink, row: &RowFrame, vruns: &VRuns, rn: &mut RowNotes,
         for t in chords::split_tokens(&clean, Some(&x_at)) {
             let x = x_at(t.index);
             let x1 = chars.get(t.index + t.tok.chars().count() - 1).map_or(x, |c| c.x1);
-            cands.push(ChordCand { tok: chords::normalize(&t.tok), x, bbox: Rect::new(x, y0 as f64, x1 - x, (y1 - y0 + 1) as f64) });
+            cands.push(ChordCand { tok: chords::normalize(&t.tok), x, bbox: Rect::new(x, y0 as f64, x1 - x, (y1 - y0 + 1) as f64), line });
         }
     }
+    let upper = split_upper_row(&mut cands, rn);
     place_chords(rn, cands, regions);
+    if !upper.is_empty() {
+        place_upper_chords(rn, upper);
+    }
+}
+
+/// 双排和弦（同一批音上印两套和弦，常见上排另一调、下排本调）：贴谱行的最下一条和弦行是主排，紧挨在它上面的一条
+/// 若各和弦大都与主排某个和弦左缘对齐（差不到一个数字高），就是上排，从 `cands` 里拿出来另行落位。
+/// 横向错开的两行（一行被段落词切开、上下各印半行）对不上齐，照旧并成一排。
+fn split_upper_row(cands: &mut Vec<ChordCand>, rn: &RowNotes) -> Vec<ChordCand> {
+    let Some(low) = cands.iter().max_by(|a, b| a.bbox.y.total_cmp(&b.bbox.y)).map(|c| c.line) else { return Vec::new() };
+    let lows: Vec<&ChordCand> = cands.iter().filter(|c| c.line == low).collect();
+    let low_top = lows.iter().map(|c| c.bbox.y).fold(f64::INFINITY, f64::min);
+    let Some(up) = cands.iter().filter(|c| c.line != low && c.bbox.bottom() <= low_top).max_by(|a, b| a.bbox.y.total_cmp(&b.bbox.y)).map(|c| c.line) else { return Vec::new() };
+    let ups: Vec<&ChordCand> = cands.iter().filter(|c| c.line == up).collect();
+    let num_h = median(&rn.nums.iter().map(|n| n.bbox.h).collect::<Vec<_>>(), 1.0);
+    let aligned = ups.iter().filter(|u| lows.iter().any(|l| (l.x - u.x).abs() <= num_h)).count();
+    if std::env::var("OMR_JP_DEBUG").is_ok() {
+        eprintln!("双排和弦候选：上 {} 个、与主排对齐 {aligned}", ups.len());
+    }
+    if aligned < 2 || aligned * 2 < ups.len() {
+        return Vec::new();
+    }
+    let (upper, rest): (Vec<ChordCand>, Vec<ChordCand>) = std::mem::take(cands).into_iter().partition(|c| c.line == up);
+    *cands = rest;
+    upper
+}
+
+/// 上排照主排同一套规则落位（先腾空主排、落完再换回），再按落点挂到主和弦上；落点上没有主和弦的生成空主和弦只带上排。
+fn place_upper_chords(rn: &mut RowNotes, upper: Vec<ChordCand>) {
+    let saved: Vec<_> = rn.nums.iter_mut().map(|n| (n.chord.take(), n.chord_offset.take(), std::mem::take(&mut n.extra_chords))).collect();
+    place_chords(rn, upper, &mut Vec::new());
+    for (n, (chord, offset, extra)) in rn.nums.iter_mut().zip(saved) {
+        let up_head = std::mem::replace(&mut n.chord, chord).map(|t| (t, n.chord_offset.unwrap_or(0.0)));
+        n.chord_offset = offset;
+        let up_extra = std::mem::replace(&mut n.extra_chords, extra);
+        for (tok, at) in up_head.into_iter().chain(up_extra.into_iter().map(|e| (e.tok, e.offset))) {
+            if n.chord.is_none() {
+                n.chord = Some(String::new());
+                n.chord_offset = (at > 0.0).then_some(at);
+                n.chord_upper = Some(tok);
+            } else if n.chord_upper.is_none() && (n.chord_offset.unwrap_or(0.0) - at).abs() < 0.1 {
+                n.chord_upper = Some(tok);
+            } else if let Some(e) = n.extra_chords.iter_mut().find(|e| e.upper.is_none() && (e.offset - at).abs() < 0.1) {
+                e.upper = Some(tok);
+            } else {
+                n.extra_chords.push(crate::result::ExtraChord { tok: String::new(), offset: at, upper: Some(tok) });
+            }
+        }
+    }
 }
 
 /// 段落词落位（同 TS）：标记框略偏左于段首音，按 x 找起点音再退回本小节首音；退到休止就停（弱起进段从休止后那个音起）。
@@ -2641,6 +2691,8 @@ struct ChordCand {
     tok: String,
     x: f64,
     bbox: Rect,
+    /// 来自上方带的第几条字行（判双排用）
+    line: usize,
 }
 
 /// 印在增时线上方的和弦按增时线的源图位置定拍：横块与增时线数对得上、本音是四分音才用（一条线一拍，第 k 条在 (1+k)/(1+augment) 处）。
@@ -2706,12 +2758,12 @@ fn place_chords(rn: &mut RowNotes, mut cands: Vec<ChordCand>, regions: &mut Vec<
             if let Some(k) = n.extra_chords.iter().position(|e| (e.offset - frac).abs() < 0.1) {
                 // 同一拍位撞车 = 两套并行编配，留贴着谱行的下排
                 if c.bbox.y > ys[k] {
-                    n.extra_chords[k] = crate::result::ExtraChord { tok: c.tok.clone(), offset: frac };
+                    n.extra_chords[k] = crate::result::ExtraChord { tok: c.tok.clone(), offset: frac, upper: None };
                     ys[k] = c.bbox.y;
                     regions.push(TextRegion { text: c.tok.clone(), bbox: c.bbox, chars: Vec::new() });
                 }
             } else if !n.extra_chords.iter().any(|e| e.tok == c.tok) {
-                n.extra_chords.push(crate::result::ExtraChord { tok: c.tok.clone(), offset: frac });
+                n.extra_chords.push(crate::result::ExtraChord { tok: c.tok.clone(), offset: frac, upper: None });
                 ys.push(c.bbox.y);
                 regions.push(TextRegion { text: c.tok.clone(), bbox: c.bbox, chars: Vec::new() });
             }
@@ -2723,7 +2775,7 @@ fn place_chords(rn: &mut RowNotes, mut cands: Vec<ChordCand>, regions: &mut Vec<
             let n0 = &mut nums[i];
             if (n0.extra_chords.len() as u32) < aug {
                 let offset = (1 + n0.extra_chords.len()) as f64 / (1 + aug) as f64;
-                n0.extra_chords.push(crate::result::ExtraChord { tok: c.tok.clone(), offset });
+                n0.extra_chords.push(crate::result::ExtraChord { tok: c.tok.clone(), offset, upper: None });
                 regions.push(TextRegion { text: c.tok.clone(), bbox: c.bbox, chars: Vec::new() });
             }
             continue;

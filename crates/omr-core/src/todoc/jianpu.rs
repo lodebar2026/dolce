@@ -9,6 +9,7 @@
 use dolce_model::base::js;
 use dolce_model::formats::abc::dialect::duration_123;
 use dolce_model::doc::*;
+use dolce_model::harmony::stacked_harmony;
 use dolce_model::helpers::{empty_doc, IdGen};
 use dolce_model::metakeys::creator_of;
 use crate::sheet::jianpu::{JpNum, RecognizedScore, StaffRow, RHYTHM_DIGIT};
@@ -251,7 +252,7 @@ impl ChordPlace {
 /// 返回与 `[chord, ...extra_chords]` 同序的落点。识别核对按它把源图和弦框认回模型（TS `reproject.ts::chordSlots`）：
 /// 按「这个音的第几个和弦」数的话，删掉前面一个，后面的就错位一格。
 pub fn chord_places_of(n: &JpNum) -> Vec<ChordPlace> {
-    if n.chord.as_deref().is_none_or(str::is_empty) {
+    if n.chord.as_deref().is_none_or(str::is_empty) && n.chord_upper.is_none() {
         return Vec::new();
     }
     let sustain_count = if n.digit == 0 { 0 } else { n.augment as usize };
@@ -297,12 +298,18 @@ pub fn chord_places(score: &RecognizedScore) -> Vec<Vec<ChordPlace>> {
 }
 
 fn place_chords(n: &JpNum, ch: &mut Chord) {
-    let texts: Vec<&str> = match n.chord.as_deref() {
-        Some(c) if !c.is_empty() => std::iter::once(c).chain(n.extra_chords.iter().map(|c| c.tok.as_str())).collect(),
+    // 主和弦与上排（双排和弦）同序；只有上排的主和弦是空串
+    let texts: Vec<(&str, Option<&str>)> = match n.chord.as_deref() {
+        Some(c) if !c.is_empty() || n.chord_upper.is_some() => {
+            std::iter::once((c, n.chord_upper.as_deref())).chain(n.extra_chords.iter().map(|c| (c.tok.as_str(), c.upper.as_deref()))).collect()
+        }
         _ => Vec::new(),
     };
     for (idx, place) in chord_places_of(n).into_iter().enumerate() {
-        let h = chord_symbol(texts[idx]);
+        let h = match texts[idx] {
+            (lower, Some(upper)) => stacked_harmony(upper, lower),
+            (text, None) => chord_symbol(text),
+        };
         match place {
             ChordPlace::Head => ch.harmony = Some(h),
             ChordPlace::Sustain(k) => {

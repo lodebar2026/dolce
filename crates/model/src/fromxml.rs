@@ -334,6 +334,8 @@ impl Reader {
             parentheses_degrees: None,
             staff: None,
             onset: None,
+            alt: None,
+            alt_inline: None,
         };
         if let Some(r) = root_el {
             if alter_left(t, r, "root-alter") {
@@ -951,7 +953,24 @@ impl Reader {
                     }
                 }
                 "harmony" => {
-                    let h = self.read_harmony(c);
+                    let mut h = self.read_harmony(c);
+                    // 替代和弦（`type="alternate"`）：挂到紧挨着的同一落点的主和弦上（双排的上排）；前面没有主和弦的，主和弦记空串
+                    if attr(self.t(), c, "type") == Some("alternate") {
+                        let at = |x: &Harmony| x.offset.unwrap_or(0.0);
+                        let host = pending_harmonies.last_mut().filter(|p| p.alt.is_none() && pending_onsets.last() == Some(&cursor) && at(p) == at(&h));
+                        let offset = h.offset.take();
+                        match host {
+                            Some(p) => p.alt = Some(Box::new(h)),
+                            None => {
+                                let mut p = crate::harmony::stacked_harmony("", "");
+                                p.alt = Some(Box::new(h));
+                                p.offset = offset;
+                                pending_harmonies.push(p);
+                                pending_onsets.push(cursor);
+                            }
+                        }
+                        continue;
+                    }
                     pending_harmonies.push(h);
                     pending_onsets.push(cursor);
                 }

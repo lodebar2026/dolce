@@ -1596,6 +1596,10 @@ impl<'a, 'd> Loader<'a, 'd> {
         let h = self.sl.pm_new_harmony(md, src);
         self.sl[h].offset = tick;
         self.sl[h].y = self.pos(src.oid).and_then(|p| p.default_y).unwrap_or(-1.0);
+        // 替代和弦（MusicXML `type="alternate"`）印在上面一排
+        if let Some(a) = src.alt.as_deref() {
+            self.sl.pm_new_upper_harmony(h, a);
+        }
     }
 
     fn process_barline(&mut self, b: &'d Barline, mif: MeasId) {

@@ -431,6 +431,12 @@ pub struct Harmony {
     #[serde(skip_serializing_if = "Option::is_none")] pub staff: Option<f64>,
     /// \[五线谱\] 见 `Chord.onset`。缺省 = 所挂元素的起点
     #[serde(skip_serializing_if = "Option::is_none")] pub onset: Option<f64>,
+    /// 替代和弦（MusicXML `<harmony type="alternate">`）：双排和弦印在本和弦**上面一排**的那个，
+    /// 或 ABC `"G(Em)"` 括号里那个（`alt_inline`）。只印不奏；本和弦 `text` 为空串时只有上排没有下排
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt: Option<Box<Harmony>>,
+    /// 替代和弦照 ABC `"G(Em)"` 印在同一排的括号里（缺省 = 上下两排）
+    #[serde(skip_serializing_if = "Option::is_none")] pub alt_inline: Option<bool>,
     /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
@@ -589,7 +595,7 @@ impl<'de> Deserialize<'de> for InlineItem {
 }
 
 str_enum! {
-    pub enum AttachedKind { Harmony = "harmony", Deco = "deco", Annotation = "annotation", Dynamic = "dynamic" }
+    pub enum AttachedKind { Harmony = "harmony", HarmonyUpper = "harmonyUpper", Deco = "deco", Annotation = "annotation", Dynamic = "dynamic" }
 }
 
 /// 挂在元素上的记号**在原文里的位置**。只给编辑用（可视化编辑选中、删除），排版与写出端都不读。

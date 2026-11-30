@@ -156,11 +156,17 @@ pub struct HarmonyLayout<'d> {
     pub offset: Fraction,
     pub x: f64,
     pub y: f64,
+    /// 双排和弦的上排（替代和弦）：另立一条，不进小节的 `harmonies`，横坐标随本条、纵坐标高一个排距
+    pub upper: Option<HarmId>,
 }
 
 impl<'d> HarmonyLayout<'d> {
     pub fn new(measure: PmId, src: &'d DocHarmony) -> HarmonyLayout<'d> {
-        HarmonyLayout { measure, src, offset: Fraction::int(0.0), x: 0.0, y: 0.0 }
+        HarmonyLayout { measure, src, offset: Fraction::int(0.0), x: 0.0, y: 0.0, upper: None }
+    }
+    /// 只有上排、没有贴着音符的主和弦（主和弦原文是空串）
+    pub fn blank(&self) -> bool {
+        self.src.kind.is_empty() && self.src.text.as_deref() == Some("")
     }
 
     // ---- 语义：一律从 ScoreDoc 取 ----

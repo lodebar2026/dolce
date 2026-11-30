@@ -13,6 +13,7 @@ import { getLang, t } from "../i18n";
 export type Feature =
   | "harmony"        // 和弦符号
   | "harmonyOffset"  // 落在长音中间、又不在整拍上的和弦（简谱挂不到增时线上）
+  | "harmonyRows"    // 双排和弦的上排 / 替代和弦（MusicXML `type="alternate"`、123 音前连写两个、`G(Em)`）
   | "multiVoice"     // 多声部（多个 part）
   | "noteStack"      // 同一声部里同时发声的几个音（五线谱的和弦内音、民乐分谱的双音）
   | "innerVoice"     // 同一谱表上的第二 voice（ABC/123 的 `&`）
@@ -63,6 +64,7 @@ export type Feature =
 export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
   harmony: "和弦符号",
   harmonyOffset: "长音中间不在整拍上的和弦（会提前到音符上）",
+  harmonyRows: "双排和弦的上排（替代和弦，折成同排括号或不写）",
   multiVoice: "多声部",
   noteStack: "同一声部里同时发声的音（和音、和弦内音，只留简谱印的最高音）",
   innerVoice: "同一谱表上的第二声部（只留简谱印的第一声部）",

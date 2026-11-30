@@ -49,6 +49,7 @@ pub fn default_jianpu_style(font_size: f64) -> JianpuStyle {
             staff_dist: 0.0,
             voice_gap: 0.0,
             chord_gap: 0.0,
+            chord_row_gap: 0.0,
             bracket_foot: 0.0,
             staff_top: 0.0,
             staff_bottom: 0.0,

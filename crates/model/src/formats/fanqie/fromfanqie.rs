@@ -104,8 +104,9 @@ fn duration_from(duration: u32, dots: f64, sustains: usize) -> Duration {
     Duration { divisions: total, kind: Some(TYPES[beams.min(6)].clone()), dots, time_mod: None }
 }
 
+/// `hx:` 的和弦原文；`C(D)` 照 ABC §4.18 拆成主 + 同排替代和弦
 fn harmony_of(text: &str) -> Harmony {
-    Harmony { root: HarmonyStep { step: "C".into(), alter: 0.0, alter_left: None }, kind: String::new(), text: Some(text.into()), ..Default::default() }
+    crate::harmony::text_harmony(text)
 }
 
 /// 挂在符号上的和弦名、注记、`&xx` 记号在原文里的位置（只给编辑用），按原文顺序。

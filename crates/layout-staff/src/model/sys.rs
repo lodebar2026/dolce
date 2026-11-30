@@ -362,6 +362,17 @@ impl<'d> StaffLayout<'d> {
         [-m.ascent - m.descent, -2.0 * m.descent]
     }
 
+    /// 双排和弦上下两排的基线距（向上为正）：一个字身（`harmony_band` 上下沿之差）再加两成
+    pub fn harmony_row_step(&self) -> f64 {
+        let [top, bot] = self.harmony_band();
+        (top - bot).abs() * 1.2
+    }
+
+    /// 和弦（含上排）这一条往上撑到的高度：有上排的多一个排距
+    pub fn harmony_lift(&self, h: HarmId) -> f64 {
+        if self[h].upper.is_some() { self.harmony_row_step() } else { 0.0 }
+    }
+
     /// 第一个字形（`makeNumber(...)[0] ?? ""`）。
     fn first_glyph(s: &str) -> String {
         s.chars().next().map(String::from).unwrap_or_default()
@@ -697,7 +708,7 @@ impl<'d> StaffLayout<'d> {
                 sky_put(&mut above, &mut below, n, tx - 2.0, tx + t.width(self.mc) + 2.0, -(t.y + h[0]), -(t.y - hh));
             }
             for &h in &self[md].harmonies {
-                sky_put(&mut above, &mut below, n, x0, x1, -(self[h].y + band), 40.0);
+                sky_put(&mut above, &mut below, n, x0, x1, -(self[h].y + band + self.harmony_lift(h)), 40.0);
             }
         }
         let off = if sub != 0 { self[pt].measures.get(self[s].first_measure).map_or(0.0, |&md| self.pm_staff_y(md, sub)) } else { 0.0 };
@@ -824,7 +835,7 @@ impl<'d> StaffLayout<'d> {
             let mea = self[pt].measures[m];
             for &h in &self[mea].harmonies {
                 // 自动铺排按真实字高（和弦字号按 scaling 折算后约 18 tenths）；带坐标的谱照 musicpp 的 10
-                let mut y = self[h].y + if self.auto_layout { self.harmony_band()[0] } else { 10.0 };
+                let mut y = self[h].y + self.harmony_lift(h) + if self.auto_layout { self.harmony_band()[0] } else { 10.0 };
                 if has_ending {
                     y += 25.0;
                 }

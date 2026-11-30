@@ -159,11 +159,12 @@ pub fn recognize_ink_hooked(ink: &Ink, num_h: f64, ocr: &CachedOcr, hook: &Hook)
     // 全局合理性（同 TS）：真配了和弦的谱子基本上每小节至少一个（最稀的一首 0.56 个/小节）；稀稀拉拉几个多半是弧、点、页眉读成的，整批作废
     {
         let bars: usize = notes.iter().map(|r| r.barline_xs.len()).sum();
-        let chord_n: usize = notes.iter().map(|r| r.nums.iter().filter(|n| n.chord.is_some()).count()).sum();
+        let chord_n: usize = notes.iter().map(|r| r.nums.iter().filter(|n| n.chord.as_deref().is_some_and(|c| !c.is_empty())).count()).sum();
         if bars >= 4 && (chord_n as f64) < bars as f64 * 0.4 {
             for n in notes.iter_mut().flat_map(|r| r.nums.iter_mut()) {
                 n.chord = None;
                 n.chord_offset = None;
+                n.chord_upper = None;
                 n.extra_chords.clear();
             }
             score.chord_regions.clear();

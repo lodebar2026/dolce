@@ -430,7 +430,8 @@ fn max_id(song: &Song) -> ElementId {
     max
 }
 
-fn text_of(h: Harmony) -> Harmony {
+fn text_of(mut h: Harmony) -> Harmony {
+    h.alt = h.alt.map(|a| Box::new(text_of(*a)));
     if h.text.is_some() {
         h
     } else {

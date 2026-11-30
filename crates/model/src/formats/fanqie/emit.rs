@@ -646,7 +646,8 @@ fn write_tail(id: ElementId, host: &Host, line: &mut Line, st: &PartState, at: b
     let cmds = commands_text(os.iter().chain(extra.iter()), st.d);
     line.glue(&cmds);
     if let Some(h) = host.harmony {
-        let text = harmony_text(h);
+        // 替代和弦（双排上排、`G(Em)`）一个 `hx:` 装不下两个，折成同排括号 `主(替)`（双排算印法丢失，见能力表）
+        let text = crate::harmony::folded_text(h, harmony_text);
         if !text.is_empty() {
             line.glue(&quoted(&format!("hx:{text}")));
         }

@@ -113,6 +113,65 @@ pub fn chord_step_alter(s: &str) -> Option<ChordStepAlter> {
     None
 }
 
+// ───────────────────────── 替代和弦（双排 / `G(Em)`）─────────────────────────
+
+/// 像不像一个和弦名：根音（`[#b♯♭]?[A-G][#b♯♭]?`）+ 性质（字母数字与 `#+-°ø`；`paren` 时也许带括号）+ 可选 `/低音`。
+/// 同 123 不带引号和弦的规则（§8.1，`lex.rs::is_bare_chord`）。
+fn chord_name_like(s: &str, paren: bool) -> bool {
+    let Some(r) = chord_step_alter(s) else { return false };
+    let rest = &s[sa_bytes(s, &r)..];
+    let (body, bass) = match rest.find('/') {
+        Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+        None => (rest, None),
+    };
+    let mid_ok = body.chars().all(|c| c.is_ascii_alphanumeric() || "#+-°ø♯♭".contains(c) || (paren && "()".contains(c)));
+    let bass_ok = bass.is_none_or(|b| chord_step_alter(b).is_some_and(|sa| sa_bytes(b, &sa) == b.len()));
+    mid_ok && bass_ok
+}
+
+/// ABC 2.1 §4.18 的替代和弦 `"G(Em)"`：末尾一对括号、括号里**整串是和弦名**才拆（主, 替）。
+/// `E7(#9)`、`C(add9)`、`Dm7(b9)` 括号里是扩展音，不拆。
+pub fn split_alt_paren(text: &str) -> Option<(&str, &str)> {
+    let t = js::trim(text);
+    let inner_end = t.strip_suffix(')').or_else(|| t.strip_suffix('）'))?;
+    let open = inner_end.rfind(['(', '（'])?;
+    let main = &inner_end[..open];
+    let alt = &inner_end[open + inner_end[open..].chars().next()?.len_utf8()..];
+    (chord_name_like(main, false) && chord_name_like(alt, false)).then_some((main, alt))
+}
+
+fn text_only(text: &str) -> Harmony {
+    Harmony { root: HarmonyStep { step: "C".into(), alter: 0.0, alter_left: None }, kind: String::new(), text: Some(text.to_owned()), ..Default::default() }
+}
+
+/// 文字和弦（只记原文）。`G(Em)` 拆成主和弦 + 同排括号里的替代和弦（`alt_inline`）
+pub fn text_harmony(text: &str) -> Harmony {
+    match split_alt_paren(text) {
+        Some((main, alt)) => Harmony { alt: Some(Box::new(text_only(alt))), alt_inline: Some(true), ..text_only(main) },
+        None => text_only(text),
+    }
+}
+
+/// 双排和弦：`upper` 印在上排（替代和弦），`lower` 贴着音符（主和弦，可为空串 = 只有上排）
+pub fn stacked_harmony(upper: &str, lower: &str) -> Harmony {
+    Harmony { alt: Some(Box::new(text_only(upper))), ..text_only(lower) }
+}
+
+/// 双排的上排（`G(Em)` 的同排括号不算）
+pub fn upper_row(h: &Harmony) -> Option<&Harmony> {
+    h.alt.as_deref().filter(|_| h.alt_inline != Some(true))
+}
+
+/// 主和弦连同替代和弦的面上文字：同排括号印法与不认替代和弦的格式都写成 `主(替)`；只有上排时写 `(替)`。
+/// `text` 给单个和弦取原文的办法（各格式的升降号写法不同）
+pub fn folded_text(h: &Harmony, text: impl Fn(&Harmony) -> String) -> String {
+    let main = text(h);
+    match h.alt.as_deref() {
+        Some(a) => format!("{main}({})", text(a)),
+        None => main,
+    }
+}
+
 // ───────────────────────── 和弦文字 → `<harmony>`（同 `score/harmonyxml.ts`）─────────────────────────
 
 /// 和弦后缀 → MusicXML `<kind>`
@@ -160,6 +219,11 @@ fn sa_bytes(s: &str, sa: &ChordStepAlter) -> usize {
 
 /// `"C♯m"` → `<harmony>` 树（解析不出根音就退回 `<direction><words>`）。`offset` 为本音符时值内的 divisions 数。
 pub fn harmony_el(t: &mut crate::xml::Tree, chord: &str, offset: f64, font_size: Option<f64>) -> crate::xml::NodeId {
+    harmony_el_typed(t, chord, offset, font_size, None)
+}
+
+/// 同 `harmony_el`，带 `<harmony type>`（替代和弦写 `alternate`）
+pub fn harmony_el_typed(t: &mut crate::xml::Tree, chord: &str, offset: f64, font_size: Option<f64>, ty: Option<&str>) -> crate::xml::NodeId {
     use crate::xml::Kid;
     let src = js::trim(chord);
     let fs = font_size.filter(|f| *f != 0.0 && !f.is_nan()).map(js::num_to_string);
@@ -199,12 +263,19 @@ pub fn harmony_el(t: &mut crate::xml::Tree, chord: &str, offset: f64, font_size:
     if offset > 0.0 {
         kids.push(Kid::Node(t.h("offset", &[], [js::num_to_string(js::round(offset))])));
     }
-    t.h("harmony", &[], kids)
+    t.h("harmony", &[("type", ty)], kids)
 }
 
 /// 同 `harmony_el`，序列化成文本
 pub fn harmony_xml(chord: &str, offset: f64, font_size: Option<f64>) -> String {
     let mut t = crate::xml::Tree::new();
     let el = harmony_el(&mut t, chord, offset, font_size);
+    t.serialize(el)
+}
+
+/// 同 `harmony_xml`，带 `<harmony type>`
+pub fn harmony_xml_typed(chord: &str, offset: f64, font_size: Option<f64>, ty: Option<&str>) -> String {
+    let mut t = crate::xml::Tree::new();
+    let el = harmony_el_typed(&mut t, chord, offset, font_size, ty);
     t.serialize(el)
 }

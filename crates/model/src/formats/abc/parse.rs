@@ -81,6 +81,8 @@ impl OpenMark {
 #[derive(Default)]
 struct Pending {
     chord: Option<String>,
+    /// 双排和弦的上排：同一个音前连写两个和弦时先写的那个（照 abc2svg / abcm2ps 叠印，先写的在上）
+    chord_upper: Option<String>,
     annotations: Vec<String>,
     decos: Vec<String>,
     srcs: Vec<AttachedSource>,
@@ -432,8 +434,16 @@ fn new_chord(id: ElementId, voice: f64, duration: Duration, source: SourceSpan) 
     Chord { id, notes: vec![], duration, voice, staff: 1.0, source: Some(source), ..Default::default() }
 }
 
-fn harmony_of(text: String) -> Harmony {
-    Harmony { root: HarmonyStep { step: "C".into(), alter: 0.0, alter_left: None }, kind: String::new(), text: Some(text), ..Default::default() }
+/// 欠着的和弦 → Harmony：有上排的是双排和弦；单个的 `G(Em)` 照 ABC §4.18 拆成主 + 同排替代和弦
+fn harmony_of(text: String, upper: Option<String>) -> Harmony {
+    match upper {
+        Some(u) => crate::harmony::stacked_harmony(&u, &text),
+        None => crate::harmony::text_harmony(&text),
+    }
+}
+
+fn is_harmony_src(a: &AttachedSource) -> bool {
+    matches!(a.kind, AttachedKind::Harmony | AttachedKind::HarmonyUpper)
 }
 
 fn continue_beams(n: u32) -> Option<Vec<BeamVal>> {
@@ -518,7 +528,7 @@ fn apply_tie_and_broken(ctx: &Ctx, pb: &mut PartBuild, cur: &mut Cur, ch: &mut C
 /// 元素落进小节：欠着的和弦记号、注记、装饰挂上去，回填开着的弧与连音的起点
 fn attach(ctx: &mut Ctx, pb: &mut PartBuild, cur: &mut Cur, marks: &mut Vec<Mark>, mut el: Element) {
     if let Some(c) = pb.pending.chord.take() {
-        let h = Some(harmony_of(c));
+        let h = Some(harmony_of(c, pb.pending.chord_upper.take()));
         match &mut el {
             Element::Chord(c) => c.harmony = h,
             Element::Space(s) => s.harmony = h,
@@ -814,12 +824,12 @@ fn build_music_line(ctx: &mut Ctx, pb: &mut PartBuild, tokens: &[Token], marks: 
                     source: Some(t.source),
                 };
                 if let Some(c) = pb.pending.chord.take() {
-                    s.harmony = Some(harmony_of(c));
-                    let hs: Vec<AttachedSource> = pb.pending.srcs.iter().filter(|a| a.kind == AttachedKind::Harmony).cloned().collect();
+                    s.harmony = Some(harmony_of(c, pb.pending.chord_upper.take()));
+                    let hs: Vec<AttachedSource> = pb.pending.srcs.iter().filter(|a| is_harmony_src(a)).cloned().collect();
                     if !hs.is_empty() {
                         s.attached_sources = Some(hs);
                     }
-                    pb.pending.srcs.retain(|a| a.kind != AttachedKind::Harmony);
+                    pb.pending.srcs.retain(|a| !is_harmony_src(a));
                 }
                 let sid = s.id;
                 for a in &cur.arc_ends {
@@ -981,6 +991,25 @@ fn build_music_line(ctx: &mut Ctx, pb: &mut PartBuild, tokens: &[Token], marks: 
                     }
                 }
                 let c = t.value.clone().unwrap_or_default();
+                // ABC 单串叠印 `"D;C"`（abc2svg / abcm2ps 按 `;` 分行、先写的在上）：拆成上排 + 下排
+                let (upper, c) = match c.split_once(';') {
+                    Some((u, l)) if !l.contains(';') => (Some(u.trim().to_owned()), l.trim().to_owned()),
+                    _ => (None, c),
+                };
+                // 同一个音前连写两个和弦 = 双排：先写的升为上排，后写的贴着音符（主和弦）
+                let prev = pb.pending.chord.take().filter(|_| ctx.d != Dialect::Jcx);
+                if prev.is_some() && (upper.is_some() || pb.pending.chord_upper.is_some()) {
+                    ctx.report("chord-third-row", Msg::new("diag.j123.chordThirdRow"), t.source);
+                }
+                if let Some(prev) = prev.or(upper) {
+                    pb.pending.chord_upper = Some(prev);
+                    pb.pending.srcs.retain(|a| a.kind != AttachedKind::HarmonyUpper);
+                    for a in pb.pending.srcs.iter_mut() {
+                        if a.kind == AttachedKind::Harmony {
+                            a.kind = AttachedKind::HarmonyUpper;
+                        }
+                    }
+                }
                 pb.pending.chord = Some(c.clone());
                 pb.pending.srcs.retain(|a| a.kind != AttachedKind::Harmony);
                 pb.pending.srcs.push(AttachedSource { kind: AttachedKind::Harmony, name: c, source: t.source });

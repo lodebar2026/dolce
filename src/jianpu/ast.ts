@@ -118,6 +118,8 @@ export interface NoteElement {
   /** 音符上方的双引号注释；`hx:` 开头的和弦另存 `chord` */
   annotation?: string;
   chord?: string;
+  /** 双排和弦的上排（替代和弦）；`chord` 为空串 = 只有上排 */
+  chordUpper?: string;
   /** 曲中转调后的首个音符上方印的标签（`"k:2;1=D"` 的标签，没写就是「转1=D」）。
    *  解析端不填：由行视图按模型的 `Measure.attrs.key` 补（`slots.ts::docView`） */
   keyLabel?: string;
@@ -146,6 +148,8 @@ export interface SustainElement {
   annotation?: string;
   /** 增时线上方的和弦（`- "hx:C/G"`）：长音里逐拍换和弦时，后面几个就印在增时线上。 */
   chord?: string;
+  /** 双排和弦的上排（替代和弦）；`chord` 为空串 = 只有上排 */
+  chordUpper?: string;
   /** 见 `NoteElement.annotationSource` */
   annotationSource?: SourceSpan;
   chordSource?: SourceSpan;

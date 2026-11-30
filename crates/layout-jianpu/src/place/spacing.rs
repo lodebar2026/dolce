@@ -501,12 +501,13 @@ fn col_of(cols: &[Column], lines: &[SpacedLine]) -> Vec<Vec<usize>> {
 }
 
 /// 撑开预演用的和弦墨迹范围：按各自锚点居中、没做横向让位
-fn preview_chords(items: &[PlacedItem], x_of: &dyn Fn(usize) -> f64, ink: &Ink) -> Vec<ChordSpan> {
+/// `upper`：取双排和弦的上排
+fn preview_chords(items: &[PlacedItem], x_of: &dyn Fn(usize) -> f64, ink: &Ink, upper: bool) -> Vec<ChordSpan> {
     let mut chords = vec![];
     for (i, it) in items.iter().enumerate() {
         let text = match &it.element {
-            MusicElement::Note(n) => n.chord.as_deref(),
-            MusicElement::Sustain(s) => s.chord.as_deref(),
+            MusicElement::Note(n) => if upper { n.chord_upper.as_deref() } else { n.chord.as_deref() },
+            MusicElement::Sustain(s) => if upper { s.chord_upper.as_deref() } else { s.chord.as_deref() },
             _ => None,
         };
         let Some(text) = text.filter(|t| !t.is_empty()) else { continue };
@@ -556,7 +557,7 @@ impl SectionWordRoom {
         let items = lines[w.line].items;
         let cof = &self.col_of[w.line];
         let x_of = |k: usize| xs[cof[k]];
-        section_word_slot(items, w.i, &x_of, &preview_chords(items, &x_of, ink), w.ink, m, width).0
+        section_word_slot(items, w.i, &x_of, &preview_chords(items, &x_of, ink, false), w.ink, m, width).0
     }
 
     fn spread(&self, lines: &[SpacedLine], cols: &[Column], cx: &Ctx, ink: &Ink, xs: &mut [f64], lyric_right: &mut [f64]) {
@@ -685,20 +686,23 @@ impl BarEndRoom {
         let x_of = |i: usize| xs[cof[i]];
         let bar_x = x_of(k.bar);
         let mut right_most = f64::NEG_INFINITY;
-        let mut chords = preview_chords(items, &x_of, ink);
-        dolce_model::base::js::sort_by(&mut chords, |a, b| a.x0 - b.x0);
-        for i in 1..chords.len() {
-            let need = chords[i - 1].x1 + self.size * 0.28 - chords[i].x0;
-            if need <= 0.0 {
-                continue;
+        // 双排和弦两排各自横向让位，各算各的
+        for upper in [false, true] {
+            let mut chords = preview_chords(items, &x_of, ink, upper);
+            dolce_model::base::js::sort_by(&mut chords, |a, b| a.x0 - b.x0);
+            for i in 1..chords.len() {
+                let need = chords[i - 1].x1 + self.size * 0.28 - chords[i].x0;
+                if need <= 0.0 {
+                    continue;
+                }
+                let dx = min(need, self.size * 1.2);
+                chords[i].x0 += dx;
+                chords[i].x1 += dx;
             }
-            let dx = min(need, self.size * 1.2);
-            chords[i].x0 += dx;
-            chords[i].x1 += dx;
-        }
-        for c in &chords {
-            if x_of(c.at) < bar_x {
-                right_most = max(right_most, c.x1);
+            for c in &chords {
+                if x_of(c.at) < bar_x {
+                    right_most = max(right_most, c.x1);
+                }
             }
         }
         right_most + self.size * 0.35 + k.width - (bar_x + k.bar_right)

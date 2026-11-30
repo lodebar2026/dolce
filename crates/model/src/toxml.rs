@@ -9,7 +9,7 @@
 
 use crate::deconames::rehearsal_bracketed;
 use crate::doc::*;
-use crate::harmony::harmony_xml as chord_text_xml;
+use crate::harmony::harmony_xml_typed as chord_text_xml;
 use crate::helpers::SOURCE_ID_PREFIX;
 use crate::timeaxis::{axis_of_song, TimeAxis};
 use crate::xmlproject::{has_tie_syntax, project_for_music_xml, ProjectOptions};
@@ -537,15 +537,28 @@ fn write_credit(o: &mut Out, c: &Credit, cx: &Ctx) {
 
 // ───────────────────────── 音符 ─────────────────────────
 
+/// 和弦符号；替代和弦（双排的上排、`G(Em)` 的括号里）紧跟在主和弦后面写成 `<harmony type="alternate">`，
+/// 与主和弦同一落点。只有上排（主和弦原文为空串）时只写替代和弦
 fn harmony_xml(o: &mut Out, h: &Harmony, cx: &Ctx) {
+    if !(h.kind.is_empty() && h.text.as_deref() == Some("") && h.alt.is_some()) {
+        harmony_xml_as(o, h, cx, None);
+    }
+    if let Some(a) = h.alt.as_deref() {
+        let a = Harmony { offset: h.offset, staff: h.staff, ..a.clone() };
+        harmony_xml_as(o, &a, cx, Some("alternate"));
+    }
+}
+
+fn harmony_xml_as(o: &mut Out, h: &Harmony, cx: &Ctx, ty: Option<&str>) {
     // 简谱来源只有和弦原文，结构交给和弦文字解析
     if h.kind.is_empty() {
         if let Some(t) = h.text.as_deref().filter(|t| !t.is_empty()) {
-            o.raw(chord_text_xml(t, h.offset.unwrap_or(0.0), None));
+            o.raw(chord_text_xml(t, h.offset.unwrap_or(0.0), None, ty));
             return;
         }
     }
     let mut a = pos_attrs(cx.pos(h.oid));
+    a.insert(0, ("type", ty.map(str::to_owned)));
     a.push(("staff", n(h.staff)));
     o.open("harmony", a, cx.sur(h.oid), false);
     o.open0("root");

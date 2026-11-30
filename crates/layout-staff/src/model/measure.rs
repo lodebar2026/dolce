@@ -178,6 +178,15 @@ impl<'d> StaffLayout<'d> {
         self[md].harmonies.push(id);
         id
     }
+    /// 双排和弦的上排：挂在主和弦 `host` 上，不进小节的 `harmonies`
+    pub fn pm_new_upper_harmony(&mut self, host: HarmId, src: &'d DocHarmony) -> HarmId {
+        let id = HarmId(self.harmonies.len());
+        let mut hl = HarmonyLayout::new(self.harmonies[host.0].measure, src);
+        hl.offset = self.harmonies[host.0].offset.clone();
+        self.harmonies.push(hl);
+        self.harmonies[host.0].upper = Some(id);
+        id
+    }
     pub fn pm_new_text(&mut self, md: PmId) -> TextId {
         let id = TextId(self.texts.len());
         self.texts.push(MeasureText::new(md));

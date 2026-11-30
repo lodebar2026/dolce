@@ -121,8 +121,12 @@ pub struct Alt {
 /// 同一个音时值内后面换的和弦：`offset` 是落在时值里的比例。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExtraChord {
+    /// 主和弦（双排的下排）；只有上排时为空串
     pub tok: String,
     pub offset: f64,
+    /// 双排和弦的上排（同一拍位印在主和弦上面一排的替代和弦）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper: Option<String>,
 }
 
 /// 一个简谱音符（数字 + 修饰）。
@@ -175,6 +179,9 @@ pub struct JpNum {
     pub chord: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chord_offset: Option<f64>,
+    /// 双排和弦的上排（印在 `chord` 上面一排）；只有上排时 `chord` 为空串
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chord_upper: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_chords: Vec<ExtraChord>,
     #[serde(default, skip_serializing_if = "zero")]

@@ -87,6 +87,7 @@ pub const JIANPU_KEYS: &[(&str, KeyDef)] = &[
     ("lyric-baseline", def(Len).j("vertical.lyricBaseline")),
     ("lyric-stack", def(Len).j("vertical.lyricStack").b("metrics.lyricToLyricEm")),
     ("chord-gap", def(Len).j("vertical.chordGap").b("metrics.chordToNoteEm")),
+    ("chord-row-gap", def(Len).j("vertical.chordRowGap").n("双排和弦上下两排之间的空；混排与成书不读")),
     ("lrc-punct-compress", def(Word).j("look.punctCompress").m("punctCompress")),
     ("chord-plain", def(Bool).j("look.chordPlain").m("chordPlain").b("metrics.chordPlain")),
     ("accidental-side", def(Word).j("look.accidentalSide").m("accidentalSide").b("metrics.accidentalSide")),

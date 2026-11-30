@@ -262,8 +262,19 @@ fn place_part_above_staff(score: &mut StaffLayout, p: PartId, mixed: bool, hosti
                 let hs = score[p].measures.get(score[m].index).map(|&pm| score[pm].harmonies.clone()).unwrap_or_default();
                 for h in hs {
                     score[h].y = harmony_y + 3.0;
+                    if let Some(u) = score[h].upper {
+                        score[u].y = harmony_y + 3.0 + score.harmony_row_step();
+                    }
                 }
             }
+            // 本行有双排和弦：谱表上方的字从上排之上起排
+            let upper_step = if sys_measures.iter().any(|&m| {
+                score[p].measures.get(score[m].index).is_some_and(|&pm| score[pm].harmonies.iter().any(|&h| score[h].upper.is_some()))
+            }) {
+                score.harmony_row_step()
+            } else {
+                0.0
+            };
             if score[s].staves[k].part_staff.sub != 0 {
                 continue;
             }
@@ -274,15 +285,15 @@ fn place_part_above_staff(score: &mut StaffLayout, p: PartId, mixed: bool, hosti
             let mut placed: Vec<PBox> = Vec::new();
             if has_harmony {
                 if score.auto_layout {
-                    floor = js::max(floor, harmony_y + 3.0 + harm_top + MIXED_TEXT_CLEAR / 2.0);
+                    floor = js::max(floor, harmony_y + 3.0 + upper_step + harm_top + MIXED_TEXT_CLEAR / 2.0);
                 } else {
-                    floor = js::max(floor, harmony_y + 3.0);
+                    floor = js::max(floor, harmony_y + 3.0 + upper_step);
                     for &m in &sys_measures {
                         let hs = score[p].measures.get(score[m].index).map(|&pm| score[pm].harmonies.clone()).unwrap_or_default();
                         for h in hs {
                             let w = harmony_width_of(score, h);
                             let cx = score.measure_xpos(m) + score[h].x + 6.5;
-                            placed.push(PBox { x0: cx - w / 2.0, x1: cx + w / 2.0, y0: score[h].y + harm_bot, y1: score[h].y + harm_top });
+                            placed.push(PBox { x0: cx - w / 2.0, x1: cx + w / 2.0, y0: score[h].y + harm_bot, y1: score[h].y + score.harmony_lift(h) + harm_top });
                         }
                     }
                 }

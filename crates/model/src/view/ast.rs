@@ -104,6 +104,8 @@ pub struct NoteElement {
     #[serde(skip_serializing_if = "Option::is_none")] pub multi_rest: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub annotation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub chord: Option<String>,
+    /// 双排和弦的上排（替代和弦）；`chord` 为空串 = 只有上排
+    #[serde(skip_serializing_if = "Option::is_none")] pub chord_upper: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub key_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub annotation_source: Option<SourceSpan>,
     #[serde(skip_serializing_if = "Option::is_none")] pub chord_source: Option<SourceSpan>,
@@ -120,6 +122,8 @@ pub struct SustainElement {
     pub ornaments: Vec<Ornament>,
     #[serde(skip_serializing_if = "Option::is_none")] pub annotation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub chord: Option<String>,
+    /// 同 `NoteElement.chord_upper`
+    #[serde(skip_serializing_if = "Option::is_none")] pub chord_upper: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub annotation_source: Option<SourceSpan>,
     #[serde(skip_serializing_if = "Option::is_none")] pub chord_source: Option<SourceSpan>,
     pub code: String,
