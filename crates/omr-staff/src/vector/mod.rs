@@ -296,7 +296,14 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
     let mid_time = |si: usize, a: f64, b: f64| crate::attrs::lead::read_time_between(lead_frame_of(), si, a, b, ocr);
     let mid_key = |si: usize, c: dolce_omr_core::sheet::music::Clef, a: f64| crate::attrs::lead::read_key_after(lead_frame_of(), si, c, a);
     let attrs = notes::page_attrs(&f.layout, &syms, Some(&lead), Some(&mid_time), Some(&mid_key));
-    let mut notes = notes::page_notes(&f.layout, &ink, &attrs, &syms);
+    // 速度记号里的音符字形（「♩ = 120」）右边紧跟等号，不是谱上的音：落在上一行谱表下方时会被当成低音挂进去、顶掉同位置的休止
+    let sp = f.layout.unit.space;
+    let eqs: Vec<dolce_omr_core::image::Rect> = vp.chars.iter().filter(|c| !c.generated && c.unicode == '=' as u32).map(|c| vp.rect_of(&c.bbox)).collect();
+    let tempo_note = |s: &glyphs::VSym| {
+        s.name.starts_with("metNote") && eqs.iter().any(|e| e.x >= s.rect.right() - 0.2 * sp && e.x - s.rect.right() <= 2.0 * sp && e.cy() > s.rect.y && e.cy() < s.rect.bottom())
+    };
+    let note_syms: Vec<glyphs::VSym> = syms.iter().filter(|s| !tempo_note(s)).cloned().collect();
+    let mut notes = notes::page_notes(&f.layout, &ink, &attrs, &note_syms);
     // 转曲页（文字层里没有正文的字）：连音的「3」也是路径。候选取路径对象的块（外框精确，不与谱线、干粘连），
     // 读数时只把这一个对象画成小图送 OCR，成组与收不收同位图（`notes::tuplets::add_by_rects`）
     let outlined = !vp.chars.iter().any(|c| !c.generated && glyphs::music_family(&c.font).is_none());
@@ -312,7 +319,6 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         }
     }
     // 多小节休止：粗横段 + 两端竖段 + 上方的数字（共用判据 `notes::rests::multi_rests`）
-    let sp = f.layout.unit.space;
     let bars: Vec<dolce_omr_core::image::Rect> = vp
         .lines
         .iter()
@@ -360,6 +366,8 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         let tiles = dolce_omr_core::source::raster::side_tiles(pc, None);
         let lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs);
         let credits = text::header(&f.layout, &vp, &lines, 1.0);
+        let labels = crate::text::staff_labels(&f.layout, &lines);
+        let lines = crate::text::strip_labels(&f.layout, lines);
         let bands = text::bands(&f.layout, lines);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for b in &bands {
@@ -381,7 +389,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
                 }
             }
         }
-        crate::text::PageText { rows, credits, bands, false_heads: Vec::new() }
+        crate::text::PageText { rows, credits, bands, false_heads: Vec::new(), labels }
     };
     let ps = spans::pieces(&vp, &f.staff_lines, f.layout.unit.space);
     if std::env::var("OMR_VEC_PIECES").is_ok() {

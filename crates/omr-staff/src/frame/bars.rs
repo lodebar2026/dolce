@@ -85,7 +85,9 @@ pub fn staff_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit
                 let t = |y: f64, a: f64, b: Option<f64>| (y - a).abs() <= tight || b.is_some_and(|b| (y - b).abs() <= tight);
                 !t(y0, top, above.map(|a| a.bottom(x))) || !t(y1, bot, below.map(|b| b.top(x)))
             };
-            up_ok && down_ok && if snapped { !(off_line && head_at_end_near(ink, v, sp, (s.thick[0].ceil() as i64).max(2))) } else { !head_at_end(ink, v, s, sp) }
+            // 精确时只认挂在一侧的头：两侧同时有墨的是横穿过去的延音线、弧（跨小节线的延音线正从小节线下端穿过）
+            let one_side = || head_sides(ink, v, sp, (s.thick[0].ceil() as i64).max(2)).iter().any(|&(l, r)| l != r);
+            up_ok && down_ok && if snapped { !(off_line && one_side()) } else { !head_at_end(ink, v, s, sp) }
         })
         .collect();
     cands.sort_by_key(|a| a.x0);
@@ -218,6 +220,11 @@ fn head_at_end<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> bool
 
 /// 同 [`head_at_end`]，贴着竖笔那一小条的宽（像素）由调用方定。
 fn head_at_end_near<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) -> bool {
+    head_sides(ink, v, sp, near).iter().any(|&(l, r)| l || r)
+}
+
+/// 竖段上端、下端各自左右两侧有没有挂着符头（判法同 [`head_at_end_near`]）。
+fn head_sides<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) -> [(bool, bool); 2] {
     let hw = (sp * HEAD_WIN).round() as i64;
     let hh = (sp * 0.5).round() as i64;
     let fill = |xa: i64, xb: i64, y0: i64, y1: i64| {
@@ -230,16 +237,13 @@ fn head_at_end_near<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) ->
         }
         n > 0 && ink_n as f64 / n as f64 >= HEAD_FILL
     };
-    for &yend in &[v.y0 as i64, v.y1 as i64] {
-        let (l, r) = (v.x0 as i64, v.x1 as i64);
-        if fill(l - hw, l - 1, yend - hh, yend + hh) && fill(l - near, l - 1, yend - hh, yend + hh) {
-            return true;
-        }
-        if fill(r + 1, r + hw, yend - hh, yend + hh) && fill(r + 1, r + near, yend - hh, yend + hh) {
-            return true;
-        }
-    }
-    false
+    let (l, r) = (v.x0 as i64, v.x1 as i64);
+    [v.y0 as i64, v.y1 as i64].map(|yend| {
+        (
+            fill(l - hw, l - 1, yend - hh, yend + hh) && fill(l - near, l - 1, yend - hh, yend + hh),
+            fill(r + 1, r + hw, yend - hh, yend + hh) && fill(r + 1, r + near, yend - hh, yend + hh),
+        )
+    })
 }
 
 /// 系统内互证的横向容差（相对线距）：扫描件歪一点，隔着歌词的两行就错开几像素；小节线与相邻的干至少隔一格。

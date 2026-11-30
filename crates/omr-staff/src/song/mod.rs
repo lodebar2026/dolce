@@ -26,6 +26,7 @@ mod attach;
 mod constraints;
 mod grand;
 mod ids;
+mod partbook;
 mod review;
 mod spans;
 pub use constraints::{Added, Constraints, Context, Fact, NewNote, ADD_BASE};
@@ -398,6 +399,14 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                     bs.remove(0);
                 }
             }
+            // 行末最后一条小节线之后一个音、一个休止都没有（只印着下一行的提示拍号、提示调号）：不是跨行劈开的半截小节
+            let open = open
+                && bs.last().is_none_or(|bl| {
+                    rows.iter().any(|&i| {
+                        let n = &ids.notes[pn][i];
+                        n.chords.iter().any(|c| c.x > bl.x) || n.rests.iter().any(|r| r.x > bl.x)
+                    })
+                });
             // 单独一根粗线不成样式（行末收尾的线扫出来常偏粗）：全曲最后一条当终止线，其余当普通线
             let last_sys = pn + 1 == pages.len() && si + 1 == f.systems.len();
             let nb = bs.len();
@@ -776,7 +785,12 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
     let vector = pages.iter().any(|p| p.layout.vector);
     let mut score = Score { title, credits, parts };
     apply_texts(&mut score, &c.texts);
-    Song { score, systems, pages: geom, slot_at, assignment: slots_all, doubts, meter: stats, fused, vector }
+    let mut song = Song { score, systems, pages: geom, slot_at, assignment: slots_all, doubts, meter: stats, fused, vector };
+    let gs = partbook::groups(pages);
+    if gs.len() > 1 {
+        partbook::split(&mut song, pages, &gs);
+    }
+    song
 }
 
 impl Song {

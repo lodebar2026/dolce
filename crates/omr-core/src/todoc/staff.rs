@@ -603,12 +603,12 @@ pub fn score_to_doc(score: &os::Score) -> Built {
         })
         .collect();
     song.credits = (!credits.is_empty()).then_some(credits);
-    let empty = os::Part { measures: vec![os::Measure::default()], staves: 1 };
+    let empty = os::Part { measures: vec![os::Measure::default()], staves: 1, name: None };
     let parts: Vec<&os::Part> = if score.parts.is_empty() { vec![&empty] } else { score.parts.iter().collect() };
     for (pi, p) in parts.iter().enumerate() {
         b.open.clear();
         let mut perc = false;
-        let mut part = Part { id: format!("P{}", pi + 1), ..Part::default() };
+        let mut part = Part { id: format!("P{}", pi + 1), name: p.name.clone(), ..Part::default() };
         for mi in 0..p.measures.len() {
             let m = b.measure(p, mi, &mut perc);
             if let Some(s) = m.attrs.as_ref().and_then(|a| a.staves) {
@@ -645,7 +645,7 @@ mod tests {
     }
 
     fn one(measures: Vec<OMeasure>) -> Score {
-        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1 }] }
+        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None }] }
     }
 
     #[test]

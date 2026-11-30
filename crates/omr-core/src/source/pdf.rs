@@ -408,6 +408,7 @@ unsafe fn text_chars(l: &Lib, page: FPDF_PAGE, h: f64, outlines: bool) -> Vec<Te
     }
     let n = l.b.FPDFText_CountChars(tp).max(0);
     let mut out = Vec::with_capacity(n as usize);
+    let mut objs: Vec<usize> = Vec::with_capacity(n as usize);
     let mut names: Vec<(usize, String, bool)> = Vec::new();
     for i in 0..n {
         let unicode = l.b.FPDFText_GetUnicode(tp, i);
@@ -417,6 +418,7 @@ unsafe fn text_chars(l: &Lib, page: FPDF_PAGE, h: f64, outlines: bool) -> Vec<Te
         l.b.FPDFText_GetCharOrigin(tp, i, &mut ox, &mut oy);
         let [x0, x1, y0, y1] = char_box(l, tp, i);
         let obj = l.b.FPDFText_GetTextObject(tp, i);
+        objs.push(obj as usize);
         let (mut font, mut subset, mut size_scaled, mut outline) = (String::new(), false, size, None);
         if !obj.is_null() {
             let f = l.b.FPDFTextObj_GetFont(obj);
@@ -469,8 +471,103 @@ unsafe fn text_chars(l: &Lib, page: FPDF_PAGE, h: f64, outlines: bool) -> Vec<Te
             outline,
         });
     }
+    restore_overlapped(l, page, &mut out, &objs);
     l.b.FPDFText_ClosePage(tp);
     out
+}
+
+const PAGEOBJ_TEXT: c_int = 1;
+
+/// 页面对象的外框宽高（所在空间的点）；取不到为 None。
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn obj_size(l: &Lib, obj: FPDF_PAGEOBJECT) -> Option<(f64, f64)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (0 as c_float, 0 as c_float, 0 as c_float, 0 as c_float);
+    (l.b.FPDFPageObj_GetBounds(obj, &mut x0, &mut y0, &mut x1, &mut y1) != 0).then(|| ((x1 - x0) as f64, (y1 - y0) as f64))
+}
+
+/// wasm 下直接调（见 `pdfium_wasm`）。
+#[cfg(target_arch = "wasm32")]
+unsafe fn obj_size(_: &Lib, obj: FPDF_PAGEOBJECT) -> Option<(f64, f64)> {
+    crate::source::pdfium_wasm::obj_bounds(obj as usize).map(|[x0, y0, x1, y1]| ((x1 - x0) as f64, (y1 - y0) as f64))
+}
+
+/// 页面对象树里的文字对象与累计矩阵（PDF 坐标）。
+unsafe fn text_objs(l: &Lib, obj: FPDF_PAGEOBJECT, parent: M, out: &mut Vec<(usize, M)>) {
+    if obj.is_null() {
+        return;
+    }
+    let m = mul(&obj_matrix(l, obj), &parent);
+    match l.b.FPDFPageObj_GetType(obj) {
+        PAGEOBJ_TEXT => out.push((obj as usize, m)),
+        PAGEOBJ_FORM => {
+            for k in 0..l.b.FPDFFormObj_CountObjects(obj).max(0) {
+                text_objs(l, l.b.FPDFFormObj_GetObject(obj, k as c_ulong), m, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// PDFium 的文本页把「字码相同、外框相交、位置差不出字号几分之一」的后一个文字对象当伪粗体的重影丢掉，
+/// 谱面上三度和弦的两个符头（同一字形、同一竖列、上下只差一个线距）正好落进去，下面那个就没了。
+/// 补回：页面里没进文本页的文字对象，找同字体、同线性变换、横向不动（差不过字号的百分之一）、竖向错开（过字号一成、不出单字高）的已收对象，
+/// 照搬它的字并平移。只补单字对象（取不到丢掉的那个对象的字码，多字对象如 Finale 的「加线 + 符头」照搬会凭空多出符头）。伪粗体与 Finale 一类的重画都带横向位移，照旧不收（竖向相交按单个字的高量：多字对象的整串外框不能拿来量）。
+unsafe fn restore_overlapped(l: &Lib, page: FPDF_PAGE, out: &mut Vec<TextChar>, objs: &[usize]) {
+    let mut all: Vec<(usize, M)> = Vec::new();
+    for k in 0..l.b.FPDFPage_CountObjects(page) {
+        text_objs(l, l.b.FPDFPage_GetObject(page, k), IDENT, &mut all);
+    }
+    let font = |o: usize| l.b.FPDFTextObj_GetFont(o as FPDF_PAGEOBJECT) as usize;
+    let same_lin = |a: &M, b: &M| (0..4).all(|i| (a[i] - b[i]).abs() < 1e-6);
+    // 已收对象：字的下标、单字的最大宽高（页面点）、字号
+    let mut kept: Vec<(usize, M, Vec<usize>, (f64, f64), f64)> = Vec::new();
+    for &(o, m) in &all {
+        let idx: Vec<usize> = (0..out.len()).filter(|&i| objs[i] == o && !out[i].generated).collect();
+        if idx.is_empty() {
+            continue;
+        }
+        let b = idx.iter().fold((0.0f64, 0.0f64), |(w, h), &i| (w.max(out[i].bbox.w), h.max(out[i].bbox.h)));
+        let size = idx.iter().map(|&i| out[i].size_scaled).fold(0.0, f64::max);
+        kept.push((o, m, idx, b, size));
+    }
+    let mut add: Vec<TextChar> = Vec::new();
+    for &(o, m) in &all {
+        if objs.contains(&o) {
+            continue;
+        }
+        let f = font(o);
+        // 丢掉的对象取不到字码：外框大小要与源头一致（同一个字形），Finale 一类把加线也画成同字体的字，大小不同
+        let Some((w, h)) = obj_size(l, o as FPDF_PAGEOBJECT) else { continue };
+        let same_size = |k: usize| obj_size(l, k as FPDF_PAGEOBJECT).is_some_and(|(kw, kh)| (kw - w).abs() <= 0.05 * kw.max(w) && (kh - h).abs() <= 0.05 * kh.max(h));
+        let src = kept
+            .iter()
+            .filter(|k| k.2.len() == 1 && font(k.0) == f && same_lin(&k.1, &m) && same_size(k.0))
+            .map(|k| (k, m[4] - k.1[4], k.1[5] - m[5]))
+            .filter(|(k, dx, dy)| dx.abs() <= 0.01 * k.4.max(1.0) && dy.abs() > 0.1 * k.4.max(1.0) && dy.abs() < k.3 .1)
+            .min_by(|a, b| a.2.abs().total_cmp(&b.2.abs()));
+        let Some((k, dx, dy)) = src else { continue };
+        for &i in &k.2 {
+            let c = &out[i];
+            add.push(TextChar {
+                origin: (c.origin.0 + dx, c.origin.1 + dy),
+                bbox: Rect::new(c.bbox.x + dx, c.bbox.y + dy, c.bbox.w, c.bbox.h),
+                outline: c.outline.as_ref().map(|s| shift_segs(s, dx, dy)),
+                ..c.clone()
+            });
+        }
+    }
+    out.extend(add);
+}
+
+fn shift_segs(segs: &[Seg], dx: f64, dy: f64) -> Vec<Seg> {
+    segs.iter()
+        .map(|s| match *s {
+            Seg::Move(x, y) => Seg::Move(x + dx, y + dy),
+            Seg::Line(x, y) => Seg::Line(x + dx, y + dy),
+            Seg::Cubic(a, b, c, d, e, f) => Seg::Cubic(a + dx, b + dy, c + dx, d + dy, e + dx, f + dy),
+            Seg::Close => Seg::Close,
+        })
+        .collect()
 }
 
 #[cfg(test)]

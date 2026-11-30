@@ -409,9 +409,10 @@ fn tile_chars(vp: &VecPage, tiles: &[PageImage], ocr: &dyn DigitReader) -> Vec<T
 }
 
 /// 文字层的数（连着的阿拉伯数字并成一个，基线相同、字缝不过半个字号）与外框（工作坐标）：多小节休止上方的小节数之类。
+/// 音乐字体的数字也收（Sibelius 的小节数用 Opus 的拍号数字字形印）；拍号数字在谱表里，用的地方按位置筛。
 pub fn numbers(vp: &VecPage) -> Vec<(u32, Rect)> {
     let mut out: Vec<(u32, Rect, f64, f64)> = Vec::new();
-    for c in vp.chars.iter().filter(|c| !c.generated && music_family(&c.font).is_none()) {
+    for c in vp.chars.iter().filter(|c| !c.generated) {
         let Some(d) = char::from_u32(c.unicode).and_then(|ch| ch.to_digit(10)) else { continue };
         let r = vp.rect_of(&c.bbox);
         let (base, size) = ((c.origin.1 - vp.origin.1) * vp.scale, c.size_scaled * vp.scale);

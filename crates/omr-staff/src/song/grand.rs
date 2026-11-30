@@ -1,6 +1,6 @@
 //! 大谱表：花括号括着的上下两个槽位合成一个两谱表的声部（钢琴）。各槽位照常按「一行谱一个槽位」拼完、标完弧，最后一步才合：
 //! 下谱表的事件记第 2 谱表、声部号加 4（同 MusicXML 惯例的 5、6），圆滑线号加 [`SLUR_NUMBERS`]（两行各开一条长弧时号不撞），
-//! 下谱表小节起头的谱号进 `staff_attrs`、行中换的谱号进 `mid`（都记第 2 谱表）；调号、拍号两谱表共用，上面那行没读出的取下面那行的。
+//! 下谱表小节起头的谱号进 `staff_attrs`（连同下谱表自己读到的调号、拍号）、行中换的谱号进 `mid`（都记第 2 谱表）；调号、拍号两谱表共用，上面那行没读出的取下面那行的。
 use super::*;
 use dolce_omr_core::sheet::music::ClefSign;
 
@@ -80,11 +80,20 @@ pub(super) fn merge(parts: Vec<Part>, pairs: &[usize], cross: &[super::spans::Cr
                 let mut upper_lens: Vec<usize> = Vec::with_capacity(upper.measures.len());
                 for (m, low) in upper.measures.iter_mut().zip(lower.measures) {
                     upper_lens.push(m.events.len());
+                    // 上面那行这一系统没印（拼接补的空小节，分谱合订里低音谱号的分谱落在下谱表槽位）：小节线、反复、房子取下面那行的
+                    if m.events.is_empty() {
+                        m.right = m.right.or(low.right);
+                        m.repeat_end |= low.repeat_end;
+                        m.repeat_start |= low.repeat_start;
+                        m.ending_start = m.ending_start.take().or(low.ending_start.clone());
+                        m.ending_stop = m.ending_stop.take().or(low.ending_stop.clone());
+                    }
                     // 调号、拍号两谱表共用：上面那行没读出、下面那行读出了的取下面的（不然合成大谱表后丢了）
                     m.attrs.key = m.attrs.key.or(low.attrs.key);
                     m.attrs.time = m.attrs.time.or(low.attrs.time);
-                    if let Some(c) = low.attrs.clef {
-                        m.staff_attrs.push(Attrs { clef: Some(c), staff: 2, ..Attrs::default() });
+                    // 下谱表自己读到的调号、拍号也记一份（写出端只取谱号；分谱合订切开时按谱表各自跟，见 `partbook::one_staff`）
+                    if low.attrs.clef.is_some() || low.attrs.key.is_some() || low.attrs.time.is_some() {
+                        m.staff_attrs.push(Attrs { clef: low.attrs.clef, key: low.attrs.key, time: low.attrs.time, staff: 2, ..Attrs::default() });
                     }
                     m.mid.extend(low.mid.into_iter().filter_map(|a| a.clef.map(|c| Attrs { clef: Some(c), staff: 2, ..Attrs::default() })));
                     m.events.extend(low.events.into_iter().map(|mut e| {
@@ -128,9 +137,9 @@ mod tests {
         let ev = |v: u8| Event { voice: v, ..Event::new(vec![], NoteType::Quarter, 0, None) };
         let m = |e: Event, c: Clef| Measure { attrs: Attrs { clef: Some(c), ..Attrs::default() }, events: vec![e], ..Measure::default() };
         let parts = vec![
-            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1 },
-            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1 },
-            Part { measures: vec![m(ev(2), Clef::BASS)], staves: 1 },
+            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1, name: None },
+            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1, name: None },
+            Part { measures: vec![m(ev(2), Clef::BASS)], staves: 1, name: None },
         ];
         let (out, at) = merge(parts, &[1], &[]);
         assert_eq!(out.len(), 2);

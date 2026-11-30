@@ -323,9 +323,11 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     let mut rows = build_rows(f, ink, all);
     // 休止
     for s in syms.iter() {
+        // 全休止与二分休止常是同一个方块字形，按位置分：挂在第四线下（顶边贴第四线）的是全休止，坐在第三线上（底边贴第三线）的是二分休止。
+        // 有的字体（Sibelius 的 Opus）连这个方块也落在「横条」码位上：横条字形不比一个线距宽多少的就是这个方块，同样按位置分
+        let block = |s: &VSym| staff_of(f, s, -6.0, 14.0).is_some_and(|si| s.rect.w < 2.0 * f.staves[si].space());
         let ntype = match s.name {
-            // 全休止与二分休止常是同一个方块字形，按位置分：挂在第四线下（顶边贴第四线）的是全休止，坐在第三线上（底边贴第三线）的是二分休止
-            "restWhole" | "restHalf" => match staff_of(f, s, -6.0, 14.0).map(|si| &f.staves[si]) {
+            "restWhole" | "restHalf" | "restHBar" if s.name != "restHBar" || block(s) => match staff_of(f, s, -6.0, 14.0).map(|si| &f.staves[si]) {
                 Some(st) if (s.rect.y - st.y_of(s.cx(), 2.0)).abs() < (s.rect.bottom() - st.y_of(s.cx(), 4.0)).abs() => NoteType::Whole,
                 Some(_) => NoteType::Half,
                 None if s.name == "restWhole" => NoteType::Whole,

@@ -53,3 +53,17 @@ pub(crate) fn char_box(text_page: usize, index: i32) -> Option<[f64; 4]> {
         (ok? != 0.0).then_some(v)
     })
 }
+
+/// 页面对象的外框（左、下、右、上，所在空间的点）。四个 float 出参，同 `obj_matrix` 直接在模块堆上取。
+pub(crate) fn obj_bounds(obj: usize) -> Option<[f32; 4]> {
+    with_module(|m| {
+        let ptr = call(m, "malloc", &[16.0])?;
+        let p = |k: f64| ptr + 4.0 * k;
+        let ok = call(m, "FPDFPageObj_GetBounds", &[obj as f64, p(0.0), p(1.0), p(2.0), p(3.0)]);
+        let heap: Float32Array = Reflect::get(m, &JsValue::from_str("HEAPF32")).ok()?.dyn_into().ok()?;
+        let i = ptr as u32 / 4;
+        let v = [0, 1, 2, 3].map(|k| heap.get_index(i + k));
+        call(m, "free", &[ptr]);
+        (ok? != 0.0).then_some(v)
+    })
+}

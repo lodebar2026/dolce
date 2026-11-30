@@ -79,6 +79,8 @@ const MR_BAR_W: f64 = 3.0;
 const MR_MID: f64 = 0.4;
 const MR_END_H: (f64, f64) = (1.2, 3.0);
 const MR_END_NEAR: f64 = 0.3;
+/// 多小节休止的小节数中心离横条中点不过这么多格（居中印）。
+const MR_NUM_CENTER: f64 = 2.0;
 const MR_NUM_UP: f64 = 4.0;
 
 /// **多小节休止**（两种证据共用的判据）：谱表中线上一道粗横条（`bars`：实心横条的外框），两端各一笔竖线（`vsegs`），
@@ -102,7 +104,14 @@ pub fn multi_rests(staves: &[Staff], bars: &[Rect], vsegs: &[VSeg], digits: &[(u
             continue;
         }
         let top = st.top(cx);
-        let Some(&(n, _)) = digits.iter().find(|(_, r)| r.x + r.w / 2.0 >= b.x && r.x + r.w / 2.0 <= b.right() && r.bottom() <= top + 0.5 * sp && top - r.bottom() <= MR_NUM_UP * sp) else { continue };
+        // 小节数居中印在横条正上方：同一带里还有别的数（行首速度记号「♩=112」的数字也可能是音乐字体）时取最居中的
+        let Some(&(n, _)) = digits
+            .iter()
+            .filter(|(_, r)| (r.x + r.w / 2.0 - cx).abs() <= MR_NUM_CENTER * sp && r.bottom() <= top + 0.5 * sp && top - r.bottom() <= MR_NUM_UP * sp)
+            .min_by(|a, c| (a.1.x + a.1.w / 2.0 - cx).abs().total_cmp(&(c.1.x + c.1.w / 2.0 - cx).abs()))
+        else {
+            continue;
+        };
         if n < 2 {
             continue;
         }

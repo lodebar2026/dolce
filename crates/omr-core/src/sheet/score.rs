@@ -282,6 +282,9 @@ pub struct Part {
     /// 谱表数（钢琴大谱表 2；0 / 1 都是单谱表）。
     #[serde(default)]
     pub staves: u8,
+    /// 声部名（谱表左边印的、或分谱合订里各份页眉上的乐器名）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
