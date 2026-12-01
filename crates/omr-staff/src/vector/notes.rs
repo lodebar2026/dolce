@@ -325,7 +325,11 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         fused_tails.push((x, y, tails));
         all.push((h, Some(stem)));
     }
+    wrong_side_stems(f, ink, &claims, &mut all);
     let mut rows = build_rows(f, ink, all);
+    for (si, row) in rows.iter_mut().enumerate() {
+        stemless_chords(row, f.staves[si].space());
+    }
     // 休止
     for s in syms.iter() {
         // 全休止与二分休止常是同一个方块字形，按位置分：挂在第四线下（顶边贴第四线）的是全休止，坐在第三线上（底边贴第三线）的是二分休止。
@@ -455,6 +459,77 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         crate::notes::graces::attach(row, sp, &crate::notes::graces::group_by_x(sp, &hs));
     }
     rows
+}
+
+/// 头挂到了邻音的干上（高低八度交替的十六分：低音头右缘贴着高音朝下的干，干从高音一直伸过它）：
+/// 同一根干上的头按整组定朝向（自由端是离头远的那一端），朝上的干头在左、朝下的头在右；
+/// 落在另一侧、又不与正侧的头成二度（二度错开）的头不是这根干的，避开这根干重找。
+/// 与正侧的头成二度的也可能是邻音（二度相邻的「附点八分 + 十六分」：前一个头右缘贴着后一个头朝下的干）——
+/// 二度错开的头只有这一根干，所以避开它在头的正侧（朝下的干在头左、朝上的在头右）另找得到干的，就是挂错了。
+fn wrong_side_stems(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut [(Head, Option<Stem>)]) {
+    let same = |a: &Stem, b: &Stem, sp: f64| (a.x - b.x).abs() as f64 <= crate::notes::SAME_STEM * sp && a.top <= b.bottom && b.top <= a.bottom;
+    // (头, 干列, 是否二度错开)
+    let mut redo: Vec<(usize, i64, bool)> = Vec::new();
+    for i in 0..all.len() {
+        let (h, Some(st)) = (&all[i].0, all[i].1) else { continue };
+        let sp = f.staves[h.staff].space();
+        let group: Vec<&Head> = all.iter().filter(|(g, s)| g.staff == h.staff && s.is_some_and(|s| same(&s, &st, sp))).map(|(g, _)| g).collect();
+        if group.len() < 2 {
+            continue;
+        }
+        let hi = group.iter().map(|g| g.y).fold(f64::MAX, f64::min);
+        let lo = group.iter().map(|g| g.y).fold(f64::MIN, f64::max);
+        let up = hi - st.top as f64 >= st.bottom as f64 - lo;
+        let wrong = |g: &Head| if up { g.x > st.x as f64 } else { g.x < st.x as f64 };
+        if wrong(h) {
+            redo.push((i, st.x, group.iter().any(|g| !wrong(g) && (g.pos - h.pos).abs() == 1)));
+        }
+    }
+    let tol = |si: usize| (crate::notes::SAME_STEM * f.staves[si].space()).round() as i64;
+    for (i, sx, second) in redo {
+        let h = all[i].0.clone();
+        let (si, sp, t) = (h.staff, f.staves[h.staff].space(), tol(h.staff));
+        let edges = Some(((h.x - HEAD_W * sp / 2.0).floor() as i64, (h.x + HEAD_W * sp / 2.0).ceil() as i64));
+        let other = find_stem(ink, &h, sp, f.unit.thick, edges, &|x| claims.bar_col(si, x) || (x - sx).abs() <= t);
+        if !second {
+            all[i].1 = other;
+        } else if let Some(o) = other.filter(|o| if o.up { o.x as f64 > h.x } else { (o.x as f64) < h.x }) {
+            all[i].1 = Some(o);
+        }
+    }
+}
+
+/// 没有干的全音符头各成一个和弦，到整曲装配时并排的会拆成两个声部。本行不是两声部写法的
+/// （找不到并排、干朝向相反的两个和弦），同一列的全音符头（八度等）与二度错开的（横向差不到两格、音级相邻）并成一个和弦。
+fn stemless_chords(row: &mut RowNotes, sp: f64) {
+    let same = crate::notes::SAME_ONSET * sp;
+    let stems: Vec<(f64, bool)> = row.chords.iter().filter_map(|c| c.stem.map(|s| (c.x, s.up))).collect();
+    if stems.iter().any(|a| stems.iter().any(|b| a.1 && !b.1 && (a.0 - b.0).abs() < same)) {
+        return;
+    }
+    let mut i = 0;
+    while i < row.chords.len() {
+        if row.chords[i].stem.is_some() || row.chords[i].heads.iter().any(|h| h.kind != HeadKind::Whole) {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < row.chords.len() && row.chords[j].x - row.chords[i].x < 2.0 * sp {
+            let (a, b) = (&row.chords[i], &row.chords[j]);
+            let fits = b.stem.is_none() && b.heads.iter().all(|h| h.kind == HeadKind::Whole) && b.heads.iter().all(|h| a.heads.iter().all(|g| g.pos != h.pos));
+            let column = (b.x - a.x).abs() < 0.5 * sp || b.heads.iter().any(|h| a.heads.iter().any(|g| (g.pos - h.pos).abs() == 1));
+            if fits && column {
+                let b = row.chords.remove(j);
+                let a = &mut row.chords[i];
+                a.heads.extend(b.heads);
+                a.heads.sort_by_key(|h| h.pos);
+                a.x = a.heads.iter().map(|h| h.x).sum::<f64>() / a.heads.len() as f64;
+            } else {
+                j += 1;
+            }
+        }
+        i += 1;
+    }
 }
 
 /// 文字层里单独的「3」（非音乐字体；左右没有紧挨着的字，不是歌词、和弦里的一部分）。

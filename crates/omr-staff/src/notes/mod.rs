@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use stems::Stem;
 
 /// 同一根干：两个头找到的干的列相差不过这么多（相对线距）、纵向连着。
-const SAME_STEM: f64 = 0.25;
+pub(crate) const SAME_STEM: f64 = 0.25;
 /// 模板分比本页挂干种子的中位数低这么多的种子丢掉。
 const TPL_DROP: f64 = 0.2;
 /// 两个和弦的头横向相隔不到这么多（相对线距）的算同一拍点（上下两个声部各自带干）。
