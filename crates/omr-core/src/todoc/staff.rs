@@ -136,6 +136,17 @@ fn direction_of(d: &Dir, staff: Option<u8>) -> Option<Direction> {
             }
             x.sound = (s != Sound::default()).then_some(s);
         }
+        Dir::Segno | Dir::Coda => {
+            let segno = matches!(d, Dir::Segno);
+            x.kind = if segno { "segno" } else { "coda" }.into();
+            x.placement = Some(Placement::Above);
+            x.sound = Some(if segno { Sound { segno: Some("segno".into()), ..Sound::default() } } else { Sound { coda: Some("coda".into()), ..Sound::default() } });
+        }
+        Dir::Rehearsal(t) => {
+            x.kind = "rehearsal".into();
+            x.text = Some(t.clone());
+            x.placement = Some(Placement::Above);
+        }
         Dir::Dynamics(t) => {
             x.kind = "dynamics".into();
             x.text = Some(t.clone());

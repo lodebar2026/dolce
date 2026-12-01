@@ -152,6 +152,11 @@ pub enum Dir {
     Dynamics(String),
     /// 节拍器：四分音符每分钟多少拍；`circa` 即印着 `c.`。
     Metronome { per_minute: u32, circa: bool },
+    /// 排练号（照谱面连括号记，如 `【A】`）。
+    Rehearsal(String),
+    /// 𝄋 / ⊕ 字形（跳转的落点）。
+    Segno,
+    Coda,
     /// 松叶的起端 / 止端。
     Wedge(Wedge),
 }

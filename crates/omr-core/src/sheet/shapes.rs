@@ -130,8 +130,9 @@ const DOREMI: Table = &[
     (0xc7, "tremolo1"),
 ];
 
-/// Anastasia（Finale 一系的中文版式）：U+00E6 是一个字画三道的震音。
-const ANASTASIA: Table = &[(0xe6, "tremolo3")];
+/// Anastasia（Finale 一系的中文版式）：U+00E6 是一个字画三道的震音；反复记号照 Sonata 编码（`%` 是 segno、`Þ` 是 coda，
+/// 按 Mac 编码映出来 `Þ` 成了 U+FB01）。
+const ANASTASIA: Table = &[(0xe6, "tremolo3"), (0x25, "segno"), (0xde, "coda"), (0xfb01, "coda")];
 
 fn tables(f: Family) -> &'static [Table] {
     match f {

@@ -106,7 +106,7 @@ pub struct Opts {
     pub kind: Kind,
     /// 只认这几页（0 起）；空 = 全部
     pub pages: Vec<usize>,
-    /// 曲名（五线谱写进 `<work-title>`；编辑器给文件名）
+    /// 曲名（五线谱写进 `<work-title>`，页眉认出了标题的用标题；编辑器、命令行给文件名）
     pub title: Option<String>,
 }
 

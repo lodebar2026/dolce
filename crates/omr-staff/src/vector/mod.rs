@@ -379,7 +379,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
                 }
             }
         }
-        let mut rows = crate::text::classify::classify(&f.layout, &bands);
+        let mut rows = crate::text::classify::classify(&f.layout, &bands, true);
         text::dynamics(&f.layout, &syms, &mut rows);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for (i, r) in rows.iter().enumerate() {

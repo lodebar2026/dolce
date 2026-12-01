@@ -686,7 +686,7 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                 beats.extend(anchors.iter().copied());
                 beats.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.voice.cmp(&b.voice)));
                 row_wedges(&wedges, &beats, &mut ms, &bar_of, sp_row, (lead_of(page, i), f.staves[i].right), sys_i, &mut open_wedge[p], &mut parts[p].measures);
-                attach_text(&mut ms, anchors, &rests, (i, &page.text.rows[i]), dx, han_lines, &mut ids);
+                attach_text(&mut ms, anchors, &rests, (i, &page.text.rows[i]), dx, han_lines, &bar_of, &mut ids);
                 // 行中切换：落在哪个小节；最后一条小节线之后的（行末预告）不属于这一行
                 for ch in &a.changes {
                     let j = bs.iter().filter(|b| b.x < ch.x).count();
@@ -784,6 +784,8 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
         eprintln!("互证 {fused:?}");
     }
     let credits = pages.first().map(|p| p.text.credits.clone()).unwrap_or_default();
+    // 曲名（`<work-title>`）取页眉认出的标题；没认出才用调用方给的（命令行、编辑器给的是文件名）
+    let title = credits.iter().find(|c| c.kind == Some(dolce_omr_core::text::header::CreditType::Title)).map(|c| c.text.trim().to_string()).filter(|t| !t.is_empty()).or(title);
     let vector = pages.iter().any(|p| p.layout.vector);
     let mut score = Score { title, credits, parts };
     apply_texts(&mut score, &c.texts);

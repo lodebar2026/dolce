@@ -55,7 +55,7 @@ impl Song {
             }
             for d in e.pre.iter().chain(&e.post) {
                 match d.dir {
-                    Dir::Words { .. } | Dir::Metronome { .. } => mark(d.src.rid, d.src.at, "words"),
+                    Dir::Words { .. } | Dir::Metronome { .. } | Dir::Rehearsal(_) => mark(d.src.rid, d.src.at, "words"),
                     Dir::Dynamics(_) => mark(d.src.rid, d.src.at, "dynamic"),
                     _ => {}
                 }

@@ -5,7 +5,7 @@
 //! 音乐字体里的力度字形（`dynamicMF` 等）身份确定，直接出力度记号，归最近的那行谱。
 use super::glyphs::{music_family, VSym};
 use crate::page::Layout;
-use crate::text::classify::{Mark, RowText};
+use crate::text::classify::{mark_of, Mark, RowText, MARK_REACH};
 use crate::text::header::header_line_ok;
 use crate::text::lines::{Band, GeoLine, Seg};
 use dolce_omr_core::image::Rect;
@@ -237,7 +237,9 @@ pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> Vec<Credi
         for s in &l.segs {
             let t: String = s.chars.iter().map(|c| c.ch).collect();
             let t = t.trim();
-            if !header_line_ok(t, (top - s.rect.bottom()) / sp) {
+            let gap = (top - s.rect.bottom()) / sp;
+            // 首行谱上方那条带里认成谱面记号、文字指示的（「【引子】欢快 热烈地 ♩=144」）归谱面，不是页眉
+            if !header_line_ok(t, gap) || (gap <= MARK_REACH && !mark_of(s, true, false, true).is_empty()) {
                 continue;
             }
             wl.push(WordLine { text: t.to_string(), x: s.rect.x / k, y: s.rect.y / k, w: s.rect.w / k, h: s.rect.h / k });
@@ -263,7 +265,7 @@ pub fn merge_credits(ocr: Vec<Credit>, layer: Vec<Credit>) -> Vec<Credit> {
     out
 }
 
-/// 音乐字体的力度字形 → 力度记号，归最近的那行谱（上下 `DYN_REACH` 格内）。分开画的字母（Doremi 的 m、f）挨着的拼成一个词。
+/// 音乐字体的力度字形 → 力度记号、𝄋 / ⊕ 字形 → 跳转落点，归最近的那行谱（上下 `DYN_REACH` 格内）。分开画的字母（Doremi 的 m、f）挨着的拼成一个词。
 pub fn dynamics(f: &Layout, syms: &[VSym], rows: &mut [RowText]) {
     let letter = |n: &str| -> Option<&'static str> {
         Some(match n.strip_prefix("dynamic")? {
@@ -305,20 +307,37 @@ pub fn dynamics(f: &Layout, syms: &[VSym], rows: &mut [RowText]) {
             r = Rect::new(x0, y0, r.right().max(s.rect.right()) - x0, r.bottom().max(s.rect.bottom()) - y0);
         }
         let Some(d) = dolce_omr_core::text::words::dynamic(&text) else { continue };
-        let (cx, cy) = (r.cx(), r.y + r.h / 2.0);
-        let best = (0..f.staves.len())
-            .filter(|&i| cx >= f.staves[i].left - f.staves[i].space() && cx <= f.staves[i].right)
-            .map(|i| {
-                let st = &f.staves[i];
-                let d = if cy < st.top(cx) { st.top(cx) - cy } else if cy > st.bottom(cx) { cy - st.bottom(cx) } else { 0.0 };
-                (d / st.space(), i)
-            })
-            .filter(|&(d, _)| d <= DYN_REACH)
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, si)) = best {
-            rows[si].marks.push(Mark { x: cx, rect: r, dir: Dir::Dynamics(d.to_string()) });
+        if let Some(si) = nearest_row(f, &r) {
+            rows[si].marks.push(Mark { x: r.cx(), rect: r, dir: Dir::Dynamics(d.to_string()) });
         }
     }
+    // 𝄋 / ⊕ 字形：同样归最近的那行谱
+    for s in syms {
+        let dir = match s.name {
+            "segno" => Dir::Segno,
+            "coda" => Dir::Coda,
+            _ => continue,
+        };
+        if let Some(si) = nearest_row(f, &s.rect) {
+            rows[si].marks.push(Mark { x: s.rect.cx(), rect: s.rect, dir });
+        }
+    }
+}
+
+/// 字形框归哪行谱：横向在谱表范围内、上下离谱表 `DYN_REACH` 格内最近的那行。
+fn nearest_row(f: &Layout, r: &Rect) -> Option<usize> {
+    let (cx, cy) = (r.cx(), r.y + r.h / 2.0);
+    (0..f.staves.len())
+        .filter(|&i| cx >= f.staves[i].left - f.staves[i].space() && cx <= f.staves[i].right + f.staves[i].space())
+        .map(|i| {
+            let st = &f.staves[i];
+            let x = cx.clamp(st.left, st.right);
+            let d = if cy < st.top(x) { st.top(x) - cy } else if cy > st.bottom(x) { cy - st.bottom(x) } else { 0.0 };
+            (d / st.space(), i)
+        })
+        .filter(|&(d, _)| d <= DYN_REACH)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, i)| i)
 }
 
 /// 从渲染图（与工作坐标对齐）裁一段字的条送 OCR，字位折回工作坐标。

@@ -19,6 +19,8 @@ const LYRIC_MIN_H: f64 = 1.3;
 const WEAK_SYLS: usize = 6;
 /// 一栏的头一行歌词不到这么多个音节的，要再看像不像字。
 const LYRIC_START: usize = 3;
+/// 一两个音节的头一行离上面那行谱与本页成行歌词的头一行相差不过这么多格，算同一层歌词。
+const LYRIC_D_TOL: f64 = 0.5;
 /// 两行横向交叠过较窄那行的这个比例，算上下对着。
 const XOVER: f64 = 0.3;
 /// 和弦记号离下面那行谱的首线不过这么多格（混排谱的和弦印在简谱行上方），且比离上面那行谱近。
@@ -26,7 +28,7 @@ const CHORD_REACH: f64 = 9.0;
 /// 一页至少读出这么多个和弦记号才算有和弦。
 const MIN_CHORDS: usize = 3;
 /// 力度、术语、跳转离所归的谱行不过这么多格。
-const MARK_REACH: f64 = 7.0;
+pub(crate) const MARK_REACH: f64 = 7.0;
 
 /// 一行歌词：第几行（1 起，自上而下）与各音节（x 是页内坐标）。
 #[derive(Clone, Debug)]
@@ -126,6 +128,12 @@ fn strip_bar_numbers(f: &Layout, b: &Band, l: &GeoLine) -> Option<GeoLine> {
     Some(GeoLine { y0, y1, segs })
 }
 
+/// 页码：三位以内的纯数字。
+fn is_page_no(t: &str) -> bool {
+    let t = t.trim();
+    (1..=3).contains(&t.len()) && t.chars().all(|c| c.is_ascii_digit())
+}
+
 /// 段落标签（`(副歌)`、`【副歌】`、`副歌：`）：不是唱词。
 fn section_label(t: &str) -> bool {
     let core: String = t.chars().filter(|c| !"()（）[]【】:：. 　".contains(*c)).collect();
@@ -165,8 +173,61 @@ fn lyric_like(text: &str) -> bool {
     (h >= 2 && h * 2 >= total.saturating_sub(l)) || (l >= 4 && l * 10 >= total * 6)
 }
 
-/// 一段字是不是记号 / 文字指示；是的话交出来。`above`：印在所归谱行的上方。
-fn mark_of(seg: &Seg, above: bool, chord_ok: bool) -> Vec<Mark> {
+/// 排练号：方头括号 / 方括号里一两个大写字母、或字母接一位数字（`【A】`、`[ B1 ]`），交出去掉空白的写法。
+/// 纯数字的方框号（`[20]`）多是框起来的小节号，不收。
+fn rehearsal(t: &str) -> Option<String> {
+    let t: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    let (open, close) = [('【', '】'), ('[', ']')].into_iter().find(|&(o, c)| t.starts_with(o) && t.ends_with(c))?;
+    let inner = t.strip_prefix(open)?.strip_suffix(close)?;
+    ((1..=2).contains(&inner.chars().count()) && inner.starts_with(|c: char| c.is_ascii_uppercase()) && inner.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())).then_some(t)
+}
+
+/// 碎墨常读成的笔画极少的字（单独一个不当文字）。
+const DEBRIS: &str = "一二三十丨口日中甲由田曰工上下";
+
+/// 印在谱行上方的中文表情 / 奏法提示（「反竹」「击两边侧板」「欢快 热烈地」）：全是汉字、不长，不是署名（职能词收尾）、段落标签；单个字不能是碎墨常读成的那几个。
+fn han_hint(t: &str) -> bool {
+    let n = han_count(t);
+    (1..=8).contains(&n)
+        && t.chars().all(|c| c.is_whitespace() || dolce_omr_core::text::chars::is_han(c))
+        && !(n == 1 && t.trim().chars().all(|c| DEBRIS.contains(c)))
+        && !section_label(t)
+        && !dolce_omr_core::text::header::is_credit(t, true)
+        && !dolce_omr_core::text::header::ends_with_role(t)
+}
+
+/// 一段字是不是记号 / 文字指示；是的话交出来。`above`：印在所归谱行的上方；`exact`：字取自 PDF 文字层（逐字可信），
+/// 只有这时才认单独的中文提示——OCR 读的碎墨、歌词残段同样是几个汉字，分不开。
+/// 段首的排练号（`【A】 欢快 热烈地 ♩=144`）单挂一条，其余照常认；行首与小节号连成一段的（`49 【C】`）小节号不要。
+pub(crate) fn mark_of(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
+    let cs = &seg.chars;
+    // 段首连着小节号（行中每几小节印一个号，与上方的字连成一段：「85 正」）：数字后隔着空白接汉字的，小节号不要
+    let lead = cs.iter().take_while(|c| c.ch.is_ascii_digit()).count();
+    if (1..=3).contains(&lead) && cs.get(lead).is_some_and(|c| c.ch == ' ') {
+        let rest: Vec<Ch> = cs[lead..].iter().skip_while(|c| c.ch == ' ').cloned().collect();
+        if let (Some(a), Some(b)) = (rest.first(), rest.last()) {
+            if dolce_omr_core::text::chars::is_han(a.ch) {
+                let sub = Seg { rect: Rect::new(a.x0, seg.rect.y, (b.x1 - a.x0).max(0.0), seg.rect.h), chars: rest.clone() };
+                return mark_of(&sub, above, chord_ok, exact);
+            }
+        }
+    }
+    let open = cs.iter().position(|c| c.ch == '【' || c.ch == '[').filter(|&o| cs[..o].iter().all(|c| c.ch == ' ' || c.ch.is_ascii_digit()));
+    let close = open.and_then(|o| cs[o..].iter().position(|c| c.ch == '】' || c.ch == ']').map(|k| (o, o + k)));
+    if let Some((o, k, t)) = close.and_then(|(o, k)| rehearsal(&cs[o..=k].iter().map(|c| c.ch).collect::<String>()).map(|t| (o, k, t))) {
+        let (x0, x1) = (cs[o].x0, cs[k].x1);
+        let mut out = vec![Mark { x: x0, rect: Rect::new(x0, seg.rect.y, (x1 - x0).max(0.0), seg.rect.h), dir: Dir::Rehearsal(t) }];
+        let rest: Vec<Ch> = seg.chars[k + 1..].iter().skip_while(|c| c.ch == ' ').cloned().collect();
+        if let (Some(a), Some(b)) = (rest.first(), rest.last()) {
+            let sub = Seg { rect: Rect::new(a.x0, seg.rect.y, (b.x1 - a.x0).max(0.0), seg.rect.h), chars: rest.clone() };
+            out.extend(marks_in(&sub, above, chord_ok, exact));
+        }
+        return out;
+    }
+    marks_in(seg, above, chord_ok, exact)
+}
+
+fn marks_in(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
     let t = seg.text();
     let t = t.trim();
     let x = seg.rect.x;
@@ -197,14 +258,11 @@ fn mark_of(seg: &Seg, above: bool, chord_ok: bool) -> Vec<Mark> {
         }
         let mut out = vec![Mark { x: cs.get(start).map_or(x, |c| c.x0), rect: span(start, cs.len()), dir: Dir::Metronome { per_minute: n, circa } }];
         let pre: String = cs[..start].iter().map(|c| c.ch).collect();
-        // 行首的排练号（【A】）不算
         let pre = pre.trim();
-        let pre = match pre.strip_prefix('【').and_then(|r| r.split_once('】')) {
-            Some((_, rest)) => rest.trim(),
-            None => pre,
-        };
         let han_hint = (2..=12).contains(&han_count(pre)) && !pre.chars().any(|c| c.is_ascii_digit());
+        // 术语与节拍器是同一条速度指示，节拍器也从术语的左端起管（「欢快 热烈地 ♩=144」管的是开头，不是等号底下那个音）
         if (words::has_staff_term(pre) && latin_count(pre) >= 3 && han_count(pre) == 0) || han_hint {
+            out[0].x = x;
             out.insert(0, Mark { x, rect: span(0, start), dir: Dir::Words { text: pre.to_string(), above, jump: None } });
         }
         return out;
@@ -217,7 +275,7 @@ fn mark_of(seg: &Seg, above: bool, chord_ok: bool) -> Vec<Mark> {
         let cs: Vec<&Ch> = seg.chars.iter().filter(|c| c.ch != ' ').collect();
         let s: String = cs.iter().map(|c| c.ch).collect();
         let x_at = |i: usize| cs.get(i).map_or(0.0, |c| c.cx());
-        return chords::split_tokens(&chords::blank_non_chord(&s), Some(&x_at))
+        let hs: Vec<Mark> = chords::split_tokens(&chords::blank_non_chord(&s), Some(&x_at))
             .into_iter()
             .map(|tk| {
                 let last = cs[(tk.index + tk.tok.chars().count()).min(cs.len()) - 1];
@@ -225,16 +283,37 @@ fn mark_of(seg: &Seg, above: bool, chord_ok: bool) -> Vec<Mark> {
                 Mark { x: x0, rect: Rect::new(x0, r.y, (last.x1 - x0).max(0.0), r.h), dir: Dir::Harmony(chords::normalize(&tk.tok)) }
             })
             .collect();
+        // 和弦行的段落词（`solo`）单独一段时切不出和弦，接着按术语认
+        if !hs.is_empty() {
+            return hs;
+        }
     }
-    if words::has_staff_term(t) && latin_count(t) >= 3 && t.chars().count() <= 32 && han_count(t) == 0 {
+    if (words::has_staff_term(t) && latin_count(t) >= 3 && t.chars().count() <= 32 && han_count(t) == 0) || (above && exact && han_hint(t)) {
         return vec![Mark { x, rect: r, dir: Dir::Words { text: t.to_string(), above, jump: None } }];
     }
     Vec::new()
 }
 
-/// 各条带的行 → 各行谱的歌词与记号（与 `staves` 同序）。
-pub fn classify(f: &Layout, bands: &[Band]) -> Vec<RowText> {
+/// 各条带的行 → 各行谱的歌词与记号（与 `staves` 同序）。`exact`：字取自 PDF 文字层。
+pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
     let mut rows: Vec<RowText> = (0..f.staves.len()).map(|_| RowText::default()).collect();
+    // 本页成行歌词（够数音节、离上面那行谱比离下面近）离上面那行谱几格：一栏头一行只有一两个音节的拿来比
+    let lyric_d: Vec<f64> = bands
+        .iter()
+        .filter_map(|b| b.above.map(|a| (b, a)))
+        .flat_map(|(b, a)| {
+            let s = &f.staves[a];
+            let z = b.below.map(|z| &f.staves[z]);
+            b.lines.iter().filter_map(move |l| strip_bar_numbers(f, b, l)).flat_map(|l| split_scripts(&l)).filter_map(move |l| {
+                let l = &l;
+                let text: String = line_chars(l).iter().map(|c| c.ch).collect();
+                let cx = l.cx();
+                let d = (l.y0 - s.bottom(cx.clamp(s.left, s.right))) / s.space();
+                let dz = z.map(|z| (z.top(cx.clamp(z.left, z.right)) - l.y1) / z.space());
+                (lyric_like(&text) && syllables(&line_chars(l)).syls.len() >= LYRIC_START && dz.is_none_or(|dz| d < dz)).then_some(d)
+            })
+        })
+        .collect();
     for b in bands {
         // 歌词链：从上面那行谱往下数。已收下的歌词行 (x0, x1, y1, 行高, 拉丁)；`blocked`：链断处那行的横向范围（它下面的不再收）
         let mut chain: Vec<(f64, f64, f64, f64, bool)> = Vec::new();
@@ -248,6 +327,10 @@ pub fn classify(f: &Layout, bands: &[Band]) -> Vec<RowText> {
         // 页脚：从版权声明那行起往下都是（版权、复印说明、网址、页码），不当歌词与记号
         let footer = lines.iter().position(|l| dolce_omr_core::text::header::is_rights(&line_chars(l).iter().map(|c| c.ch).collect::<String>())).filter(|_| b.below.is_none());
         for l in &lines[..footer.unwrap_or(lines.len())] {
+            // 续页的书眉（「2　扬琴」「扬琴　3」）：首行谱上方一行里页码与字各成一段，整行不收（小节号已剔掉）
+            if b.above.is_none() && l.segs.iter().any(|s| is_page_no(&s.text())) && l.segs.iter().any(|s| han_count(&s.text()) > 0) {
+                continue;
+            }
             let cx = l.cx();
             let d_above = b.above.map(|a| {
                 let s = &f.staves[a];
@@ -316,8 +399,13 @@ pub fn classify(f: &Layout, bands: &[Band]) -> Vec<RowText> {
                     let row = syllables(&lyric_chars);
                     // 一栏的头一行要有三个以上音节：碎墨读出来的一两个字（「二 一」）不开头
                     // 一栏的头一行：一两个音节的要像字——碎墨读出来的多是笔画极少的字（「二 一」「十」）
-                    let debris = row.syls.len() < LYRIC_START && row.syls.iter().all(|s| s.text.chars().all(|c| "一二三十丨口日中甲由田曰工上下".contains(c) || !dolce_omr_core::text::chars::is_han(c)) && s.text.chars().any(dolce_omr_core::text::chars::is_han));
-                    if !row.syls.is_empty() && !(prev.is_empty() && debris) {
+                    let debris = row.syls.len() < LYRIC_START && row.syls.iter().all(|s| s.text.chars().all(|c| DEBRIS.contains(c) || !dolce_omr_core::text::chars::is_han(c)) && s.text.chars().any(dolce_omr_core::text::chars::is_han));
+                    // 一两个音节、离下面那行谱比离上面近的：是印在下面那行谱上方的提示（「反竹」），不是上面那行的词；
+                    // 但离上面那行谱与本页别处整行歌词的头一行一样远的照收（行末弱起的「高唱」）
+                    let hint = row.syls.len() < LYRIC_START
+                        && matches!((d_above, d_below), (Some(a), Some(z)) if z < a)
+                        && !d_above.is_some_and(|d| lyric_d.iter().any(|&e| (d - e).abs() <= LYRIC_D_TOL));
+                    if !row.syls.is_empty() && !(prev.is_empty() && (debris || hint)) {
                         let latin = script_of(&row.syls.iter().map(|s| s.text.as_str()).collect::<String>()) == Script::Latin;
                         // 行号 = 上方同种文字、横向盖得住它的行数 + 1（副歌一行夹在主歌几行右边，是它那一栏的第 1 行）
                         let number = 1 + prev.iter().filter(|c| c.4 == latin).count() as u8;
@@ -345,7 +433,7 @@ pub fn classify(f: &Layout, bands: &[Band]) -> Vec<RowText> {
             // 和弦只归下面那行谱
             let chord_ok = chord_zone;
             for s in &l.segs {
-                for m in mark_of(s, to_below, chord_ok) {
+                for m in mark_of(s, to_below, chord_ok, exact) {
                     let row = if matches!(m.dir, Dir::Harmony(_) | Dir::Metronome { .. }) { b.below.unwrap_or(si) } else { si };
                     rows[row].marks.push(m);
                 }

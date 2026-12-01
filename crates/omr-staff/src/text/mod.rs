@@ -96,7 +96,7 @@ pub fn staff_labels(f: &crate::page::Layout, lines: &[lines::GeoLine]) -> Vec<Op
 pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Option<&dyn DigitReader>) -> PageText {
     let Some(ocr) = ocr else { return PageText { rows: (0..f.staves.len()).map(|_| RowText::default()).collect(), ..Default::default() } };
     let (bands, false_heads) = lines::page_bands(f, src, notes, ocr);
-    let mut rows = classify::classify(f, &bands);
+    let mut rows = classify::classify(f, &bands, false);
     let (credits, tempo) = header::page_credits(f, src, ocr);
     // 页眉里的速度记号归首行谱（那行谱上方的带里已认出节拍器的不重复记）
     if let Some(si) = (0..f.staves.len()).min_by(|&a, &b| f.staves[a].ys[0].total_cmp(&f.staves[b].ys[0])) {

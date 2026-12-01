@@ -103,6 +103,14 @@ fn better_title(ea: f64, wa: f64, eb: f64, wb: f64) -> bool {
     ea > eb * 1.25 || (ea >= eb * 0.85 && wa > wb)
 }
 
+/// 署名收尾的职能词（「朱昌耀 王爱康 曲」「杨春林编配」「台湾民谣」）。
+static ROLE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:[作編编]?[詞词曲]|[编編]配|[编編]曲|配器|改[编編]|民[谣謠]|民歌|[譯译])\s*$").unwrap());
+
+/// 以署名的职能词收尾（名字怎么分隔都不管）。
+pub fn ends_with_role(t: &str) -> bool {
+    ROLE_END.is_match(t)
+}
+
 /// 一行是不是署名（只看文字）。`smaller`：这行字比页眉里最大的字小。
 pub fn is_credit(text: &str, smaller: bool) -> bool {
     let t = text.trim();

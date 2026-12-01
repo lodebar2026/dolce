@@ -47,13 +47,15 @@ pub(super) struct Anchor {
 
 /// 一行谱的歌词与记号按 x 挂到音上。横向挨着（同一拍点）的几个和弦只留声部 1 的那个。
 /// `rests`：这一行谱的休止拍点——整行没有音（只有休止，如器乐声部开头空着）时记号挂到它们上，歌词不挂。
-pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &[Anchor], (staff, text): (usize, &RowText), same_dx: f64, han_lines: u8, ids: &mut Ids) {
+/// `bar_of`：页内 x 落在这一系统的第几小节。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &[Anchor], (staff, text): (usize, &RowText), same_dx: f64, han_lines: u8, bar_of: &dyn Fn(f64) -> usize, ids: &mut Ids) {
     if anchors.is_empty() {
         let marks_only = RowText { lyrics: Vec::new(), marks: text.marks.clone() };
         if rests.is_empty() || marks_only.marks.is_empty() {
             return;
         }
-        return attach_text(ms, rests.to_vec(), &[], (staff, &marks_only), same_dx, han_lines, ids);
+        return attach_text(ms, rests.to_vec(), &[], (staff, &marks_only), same_dx, han_lines, bar_of, ids);
     }
     anchors.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.voice.cmp(&b.voice)));
     let mut pts: Vec<Anchor> = Vec::new();
@@ -126,23 +128,52 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
     }
     for (mi, m) in text.marks.iter().enumerate() {
         let nearest = || (0..xs.len()).min_by(|&a, &b| (xs[a] - m.x).abs().total_cmp(&(xs[b] - m.x).abs())).unwrap();
+        let mut post = false;
         let at = match m.dir {
-            // 文字指示、节拍器从它的左端起管：取左端右边（容一个拍点宽）第一个音；
+            // 排练号管小节起点：取左端右边一个拍点宽处那一小节的第一个拍点（音或休止）。
+            // 它印在小节线上（左端越过小节线一点）或紧挨着小节线、比第一个音略靠右，都落在这一小节
+            Dir::Rehearsal(_) if pts.iter().chain(rests).any(|a| bar_of(a.x) == bar_of(m.x + same_dx)) => {
+                let j = bar_of(m.x + same_dx);
+                *pts.iter().chain(rests).filter(|a| bar_of(a.x) == j).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
+            }
+            // 文字指示、节拍器从它的左端起管：取左端右边（容一个拍点宽）第一个音；容差不越过小节线
+            // （跨着小节线印的「♩=132」管后一小节，不挂到前一小节末音上）。
             // 比这个音靠左、又在左端右边的休止也算（印在小节头休止上方的速度记号管这一小节），只要它在小节头、
-            // 或与这个音同一小节；休止也不给左向的容差：左端印得略早的记号不被前一小节末的休止拉回去
-            Dir::Words { .. } | Dir::Metronome { .. } => {
-                let note = pts[xs.iter().position(|&x| x >= m.x - same_dx).unwrap_or(xs.len() - 1)];
+            // 或与这个音同一小节；左端右边没有音的（整小节休止）取小节头的休止。休止也不给左向的容差：左端印得略早的记号不被前一小节末的休止拉回去
+            Dir::Words { .. } | Dir::Metronome { .. } | Dir::Rehearsal(_) => {
+                let mut k = xs.iter().position(|&x| x >= m.x - same_dx);
+                if k.is_some_and(|k| xs[k] < m.x && bar_of(xs[k]) != bar_of(m.x + same_dx)) {
+                    k = xs.iter().position(|&x| x >= m.x);
+                }
+                let note = k.map(|k| pts[k]);
                 let head = |r: &Anchor| ms[r.bar].events[r.event].onset == 0;
-                rests.iter().filter(|r| (r.bar == note.bar || head(r)) && r.x >= m.x && r.x < note.x).min_by(|a, b| a.x.total_cmp(&b.x)).copied().unwrap_or(note)
+                let rest = rests.iter().filter(|r| r.x >= m.x && note.map_or(head(r), |n| (r.bar == n.bar || head(r)) && r.x < n.x)).min_by(|a, b| a.x.total_cmp(&b.x)).copied();
+                rest.or(note).unwrap_or(pts[xs.len() - 1])
+            }
+            // 𝄋 / ⊕ 管它右边的第一个拍点：印在行中小节线上的（小节线落在字形左端与右端外一个拍点宽之间；双线记的位置偏右）落在后一小节头；
+            // 右边没有拍点的（印在行末那道线上）落在本小节末，记在最后一个拍点后
+            Dir::Segno | Dir::Coda => {
+                let j = bar_of(m.rect.right() + same_dx);
+                let first = pts.iter().chain(rests).filter(|a| bar_of(a.x) == j && a.x >= m.x - same_dx).min_by(|a, b| a.x.total_cmp(&b.x));
+                let last = pts.iter().chain(rests).filter(|a| bar_of(a.x) == bar_of(m.x)).max_by(|a, b| a.x.total_cmp(&b.x));
+                match (first, last) {
+                    (Some(a), _) => *a,
+                    (None, Some(a)) => {
+                        post = true;
+                        *a
+                    }
+                    (None, None) => pts[nearest()],
+                }
             }
             _ => pts[nearest()],
         };
         let src = match m.dir {
-            Dir::Words { .. } | Dir::Metronome { .. } => ids.src(ids.mark(staff, mi), RidKind::Words, m.rect),
+            Dir::Words { .. } | Dir::Metronome { .. } | Dir::Rehearsal(_) => ids.src(ids.mark(staff, mi), RidKind::Words, m.rect),
             Dir::Dynamics(_) => ids.src(ids.mark(staff, mi), RidKind::Dynamics, m.rect),
             _ => Src { rid: None, at: Some(ids.at(m.rect)) },
         };
-        ms[at.bar].events[at.event].pre.push(Placed { dir: m.dir.clone(), src });
+        let e = &mut ms[at.bar].events[at.event];
+        if post { &mut e.post } else { &mut e.pre }.push(Placed { dir: m.dir.clone(), src });
     }
 }
 

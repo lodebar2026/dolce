@@ -51,7 +51,7 @@ impl Ids {
                         .marks
                         .iter()
                         .map(|m| match m.dir {
-                            Dir::Words { .. } | Dir::Metronome { .. } => Some(seq.take(RidKind::Words)),
+                            Dir::Words { .. } | Dir::Metronome { .. } | Dir::Rehearsal(_) => Some(seq.take(RidKind::Words)),
                             Dir::Dynamics(_) => Some(seq.take(RidKind::Dynamics)),
                             _ => None,
                         })

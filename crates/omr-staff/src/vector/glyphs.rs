@@ -66,7 +66,17 @@ pub fn music_chars(vp: &VecPage) -> Vec<VSym> {
         let size = (c.size_scaled > 0.0).then(|| (c.bbox.w / c.size_scaled, c.bbox.h / c.size_scaled));
         let bounds = c.outline.as_deref().and_then(|s| raw_bounds(s, vp));
         let rings: &[Vec<(f64, f64)>] = if c.outline.is_some() { &o.rings } else { &[] };
-        let (name, dist) = identify(rings, bounds, size, c.unicode, Some(fam)).unwrap_or(("", u32::MAX));
+        // ToUnicode 把一个字形映成「fi」两个字（U+FB01 连字拆开，后一个没有轮廓、框与前一个重合）：码位还原成 U+FB01
+        let next = match o.src {
+            dolce_omr_core::source::vector::ObjSrc::Char(i) => vp.chars.get(i + 1),
+            _ => None,
+        };
+        let unicode = if c.unicode == 'f' as u32 && next.is_some_and(|n| n.unicode == 'i' as u32 && n.font == c.font && n.outline.as_ref().is_none_or(|s| s.is_empty()) && (n.bbox.x - c.bbox.x).abs() < 0.5 * c.bbox.w.max(1.0)) {
+            0xfb01
+        } else {
+            c.unicode
+        };
+        let (name, dist) = identify(rings, bounds, size, unicode, Some(fam)).unwrap_or(("", u32::MAX));
         out.push(VSym { obj: o.id, name, rect: vp.rect_of(&c.bbox), dist, em: c.size_scaled * vp.scale, curved: o.curved });
     }
     out
