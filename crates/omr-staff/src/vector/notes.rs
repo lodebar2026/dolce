@@ -83,7 +83,12 @@ fn acc_pos(f: &Layout, si: usize, s: &VSym, kind: Acc) -> f64 {
 }
 
 fn is_head(name: &str) -> bool {
-    matches!(name, "noteheadBlack" | "noteheadHalf" | "noteheadWhole" | "noteheadDoubleWhole")
+    matches!(name, "noteheadBlack" | "noteheadHalf" | "noteheadWhole" | "noteheadDoubleWhole") || is_cross(name)
+}
+
+/// 打击乐的叉形头（×）：按实心 / 空心 / 全音符同样成音，另记形状。
+fn is_cross(name: &str) -> bool {
+    matches!(name, "noteheadXBlack" | "noteheadXHalf" | "noteheadXWhole")
 }
 
 /// 调号串：从 `start` 起往右按位置自证一个挨一个接（升降都试，取接得多的）；回 (升降数, 右缘, 用掉的字形下标)。
@@ -284,12 +289,12 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         seen.push(key);
         let (x, y) = (s.cx(), s.cy());
         let kind = match s.name {
-            "noteheadBlack" => HeadKind::Filled,
-            "noteheadHalf" => HeadKind::Half,
+            "noteheadBlack" | "noteheadXBlack" => HeadKind::Filled,
+            "noteheadHalf" | "noteheadXHalf" => HeadKind::Half,
             _ => HeadKind::Whole,
         };
         let pos = st.pos(x, y).round() as i32;
-        let h = Head { staff: si, x, y, pos, kind, fill: 1.0, score: 1.0, acc: None, rid: None };
+        let h = Head { staff: si, x, y, pos, kind, fill: 1.0, score: 1.0, acc: None, cross: is_cross(s.name), rid: None };
         let stem = (kind != HeadKind::Whole).then(|| find_stem(ink, &h, st.space(), f.unit.thick, Some((s.rect.x.floor() as i64, s.rect.right().ceil() as i64)), &|x| claims.bar_col(si, x))).flatten();
         all.push((h, stem));
     }
@@ -308,7 +313,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         let (x, y) = (s.rect.x + hw / 2.0, if up { s.rect.bottom() - hh / 2.0 } else { s.rect.y + hh / 2.0 });
         let kind = if s.name.contains("Half") { HeadKind::Half } else { HeadKind::Filled };
         let pos = st.pos(x, y).round() as i32;
-        let h = Head { staff: si, x, y, pos, kind, fill: 1.0, score: 1.0, acc: None, rid: None };
+        let h = Head { staff: si, x, y, pos, kind, fill: 1.0, score: 1.0, acc: None, cross: false, rid: None };
         let sx = if up { s.rect.x + hw - f.unit.thick / 2.0 } else { s.rect.x + f.unit.thick / 2.0 };
         let stem = Stem { x: sx.round() as i64, top: s.rect.y.round() as i64, bottom: s.rect.bottom().round() as i64, up };
         let tails = match s.name {

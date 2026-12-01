@@ -305,7 +305,7 @@ pub fn head_near(f: &PageFrame, attrs: &[RowAttrs], si: usize, x: f64, y: f64) -
         }
     }
     let (score, hx, hy, pos) = best.filter(|b| b.0 >= floor)?;
-    let head = Head { staff: si, x: hx, y: hy, pos, kind: heads::HeadKind::Filled, fill: 1.0, score, acc: None, rid: None };
+    let head = Head { staff: si, x: hx, y: hy, pos, kind: heads::HeadKind::Filled, fill: 1.0, score, acc: None, cross: false, rid: None };
     let stem = stems::find_stem(&f.stem_ink(), &head, sp, f.unit.thick, None, &|_| false);
     let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() };
     let tails = beams::lone_tails(&f.ink, &chord, sp, f.unit.thick);

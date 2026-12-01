@@ -600,6 +600,7 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                             };
                             p
                         }).collect();
+                        let cross: Vec<Pitch> = ch.heads.iter().zip(&ps).filter(|(h, _)| h.cross).map(|(_, p)| *p).collect();
                         let sp = f.staves[i].space();
                         let mut hs: Vec<HeadSrc> = ch.heads.iter().zip(&ps).map(|(h, p)| HeadSrc { pitch: Some(*p), src: ids.src(h.rid, RidKind::Note, head_rect(h.x, h.y, sp)) }).collect();
                         // 同一时刻同一声部已经有和弦的（并排两个朝向相同的干）并进去
@@ -625,6 +626,7 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                         anchors.push(Anchor { x: ch.x, y: ch.heads[0].y, bar: j, event: ei, voice });
                         let e = &mut ms[j].events[ei];
                         e.shown.extend(shown);
+                        e.cross.extend(cross);
                         for a in &ch.arts {
                             if !e.arts.contains(a) {
                                 e.arts.push(*a);

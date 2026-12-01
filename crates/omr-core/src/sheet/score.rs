@@ -222,6 +222,9 @@ pub struct Event {
     /// 谱面上明印的临时记号（哪个音、升 1 / 降 −1 / 还原 0），写成 `<accidental>`。
     #[serde(default)]
     pub shown: Vec<(Pitch, i8)>,
+    /// 印成叉形头（×）的音，写成 `<notehead>x</notehead>`。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cross: Vec<Pitch>,
     /// 各音（休止一条）的识别 id 与源框；写出时 `<note id>` 按音高从这里取。
     #[serde(default)]
     pub src: Vec<HeadSrc>,
@@ -235,7 +238,7 @@ pub struct Event {
 
 impl Event {
     pub fn new(pitches: Vec<Pitch>, ntype: NoteType, dots: u8, stem_up: Option<bool>) -> Self {
-        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new() }
+        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new() }
     }
 
     /// 这个音（休止为 None）的识别出处。

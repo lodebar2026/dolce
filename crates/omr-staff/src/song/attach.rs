@@ -126,17 +126,23 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
     }
     for (mi, m) in text.marks.iter().enumerate() {
         let nearest = || (0..xs.len()).min_by(|&a, &b| (xs[a] - m.x).abs().total_cmp(&(xs[b] - m.x).abs())).unwrap();
-        let n = match m.dir {
-            // 文字指示、节拍器从它的左端起管：取左端右边（容一个拍点宽）第一个音
-            Dir::Words { .. } | Dir::Metronome { .. } => xs.iter().position(|&x| x >= m.x - same_dx).unwrap_or(xs.len() - 1),
-            _ => nearest(),
+        let at = match m.dir {
+            // 文字指示、节拍器从它的左端起管：取左端右边（容一个拍点宽）第一个音；
+            // 比这个音靠左、又在左端右边的休止也算（印在小节头休止上方的速度记号管这一小节），只要它在小节头、
+            // 或与这个音同一小节；休止也不给左向的容差：左端印得略早的记号不被前一小节末的休止拉回去
+            Dir::Words { .. } | Dir::Metronome { .. } => {
+                let note = pts[xs.iter().position(|&x| x >= m.x - same_dx).unwrap_or(xs.len() - 1)];
+                let head = |r: &Anchor| ms[r.bar].events[r.event].onset == 0;
+                rests.iter().filter(|r| (r.bar == note.bar || head(r)) && r.x >= m.x && r.x < note.x).min_by(|a, b| a.x.total_cmp(&b.x)).copied().unwrap_or(note)
+            }
+            _ => pts[nearest()],
         };
         let src = match m.dir {
             Dir::Words { .. } | Dir::Metronome { .. } => ids.src(ids.mark(staff, mi), RidKind::Words, m.rect),
             Dir::Dynamics(_) => ids.src(ids.mark(staff, mi), RidKind::Dynamics, m.rect),
             _ => Src { rid: None, at: Some(ids.at(m.rect)) },
         };
-        ms[pts[n].bar].events[pts[n].event].pre.push(Placed { dir: m.dir.clone(), src });
+        ms[at.bar].events[at.event].pre.push(Placed { dir: m.dir.clone(), src });
     }
 }
 

@@ -371,6 +371,9 @@ impl Builder {
                 } else {
                     n.pitch = Some(pitch_of(p));
                 }
+                if e.cross.contains(p) {
+                    n.notehead = Some("x".to_owned());
+                }
                 if let Some(&(_, a)) = e.shown.iter().find(|(q, _)| q == p) {
                     n.accidental = Some(Accidental::parse(match a {
                         2 => "double-sharp",
