@@ -439,6 +439,7 @@ impl Builder {
             articulations: (!arts.is_empty()).then_some(arts),
             fermata: e.arts.contains(&Art::Fermata).then_some(true),
             arpeggiate: e.arts.contains(&Art::Arpeggiate).then_some(true),
+            tremolo: e.arts.iter().find_map(|a| if let Art::Tremolo(n) = a { Some(*n as f64) } else { None }),
             ..Notations::default()
         };
         ch.notations = (n != Notations::default()).then_some(n);

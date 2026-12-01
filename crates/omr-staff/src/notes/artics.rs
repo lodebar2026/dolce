@@ -1,7 +1,8 @@
 //! **贴头奏法**（3.8）：延长记号、断奏点、保持线、重音。都从符号墨的墨块认——形状用记号自身的结构（拱与拱下的点、
 //! 圆点、短横、左开口的楔），位置相对它挂的那个和弦（或休止）；尺寸一律按本行线距归一。
+//! 单音震音（[`attach_tremolo`]）目前只有矢量路按字形认出斜道后挂。
 //!
-//! 琶音线、震音、倚音还没做。
+//! 琶音线、位图路的震音、倚音还没做。
 use super::RowNotes;
 use crate::frame::ink::Blob;
 use crate::page::PageFrame;
@@ -200,6 +201,44 @@ pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: d
     }
     true
 }
+
+/// 震音斜道（外框 `r`、`n` 道）挂到和弦。带干的：干的列落在斜道框里（左右各让 `TREM_STEM_X`）、框心在干的上下端之间；
+/// 没干的（全音符）：斜道框与头横向相交或空隙不过 `TREM_WHOLE_GAP`（头宽按全音符 `WHOLE_W` 算；有的排版软件画在头的右下方）、
+/// 框心纵向在最高头之上到最低头之下 `TREM_WHOLE_DY` 之内。几个和弦都够得着取横向最近的。
+/// 一道一个字的字体（Opus `tremolo1`）几个字叠在同一根干上，道数相加，至多 4。两种证据共用；挂上了回 true。
+pub fn attach_tremolo(row: &mut RowNotes, sp: f64, r: dolce_omr_core::image::Rect, n: u8) -> bool {
+    let (cx, cy) = (r.cx(), r.y + r.h / 2.0);
+    let hit = row
+        .chords
+        .iter_mut()
+        .filter_map(|c| {
+            let ok = match c.stem {
+                Some(st) => {
+                    let x = st.x as f64;
+                    x >= r.x - TREM_STEM_X * sp && x <= r.right() + TREM_STEM_X * sp && cy >= st.top as f64 && cy <= st.bottom as f64
+                }
+                None => {
+                    let (top, bot) = (c.heads[0].y, c.heads.last().unwrap().y);
+                    let gap = (c.x - cx).abs() - r.w / 2.0 - WHOLE_W / 2.0 * sp;
+                    gap <= TREM_WHOLE_GAP * sp && cy >= top - TREM_WHOLE_DY * sp && cy <= bot + TREM_WHOLE_DY * sp
+                }
+            };
+            ok.then(|| ((c.stem.map_or(c.x, |s| s.x as f64) - cx).abs(), c))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, c)) = hit else { return false };
+    match c.arts.iter_mut().find_map(|a| if let Art::Tremolo(k) = a { Some(k) } else { None }) {
+        Some(k) => *k = (*k + n).min(4),
+        None => c.arts.push(Art::Tremolo(n.min(4))),
+    }
+    true
+}
+
+/// 震音斜道：干的列在斜道框外最多这么远；全音符头宽、斜道框与全音符头的横向空隙、框心离最高 / 最低头纵向最多这么远（相对线距）。
+const TREM_STEM_X: f64 = 0.3;
+const WHOLE_W: f64 = 1.8;
+const TREM_WHOLE_GAP: f64 = 1.0;
+const TREM_WHOLE_DY: f64 = 3.0;
 
 /// 贴头记号的横向与空隙上限（相对线距）：重音放宽。
 pub fn art_reach(kind: Art) -> (f64, f64) {

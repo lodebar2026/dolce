@@ -512,6 +512,8 @@ unsafe fn text_objs(l: &Lib, obj: FPDF_PAGEOBJECT, parent: M, out: &mut Vec<(usi
 /// 谱面上三度和弦的两个符头（同一字形、同一竖列、上下只差一个线距）正好落进去，下面那个就没了。
 /// 补回：页面里没进文本页的文字对象，找同字体、同线性变换、横向不动（差不过字号的百分之一）、竖向错开（过字号一成、不出单字高）的已收对象，
 /// 照搬它的字并平移。只补单字对象（取不到丢掉的那个对象的字码，多字对象如 Finale 的「加线 + 符头」照搬会凭空多出符头）。伪粗体与 Finale 一类的重画都带横向位移，照旧不收（竖向相交按单个字的高量：多字对象的整串外框不能拿来量）。
+/// 补回的也当源、一轮轮补到没有新的：同一竖列叠了三个以上同字（Opus 一道一个字的震音斜道叠三道、三和弦的三个头），
+/// 文本页只留最下面一个，离它两格的那个要从补回的中间那个接过去。
 unsafe fn restore_overlapped(l: &Lib, page: FPDF_PAGE, out: &mut Vec<TextChar>, objs: &[usize]) {
     let mut all: Vec<(usize, M)> = Vec::new();
     for k in 0..l.b.FPDFPage_CountObjects(page) {
@@ -530,33 +532,46 @@ unsafe fn restore_overlapped(l: &Lib, page: FPDF_PAGE, out: &mut Vec<TextChar>, 
         let size = idx.iter().map(|&i| out[i].size_scaled).fold(0.0, f64::max);
         kept.push((o, m, idx, b, size));
     }
-    let mut add: Vec<TextChar> = Vec::new();
-    for &(o, m) in &all {
-        if objs.contains(&o) {
-            continue;
+    let mut pending: Vec<(usize, M)> = all.iter().copied().filter(|(o, _)| !objs.contains(o)).collect();
+    loop {
+        let mut added = false;
+        let mut rest: Vec<(usize, M)> = Vec::new();
+        for (o, m) in pending {
+            let f = font(o);
+            // 丢掉的对象取不到字码：外框大小要与源头一致（同一个字形），Finale 一类把加线也画成同字体的字，大小不同
+            let Some((w, h)) = obj_size(l, o as FPDF_PAGEOBJECT) else { continue };
+            let same_size = |k: usize| obj_size(l, k as FPDF_PAGEOBJECT).is_some_and(|(kw, kh)| (kw - w).abs() <= 0.05 * kw.max(w) && (kh - h).abs() <= 0.05 * kh.max(h));
+            let src = kept
+                .iter()
+                .filter(|k| k.2.len() == 1 && font(k.0) == f && same_lin(&k.1, &m) && same_size(k.0))
+                .map(|k| (k, m[4] - k.1[4], k.1[5] - m[5]))
+                .filter(|(k, dx, dy)| dx.abs() <= 0.01 * k.4.max(1.0) && dy.abs() > 0.1 * k.4.max(1.0) && dy.abs() < k.3 .1)
+                .min_by(|a, b| a.2.abs().total_cmp(&b.2.abs()));
+            let Some((k, dx, dy)) = src else {
+                rest.push((o, m));
+                continue;
+            };
+            let (b, size) = (k.3, k.4);
+            let mut idx = Vec::with_capacity(k.2.len());
+            for i in k.2.clone() {
+                let c = &out[i];
+                let c = TextChar {
+                    origin: (c.origin.0 + dx, c.origin.1 + dy),
+                    bbox: Rect::new(c.bbox.x + dx, c.bbox.y + dy, c.bbox.w, c.bbox.h),
+                    outline: c.outline.as_ref().map(|s| shift_segs(s, dx, dy)),
+                    ..c.clone()
+                };
+                idx.push(out.len());
+                out.push(c);
+            }
+            kept.push((o, m, idx, b, size));
+            added = true;
         }
-        let f = font(o);
-        // 丢掉的对象取不到字码：外框大小要与源头一致（同一个字形），Finale 一类把加线也画成同字体的字，大小不同
-        let Some((w, h)) = obj_size(l, o as FPDF_PAGEOBJECT) else { continue };
-        let same_size = |k: usize| obj_size(l, k as FPDF_PAGEOBJECT).is_some_and(|(kw, kh)| (kw - w).abs() <= 0.05 * kw.max(w) && (kh - h).abs() <= 0.05 * kh.max(h));
-        let src = kept
-            .iter()
-            .filter(|k| k.2.len() == 1 && font(k.0) == f && same_lin(&k.1, &m) && same_size(k.0))
-            .map(|k| (k, m[4] - k.1[4], k.1[5] - m[5]))
-            .filter(|(k, dx, dy)| dx.abs() <= 0.01 * k.4.max(1.0) && dy.abs() > 0.1 * k.4.max(1.0) && dy.abs() < k.3 .1)
-            .min_by(|a, b| a.2.abs().total_cmp(&b.2.abs()));
-        let Some((k, dx, dy)) = src else { continue };
-        for &i in &k.2 {
-            let c = &out[i];
-            add.push(TextChar {
-                origin: (c.origin.0 + dx, c.origin.1 + dy),
-                bbox: Rect::new(c.bbox.x + dx, c.bbox.y + dy, c.bbox.w, c.bbox.h),
-                outline: c.outline.as_ref().map(|s| shift_segs(s, dx, dy)),
-                ..c.clone()
-            });
+        pending = rest;
+        if !added || pending.is_empty() {
+            break;
         }
     }
-    out.extend(add);
 }
 
 fn shift_segs(segs: &[Seg], dx: f64, dy: f64) -> Vec<Seg> {

@@ -16,7 +16,32 @@ fn main() -> Result<(), String> {
             continue;
         }
         let ls: Vec<String> = vp.lines.iter().filter(|l| l.obj == o.id).map(|l| format!("({:.0},{:.0})-({:.0},{:.0})w{:.1}", l.a.0, l.a.1, l.b.0, l.b.1, l.w)).collect();
-        println!("#{} {:?} {:?} 框 {:.0},{:.0} {:.0}×{:.0} 填{} 描{:.1} 曲{} 子{} 环{} 线{:?}", o.id, o.kind, o.src, r.x, r.y, r.w, r.h, o.fill, o.stroke, o.curved, o.subpaths, o.rings.len(), ls);
+        let ch = vp.char_of(o).map(|c| format!(" {} U+{:04X}", c.font, c.unicode)).unwrap_or_default();
+        println!("#{} {:?} {:?}{ch} 框 {:.0},{:.0} {:.0}×{:.0} 填{} 描{:.1} 曲{} 子{} 环{} 线{:?}", o.id, o.kind, o.src, r.x, r.y, r.w, r.h, o.fill, o.stroke, o.curved, o.subpaths, o.rings.len(), ls);
+    }
+    // 文字层的字（含没成对象的、与别的对象重了的）
+    for (i, c) in vp.chars.iter().enumerate() {
+        let r = vp.rect_of(&c.bbox);
+        if r.right() < b[0] || r.x > b[2] || r.bottom() < b[1] || r.y > b[3] {
+            continue;
+        }
+        // 轮廓：几笔（Move 数）、全部坐标的外框（工作坐标）
+        let (mut n, mut y0, mut y1) = (0, f64::MAX, f64::MIN);
+        for sg in c.outline.iter().flatten() {
+            match *sg {
+                dolce_omr_core::source::model::Seg::Move(_, y) => {
+                    n += 1;
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+                dolce_omr_core::source::model::Seg::Line(_, y) | dolce_omr_core::source::model::Seg::Cubic(_, _, _, _, _, y) => {
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+                _ => {}
+            }
+        }
+        println!("字{i} {} U+{:04X} 框 {:.0},{:.0} {:.0}×{:.0} 轮廓{n}笔 y{:.0}~{:.0}", c.font, c.unicode, r.x, r.y, r.w, r.h, (y0 - vp.origin.1) * vp.scale, (y1 - vp.origin.1) * vp.scale);
     }
     // 认不出的字形块：签名最近的几类
     if let Some(f) = dolce_omr_staff::vector::frame_vector(&vp) {

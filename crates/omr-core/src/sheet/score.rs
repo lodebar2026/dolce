@@ -82,6 +82,8 @@ pub enum Art {
     Tenuto,
     Accent,
     Arpeggiate,
+    /// 单音震音，带斜线道数（1–4）。
+    Tremolo(u8),
 }
 
 /// 连音：`actual` 个音占 `normal` 个的时值；`start` / `stop` 标这一组的头尾。

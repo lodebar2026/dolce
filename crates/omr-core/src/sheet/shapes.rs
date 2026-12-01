@@ -123,11 +123,15 @@ const OPUS_SPECIAL_STD: Table = &[
 ];
 const OPUS_TEXT: Table = &[(0x71, "metNoteQuarterUp"), (0x70, "dynamicPiano"), (0x66, "dynamicForte"), (0x6d, "dynamicMezzo"), (0x33, "tuplet3")];
 const SONATA: Table = &[(0x6b, "flag16thUp")];
-/// Doremi（Overture 一系）：码位大体照 Sonata；谱号是 'G' / 'F'，八分休止在 0xAB，力度字母与音符同一个字体。
+/// Doremi（Overture 一系）：码位大体照 Sonata；谱号是 'G' / 'F'，八分休止在 0xAB，力度字母与音符同一个字体；震音一道一个字（0xC7）。
 const DOREMI: Table = &[
     (0x47, "gClef"), (0x46, "fClef"), (0xab, "rest8th"), (0x3b, "fermataAbove"), (0x27, "articStaccatoAbove"),
     (0x3e, "articAccentAbove"), (0x25, "segno"), (0xde, "coda"), (0x66, "dynamicForte"), (0x6d, "dynamicMezzo"), (0x70, "dynamicPiano"),
+    (0xc7, "tremolo1"),
 ];
+
+/// Anastasia（Finale 一系的中文版式）：U+00E6 是一个字画三道的震音。
+const ANASTASIA: Table = &[(0xe6, "tremolo3")];
 
 fn tables(f: Family) -> &'static [Table] {
     match f {
@@ -141,7 +145,7 @@ fn tables(f: Family) -> &'static [Table] {
         Family::Petrucci => &[OPUS, COMMON],
         Family::Sonata => &[SONATA, OPUS, COMMON],
         Family::Doremi => &[DOREMI, OPUS, COMMON],
-        Family::Anastasia => &[],
+        Family::Anastasia => &[ANASTASIA],
     }
 }
 
