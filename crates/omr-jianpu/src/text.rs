@@ -1762,9 +1762,11 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
     // det 把一行切成几框的（「祂來」|「過」、「泥土音乐《脚步》」|「（2007）」）：同高、同一横排、挨着的并回一行。
     // 两截汉字中间隔着一道 det 没框进来的破折号（「经历基督」——「作牧人」）的也并，补上「——」
     lines.sort_by(|a, b| a.x.total_cmp(&b.x));
+    recover_lone_surname(ink, ocr, &mut lines);
     let mut joined: Vec<WordLine> = Vec::new();
     for l in lines {
         let mut dashed = false;
+        let mut sep = "";
         let hit = joined.iter_mut().find(|j| {
             let ov = (j.y + j.h).min(l.y + l.h) - j.y.max(l.y);
             let hh = j.h.min(l.h);
@@ -1786,13 +1788,24 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
             if same_row && gap > 0.0 && gap <= hh * 1.5 && j.text.trim().chars().count() == 1 && j.text.trim().chars().all(is_han) && l.text.trim().chars().all(is_han) && ends_with_role(&l.text) {
                 return true;
             }
+            // 署名后面紧跟一框只有职能词的（沧海一声笑「黄霑作词」|「作曲」）：det 没框进来的顿号照补
+            if same_row && gap > 0.0 && gap <= hh * 1.5 && ends_with_role(&j.text) && ROLE_ONLY.is_match(&l.text) {
+                if !l.text.trim_start().starts_with(['、', '，', ',', '/', '／']) && {
+                    let (xa, xb) = ((j.x + j.w).ceil() as i64 + 1, l.x.floor() as i64 - 1);
+                    let (ya, yb) = (j.y.max(l.y).round() as i64, (j.y + j.h).min(l.y + l.h).round() as i64);
+                    (xa..=xb).any(|x| (ya..=yb).any(|y| ink.at(x, y)))
+                } {
+                    sep = "、";
+                }
+                return true;
+            }
             dashed = same_row && gap > hh * 0.3 && gap <= hh * 3.0 && j.text.chars().last().is_some_and(is_han) && l.text.chars().next().is_some_and(is_han) && dash_between(ink, j.x + j.w, l.x, j.y.max(l.y), (j.y + j.h).min(l.y + l.h));
             dashed
         });
         match hit {
             Some(j) => {
                 let latin = j.text.chars().last().is_some_and(|c| c.is_ascii_alphanumeric()) && l.text.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-                j.text = format!("{}{}{}", j.text, if dashed { "——" } else if latin { " " } else { "" }, l.text);
+                j.text = format!("{}{}{}", j.text, if dashed { "——" } else if latin { " " } else { sep }, l.text);
                 let (x1, y1) = ((j.x + j.w).max(l.x + l.w), (j.y + j.h).max(l.y + l.h));
                 j.y = j.y.min(l.y);
                 j.w = x1 - j.x;
@@ -2382,6 +2395,61 @@ fn box_spaces(ink: &Ink, none: &Claims, b: &Rect, chars: &[Ch]) -> Vec<Ch> {
 
 /// 署名行里的职能词（有它才在汉字之间按空当补空格）。
 static CREDIT_ROLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[词詞曲译譯编編]").unwrap());
+
+/// 只有职能词（可带打头的分隔号）的一框：「作曲」「、作曲」「词曲」。
+static ROLE_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[、，,/／]?\s*(?:[作編编]?[詞词曲])+\s*$").unwrap());
+/// 名字只剩一个字的后缀式署名：「霑作词」「耳作曲」。
+static LONE_NAME_ROLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\p{Han}\s*(?:[作編编]?[詞词曲])(?:\s*[、，,/／]?\s*(?:[作編编]?[詞词曲]))*\s*$").unwrap());
+
+/// 两字名拉开对齐、det 漏框了打头的姓（沧海一声笑「黄　霑作词」：水印斜压在「黄」上，det 只框到「霑作词」）：
+/// 单字成不了人名，往左一个半字高里找一块字大小的墨（不落在别的框里），单独送 rec，读出一个汉字就补到名字前头、框往左扩
+fn recover_lone_surname(ink: &Ink, ocr: &CachedOcr, lines: &mut [WordLine]) {
+    for i in 0..lines.len() {
+        let l = &lines[i];
+        if !LONE_NAME_ROLE.is_match(&l.text) {
+            continue;
+        }
+        let h = l.h;
+        let (ya, yb) = (l.y.round() as i64, (l.y + l.h).round() as i64);
+        let (xa, xb) = ((l.x - h * 2.2).round().max(0.0) as i64, (l.x - h * 0.15).round() as i64);
+        let col = |x: i64| (ya..yb).any(|y| ink.at(x, y));
+        // 从右往左：第一道墨列起，字里的空白列不过 0.3 字高
+        let Some(x1) = (xa..=xb).rev().find(|&x| col(x)) else { continue };
+        let mut x0 = x1;
+        let mut blank = 0;
+        for x in (xa..x1).rev() {
+            if col(x) {
+                x0 = x;
+                blank = 0;
+            } else {
+                blank += 1;
+                if blank as f64 > h * 0.3 {
+                    break;
+                }
+            }
+        }
+        let w = (x1 - x0 + 1) as f64;
+        let rows: Vec<i64> = (ya..yb).filter(|&y| (x0..=x1).any(|x| ink.at(x, y))).collect();
+        let ink_h = rows.last().map_or(0.0, |&b| (b - rows[0] + 1) as f64);
+        if w < h * 0.5 || w > h * 1.3 || ink_h < h * 0.5 {
+            continue;
+        }
+        let r = Rect::new(x0 as f64 - 2.0, l.y, w + 4.0, l.h);
+        if lines.iter().enumerate().any(|(k, o)| k != i && o.x < r.x + r.w && o.x + o.w > r.x && o.y < r.y + r.h && o.y + o.h > r.y) {
+            continue;
+        }
+        let strip = ink.strip(&r, 0);
+        let Ok(got) = crate::read::line(ink, ocr, &crate::read::strip_frame(&r, 0), || strip.clone()) else { continue };
+        let t: String = got.iter().map(|c| c.ch.as_str()).collect();
+        if t.chars().count() != 1 || !t.chars().all(is_han) {
+            continue;
+        }
+        let l = &mut lines[i];
+        l.text = format!("{}{}", fold(t.chars().next().unwrap()), l.text.trim_start());
+        l.w = l.x + l.w - r.x;
+        l.x = r.x;
+    }
+}
 
 /// 汉字与汉字之间的空当比本行字间白的中位宽出一倍、又不窄于四分之一字高的，补一个空格（「盛晓玫 词曲」「刘廷芳 杨荫浏」）。
 fn han_gaps(chars: &[Ch], h: f64) -> String {
