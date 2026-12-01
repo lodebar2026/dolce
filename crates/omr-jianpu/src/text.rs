@@ -10,7 +10,7 @@ use dolce_omr_core::geom::median;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::ocr::cache::CachedOcr;
 use dolce_omr_core::text::chars::{han_count, is_han};
-use dolce_omr_core::text::header::{credits, CreditType, WordLine};
+use dolce_omr_core::text::header::{credits, ends_with_role, CreditType, WordLine};
 use dolce_omr_core::text::lyrics::{align, align_phrases, phrase_lens, syllables};
 use dolce_omr_core::text::spaces::{box_ink, recover_spaces, spread_all};
 use dolce_omr_core::text::{chords, words, Ch};
@@ -1781,6 +1781,11 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
             if same_row && gap <= hh * 0.1 && gap >= -hh {
                 return true;
             }
+            // 两字名中间空一格（与三字名对齐，「田　汉作词」「聂　耳作曲」，issue 47）：det 把姓单框出来。
+            // 左框是一个汉字、右框以职能词收尾、中间空当不过一字半的，是同一条署名
+            if same_row && gap > 0.0 && gap <= hh * 1.5 && j.text.trim().chars().count() == 1 && j.text.trim().chars().all(is_han) && l.text.trim().chars().all(is_han) && ends_with_role(&l.text) {
+                return true;
+            }
             dashed = same_row && gap > hh * 0.3 && gap <= hh * 3.0 && j.text.chars().last().is_some_and(is_han) && l.text.chars().next().is_some_and(is_han) && dash_between(ink, j.x + j.w, l.x, j.y.max(l.y), (j.y + j.h).min(l.y + l.h));
             dashed
         });
@@ -2122,8 +2127,9 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
         if off == 0 && c.chars().all(|ch| is_han(ch) || ch.is_ascii_digit() || ch.is_whitespace() || "-–—、，,·".contains(ch)) {
             // 全汉字署名：按空当重排
             let mut out = String::new();
+            // 打头单个字后面的空当是两字名拉开对齐（「田　汉作词」，issue 47）：单字成不了人名，不补
             for (k, ch) in compact.iter().enumerate() {
-                if k > 0 && wide(k) {
+                if k > 1 && wide(k) {
                     out.push(' ');
                 }
                 out.push(*ch);
