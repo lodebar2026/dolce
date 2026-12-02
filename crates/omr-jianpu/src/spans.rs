@@ -52,50 +52,58 @@ pub fn arcs(ink: &Ink, row: &RowFrame, rn: &mut RowNotes, y_min: f64, ocr: &Cach
     // 行的右界：末条小节线或末音右缘
     let row_right = rn.barline_xs.iter().copied().chain(rn.nums.iter().map(|n| n.bbox.right())).fold(f64::MIN, f64::max);
     let first_left = rn.nums[0].bbox.x;
-    let hh = (yb - ya) as usize;
     let thin = (THIN * h).round().max(2.0) as i64;
-    // 细墨掩膜：数字顶以上、纵向墨段不厚的墨
-    let mut mask = vec![0u8; w * hh];
     // 数字之间的列放到数字顶下 0.25 字号：低平的弧两端落到与数字顶齐平（四声部圣哉三一歌「(1̇ 5)」）
     let gap = (h * 0.25).round() as i64;
     let in_num = |x: i64| rn.nums.iter().any(|n| x as f64 >= n.bbox.x - 2.0 && (x as f64) < n.bbox.right() + 2.0) || rn.barline_xs.iter().any(|&b| (b - x as f64).abs() <= h * 0.2);
-    for x in 0..w as i64 {
-        let lim = (row.top_at(x as f64) - 1.0).floor() as i64 + if x as f64 > first_left && (x as f64) < row_right && !in_num(x) { gap } else { 0 };
-        let mut y = ya;
-        while y < lim.min(yb) {
-            if !ink.at(x, y) {
-                y += 1;
-                continue;
-            }
-            let a = y;
-            while ink.at(x, y) {
-                y += 1;
-            }
-            // 墨段从上面的带外伸进来的（上一行的字）也按整段长算
-            let mut top = a;
-            while a == ya && ink.at(x, top - 1) && a - top <= thin {
-                top -= 1;
-            }
-            if y - top <= thin && y <= lim + 1 {
-                for yy in a..y.min(yb) {
-                    mask[(yy - ya) as usize * w + x as usize] = 1;
+    // 细墨掩膜（带顶 ya 起）追出的笔画
+    let traced = |ya: i64| -> Vec<Stroke> {
+        let hh = (yb - ya) as usize;
+        // 细墨掩膜：数字顶以上、纵向墨段不厚的墨
+        let mut mask = vec![0u8; w * hh];
+        for x in 0..w as i64 {
+            let lim = (row.top_at(x as f64) - 1.0).floor() as i64 + if x as f64 > first_left && (x as f64) < row_right && !in_num(x) { gap } else { 0 };
+            let mut y = ya;
+            while y < lim.min(yb) {
+                if !ink.at(x, y) {
+                    y += 1;
+                    continue;
+                }
+                let a = y;
+                while ink.at(x, y) {
+                    y += 1;
+                }
+                // 墨段从上面的带外伸进来的（上一行的字）也按整段长算
+                let mut top = a;
+                while a == ya && ink.at(x, top - 1) && a - top <= thin {
+                    top -= 1;
+                }
+                if y - top <= thin && y <= lim + 1 {
+                    for yy in a..y.min(yb) {
+                        mask[(yy - ya) as usize * w + x as usize] = 1;
+                    }
                 }
             }
         }
-    }
-    // 已认作八度点的独立小块不是弧的一截：弧端落在高音点旁边时，点被接进笔画成了回折，整道弧被丢（迦南 1790「(6 1̇)」）
-    for c in ink.comps().iter().filter(|c| rn.nums.iter().any(|n| n.oct_dots.iter().any(|o| o.0 == c.id))) {
-        for y in (c.rect.y as i64).max(ya)..(c.rect.bottom().ceil() as i64).min(yb) {
-            for x in (c.rect.x as i64).max(0)..(c.rect.right().ceil() as i64).min(w as i64) {
-                if ink.owns(c, x, y) {
-                    mask[(y - ya) as usize * w + x as usize] = 0;
+        // 已认作八度点的独立小块不是弧的一截：弧端落在高音点旁边时，点被接进笔画成了回折，整道弧被丢（迦南 1790「(6 1̇)」）
+        for c in ink.comps().iter().filter(|c| rn.nums.iter().any(|n| n.oct_dots.iter().any(|o| o.0 == c.id))) {
+            for y in (c.rect.y as i64).max(ya)..(c.rect.bottom().ceil() as i64).min(yb) {
+                for x in (c.rect.x as i64).max(0)..(c.rect.right().ceil() as i64).min(w as i64) {
+                    if ink.owns(c, x, y) {
+                        mask[(y - ya) as usize * w + x as usize] = 0;
+                    }
                 }
             }
         }
-    }
-    let raw = trace(&mask, w, hh, (h * 0.15).max(3.0) as usize);
-    let tol = JoinTol { max_gap: (h * 0.45) as i64, dy: h * 0.12, dy_per_gap: 0.35, span: (h * 0.3).max(3.0) as usize };
-    let strokes: Vec<Stroke> = join_all(raw, tol, &|_, _| true);
+        let raw = trace(&mask, w, hh, (h * 0.15).max(3.0) as usize);
+        let tol = JoinTol { max_gap: (h * 0.45) as i64, dy: h * 0.12, dy_per_gap: 0.35, span: (h * 0.3).max(3.0) as usize };
+        join_all(raw, tol, &|_, _| true)
+    };
+    let strokes: Vec<Stroke> = traced(ya);
+    // 外弧罩着内弧（泥土音乐 107「(6̣ (1 1 -))」：长弧 6̣→第二个 1，底下小弧 1→1 同一个落脚音）：外弧要让开内弧、拱得更高，
+    // 弧顶出了上面的带（数字顶上一个半字号），只追到一截脚。带顶再抬半个字号另追一遍，下面只收罩着已认出的内弧的
+    let ya2 = y_min.max(top_min - h * 2.0).max(0.0) as i64;
+    let lifted: Vec<Stroke> = if ya2 < ya { traced(ya2) } else { Vec::new() };
     arc_dots(ink, row, rn, &strokes, ya);
     // 候选弧：(左端音, 右端音, 宽, 弧顶中点) 与对应的笔画下标
     let mut found: Vec<(usize, usize, f64, (f64, f64))> = Vec::new();
@@ -260,6 +268,40 @@ pub fn arcs(ink: &Ink, row: &RowFrame, rn: &mut RowNotes, y_min: f64, ocr: &Cach
         }
         found.push((i, j, s.width(), ((ax + bx) / 2.0, ay.min(by) - arch)));
         found_strokes.push(vec![si]);
+    }
+    // 罩着内弧的外弧（见上 `lifted`）：弧顶出了原来的带，弧形同一般的弧，两端落在音上方一个半字号内（内弧把它垫高），
+    // 罩着的音里有一道已认出的弧、外弧整段压在那道弧顶上方 0.15 字号以上
+    if !found.is_empty() {
+        let near = |x: f64| rn.nums.iter().enumerate().map(|(i, n)| (i, (n.bbox.cx() - x).abs())).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|p| p.1 <= h * 0.9).map(|p| p.0);
+        let mut outer: Vec<(usize, usize, f64, (f64, f64))> = Vec::new();
+        for s in &lifted {
+            // 弧顶在原来的带里的，第一遍已经追过整笔（首尾相接两道弧接成的一笔劈开后不留整道，2252「(2_ (3_) 3)」），不再收
+            if s.width() < h * MIN_W || s.top() as i64 + ya2 >= ya {
+                continue;
+            }
+            let sh = s.shape();
+            let (arch, up) = sh.arch();
+            if !up || arch < h * MIN_ARCH || arch < s.width() * 0.025 || arch > h * 1.3 || sh.back() > arch * 0.35 || sh.thick > h * 0.2 || sh.peak < 0.12 || sh.peak > 0.88 || sh.slope().abs() > 0.35 {
+                continue;
+            }
+            let (ax, ay) = (sh.a.0, sh.a.1 + ya2 as f64);
+            let (bx, by) = (sh.b.0, sh.b.1 + ya2 as f64);
+            if row.top_at(ax) - ay > h * 1.5 || row.top_at(bx) - by > h * 1.5 {
+                continue;
+            }
+            let (Some(i), Some(j)) = (near(ax), near(bx)) else { continue };
+            let top = ay.min(by) - arch;
+            if i >= j || found.iter().chain(outer.iter()).any(|f| f.0 == i && f.1 == j) {
+                continue;
+            }
+            if found.iter().any(|f| i <= f.0 && f.1 <= j && (f.0, f.1) != (i, j) && top < f.3 .1 - h * 0.15) {
+                outer.push((i, j, s.width(), ((ax + bx) / 2.0, top)));
+            }
+        }
+        for f in outer {
+            found.push(f);
+            found_strokes.push(Vec::new());
+        }
     }
     // 中间断开、缺口里嵌小号数字的连音弧「⌒3⌒」（诗歌本 1）：左半往右升、右半往右落，缺口两个半字号内（青年诗歌 192 缺口里的小 3 两边留白宽）、两半里端高低相近——拼成一道，只留作多连音候选
     {
