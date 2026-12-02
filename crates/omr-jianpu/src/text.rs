@@ -1763,6 +1763,7 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
     // 两截汉字中间隔着一道 det 没框进来的破折号（「经历基督」——「作牧人」）的也并，补上「——」
     lines.sort_by(|a, b| a.x.total_cmp(&b.x));
     recover_lone_surname(ink, ocr, &mut lines);
+    join_letter_spaced(&mut lines);
     let mut joined: Vec<WordLine> = Vec::new();
     for l in lines {
         let mut dashed = false;
@@ -2141,8 +2142,9 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
             // 全汉字署名：按空当重排
             let mut out = String::new();
             // 打头单个字后面的空当是两字名拉开对齐（「田　汉作词」，issue 47）：单字成不了人名，不补
+            // 职能词里面的空当也不补：分散对齐把「作　　词」拉开，空当落在职能词中间
             for (k, ch) in compact.iter().enumerate() {
-                if k > 1 && wide(k) {
+                if k > 1 && wide(k) && role_at.is_none_or(|at| k <= at) {
                     out.push(' ');
                 }
                 out.push(*ch);
@@ -2400,6 +2402,59 @@ static CREDIT_ROLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[词詞曲�
 static ROLE_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[、，,/／]?\s*(?:[作編编]?[詞词曲])+\s*$").unwrap());
 /// 名字只剩一个字的后缀式署名：「霑作词」「耳作曲」。
 static LONE_NAME_ROLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\p{Han}\s*(?:[作編编]?[詞词曲])(?:\s*[、，,/／]?\s*(?:[作編编]?[詞词曲]))*\s*$").unwrap());
+
+/// 字距拉开（分散对齐）的署名：右上角几行署名撑成同宽（「祝　国　光作　　词」与下行「旷野歌谱网整理制作」两端对齐），
+/// det 一字一框、两字一框地切成一排碎框，字间空当近两个字高，贴着才并、单字姓并那两道门都过不去。
+/// 同排、字高相当、每框一两个汉字、相邻空当不过两个字高的一串，前面几框都不以职能词收尾、拼起来以职能词收尾的，
+/// 并成一条署名。至少三框：两框的（「田　汉作词」）走单字姓那道门
+fn join_letter_spaced(lines: &mut Vec<WordLine>) {
+    let short = |l: &WordLine| {
+        let t = l.text.trim();
+        (1..=2).contains(&t.chars().count()) && t.chars().all(is_han)
+    };
+    let joined_text = |run: &[usize], lines: &[WordLine]| run.iter().map(|&k| lines[k].text.trim()).collect::<String>();
+    let mut used = vec![false; lines.len()];
+    let mut out: Vec<WordLine> = Vec::new();
+    for i in 0..lines.len() {
+        if used[i] {
+            continue;
+        }
+        let mut run = vec![i];
+        if short(&lines[i]) && !ends_with_role(&lines[i].text) {
+            loop {
+                let cur = &lines[*run.last().unwrap()];
+                let next = (0..lines.len())
+                    .filter(|&k| !used[k] && !run.contains(&k) && short(&lines[k]))
+                    .map(|k| (k, lines[k].x - (cur.x + cur.w)))
+                    .filter(|&(k, gap)| {
+                        let l = &lines[k];
+                        let hh = cur.h.min(l.h);
+                        let ov = (cur.y + cur.h).min(l.y + l.h) - cur.y.max(l.y);
+                        ov >= hh * 0.6 && (cur.h - l.h).abs() <= hh * 0.3 && gap > 0.0 && gap <= hh * 2.0
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                let Some((k, _)) = next else { break };
+                run.push(k);
+                if ends_with_role(&joined_text(&run, lines)) {
+                    break;
+                }
+            }
+        }
+        let text = joined_text(&run, lines);
+        if run.len() >= 3 && ends_with_role(&text) {
+            let x0 = run.iter().map(|&k| lines[k].x).fold(f64::MAX, f64::min);
+            let y0 = run.iter().map(|&k| lines[k].y).fold(f64::MAX, f64::min);
+            let x1 = run.iter().map(|&k| lines[k].x + lines[k].w).fold(f64::MIN, f64::max);
+            let y1 = run.iter().map(|&k| lines[k].y + lines[k].h).fold(f64::MIN, f64::max);
+            run.iter().for_each(|&k| used[k] = true);
+            out.push(WordLine { text, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+        } else {
+            used[i] = true;
+            out.push(lines[i].clone());
+        }
+    }
+    *lines = out;
+}
 
 /// 两字名拉开对齐、det 漏框了打头的姓（沧海一声笑「黄　霑作词」：水印斜压在「黄」上，det 只框到「霑作词」）：
 /// 单字成不了人名，往左一个半字高里找一块字大小的墨（不落在别的框里），单独送 rec，读出一个汉字就补到名字前头、框往左扩
