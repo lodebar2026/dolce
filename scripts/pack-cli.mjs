@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // 把识谱命令行打成**自包含**分发包：解压即用，不联网、不装依赖，也不要 Node。
 //
-// 包里：Rust 命令行 `dolce`（crates/cli：识别、各格式写出、参照歌词互证、歌本切分都在里面，ONNX Runtime 静态链入）
+// 包里：Rust 命令行 `dolce`（crates/cli：识别、各格式写出、参照歌词互证、歌本切分都在里面）
 //      + PDFium 动态库 + `models/`（OCR 模型）+ README（Windows 另内置 VC++ 运行库）。
+//      ONNX Runtime：x86_64 的 Windows / Linux 带官方动态库（onnxruntime.dll / libonnxruntime.so，程序按同目录绝对路径加载；
+//      静态库按 AVX2 编、老 CPU 起不来，见 crates/omr-core/Cargo.toml），其余平台静态链入。
 //
 // 用法（从仓库根跑）：
 //   node scripts/pack-cli.mjs                                 # 当前平台（识别程序没编就当场 cargo build --release）
@@ -12,7 +14,8 @@
 //
 // 识别程序与 PDFium 都是原生的，**不能交叉打包**：别的平台的 `dolce` 按
 // `crates/target/<三元组>/release/` → `--bin-dir=目录` 找，PDFium 按 `~/.cache/dolce-pdfium/<构建号>/<三元组>/`
-// （omr-core 的构建脚本（pdf 特性）编那个目标时下载）→ `--pdfium-dir=目录` 找；缺了就报错，不打半成品。
+// （omr-core 的构建脚本（pdf 特性）编那个目标时下载）→ `--pdfium-dir=目录` 找，onnxruntime 按
+// `~/.cache/dolce-ort/<版本>/<三元组>/`（同一构建脚本（native 特性）下载）→ `--ort-dir=目录` 找；缺了就报错，不打半成品。
 //
 // 产物：out/pkg/dolce-cli-<版本>-<os>-<cpu>.{tar.gz|zip}（解出来是同名目录）
 import { readFile, writeFile, mkdir, rm, cp, readdir, chmod, stat } from "node:fs/promises";
@@ -28,14 +31,16 @@ const NAME = "dolce-cli";
 const OUT = join(ROOT, "out/pkg");
 /** 与 crates/omr-core/build.rs 同一个构建号 */
 const PDFIUM_BUILD = "7881";
+/** 与 crates/omr-core/build.rs 的 ORT_VERSION 一致 */
+const ORT_VERSION = "1.31.1";
 
 /** 目标 → Rust 三元组、PDFium 库名。 */
 const TARGETS = {
   "darwin-arm64": { triple: "aarch64-apple-darwin", lib: "libpdfium.dylib" },
   "darwin-x64": { triple: "x86_64-apple-darwin", lib: "libpdfium.dylib" },
-  "linux-x64": { triple: "x86_64-unknown-linux-gnu", lib: "libpdfium.so" },
+  "linux-x64": { triple: "x86_64-unknown-linux-gnu", lib: "libpdfium.so", ort: "libonnxruntime.so" },
   "linux-arm64": { triple: "aarch64-unknown-linux-gnu", lib: "libpdfium.so" },
-  "win32-x64": { triple: "x86_64-pc-windows-msvc", lib: "pdfium.dll" },
+  "win32-x64": { triple: "x86_64-pc-windows-msvc", lib: "pdfium.dll", ort: "onnxruntime.dll" },
   "win32-arm64": { triple: "aarch64-pc-windows-msvc", lib: "pdfium.dll" },
 };
 const HOST = `${process.platform}-${process.arch}`;
@@ -49,6 +54,7 @@ const KEEP = argv.includes("--keep");
 const CRT = !argv.includes("--no-crt"); // Windows 包内置 VC++ 运行库（app-local），见 vcredist.mjs
 const BIN_DIR = opt("bin-dir", null);
 const PDFIUM_DIR = opt("pdfium-dir", null);
+const ORT_DIR = opt("ort-dir", null);
 const targets = opt("targets", HOST).split(",").map((t) => t.trim());
 
 for (const t of targets) {
@@ -97,6 +103,16 @@ function findPdfium(target) {
   return { path: hit, lib };
 }
 
+/** 运行时加载的 onnxruntime 动态库（只有走 load-dynamic 的目标有；其余返回 null）。 */
+function findOrt(target) {
+  const { triple, ort } = TARGETS[target];
+  if (!ort) return null;
+  const cands = [ORT_DIR && join(ORT_DIR, ort), join(homedir(), ".cache/dolce-ort", ORT_VERSION, triple, ort)].filter(Boolean);
+  const hit = cands.find((p) => existsSync(p));
+  if (!hit) throw new Error(`缺 ${target} 的 onnxruntime（找过：${cands.join("、")}）——编那个目标时 omr-core 的构建脚本（native 特性）会下载，或用 --ort-dir 指过来`);
+  return { path: hit, lib: ort };
+}
+
 /** 递归找出包里的 Windows 原生二进制（dll / exe），返回 [绝对路径, 依赖的 DLL 名]。 */
 async function scanPe(dir, out = []) {
   for (const e of await readdir(dir, { withFileTypes: true })) {
@@ -140,9 +156,9 @@ async function installCrt(dir, cpu) {
   if (!n) console.log("内置 VC++ 运行库：包里没有依赖 CRT 的二进制，跳过");
 }
 
-async function verify(dir, os, exe, lib) {
+async function verify(dir, os, exe, lib, ort) {
   const problems = [];
-  for (const f of [exe, lib, "Bravura.otf", "BravuraText.otf", "models/ppocrv6_dict.txt", "README.md"]) {
+  for (const f of [exe, lib, ...(ort ? [ort] : []), "Bravura.otf", "BravuraText.otf", "models/ppocrv6_dict.txt", "README.md"]) {
     if (!existsSync(join(dir, f))) problems.push(`缺 ${f}`);
   }
   if (CRT && os === "win32") {
@@ -215,8 +231,9 @@ ${run} --help                         ${c} 全部参数
 \`--dry-run\` 只出报告不写图。转曲矢量 PDF 出 \`曲号 曲名.png\`（\`--dpi\`，缺省 300）；加 \`--recognize\` 切完逐首识别（回原书取矢量对象），
 \`-f\` 选格式（缺省 \`musicxml\`），与图片同名放在一起。
 
-环境变量：\`OMR_MODELS\` 指定模型目录（缺省包内 \`models/\`）。
-${win ? `\n${CRT ? "识谱程序动态链接 VC++ 运行库，本包已把它们放在同目录内置，不必另装 Microsoft Visual C++ 可再发行组件。" : "需要 Microsoft Visual C++ 2015–2022 可再发行组件。"}\n输出编码为 UTF-8，用 \`-o\` 写文件最稳；直接看 stdout 的话先 \`chcp 65001\`。\n` : ""}${linux ? "\n要求 glibc 2.39 及以上（Ubuntu 24.04、Debian 13、Fedora 40 及更新的发行版）与系统自带的 libstdc++。\n" : ""}`;
+环境变量：\`OMR_MODELS\` 指定模型目录（缺省包内 \`models/\`）；\`DOLCE_OCR_SESS\` × \`DOLCE_OCR_THREADS\` 是 OCR 的并行会话数与每会话线程数
+（缺省 3 × 3，核多的机器可调大线程数）。
+${TARGETS[`${os}-${cpu}`]?.ort ? `\n\`${TARGETS[`${os}-${cpu}`].ort}\`（ONNX Runtime）要与程序放在同一目录；也可用 \`ORT_DYLIB_PATH\` 指定，版本不低于 1.31。\n` : ""}${win ? `\n${CRT ? "识谱程序动态链接 VC++ 运行库，本包已把它们放在同目录内置，不必另装 Microsoft Visual C++ 可再发行组件。" : "需要 Microsoft Visual C++ 2015–2022 可再发行组件。"}\n输出编码为 UTF-8，用 \`-o\` 写文件最稳；直接看 stdout 的话先 \`chcp 65001\`。\n` : ""}${linux ? "\n要求 glibc 2.39 及以上（Ubuntu 24.04、Debian 13、Fedora 40 及更新的发行版）与系统自带的 libstdc++。\n" : ""}`;
 }
 
 async function build(target) {
@@ -226,6 +243,7 @@ async function build(target) {
   console.log(`\n===== ${target} =====`);
   const bin = findBin(target);
   const pdfium = findPdfium(target);
+  const ort = findOrt(target);
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
 
@@ -233,18 +251,19 @@ async function build(target) {
   await cp(bin.path, join(dir, bin.exe));
   await chmod(join(dir, bin.exe), 0o755);
   await cp(pdfium.path, join(dir, pdfium.lib));
+  if (ort) await cp(ort.path, join(dir, ort.lib));
   for (const font of ["Bravura.otf", "BravuraText.otf"]) {
     await cp(join(ROOT, "public", "redist", font), join(dir, font));
   }
   // 2. 模型
   await mkdir(join(dir, "models"), { recursive: true });
   for (const f of await readdir(join(ROOT, "public", "redist", "ocr"))) await cp(join(ROOT, "public", "redist", "ocr", f), join(dir, "models", f));
-  console.log(`识别程序 ${await du(join(dir, bin.exe))}、PDFium ${await du(join(dir, pdfium.lib))}、模型 ${await du(join(dir, "models"))}`);
+  console.log(`识别程序 ${await du(join(dir, bin.exe))}、PDFium ${await du(join(dir, pdfium.lib))}${ort ? `、onnxruntime ${await du(join(dir, ort.lib))}` : ""}、模型 ${await du(join(dir, "models"))}`);
 
   if (CRT && os === "win32") await installCrt(dir, cpu);
   await writeFile(join(dir, "README.md"), readme(os, cpu));
 
-  const problems = await verify(dir, os, bin.exe, pdfium.lib);
+  const problems = await verify(dir, os, bin.exe, pdfium.lib, ort?.lib);
   if (problems.length) {
     console.error(`✗ ${target} 校验不过：${problems.join("；")}`);
     return { target, ok: false };

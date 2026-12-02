@@ -68,18 +68,21 @@ pub fn model_dir() -> PathBuf {
 }
 
 /// 识别用的 OCR：模型取 [`model_dir`]，给了 `cache` 就把结果按送检画面内容寻址落在那里（第二次起不推理），否则只在内存里。
-pub fn open_ocr(cache: Option<&Path>) -> Result<CachedOcr, String> {
+/// `exact`：回归与开发对拍用，每会话 1 线程（多线程浮点累加次序不定，末位差会让两可的判断翻转，见 omr-core `ocr::native`）；
+/// 否则（`omr` / `split` 这些用户命令）同桌面版 3 会话 × 3 线程。`run` 给私有仓库的回归脚本用（与回归共用 OCR 缓存），算 exact。
+pub fn open_ocr(cache: Option<&Path>, exact: bool) -> Result<CachedOcr, String> {
     let dir = model_dir();
     let dict = std::fs::read_to_string(dir.join("ppocrv6_dict.txt")).map_err(|e| format!("读 OCR 字典（{}）：{e}", dir.display()))?;
     let cache = cache.map_or_else(OcrCache::memory, OcrCache::open);
-    // 会话池与桌面版同名的环境变量可调（桌面缺省 3 × 3，见 src-tauri/src/omr.rs），测速时照桌面配置跑
+    // 会话池与桌面版同名的环境变量可调（桌面缺省 3 × 3，见 src-tauri/src/omr.rs）
     let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).filter(|&v| v > 0).unwrap_or(d);
-    Ok(CachedOcr::new(Some(Ocr::new(Box::new(NativeInfer::new(&dir, env("DOLCE_OCR_SESS", 8), env("DOLCE_OCR_THREADS", 1))), &dict)), cache))
+    let (sess, threads) = if exact { (8, 1) } else { (3, 3) };
+    Ok(CachedOcr::new(Some(Ocr::new(Box::new(NativeInfer::new(&dir, env("DOLCE_OCR_SESS", sess), env("DOLCE_OCR_THREADS", threads))), &dict)), cache))
 }
 
 /// `dolce recognize staff 文件 [--out=目录]`：识别一个五线谱文件，写出 `<曲>.musicxml`（带识别 id）与 `<曲>.review.json`（核对 JSON，交 web `omrrust/adapter.ts`）。
 fn one_staff(file: &str, out: &str) -> Result<(), String> {
-    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/session.json")))?;
+    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/session.json")), true)?;
     let t0 = std::time::Instant::now();
     let srcs = sources(Path::new(file))?;
     let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(&ocr))).collect();
@@ -108,7 +111,7 @@ pub fn one(args: &[String]) -> Result<(), String> {
     }
     let render = args.iter().any(|a| a == "--render");
     let out = args.iter().find_map(|a| a.strip_prefix("--out="));
-    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/jianpu.json")))?;
+    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/jianpu.json")), true)?;
     let path = Path::new(file);
     let t0 = std::time::Instant::now();
     let score = if render {
@@ -159,7 +162,7 @@ pub fn session(args: &[String]) -> Result<(), String> {
     };
     let out = std::path::PathBuf::from(val("out").unwrap_or_else(|| "session-out".into()));
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/session.json")))?;
+    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/session.json")), true)?;
     let srcs = sources(Path::new(file))?;
     let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(&ocr))).collect();
     ocr.cache.save()?;

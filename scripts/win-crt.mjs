@@ -3,12 +3,13 @@
 // vc_redist。DLL 怎么从官方 vc_redist.exe 里纯 Node 抠出来、分发许可如何 —— 见 vcredist.mjs。
 //
 //   node scripts/win-crt.mjs                       # 提取到 src-tauri/crt/（打包前跑）
-//   node scripts/win-crt.mjs --verify=<exe|dll>    # 校验该二进制要的 CRT 都在清单里
+//   node scripts/win-crt.mjs --verify=<exe|dll> …  # 校验这些二进制要的 CRT 都在清单里（可给多个）
 //
 // ## 为什么桌面版也需要
-// `ort` 静态链进来的 ONNX Runtime 是微软用 /MD 编的，dolce.exe 因此直接导入 MSVCP140.dll /
-// MSVCP140_1.dll / VCRUNTIME140*.dll 这几个——它们不在系统自带的 UCRT 里，干净的 Windows 上
-// 一开就报「由于找不到 MSVCP140_1.dll，无法继续执行代码」。
+// 随包的官方 onnxruntime.dll（运行时加载，见 crates/omr-core/Cargo.toml）是微软用 /MD 编的，导入
+// MSVCP140.dll / MSVCP140_1.dll / VCRUNTIME140*.dll 这几个——它们不在系统自带的 UCRT 里，干净的
+// Windows 上一识别就报「由于找不到 MSVCP140_1.dll，无法继续执行代码」。dolce.exe 自己也导入
+// VCRUNTIME140。DLL 的依赖先在 exe 所在目录找，所以 CRT 放 exe 旁两者都能找到。
 //
 // ## 怎么进安装包
 // src-tauri/tauri.windows.conf.json 把 crt/*.dll 列成 bundle.resources，目标路径是纯文件名 →
@@ -44,21 +45,24 @@ async function manifest() {
   return new Set(dlls);
 }
 
-const verify = process.argv.slice(2).find((a) => a.startsWith("--verify="))?.slice(9);
+const verify = process.argv.slice(2).filter((a) => a.startsWith("--verify=")).map((a) => a.slice(9));
 const want = await manifest();
 
-if (verify) {
-  // 编译产物实际导入了什么 CRT，清单必须盖住——ort / 依赖换版本后多要一个 DLL，在 CI 就红，
-  // 而不是等用户开不了程序。
-  const deps = peImports(await readFile(verify)).map((d) => d.toLowerCase());
-  const crt = deps.filter((d) => /^(vcruntime140|msvcp140|concrt140|vcomp140|vcamp140|vccorlib140)/.test(d));
-  const missing = crt.filter((d) => !want.has(d));
-  console.log(`${verify}\n  依赖 CRT：${crt.join(" ") || "（无）"}`);
-  if (missing.length) {
-    console.error(`清单缺 ${missing.join(" ")} —— 请补进 ${basename(CONF)} 的 bundle.resources`);
-    process.exit(1);
+if (verify.length) {
+  // 编译产物与随包的 onnxruntime.dll 实际导入了什么 CRT，清单必须盖住——换版本后多要一个 DLL，
+  // 在 CI 就红，而不是等用户开不了程序。
+  let bad = false;
+  for (const file of verify) {
+    const deps = peImports(await readFile(file)).map((d) => d.toLowerCase());
+    const crt = deps.filter((d) => /^(vcruntime140|msvcp140|concrt140|vcomp140|vcamp140|vccorlib140)/.test(d));
+    const missing = crt.filter((d) => !want.has(d));
+    console.log(`${file}\n  依赖 CRT：${crt.join(" ") || "（无）"}`);
+    if (missing.length) {
+      console.error(`清单缺 ${missing.join(" ")} —— 请补进 ${basename(CONF)} 的 bundle.resources`);
+      bad = true;
+    } else console.log("  清单已覆盖 ✓");
   }
-  console.log("  清单已覆盖 ✓");
+  if (bad) process.exit(1);
 } else {
   const lib = await crtLibrary(CPU);
   // 清单里的 DLL 自己还要别的 CRT（MSVCP140_1 → MSVCP140 → VCRUNTIME140_1 → …），一并要求列全

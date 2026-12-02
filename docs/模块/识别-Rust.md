@@ -838,7 +838,7 @@ GT 由 TS 的报告生成（`book-check.mjs --make-gt`），两边读法不同�
 
 | 端 | 外壳 | 前端 / 调用方 |
 |---|---|---|
-| 桌面版 | `src-tauri/src/omr.rs`：`omr_open` / `render` / `binary` / `recognize`（进度走 `Channel`）/ `cancel` / `session` / `close`，OCR 是 `ort` 原生会话池（`DOLCE_OCR_SESS` × `DOLCE_OCR_THREADS`，缺省 3 × 3），PDFium 动态库随包 | `src/omrrust/engine.ts`（`omrEngine()` 判宿主）→ `editor/omrctl.ts` |
+| 桌面版 | `src-tauri/src/omr.rs`：`omr_open` / `render` / `binary` / `recognize`（进度走 `Channel`）/ `cancel` / `session` / `close`，OCR 是 `ort` 原生会话池（`DOLCE_OCR_SESS` × `DOLCE_OCR_THREADS`，缺省 3 × 3；命令行 `omr` / `split` 同此，`regress` / `run` 每会话 1 线程求确定），PDFium 动态库随包，Windows 另带官方 `onnxruntime.dll`（x86_64 运行时加载，见 [实现](../实现/OMR-简谱识别.md)「x86_64 的 Windows / Linux 运行时加载官方 ONNX Runtime」） | `src/omrrust/engine.ts`（`omrEngine()` 判宿主）→ `editor/omrctl.ts` |
 | 网页版 | `crates/omr-wasm`（`OmrDoc` 与 Tauri 命令一一对应、`load_ocr` 用 tract、`set_pdfium_module`）跑在 Worker `src/omrrust/worker.ts` 里；`scripts/build-wasm.mjs` 编进 `public/redist/omr/`（不入库，vite dev / build 开头调） | `src/omrrust/webengine.ts`（取消走 SharedArrayBuffer 标志） |
 | 命令行 | `dolce omr <图…>`（识谱出各格式、参照歌词）/ `split` / `run`（一首一行 JSON） | 用户直接跑；`scripts/pack-cli.mjs` 打分发包 `dolce-cli-<版本>-<os>-<cpu>`（识谱程序 + PDFium + 模型，不带 Node；CI 出 darwin-arm64 / win32-x64 / linux-x64） |
 

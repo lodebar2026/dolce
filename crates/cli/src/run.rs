@@ -94,7 +94,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if files.is_empty() {
         return Err("没有可识别的文件".into());
     }
-    let ocr = open_ocr(cache.as_deref())?;
+    let ocr = open_ocr(cache.as_deref(), true)?;
     let mut failed = 0;
     let stdout = std::io::stdout();
     for f in &files {

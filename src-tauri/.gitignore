@@ -11,3 +11,6 @@
 
 # PDFium 动态库：构建脚本从 crates/omr-source 的缓存拷来打进资源（见 build.rs），不入库
 /pdfium/
+
+# 官方 onnxruntime 动态库（Windows x64 打包用）：构建脚本从 crates/omr-core 的缓存拷来（见 build.rs），不入库
+/ort/

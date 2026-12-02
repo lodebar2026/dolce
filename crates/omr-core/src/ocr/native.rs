@@ -1,4 +1,5 @@
 //! 原生推理（onnxruntime，经 `ort`）：每个模型一个会话池（缺省 3 会话 × 3 线程，`DOLCE_OCR_SESS` / `DOLCE_OCR_THREADS` 可调）。
+//! onnxruntime 在 x86_64 的 Windows / Linux 上运行时加载随包的官方动态库（[`builder`]），其余平台静态链入。
 //! 回归要确定性时用 1 线程（多线程浮点累加次序不定，末位差会让两可的判断翻转）。
 use crate::ocr::{Infer, Model};
 use ort::session::Session;
@@ -9,7 +10,38 @@ use std::sync::{Mutex, OnceLock};
 static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
 
 fn env() -> Result<&'static ort::environment::Environment, String> {
-    ENV.get_or_init(|| ort::init().build().map_err(|e| e.to_string())).as_ref().map_err(|e| e.clone())
+    ENV.get_or_init(|| builder()?.build().map_err(|e| e.to_string())).as_ref().map_err(|e| e.clone())
+}
+
+/// 静态链入的目标（macOS、arm64）。
+#[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
+fn builder() -> Result<ort::environment::EnvironmentBuilder, String> {
+    Ok(ort::init())
+}
+
+/// x86_64 的 Windows / Linux 运行时加载官方 onnxruntime 动态库（缘由见 Cargo.toml）。按绝对路径加载、不按文件名搜：
+/// Windows 11 的 System32 自带一份旧版 onnxruntime.dll，按名字搜会在随包那份缺失时载到它、接口版本对不上。
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+fn builder() -> Result<ort::environment::EnvironmentBuilder, String> {
+    let path = ort_dylib().ok_or_else(|| format!("找不到 {ORT_LIB}（应与程序放在同一目录，或用环境变量 ORT_DYLIB_PATH 指定）"))?;
+    ort::init_from(&path).map_err(|e| format!("加载 {} 失败：{e}", path.display()))
+}
+
+#[cfg(all(target_arch = "x86_64", windows))]
+const ORT_LIB: &str = "onnxruntime.dll";
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+const ORT_LIB: &str = "libonnxruntime.so";
+
+/// 顺序：环境变量 `ORT_DYLIB_PATH` → 可执行文件同目录（命令行分发包；桌面版 Windows 资源装在 exe 旁）→
+/// 构建时取来的那份（`DOLCE_ORT_DIR`，开发、回归）。
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+fn ort_dylib() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
+        return Some(PathBuf::from(p));
+    }
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(ORT_LIB)));
+    let baked = option_env!("DOLCE_ORT_DIR").map(|d| Path::new(d).join(ORT_LIB));
+    [beside, baked].into_iter().flatten().find(|p| p.exists())
 }
 
 /// 模型文件名（web 仓库 `public/redist/ocr/`、桌面版资源目录 `ocr/` 同名）。

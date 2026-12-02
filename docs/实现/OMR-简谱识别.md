@@ -2370,17 +2370,35 @@ node scripts/pack-cli.mjs --targets=linux-x64 --bin-dir=… --pdfium-dir=…   #
 node scripts/pack-cli.mjs --targets=win32-x64 --no-crt             # Windows 不内置 VC++ 运行库
 ```
 
-包里：命令行程序 `dolce`（ONNX Runtime 静态链在里面）、PDFium 动态库（识谱程序在自己旁边找）、`models/`、README（Windows 另内置 VC++ 运行库）。
+包里：命令行程序 `dolce`、PDFium 动态库（识谱程序在自己旁边找）、`models/`、README（Windows 另内置 VC++ 运行库）。
+ONNX Runtime 在 macOS、arm64 上静态链在程序里；x86_64 的 Windows / Linux 另带官方动态库 `onnxruntime.dll` / `libonnxruntime.so`（见下节）。
 darwin-arm64：目录 72M（以前带 Node 入口与写出端时 69M、更早带 node_modules 时 96M）。
 
 识别程序与 PDFium 都是原生的，**不能交叉打包**：别的平台的识别程序按
-`crates/target/<三元组>/release/` → `--bin-dir` 找，PDFium 按 `~/.cache/dolce-pdfium/<构建号>/<三元组>/`（omr-core::source 的构建脚本编那个目标时下载）→ `--pdfium-dir` 找，缺了报错不打。
+`crates/target/<三元组>/release/` → `--bin-dir` 找，PDFium 按 `~/.cache/dolce-pdfium/<构建号>/<三元组>/`（omr-core::source 的构建脚本编那个目标时下载）→ `--pdfium-dir` 找，
+onnxruntime 按 `~/.cache/dolce-ort/<版本>/<三元组>/`（同一构建脚本下载）→ `--ort-dir` 找，缺了报错不打。
+
+### x86_64 的 Windows / Linux 运行时加载官方 ONNX Runtime
+
+`ort` 预编译的静态 onnxruntime 整体按 AVX2 / FMA 编（不只 MLAS 内核：`cast_op`、`math_cpu`、protobuf 的 `extension_set` 等通用代码里都有
+`vfmadd`、`vpbroadcast`），只支持 AVX 的 CPU（Ivy Bridge 及更早，如 Xeon E5-2680 v2）上进程一起来就 `0xC000001D`，连 `--help` 都跑不出。
+官方发布的动态库按 CPUID 运行时派发，老 CPU 能跑。所以这两个目标的 `ort` 开 `load-dynamic`（`crates/omr-core/Cargo.toml` 按 cfg 分两份依赖），
+其余目标照旧静态链。
+
+- **库从哪来**：omr-core 构建脚本（`native` 特性）从 NuGet 取 `Microsoft.ML.OnnxRuntime`（版本 `ORT_VERSION`，与 `ort` 的 `api-31` 对应，
+  库不能比它旧），抽出该目标的库、核对 SHA-256，缓存在 `~/.cache/dolce-ort/`；`DOLCE_ORT_LIB` 可指定现成的库。NuGet 一个包里有各平台的库，地址稳定。
+  包里没有 osx-x64 的库，Intel Mac 仍静态链。
+- **按绝对路径加载**（`ocr/native.rs`）：`ORT_DYLIB_PATH` → 程序同目录 → 构建时缓存目录（`DOLCE_ORT_DIR`，开发与回归）。
+  不按文件名搜：Windows 11 的 System32 自带旧版 `onnxruntime.dll`，随包那份缺了会载到它、报接口版本不符；Linux 的 `dlopen` 也不搜程序目录。
+- **桌面版**：构建脚本经 `links` 把目录交给 `src-tauri/build.rs`，拷进 `src-tauri/ort/`，`tauri.windows.conf.json` 装到 exe 旁。
+- 官方 `onnxruntime.dll` 导入 `MSVCP140` / `MSVCP140_1` / `VCRUNTIME140(_1)`，app-local 的 CRT 已覆盖；CI 的 `win-crt --verify` 一并校验它。
+  官方 Linux 库只要 glibc 2.28。
 产物 `out/pkg/dolce-cli-<版本>-<os>-<cpu>.{tar.gz|zip}`（Windows 出 zip，解出来是同名目录）。打 zip 不用 `zip` 命令（Windows 没有）：bsdtar 能产 zip，
 但要显式 `--options zip:compression=deflate`；GNU tar 不认 zip，那种环境才回退到 `zip`。
 
 ### Windows 包内置 VC++ 运行库（`scripts/vcredist.mjs`）
 
-（下面是 TS 识别时代的包：`onnxruntime.dll` 与 `onnxruntime_binding.node`。现在包里是 Rust 命令行程序 `dolce.exe`，ORT 静态链入、同样 `/MD` 编，
+（下面是 TS 识别时代的包：`onnxruntime.dll` 与 `onnxruntime_binding.node`。现在包里是 Rust 命令行程序 `dolce.exe` 与官方 `onnxruntime.dll`（`/MD` 编），
 导入的是同一批 CRT，与桌面版同理；按目录算需求、闭包、校验这一套照用。）
 
 `onnxruntime.dll` 与 `onnxruntime_binding.node` 动态链接 VC++ 运行库——查导入表，实际要的是
@@ -2413,8 +2431,8 @@ darwin-arm64：目录 72M（以前带 Node 入口与写出端时 69M、更早带
 ### 桌面版（Tauri）也内置 VC++ 运行库（`scripts/win-crt.mjs`）
 
 同一个坑在**桌面安装包**上也踩了一次：干净的 Windows 上装完 NSIS 包，一开就弹
-「由于找不到 MSVCP140_1.dll，无法继续执行代码」。原因是 `ort` 静态链进来的 ONNX Runtime 是
-微软用 `/MD` 编的，`dolce.exe` 于是**自己**导入 `MSVCP140*`/`VCRUNTIME140*`。（CLI 包那套只
+「由于找不到 MSVCP140_1.dll，无法继续执行代码」。原因是当时 `ort` 静态链进来的 ONNX Runtime 是
+微软用 `/MD` 编的，`dolce.exe` 于是**自己**导入 `MSVCP140*`/`VCRUNTIME140*`（现在是随包的 `onnxruntime.dll` 导入它们，同样要内置）。（CLI 包那套只
 管 `out/pkg`，跟桌面包是两条打包路径，别指望其中一条覆盖另一条。）
 
 做法与 CLI 包同源，都用 `vcredist.mjs` 抠 DLL，只是投放方式换成 Tauri 的资源机制：

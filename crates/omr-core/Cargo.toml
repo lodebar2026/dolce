@@ -30,16 +30,28 @@ serde_json = "1"
 bincode.workspace = true
 sha2.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "perf"] }
-ort = { version = "=2.0.0-rc.14", optional = true }
+# onnxruntime：x86_64 的 Windows / Linux 运行时加载随包的官方动态库（load-dynamic，见 build.rs 与 src/ocr/native.rs）——
+# ort 预编译的静态库整体按 AVX2 / FMA 编，只有 AVX 的老 CPU（Ivy Bridge 等）一启动就非法指令；官方库按 CPUID 运行时派发。
+# 其余目标（macOS、arm64）照旧静态链 ort 下载的预编译库。api-31 要求动态库 ≥ 1.31，与 build.rs 的 ORT_VERSION 一致。
+ort = { version = "=2.0.0-rc.14", optional = true, default-features = false, features = ["std", "tracing", "api-31"] }
 tract-onnx = { version = "0.23", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 # 绑定的 PDFium 版本要与随应用分发的动态库同一个 chromium 构建号，否则绑定时缺符号
 pdfium-render = { version = "0.9.5", default-features = false, features = ["pdfium_7881", "thread_safe", "image_latest"], optional = true }
 
+[target.'cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))'.dependencies]
+ort = { version = "=2.0.0-rc.14", optional = true, default-features = false, features = ["load-dynamic"] }
+
+[target.'cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))'.dependencies]
+ort = { version = "=2.0.0-rc.14", optional = true, default-features = false, features = ["download-binaries", "copy-dylibs", "tls-native"] }
+
 # wasm 下绕开 pdfium-render wasm 绑定的两处毛病，直接调 PDFium 的 emscripten 模块（src/source/pdfium_wasm.rs）
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "0.3", optional = true }
 wasm-bindgen = { version = "=0.2.120", optional = true }
+
+[build-dependencies]
+sha2.workspace = true
 
 [dev-dependencies]
 flate2 = "1"

@@ -125,7 +125,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     // 缓存：--cache 给的；开发检出（同级有 dev/）落在私有仓库；分发包里只在内存
     let dev = crate::sibling("dev/data/rust-omr/ocr-cache");
     let cache = o.cache.map(PathBuf::from).or_else(|| dev.is_dir().then(|| dev.join(format!("book-{stem}.json"))));
-    let ocr = open_ocr(cache.as_deref())?;
+    let ocr = open_ocr(cache.as_deref(), false)?;
     let scan_tick = ticker("扫描");
     let plan = plan_book(&src, &ocr, &PlanOptions { toc_pages, on_progress: Some(&scan_tick) });
     ocr.cache.save()?;

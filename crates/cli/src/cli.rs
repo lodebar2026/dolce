@@ -187,7 +187,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if files.is_empty() {
         return Err("没有可识别的文件".into());
     }
-    let ocr = crate::recognize::open_ocr(None)?;
+    let ocr = crate::recognize::open_ocr(None, false)?;
     let (mut n, mut failed) = (0usize, 0usize);
     let mut t_prev = t0;
     let stdout = std::io::stdout();

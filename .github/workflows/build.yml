@@ -56,8 +56,8 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
-      # 先单独编一遍 exe 校验：ort 静态链进来的 ONNX Runtime 是 /MD 编的，exe 直接导入
-      # MSVCP140*/VCRUNTIME140*，这些 DLL 随包内置（src-tauri/tauri.windows.conf.json 的
+      # 先单独编一遍 exe 校验：exe 与随包的官方 onnxruntime.dll（/MD 编的，运行时加载，构建脚本拷到 src-tauri/ort/）
+      # 导入 MSVCP140*/VCRUNTIME140*，这些 DLL 随包内置（src-tauri/tauri.windows.conf.json 的
       # resources）。清单漏了要在**上传之前**红，而不是等用户在干净的 Windows 上撞见
       # 「找不到 MSVCP140_1.dll」。下面 tauri 那步是增量编译，不会重来一遍。
       - name: 校验 Windows 包内置的 VC++ 运行库
@@ -70,7 +70,7 @@ jobs:
           npm run build
           node scripts/win-crt.mjs
           cargo build --release --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
-          node scripts/win-crt.mjs --verify=src-tauri/target/${{ matrix.target }}/release/dolce.exe
+          node scripts/win-crt.mjs --verify=src-tauri/target/${{ matrix.target }}/release/dolce.exe --verify=src-tauri/ort/onnxruntime.dll
 
       - name: Build and upload to release
         if: github.event_name == 'release'
@@ -112,7 +112,7 @@ jobs:
             pkg: darwin-arm64
           - os: windows-latest
             pkg: win32-x64
-          # ort 预编译的静态 onnxruntime 用到 glibc 2.38 / GCC 13 的符号，22.04 链不过，至少 24.04；包的 glibc 下限随之是 2.39（下面 glibc floor 一步的读数）。
+          # 原先 ort 预编译的静态 onnxruntime 要 glibc 2.38，故用 24.04；现 linux-x64 改为运行时加载官方 libonnxruntime.so（要 glibc 2.28），下限看下面 glibc floor 一步的读数。
           # linux-arm64 暂不出；pack-cli.mjs 已支持，要时加 { os: ubuntu-24.04-arm, pkg: linux-arm64 }
           - os: ubuntu-24.04
             pkg: linux-x64
@@ -147,7 +147,7 @@ jobs:
       # 只打印：包里二进制要求的最高 glibc 版本，即 Linux 包的运行下限
       - name: glibc floor (Linux)
         if: runner.os == 'Linux'
-        run: objdump -T smoke/*/dolce smoke/*/libpdfium.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+        run: objdump -T smoke/*/dolce smoke/*/libpdfium.so smoke/*/libonnxruntime.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

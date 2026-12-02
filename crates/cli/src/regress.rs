@@ -73,7 +73,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     println!("{}：{} 首，产物 → {}", o.kind, songs.len(), out.display());
 
     let cache = o.ocr_cache.clone().unwrap_or_else(|| sibling(&format!("dev/data/rust-omr/ocr-cache/{}.json", o.kind)));
-    let ocr = open_ocr(Some(&cache))?;
+    let ocr = open_ocr(Some(&cache), true)?;
     let t0 = Instant::now();
     let fails: Vec<(String, String)> = songs
         .par_iter()
