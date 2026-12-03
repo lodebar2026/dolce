@@ -18,8 +18,6 @@ const CLEAR: f64 = 0.3;
 /// 离谱表这么多格以内的行，像节拍器 / 力度 / 速度术语的不进页眉；和弦记号可达 `CHORD_NEAR` 格（同 `classify::CHORD_REACH`）。
 const NEAR: f64 = 6.0;
 const CHORD_NEAR: f64 = 9.0;
-/// 图片文件没有可信的页面尺寸：按 A4 宽折算字号。
-const A4_W: f64 = 595.0;
 
 /// 页眉各条（字号折成点），与页眉里的速度记号（「♩=110」：等号前只有一个字——音符字形读成 J / q / 」之类——等号后是速度；
 /// 离首行谱远、首行上方那条带收不到，同 TS 转曲路 `findTempoMark`）。
@@ -67,7 +65,7 @@ pub fn page_credits(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> 
         }
         lines.push(WordLine { text: t.to_string(), x: b.x, y: b.y, w: b.w, h: b.h });
     }
-    let pt = if src.size_known { src.pt_per_px() } else { A4_W / src.w as f64 };
+    let pt = crate::page::Paper::pt_per_px(src);
     let mut out = credits(&lines, 0.0, src.w as f64);
     for c in out.iter_mut() {
         c.size *= pt;

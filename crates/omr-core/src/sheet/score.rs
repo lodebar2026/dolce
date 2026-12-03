@@ -320,6 +320,35 @@ pub struct Score {
     #[serde(default)]
     pub credits: Vec<Credit>,
     pub parts: Vec<Part>,
+    /// 原谱的版面（照原图分行分页排要它；写出成 `<defaults>` 与各系统首小节的 `<print>`）。分谱合订、量不出谱表高的没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<SourceLayout>,
+}
+
+/// 原谱的版面，长度一律是 MusicXML 的 tenths（谱表高 40）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceLayout {
+    /// 谱表高（毫米；`<scaling>` 的 40 tenths）。
+    pub staff_mm: f64,
+    /// 纸（首页）。
+    pub page_w: f64,
+    pub page_h: f64,
+    /// 页边距：左、右、上、下。
+    pub margins: [f64; 4],
+    /// 各系统，与各声部「行首小节」（首小节与 `new_system` / `new_page` 的小节）逐个对应。
+    pub systems: Vec<SourceSystem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceSystem {
+    /// 系统左右缩进（离页边距）。
+    pub left: f64,
+    pub right: f64,
+    /// 离上一系统底的距离；页首系统是离上边距的距离（`top-system-distance`）。
+    pub distance: f64,
+    pub page_top: bool,
+    /// 各谱表离上一谱表（按声部、谱表号自上而下叠的次序）的距离：(声部, 谱表号 1 起, 距离)。每个系统的第一个谱表不记。
+    pub staves: Vec<(usize, u8, f64)>,
 }
 
 impl Score {
@@ -332,7 +361,7 @@ impl Score {
                 let credits = p.credits.clone()?;
                 let title = credits.iter().find(|c| c.kind == Some(crate::text::header::CreditType::Title)).map(|c| c.text.trim().to_string()).filter(|t| !t.is_empty()).or_else(|| self.title.clone());
                 let name = p.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("声部{}", i + 1));
-                Some((name, Score { title, credits, parts: vec![Part { credits: None, ..p.clone() }] }))
+                Some((name, Score { title, credits, parts: vec![Part { credits: None, ..p.clone() }], layout: None }))
             })
             .collect()
     }

@@ -13,7 +13,7 @@ pub mod text;
 use crate::frame::bars::page_barlines;
 use crate::frame::staves::staves_from_hsegs;
 use crate::frame::systems::find_systems;
-use crate::page::Layout;
+use crate::page::{Layout, Paper};
 use dolce_omr_core::geom::median;
 use dolce_omr_core::sheet::element::{Probe, BG, INK, LINE};
 use dolce_omr_core::sheet::prims::{HSeg, VSeg};
@@ -179,7 +179,8 @@ pub fn frame_vector(vp: &VecPage) -> Option<VecFrame> {
     let segs = vsegs(vp, unit.space * VSEG_MIN);
     let systems = find_systems(&ink, None, &staves, &unit);
     let bars = page_barlines(&ink, &segs, &staves, &systems, &unit);
-    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), vector: true };
+    let paper = Paper { pt: 1.0 / vp.scale, origin: vp.origin, w: vp.origin.0 + vp.w as f64 / vp.scale, h: vp.origin.1 + vp.h as f64 / vp.scale };
+    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), vector: true, paper };
     Some(VecFrame { layout, staff_lines, segs })
 }
 

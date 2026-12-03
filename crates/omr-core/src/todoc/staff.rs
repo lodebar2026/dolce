@@ -10,7 +10,7 @@ use dolce_model::fromxml::split_verse_label;
 use dolce_model::helpers::{empty_doc, empty_song, IdGen};
 use dolce_model::jianpu::{assign_degrees, c_major};
 use dolce_model::toxml::{score_doc_to_music_xml, ToXmlOptions};
-use dolce_model::xmlsurface::{EngravedLayout, Slot};
+use dolce_model::xmlsurface::{EngravedLayout, PrintLayout, Slot, StaffLayout, SystemLayout};
 use crate::sheet::music::{self as om, ClefSign as OClefSign, TimeSymbol};
 use crate::sheet::result::Src;
 use crate::sheet::score::{self as os, Art, Dir, SpanKind, DIVISIONS};
@@ -683,12 +683,27 @@ pub fn score_to_doc(score: &os::Score) -> Built {
     song.credits = (!credits.is_empty()).then_some(credits);
     let empty = os::Part { measures: vec![os::Measure::default()], staves: 1, name: None, credits: None };
     let parts: Vec<&os::Part> = if score.parts.is_empty() { vec![&empty] } else { score.parts.iter().collect() };
+    // 原谱版面：各声部的行首小节与系统逐个对得上才写（对不上就照自动铺排，不写错位的间距）
+    let is_start = |mi: usize, m: &os::Measure| mi == 0 || m.new_system || m.new_page;
+    let src = score.layout.as_ref().filter(|l| {
+        !l.systems.is_empty() && parts.iter().all(|p| p.measures.iter().enumerate().filter(|&(mi, m)| is_start(mi, m)).count() == l.systems.len())
+    });
+    if let Some(l) = src {
+        song.defaults = Some(source_defaults(l));
+    }
+    let mut prints: HashMap<Oid, PrintLayout> = HashMap::new();
     for (pi, p) in parts.iter().enumerate() {
         b.open.clear();
         let mut perc = false;
         let mut part = Part { id: format!("P{}", pi + 1), name: p.name.clone(), ..Part::default() };
+        let mut si = 0;
         for mi in 0..p.measures.len() {
-            let m = b.measure(p, mi, &mut perc);
+            let mut m = b.measure(p, mi, &mut perc);
+            if let Some(l) = src.filter(|_| is_start(mi, &p.measures[mi])) {
+                m.oid = b.oid();
+                prints.insert(m.oid, source_print(&l.systems[si], pi));
+                si += 1;
+            }
             if let Some(s) = m.attrs.as_ref().and_then(|a| a.staves) {
                 part.staff_count = Some(s);
             }
@@ -707,7 +722,34 @@ pub fn score_to_doc(score: &os::Score) -> Built {
     }
     song.marks = std::mem::take(&mut b.marks);
     doc.songs.push(song);
-    Built { doc, rids: b.rids, layout: EngravedLayout { stems: b.stems, ..EngravedLayout::default() } }
+    Built { doc, rids: b.rids, layout: EngravedLayout { stems: b.stems, prints, ..EngravedLayout::default() } }
+}
+
+/// 原谱的纸与谱表大小：`<scaling>`（谱表高 = 40 tenths）与 `<page-layout>`。
+fn source_defaults(l: &os::SourceLayout) -> Defaults {
+    let [left, right, top, bottom] = l.margins;
+    Defaults {
+        scaling: Some(Scaling { millimeters: l.staff_mm, tenths: 40.0 }),
+        page_layout: Some(PageLayout {
+            page_width: Some(l.page_w),
+            page_height: Some(l.page_h),
+            margins: Some(vec![PageMargins { left, right, top, bottom, odd_even: Some(OddEven::Both) }]),
+        }),
+        lyric_font: None,
+    }
+}
+
+/// 一个系统在第 `pi` 声部行首小节的 `<print>` 版式：`<system-layout>`（缩进与系统距）只写在第一声部——排版端认它当「源谱真实排出的行」
+/// （`layout-staff` 的 `has_source_breaks`），各谱表离上一谱表的距离写在各自声部上。
+fn source_print(s: &os::SourceSystem, pi: usize) -> PrintLayout {
+    let system_layout = (pi == 0).then(|| SystemLayout {
+        left_margin: Some(s.left),
+        right_margin: Some(s.right),
+        system_distance: (!s.page_top).then_some(s.distance),
+        top_system_distance: s.page_top.then_some(s.distance),
+    });
+    let staves: Vec<StaffLayout> = s.staves.iter().filter(|x| x.0 == pi).map(|&(_, n, d)| StaffLayout { staff: Some(n as f64), staff_distance: Some(d) }).collect();
+    PrintLayout { system_layout, staff_layouts: (!staves.is_empty()).then_some(staves) }
 }
 
 #[cfg(test)]
@@ -723,7 +765,7 @@ mod tests {
     }
 
     fn one(measures: Vec<OMeasure>) -> Score {
-        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None, credits: None }] }
+        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None, credits: None }], layout: None }
     }
 
     #[test]
@@ -744,6 +786,23 @@ mod tests {
         assert!(x.contains("<bar-style>light-light</bar-style>"));
         assert!(x.contains("<print new-system=\"yes\"/>"));
         assert!(x.contains("<repeat direction=\"backward\"/>"));
+    }
+
+    #[test]
+    fn source_layout() {
+        use crate::sheet::score::{SourceLayout, SourceSystem};
+        let m2 = OMeasure { new_page: true, ..Default::default() };
+        let sys = |distance, page_top| SourceSystem { left: 5.0, right: 0.0, distance, page_top, staves: vec![] };
+        let layout = SourceLayout { staff_mm: 6.5, page_w: 1200.0, page_h: 1700.0, margins: [80.0, 80.0, 60.0, 30.0], systems: vec![sys(120.0, true), sys(90.0, true)] };
+        let x = to_music_xml(&score_to_doc(&Score { layout: Some(layout.clone()), ..one(vec![OMeasure::default(), m2]) }));
+        assert!(x.contains("<millimeters>6.5</millimeters>"));
+        assert!(x.contains("<page-height>1700</page-height>"));
+        assert!(x.contains("<top-system-distance>120</top-system-distance>"));
+        assert!(x.contains("<print new-page=\"yes\">"));
+        assert!(x.contains("<top-system-distance>90</top-system-distance>"));
+        // 行首小节与系统数对不上：不写
+        let x = to_music_xml(&score_to_doc(&Score { layout: Some(layout), ..one(vec![OMeasure::default()]) }));
+        assert!(!x.contains("<system-layout>") && !x.contains("<scaling>"));
     }
 
     #[test]

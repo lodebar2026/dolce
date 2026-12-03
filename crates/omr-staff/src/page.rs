@@ -28,6 +28,44 @@ pub struct Layout {
     pub jianpu: Vec<JpRow>,
     /// 矢量页（框架与音符取自对象库）。
     pub vector: bool,
+    /// 工作坐标 → 页面点（写原谱版面用）。
+    pub paper: Paper,
+}
+
+/// 图片文件没有可信的页面尺寸：按 A4 宽（点）折。
+const A4_W: f64 = 595.0;
+
+/// 页面：工作坐标折成点 `origin + 工作坐标 × pt`，纸宽高（点）。图片文件尺寸不可信，按页宽 = A4 宽折。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Paper {
+    pub pt: f64,
+    pub origin: (f64, f64),
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Paper {
+    pub fn x(&self, x: f64) -> f64 {
+        self.origin.0 + x * self.pt
+    }
+    pub fn y(&self, y: f64) -> f64 {
+        self.origin.1 + y * self.pt
+    }
+
+    /// 位图页（`up`：工作坐标相对原图的放大倍数）。
+    pub fn of_image(src: &SourceImage, up: f64) -> Paper {
+        let ppx = Paper::pt_per_px(src);
+        if src.size_known {
+            Paper { pt: ppx / up, origin: (src.rect.x, src.rect.y), w: src.page_w, h: src.page_h }
+        } else {
+            Paper { pt: ppx / up, origin: (0.0, 0.0), w: src.w as f64 * ppx, h: src.h as f64 * ppx }
+        }
+    }
+
+    /// 源图一像素合几点（尺寸不可信的按页宽 = A4 宽折）。
+    pub fn pt_per_px(src: &SourceImage) -> f64 {
+        if src.size_known { src.pt_per_px() } else { A4_W / src.w.max(1) as f64 }
+    }
 }
 
 /// 一页的框架结构与各层墨（位图各模块的共同输入）：版面 + 像素层。`f.staves` 之类经 `Deref` 读版面。
@@ -111,7 +149,7 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
         }
     }
     let (ink, segs, blobs, labels, systems, bars) = got;
-    let layout = Layout { up: up as f64, unit, staves, systems, bars, bands, jianpu, vector: false };
+    let layout = Layout { up: up as f64, unit, staves, systems, bars, bands, jianpu, vector: false, paper: Paper::of_image(src, up as f64) };
     Some(PageFrame { layout, bin, soft, ink, segs, blobs, labels, band_ink })
 }
 
