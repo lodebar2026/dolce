@@ -674,7 +674,7 @@ pub fn score_to_doc(score: &os::Score) -> Built {
             font_size: Some((c.size * 2.0).round() / 2.0),
             justify: HAlign::known(c.justify.xml()),
             valign: VAlign::known("bottom"),
-            page: Some(1.0),
+            page: Some(c.page as f64 + 1.0),
             ..Credit::default()
         })
         .collect();

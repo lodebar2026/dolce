@@ -40,6 +40,18 @@ fn name(pages: &[Page]) -> Option<String> {
     p0.text.credits.iter().filter(|c| c.justify == Justify::Left && c.kind != Some(CreditType::Title)).min_by(|a, b| a.rect.1.total_cmp(&b.rect.1)).map(|c| norm(&c.text))
 }
 
+/// 一份分谱自己的页眉：首页印的（乐器名那条归声部名，不记），加各页的页脚、续页书眉里的页码与乐器名（记 `PartName`），页号按这一份里的页序。
+fn own_credits(pages: &[Page], name: Option<&str>) -> Vec<Credit> {
+    let is_name = |c: &Credit| name == Some(norm(&c.text).as_str());
+    let mut out: Vec<Credit> = pages.first().map_or(Vec::new(), |p| p.text.credits.iter().filter(|c| !is_name(c)).cloned().collect());
+    for (j, p) in pages.iter().enumerate() {
+        // 书眉只留页码与乐器名（其余是首行谱上方的文字指示）
+        let running = p.text.running.iter().filter(|c| j > 0 && (is_name(c) || c.kind == Some(CreditType::PageNumber))).map(|c| Credit { kind: if is_name(c) { Some(CreditType::PartName) } else { c.kind }, ..c.clone() });
+        out.extend(running.chain(p.text.footer.iter().cloned()).map(|c| Credit { page: j as u32, ..c }));
+    }
+    out
+}
+
 /// 照分组把整曲的各声部切开：第 g 组第 p 声部成新的一个声部（组内次序不变），系统的行改指新声部、小节号改成新声部里的下标；
 /// 各声部记下自己那一组首页的页眉（`Part::credits`，写出时另成一份谱）。
 /// 切开处起头没印的谱号、调号、拍号照前面现行的补上（各份分谱在 MusicXML 里要自带）。原声部是别组合出来的大谱表、这一组只用上谱表的，
@@ -76,8 +88,7 @@ pub(super) fn split(song: &mut Song, pages: &[Page], gs: &[Range<usize>]) {
     let mut next_lo = vec![0usize; nparts];
     for (g, range) in gs.iter().enumerate() {
         let nm = name(&pages[range.clone()]);
-        // 这一份自己的页眉：这一组首页印的，乐器名那条归声部名
-        let own: Vec<Credit> = pages[range.start].text.credits.iter().filter(|c| nm.as_deref() != Some(norm(&c.text).as_str())).cloned().collect();
+        let own = own_credits(&pages[range.clone()], nm.as_deref());
         for (p, part) in old.iter().enumerate() {
             let Some((a, b)) = span[g][p] else { continue };
             let lo = a.max(next_lo[p]);

@@ -24,6 +24,9 @@ pub struct PageText {
     pub false_heads: Vec<lines::FalseHead>,
     /// 各行谱左边印的声部名（与 `staves` 同序；分谱、总谱系统开头的「扬琴」「Violin」），没有为 None。
     pub labels: Vec<Option<String>>,
+    /// 页边的字（PDF 文字层才有，[`crate::vector::text::margins`]）：首行谱上方远离谱面的书眉（续页的页码、乐器名），与页底的页脚。分谱合订记进各份的页眉。
+    pub running: Vec<Credit>,
+    pub footer: Vec<Credit>,
 }
 
 /// 落在某个系统左端以左、竖向在系统（上下各放半格）以内的字段（声部名的候选）：回那个系统。
@@ -112,5 +115,5 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
             }
         }
     }
-    PageText { rows, credits, bands, false_heads, labels: Vec::new() }
+    PageText { rows, credits, bands, false_heads, labels: Vec::new(), ..Default::default() }
 }

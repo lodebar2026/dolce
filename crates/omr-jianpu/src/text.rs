@@ -2014,9 +2014,9 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
                     })
                 } => score.subtitles_more.push(c.text.clone()),
                 // 汉字表情、速度说明（「中速」「稍快」「中速潇酒地」）：没有职能字，不是署名（同 TS，不收）
-                Some(CreditType::Composer) | Some(CreditType::Lyricist)
+                Some(CreditType::Composer) | Some(CreditType::Lyricist) | Some(CreditType::Arranger)
                     if c.text.chars().all(|ch| is_han(ch) || ch.is_whitespace()) && !c.text.chars().any(|ch| "词詞曲译譯编編作配撰".contains(ch)) && c.text.chars().any(|ch| "速快慢地".contains(ch)) => {}
-                Some(CreditType::Composer) | Some(CreditType::Lyricist) => {
+                Some(CreditType::Composer) | Some(CreditType::Lyricist) | Some(CreditType::Arranger) => {
                     // 整块印在标题左边的署名记左上（同 TS：只比横向，左栏往下排到标题下面的几行也算，马槽歌、三一来临歌）
                     let left_of = c.rect.0 + c.rect.2 <= t.rect.0;
                     // 英文名与括号年份之间 CTC 不吐空格（`Brian Doerksen(2002) 词曲`）

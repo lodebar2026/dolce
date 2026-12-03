@@ -17,6 +17,8 @@ static LATIN_CREDIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:
 static RIGHTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:copyright\b|©|\(c\)\s*\d|版[权權]所有)").unwrap());
 static YEARS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}\s*[-–—]\s*\d{4}").unwrap());
 static ROLE_COMPOSER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[曲編编]|music|tune|arr|harm").unwrap());
+/// 只署编配的：职能词收尾是编配一类、前面没有别的「曲」，或英文「arr. / arranged by」打头。
+static ROLE_ARRANGER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[^曲]*(?:[编編]配|[编編]曲|配器|改[编編])\s*$|^\s*arr(?:\.|anged\b)").unwrap());
 static LEAD_NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d\s?){1,3}\s*[.．、]?\s*").unwrap());
 static SPACED_CAPS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z]{1,2}(\s+[A-Z]{1,2}){2,}$").unwrap());
 static HAN_THEN_LATIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([㐀-鿿]{2,}[㐀-鿿\s]*)\s*([A-Za-z][A-Za-z\s,'’!.\-]{3,})$").unwrap());
@@ -40,7 +42,13 @@ pub enum CreditType {
     Subtitle,
     Composer,
     Lyricist,
+    /// 编配 / 编曲 / 配器 / 改编、Arranged by（只署这一样的；连着作曲的仍记作曲）。
+    Arranger,
     Rights,
+    /// 续页页眉上的乐器名（分谱）。
+    PartName,
+    /// 页码。
+    PageNumber,
 }
 
 impl CreditType {
@@ -50,7 +58,10 @@ impl CreditType {
             CreditType::Subtitle => "subtitle",
             CreditType::Composer => "composer",
             CreditType::Lyricist => "lyricist",
+            CreditType::Arranger => "arranger",
             CreditType::Rights => "rights",
+            CreditType::PartName => "part name",
+            CreditType::PageNumber => "page number",
         }
     }
 }
@@ -72,6 +83,10 @@ impl Justify {
     }
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// 页眉的一条。
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Credit {
@@ -81,6 +96,9 @@ pub struct Credit {
     /// 行框 `(x, y, w, h)` 与字号（有效字高），同输入的坐标系。
     pub rect: (f64, f64, f64, f64),
     pub size: f64,
+    /// 第几页（0 起；页眉取自首页的为 0，分谱合订的续页页眉、页脚按这一份里的页序记）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub page: u32,
 }
 
 /// 页眉里值得留的行：有汉字，或两个以上拉丁字母，或生卒年；页码、噪点、单个字母不要。
@@ -222,8 +240,13 @@ pub fn credits(lines: &[WordLine], band_x: f64, band_w: f64) -> Vec<Credit> {
                 Justify::Right => CreditType::Composer,
             })
         };
+        // 署名里只署编配的（职能词认出的、按位置归到词曲的都算）
+        let kind = match kind {
+            Some(CreditType::Composer | CreditType::Lyricist) if ROLE_ARRANGER.is_match(&l.text) => Some(CreditType::Arranger),
+            k => k,
+        };
         for text in split_text(&l.text) {
-            out.push(Credit { text, kind, justify: j, rect: (l.x, l.y, l.w, bottom_of(l) - l.y), size: effective_h(l) });
+            out.push(Credit { text, kind, justify: j, rect: (l.x, l.y, l.w, bottom_of(l) - l.y), size: effective_h(l), page: 0 });
         }
     }
     out
@@ -324,5 +347,14 @@ mod tests {
         assert_eq!(split_text("23.有一位神"), ["有一位神"]);
         assert_eq!(split_text("數算主恩 Count Your Blessings"), ["數算主恩", "Count Your Blessings"]);
         assert_eq!(split_text("B RO K E N"), ["BROKEN"]);
+    }
+    #[test]
+    fn arranger_only_when_alone() {
+        let ls = [wl("一只鸟仔", 400.0, 40.0, 200.0, 40.0), wl("杨春林 编配", 700.0, 100.0, 120.0, 22.0), wl("张三曲 李四编配", 700.0, 130.0, 160.0, 22.0), wl("Arranged by Ricardo Chan", 650.0, 160.0, 220.0, 22.0)];
+        let c = credits(&ls, 0.0, 900.0);
+        let kind = |t: &str| c.iter().find(|c| c.text == t).and_then(|c| c.kind);
+        assert_eq!(kind("杨春林编配"), Some(CreditType::Arranger), "{c:?}");
+        assert_eq!(kind("张三曲李四编配"), Some(CreditType::Composer), "{c:?}");
+        assert_eq!(kind("Arranged by Ricardo Chan"), Some(CreditType::Arranger), "{c:?}");
     }
 }

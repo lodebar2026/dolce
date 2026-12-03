@@ -11,7 +11,7 @@ use crate::text::lines::{Band, GeoLine, Seg};
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::Dir;
 use dolce_omr_core::source::vector::VecPage;
-use dolce_omr_core::text::header::{credits, Credit, WordLine};
+use dolce_omr_core::text::header::{credits, Credit, CreditType, Justify, WordLine};
 use dolce_omr_core::text::spaces::{box_ink, recover_spaces, spread_all};
 use dolce_omr_core::text::Ch;
 use crate::attrs::DigitReader;
@@ -232,6 +232,12 @@ pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> Vec<Credi
     let top = first.ys[0] + crate::text::header::band_lift(f, crate::text::header::first_index(f));
     let k = f.up;
     let mut wl: Vec<WordLine> = Vec::new();
+    if std::env::var("HDR_DBG").is_ok() {
+        let last = f.staves.iter().map(|s| s.ys[4]).fold(f64::MIN, f64::max);
+        for l in lines.iter().filter(|l| l.y1 <= top - CLEAR * sp || l.y0 >= last) {
+            eprintln!("LINE y{:.0}-{:.0} top{:.0} last{:.0} sp{:.1} w{} segs {:?}", l.y0, l.y1, top, last, sp, vp.w, l.segs.iter().map(|s| (s.text(), s.rect.x as i64)).collect::<Vec<_>>());
+        }
+    }
     for l in lines.iter().filter(|l| l.y1 <= top - CLEAR * sp) {
         // 页眉的一行里左右几块（标题居中、词曲靠右）各算一条
         for s in &l.segs {
@@ -250,6 +256,44 @@ pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> Vec<Credi
         c.size *= pt;
     }
     out
+}
+
+/// 书眉离首行谱至少这么多（相对线距）：再近的是首行谱上方的记号、小节号（「85 ♩=126」「100」）。
+const RUNNING_GAP: f64 = 4.0;
+/// 页脚落在页面底部这一截里（相对页高）、在末行谱下线以下。
+const FOOTER_ZONE: f64 = 0.1;
+
+/// 页边的字：(书眉, 页脚)，各段一条。书眉是首行谱上方、离谱面 [`RUNNING_GAP`] 格以外的段（续页的页码、乐器名；首页那几行另由 [`header`] 认）；
+/// 页脚是末行谱下线以下、页底 [`FOOTER_ZONE`] 以内的段。只收有汉字的、纯数字的（页码，`kind` 记 `PageNumber`）、版权声明（`Rights`）——
+/// 页底的「V. S.」之类是谱面记号。页脚其余的记 `Rights`，书眉的不定类型（调用方只留页码与乐器名，首行谱上方的中文提示也在这里）。坐标、字号口径同 [`header`]。
+pub fn margins(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> (Vec<Credit>, Vec<Credit>) {
+    let Some(first) = f.staves.iter().min_by(|a, b| a.ys[0].total_cmp(&b.ys[0])) else { return (Vec::new(), Vec::new()) };
+    let sp = first.space();
+    let top = first.ys[0] + crate::text::header::band_lift(f, crate::text::header::first_index(f));
+    let last = f.staves.iter().map(|s| s.ys[4]).fold(f64::MIN, f64::max);
+    let (k, w) = (f.up, vp.w as f64);
+    let credit = |s: &crate::text::lines::Seg, foot: bool| -> Option<Credit> {
+        let t = s.text();
+        let t = t.trim();
+        let digits = !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        let rights = dolce_omr_core::text::header::is_rights(t);
+        if !(digits || rights || t.chars().any(dolce_omr_core::text::chars::is_han)) {
+            return None;
+        }
+        let kind = if digits { Some(CreditType::PageNumber) } else if foot || rights { Some(CreditType::Rights) } else { None };
+        let cx = s.rect.cx();
+        let justify = if (cx - w / 2.0).abs() < w * 0.1 { Justify::Center } else if cx < w / 2.0 { Justify::Left } else { Justify::Right };
+        // 文字层按字距补出的空格：两边都是西文字母数字的才留（「一只 鸟仔」「《八段锦》 （ 民乐合奏） 2」去掉）
+        let cs: Vec<char> = t.chars().collect();
+        let text: String = (0..cs.len())
+            .filter(|&i| !cs[i].is_whitespace() || (cs[..i].iter().rev().find(|c| !c.is_whitespace()).is_some_and(char::is_ascii_alphanumeric) && cs[i..].iter().find(|c| !c.is_whitespace()).is_some_and(char::is_ascii_alphanumeric)))
+            .map(|i| cs[i])
+            .collect();
+        Some(Credit { text, kind, justify, rect: (s.rect.x / k, s.rect.y / k, s.rect.w / k, s.rect.h / k), size: s.rect.h / k * pt, page: 0 })
+    };
+    let running = lines.iter().filter(|l| l.y1 <= top - RUNNING_GAP * sp).flat_map(|l| l.segs.iter()).filter_map(|s| credit(s, false)).collect();
+    let footer = lines.iter().filter(|l| l.y0 > last && l.y0 >= vp.h as f64 * (1.0 - FOOTER_ZONE)).flat_map(|l| l.segs.iter()).filter_map(|s| credit(s, true)).collect();
+    (running, footer)
 }
 
 /// 混合页的页眉：OCR 那一路读出的与文字层的合在一起，框交叠的取文字层的（字是确定的）。

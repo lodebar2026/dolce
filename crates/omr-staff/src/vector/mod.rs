@@ -366,6 +366,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         let tiles = dolce_omr_core::source::raster::side_tiles(pc, None);
         let lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs);
         let credits = text::header(&f.layout, &vp, &lines, 1.0);
+        let (running, footer) = text::margins(&f.layout, &vp, &lines, 1.0);
         let labels = crate::text::staff_labels(&f.layout, &lines);
         let lines = crate::text::strip_labels(&f.layout, lines);
         let bands = text::bands(&f.layout, lines);
@@ -389,7 +390,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
                 }
             }
         }
-        crate::text::PageText { rows, credits, bands, false_heads: Vec::new(), labels }
+        crate::text::PageText { rows, credits, bands, false_heads: Vec::new(), labels, running, footer }
     };
     let ps = spans::pieces(&vp, &f.staff_lines, f.layout.unit.space);
     if std::env::var("OMR_VEC_PIECES").is_ok() {
