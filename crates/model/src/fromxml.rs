@@ -466,22 +466,34 @@ impl Reader {
             }
         }
         if let Some(orn) = child(t, nots, "ornaments") {
-            // 单音震音单收道数；双音震音（start/stop）照旧按元素名记
-            let trem = t.children(orn).find(|&c| t.tag(c) == "tremolo" && attr(t, c, "type").unwrap_or("single") == "single");
-            if let Some(tr) = trem {
+            // 震音单收道数：单音（single）记 tremolo，双音（start / stop）记 tremolo_start / tremolo_stop；
+            // unmeasured（不计道数的那种）照旧按元素名记
+            let strokes = |tr| {
                 let text = t.text_content(tr);
                 let s = js::trim(&text);
                 let v = if s.is_empty() { 3.0 } else { js::number(s) };
                 let v = if v == 0.0 || v.is_nan() { 3.0 } else { v };
-                n.tremolo = Some(js::min(4.0, js::max(1.0, v)));
-                if let (Some(tx), Some(ty)) = (attr(t, tr, "default-x"), attr(t, tr, "default-y")) {
-                    let (x, y) = (js::number(tx), js::number(ty));
-                    if x.is_finite() && y.is_finite() {
-                        n.tremolo_pos = Some(XY { x, y });
+                js::min(4.0, js::max(1.0, v))
+            };
+            let mut taken = vec![];
+            for tr in t.children(orn).filter(|&c| t.tag(c) == "tremolo") {
+                match attr(t, tr, "type").unwrap_or("single") {
+                    "single" => {
+                        n.tremolo = Some(strokes(tr));
+                        if let (Some(tx), Some(ty)) = (attr(t, tr, "default-x"), attr(t, tr, "default-y")) {
+                            let (x, y) = (js::number(tx), js::number(ty));
+                            if x.is_finite() && y.is_finite() {
+                                n.tremolo_pos = Some(XY { x, y });
+                            }
+                        }
                     }
+                    "start" => n.tremolo_start = Some(strokes(tr)),
+                    "stop" => n.tremolo_stop = Some(strokes(tr)),
+                    _ => continue,
                 }
+                taken.push(tr);
             }
-            let list: Vec<String> = t.children(orn).filter(|&c| Some(c) != trem).map(|c| t.tag(c).to_owned()).collect();
+            let list: Vec<String> = t.children(orn).filter(|c| !taken.contains(c)).map(|c| t.tag(c).to_owned()).collect();
             put(&mut n.ornaments, list);
         }
         if let Some(tech) = child(t, nots, "technical") {
@@ -1375,5 +1387,37 @@ mod tests {
         assert_eq!(lyric_number("part1verse2"), 2.0);
         assert_eq!(lyric_number("chorus"), 1.0);
         assert_eq!(lyric_number("0"), 1.0);
+    }
+
+    /// 双音震音：两个全音符各占半小节，读进 tremolo_start / tremolo_stop，写出照原样带 type 与道数
+    #[test]
+    fn tremolo_pair_roundtrip() {
+        let note = |step: &str, ty: &str| {
+            format!(
+                "<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>2</duration><type>whole</type>\
+                 <time-modification><actual-notes>2</actual-notes><normal-notes>1</normal-notes></time-modification>\
+                 <notations><ornaments><tremolo type=\"{ty}\">3</tremolo></ornaments></notations></note>"
+            )
+        };
+        let xml = format!(
+            "<score-partwise><part-list><score-part id=\"P1\"><part-name>P</part-name></score-part></part-list>\
+             <part id=\"P1\"><measure number=\"1\"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>\
+             <clef><sign>G</sign><line>2</line></clef></attributes>{}{}</measure></part></score-partwise>",
+            note("C", "start"),
+            note("E", "stop")
+        );
+        let doc = load_score_doc(&xml).expect("读得进").doc;
+        let nts: Vec<Notations> = doc.songs[0].parts[0].measures[0].elements.iter().filter_map(|e| match e {
+            Element::Chord(c) => c.notations.clone(),
+            _ => None,
+        }).collect();
+        assert_eq!(nts.len(), 2);
+        assert_eq!((nts[0].tremolo_start, nts[0].tremolo_stop, nts[0].ornaments.clone()), (Some(3.0), None, None));
+        assert_eq!((nts[1].tremolo_start, nts[1].tremolo_stop), (None, Some(3.0)));
+        let out = crate::toxml::score_doc_to_music_xml(&doc, None, &crate::toxml::ToXmlOptions::default()).expect("写得出");
+        assert!(out.contains("<tremolo type=\"start\">3</tremolo>"), "{out}");
+        assert!(out.contains("<tremolo type=\"stop\">3</tremolo>"), "{out}");
+        assert_eq!(out.matches("<time-modification>").count(), 2, "{out}");
+        assert_eq!(out.matches("<type>whole</type>").count(), 2, "{out}");
     }
 }

@@ -682,6 +682,7 @@ export const en: Record<MsgKey, string> = {
   "feat.staccatissimo": "Staccatissimo wedges (merged into plain staccato)",
   "feat.arpeggio": "Arpeggios",
   "feat.notehead": "X and circle-X noteheads (jianpu prints them as rhythm notes X)",
+  "feat.tremoloPair": "Two-note tremolos (written as two notes of half length each)",
   "loss.body": "This score has {n} thing(s) that will be lost when saved as {format}:",
   "loss.continue": "Continue?",
   // 解析诊断（随解析按界面语言产出）

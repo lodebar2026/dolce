@@ -643,10 +643,14 @@ fn truthy_len<T>(v: &Option<Vec<T>>) -> bool {
 /// 一个音符元素上要挂的 `<notations>`（含跨元素记号的起止；`starts` / `stops` 是 `song.marks` 的下标）
 fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &[usize], marks: &[Mark], cx: &Ctx) {
     let tremolo = nt.and_then(|x| x.tremolo).filter(|x| *x != 0.0 && !x.is_nan());
+    let strokes = |v: Option<f64>| v.filter(|x| *x != 0.0 && !x.is_nan());
+    let pair = [("start", strokes(nt.and_then(|x| x.tremolo_start))), ("stop", strokes(nt.and_then(|x| x.tremolo_stop)))];
+    let paired = pair.iter().any(|(_, v)| v.is_some());
     let has = nt.is_some_and(|x| {
         truthy_len(&x.articulations)
             || truthy_len(&x.ornaments)
             || tremolo.is_some()
+            || paired
             || truthy_len(&x.technical)
             || x.fermata == Some(true)
             || x.arpeggiate == Some(true)
@@ -717,7 +721,8 @@ fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &
     }
     for (tag, list) in [("articulations", nt.and_then(|x| x.articulations.as_ref())), ("ornaments", nt.and_then(|x| x.ornaments.as_ref())), ("technical", nt.and_then(|x| x.technical.as_ref()))] {
         let trem = if tag == "ornaments" { tremolo } else { None };
-        if list.is_none_or(|l| l.is_empty()) && trem.is_none() {
+        let pair_here = tag == "ornaments" && paired;
+        if list.is_none_or(|l| l.is_empty()) && trem.is_none() && !pair_here {
             continue;
         }
         o.open0(tag);
@@ -728,6 +733,13 @@ fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &
         if let Some(t) = trem {
             let tp = nt.and_then(|x| x.tremolo_pos.as_ref());
             o.num_a("tremolo", t, vec![("type", s("single")), ("default-x", n(tp.map(|p| p.x))), ("default-y", n(tp.map(|p| p.y)))]);
+        }
+        if pair_here {
+            for (ty, v) in pair {
+                if let Some(v) = v {
+                    o.num_a("tremolo", v, vec![("type", s(ty))]);
+                }
+            }
         }
         o.close();
     }

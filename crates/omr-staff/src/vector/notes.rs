@@ -329,6 +329,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     let mut rows = build_rows(f, ink, all);
     for (si, row) in rows.iter_mut().enumerate() {
         stemless_chords(row, f.staves[si].space());
+        tremolo_pairs(ink.vp, row, f.staves[si].space());
     }
     // 休止
     for s in syms.iter() {
@@ -529,6 +530,70 @@ fn stemless_chords(row: &mut RowNotes, sp: f64) {
             }
         }
         i += 1;
+    }
+}
+
+/// 双音震音：同一行里前后挨着的两个没有干的全音符和弦之间悬着 1–4 道平行的厚带（不碰符头、两端不接干），
+/// 两个和弦各占印的时值的一半（记 2:1、不印括号），记道数。厚带同数杠的口径（填充的平行四边形、不薄于 `BAND_MIN` 线距的线段），
+/// 一摞里各道左右对齐、层距不到一格半。
+fn tremolo_pairs(vp: &dolce_omr_core::source::vector::VecPage, row: &mut RowNotes, sp: f64) {
+    use dolce_omr_core::source::vector::VKind;
+    use dolce_omr_core::sheet::score::Tuplet;
+    let bare = |c: &crate::notes::Chord| c.stem.is_none() && c.tuplet.is_none() && c.heads.iter().all(|h| h.kind == HeadKind::Whole);
+    let mut order: Vec<usize> = (0..row.chords.len()).collect();
+    order.sort_by(|&a, &b| row.chords[a].x.total_cmp(&row.chords[b].x));
+    for w in order.windows(2) {
+        let (ia, ib) = (w[0], w[1]);
+        let (a, b) = (&row.chords[ia], &row.chords[ib]);
+        if !bare(a) || !bare(b) {
+            continue;
+        }
+        let ax = a.heads.iter().map(|h| h.x).fold(f64::MIN, f64::max);
+        let bx = b.heads.iter().map(|h| h.x).fold(f64::MAX, f64::min);
+        // 两个和弦之间夹着休止的不是一对
+        if bx - ax < 2.0 * sp || row.rests.iter().any(|r| r.x > ax && r.x < bx) {
+            continue;
+        }
+        let top = a.heads.iter().chain(&b.heads).map(|h| h.y).fold(f64::MAX, f64::min);
+        let bot = a.heads.iter().chain(&b.heads).map(|h| h.y).fold(f64::MIN, f64::max);
+        let (x0, x1) = (ax + 0.5 * sp, bx - 0.5 * sp);
+        let region = dolce_omr_core::image::Rect::new(x0, top - 6.0 * sp, x1 - x0, bot - top + 12.0 * sp);
+        // 厚带：(左, 右, 上, 下)
+        let mut bands: Vec<(f64, f64, f64, f64)> = Vec::new();
+        for o in vp.in_rect(&region) {
+            let r = o.rect;
+            if r.x < x0 || r.right() > x1 || r.y < region.y || r.bottom() > region.bottom() || o.twin_of.is_some() {
+                continue;
+            }
+            match o.kind {
+                VKind::Poly if o.fill && !o.curved && r.w >= sp && r.h <= 1.2 * sp && r.w > 2.0 * r.h => bands.push((r.x, r.right(), r.y, r.bottom())),
+                VKind::Line => {
+                    for l in vp.lines.iter().filter(|l| l.obj == o.id && l.w >= BAND_MIN * sp && l.len() >= sp && (l.b.1 - l.a.1).abs() < 0.5 * (l.b.0 - l.a.0).abs()) {
+                        let (ya, yb) = (l.a.1.min(l.b.1), l.a.1.max(l.b.1));
+                        bands.push((l.a.0.min(l.b.0), l.a.0.max(l.b.0), ya - l.w / 2.0, yb + l.w / 2.0));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if std::env::var("OMR_VEC_DEBUG").is_ok() && !bands.is_empty() {
+            eprintln!("双音震音候选 x{ax:.0}~{bx:.0} 厚带 {:?}", bands.iter().map(|b| format!("{:.0}-{:.0}×{:.0}-{:.0}", b.0, b.1, b.2, b.3)).collect::<Vec<_>>());
+        }
+        if bands.is_empty() {
+            continue;
+        }
+        bands.sort_by(|p, q| p.2.total_cmp(&q.2));
+        // 一摞：左右对齐（各端差不过半格）、相邻两道的层距（上缘之差）不到一格半
+        let same = |p: &(f64, f64, f64, f64), q: &(f64, f64, f64, f64)| (p.0 - q.0).abs() < 0.5 * sp && (p.1 - q.1).abs() < 0.5 * sp && q.2 - p.2 < 1.5 * sp;
+        if !bands.windows(2).all(|w| same(&w[0], &w[1])) || bands.len() > 4 {
+            continue;
+        }
+        let n = bands.len() as u8;
+        for (i, start) in [(ia, true), (ib, false)] {
+            let c = &mut row.chords[i];
+            c.tuplet = Some(Tuplet { actual: 2, normal: 1, start: false, stop: false });
+            c.arts.push(if start { Art::TremoloStart(n) } else { Art::TremoloStop(n) });
+        }
     }
 }
 

@@ -58,7 +58,8 @@ export type Feature =
   | "multiRest"      // 多小节休止（`<multiple-rest>`、123 `Zn`）
   | "notehead"       // 叉形、圈叉等换形的符头（`<notehead>`、123 `!head-x!`）
   | "arpeggio"       // 琶音（`<arpeggiate>`、123/ABC `!arpeggio!`）
-  | "staccatissimo"; // 楔形顿音（`<staccatissimo>`、123 `!wedge!`），与点状顿音分开记
+  | "staccatissimo"  // 楔形顿音（`<staccatissimo>`、123 `!wedge!`），与点状顿音分开记
+  | "tremoloPair";   // 双音震音（两音或两和弦之间的几道杠，`<tremolo type="start|stop">`；只有 MusicXML 写得下）
 
 /** 人看的名字，直接进丢失清单。 */
 export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
@@ -110,6 +111,7 @@ export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
   staccatissimo: "楔形顿音（会与点状顿音并成同一个顿音）",
   arpeggio: "琶音",
   notehead: "叉形、圈叉等符头（简谱印成节奏音符 X）",
+  tremoloPair: "两音之间的震音（会写成各占一半的两个音）",
 };
 
 /** 目标格式。文本谱两种方言各算一种（装得下的不一样：番茄没有页眉页脚与版面指令字段）。 */

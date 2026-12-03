@@ -1762,6 +1762,8 @@ fn notations_empty(n: &Notations) -> bool {
         && n.ornaments.is_none()
         && n.tremolo.is_none()
         && n.tremolo_pos.is_none()
+        && n.tremolo_start.is_none()
+        && n.tremolo_stop.is_none()
         && n.technical.is_none()
         && n.fermata.is_none()
         && n.fermata_inverted.is_none()

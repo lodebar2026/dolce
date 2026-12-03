@@ -511,6 +511,11 @@ pub struct Notations {
     #[serde(skip_serializing_if = "Option::is_none")] pub tremolo: Option<f64>,
     /// 全音符震音斜线的位置：`<tremolo default-x default-y>`
     #[serde(skip_serializing_if = "Option::is_none")] pub tremolo_pos: Option<XY>,
+    /// \[五线谱\] 双音震音（两音或两和弦之间的几道杠，`<tremolo type="start">`）的起头那个，值是道数 1–4。
+    /// 两个音各按印的符号时值记（两个全音符），实际各占一半：`Duration.time_mod` 记 2:1
+    #[serde(skip_serializing_if = "Option::is_none")] pub tremolo_start: Option<f64>,
+    /// \[五线谱\] 双音震音的收尾那个（`<tremolo type="stop">`），道数同起头
+    #[serde(skip_serializing_if = "Option::is_none")] pub tremolo_stop: Option<f64>,
     /// \[五线谱\] `<technical>`
     #[serde(skip_serializing_if = "Option::is_none")] pub technical: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub fermata: Option<bool>,

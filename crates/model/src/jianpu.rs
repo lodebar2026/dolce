@@ -404,6 +404,11 @@ pub fn nominal_quarters(el: &Element, divisions: f64) -> f64 {
     let whole_rest = is_rest && d.kind == Some(NoteType::Whole) && d.time_mod.is_none();
     // 不可见休止是占位：也按实际时值
     let spacer_rest = is_rest && chord.is_some_and(|c| c.print_object == Some(false)) && d.time_mod.is_none();
+    // 双音震音：印的是两个全音符、实际各占一半，`time_mod` 不是连音（没有连音记号可折）——按实际时值
+    let tremolo_pair = chord.and_then(|c| c.notations.as_ref()).is_some_and(|n| n.tremolo_start.is_some() || n.tremolo_stop.is_some());
+    if tremolo_pair && d.time_mod.is_some() {
+        return d.divisions / divisions;
+    }
     let base = if !whole_rest && !spacer_rest { d.kind.as_ref().and_then(type_quarters) } else { None };
     if let Some(base) = base {
         let mut q = base;

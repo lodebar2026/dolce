@@ -1760,6 +1760,8 @@ fn project_ornaments(ch: &mut Chord, dirs: &mut Vec<Direction>, pos: f64) {
     if let Some(t) = old.tremolo.filter(|&t| t != 0.0 && !t.is_nan()) {
         n.tremolo = Some(t);
     }
+    n.tremolo_start = old.tremolo_start;
+    n.tremolo_stop = old.tremolo_stop;
     let push_uniq = |v: &mut Vec<String>, s: &str| {
         if !v.iter().any(|x| x == s) {
             v.push(s.to_owned());
@@ -1832,7 +1834,7 @@ fn project_ornaments(ch: &mut Chord, dirs: &mut Vec<Direction>, pos: f64) {
     if !tech.is_empty() {
         n.technical = Some(tech);
     }
-    if n.fermata.is_some() || n.arpeggiate.is_some() || n.articulations.is_some() || n.ornaments.is_some() || n.technical.is_some() || n.tremolo.is_some() {
+    if n.fermata.is_some() || n.arpeggiate.is_some() || n.articulations.is_some() || n.ornaments.is_some() || n.technical.is_some() || n.tremolo.is_some() || n.tremolo_start.is_some() || n.tremolo_stop.is_some() {
         ch.notations = Some(n);
     }
 }

@@ -35,7 +35,8 @@ TS 侧拿到的模型是 JSON 镜像：可绑对象的身份 `_oid` 摘下记在
   `<score-instrument>` 这类因此不必逐项进模型。
   所以以前「有底本就 patch」的取舍（`.jpwabc` 装得少、重生成 = 降采样）已经退役，增量 patch 删了。
 - MusicXML 形状的文档（首小节带 `attrs.divisions`）不经投影，重写逐字节稳定。
-- 单音震音 `<tremolo type="single">n` 进 `Notations.tremolo`（道数），`default-x/default-y` 进 `tremoloPos`（本仓按斜线墨迹中心记：x 相对符头左缘、y 相对谱表顶线，tenths），双音震音仍按元素名留在 `ornaments`；
+- 单音震音 `<tremolo type="single">n` 进 `Notations.tremolo`（道数），`default-x/default-y` 进 `tremoloPos`（本仓按斜线墨迹中心记：x 相对符头左缘、y 相对谱表顶线，tenths）；双音震音（两音或两和弦之间的几道杠）`type="start"` / `"stop"` 进 `Notations.tremoloStart` / `tremoloStop`（道数），两个音照印的符号时值记 `<type>`、
+  实际各占一半记在 `<time-modification>` 2:1（MusicXML 规范的写法），写出端原样写回；不计道数的 `unmeasured` 仍按元素名留在 `ornaments`；
 - 奏法记号的 `placement`（`<accent placement="below"/>`）进 `Notations.articPlacement`（按记号名），写出端原样写回；五线谱照它定上下；
   `<measure-style><multiple-rest>` 进 `MeasureAttrs.multiRest`（只记首小节，后面那几个小节照原样在）。
 - **一个 `<note>` 里可有几个 `<notations>`**（圣诞颂歌同一个音上下两条连线各写一个）：逐个读，奏法 / 装饰 / 技法在同一个音里接着并（`fromxml.rs::read_notations`）；

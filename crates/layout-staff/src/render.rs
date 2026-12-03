@@ -123,6 +123,65 @@ fn f4() -> Fraction {
     Fraction::int(4.0)
 }
 
+/// 双音震音的起头 / 收尾道数
+fn tremolo_pair_of(ch: &crate::model::ChordLayout, start: bool) -> Option<f64> {
+    let nt = ch.src.notations.as_ref()?;
+    (if start { nt.tremolo_start } else { nt.tremolo_stop }).filter(|v| *v != 0.0 && !v.is_nan())
+}
+
+/// 和弦在这条谱表上的符头范围：左缘、右缘、最高与最低符头中心（y 向下）
+fn chord_heads(score: &StaffLayout, c: ChordId, sub_staff: usize) -> Option<(f64, f64, f64, f64)> {
+    let ch = &score[c];
+    let w = ch.notehead_width(score.meta);
+    let mut r: Option<(f64, f64, f64, f64)> = None;
+    for &n in &ch.notes {
+        if score.note_staff(n) != sub_staff || !score.note_visible(n) || score[n].x < 0.0 {
+            continue;
+        }
+        let (x, y) = (score[n].x, score.note_cy(n));
+        r = Some(match r {
+            None => (x, x + w, y, y),
+            Some((l, rr, t, b)) => (l.min(x), rr.max(x + w), t.min(y), b.max(y)),
+        });
+    }
+    r
+}
+
+/// 双音震音：两个和弦之间的几道杠（粗细、层距同符杠）。有符干的（二分及更短）接在两根符干的末端；
+/// 全音符没有符干，杠悬在两个和弦之间，按两个和弦合起来离中线最远的音定上下（同符干朝向的通则），挨着最外的符头
+fn draw_tremolo_pair(score: &StaffLayout, container: &mut Node, a: ChordId, b: ChordId, strokes: f64, md: PmId, sub_staff: usize) {
+    let (Some((_, ar, at, ab)), Some((bl, _, bt, bb))) = (chord_heads(score, a, sub_staff), chord_heads(score, b, sub_staff)) else {
+        return;
+    };
+    let thick = 5.0;
+    let n = js::min(4.0, js::max(1.0, js::round(strokes))) as usize;
+    if score[a].note_type().compare_to(&f4()) < 0 {
+        let stf_y = score.pm_staff_y(md, sub_staff);
+        let up = score[a].stem_up;
+        let (lx, rx) = (score.chord_stem_x(a), score.chord_stem_x(b));
+        let (ly, ry) = (score.chord_tail_y(a, true) - stf_y, score.chord_tail_y(b, true) - stf_y);
+        for k in 0..n {
+            let dy = if up { k as f64 * 8.0 } else { -(k as f64) * 8.0 - thick };
+            add_filled_quad(container, lx, ly + dy, rx, ry + dy, thick);
+        }
+        return;
+    }
+    let up = 20.0 - at.min(bt) <= ab.max(bb) - 20.0;
+    let (lx, rx) = (ar + 3.0, bl - 3.0);
+    if rx <= lx {
+        return;
+    }
+    // 杠的斜度跟两个和弦最外的音走，至多半格
+    let (ya, yb) = if up { (at, bt) } else { (ab, bb) };
+    let tilt = js::min(5.0, js::max(-5.0, yb - ya)) / 2.0;
+    let mid = (ya + yb) / 2.0;
+    for k in 0..n {
+        // 最里一道离最外的符头中心一格半
+        let y = if up { mid - 15.0 - thick - k as f64 * 8.0 } else { mid + 15.0 + k as f64 * 8.0 };
+        add_filled_quad(container, lx, y - tilt, rx, y + tilt, thick);
+    }
+}
+
 // drawNotesNormal（render.cpp:953 drawNotesNormal + drawChord stem/flag）
 
 /// 一个和弦的符头、休止、符干、符尾：画进懒建的组（`chordGroup`），有东西画才有
@@ -353,6 +412,17 @@ pub fn draw_notes_normal(score: &StaffLayout, container: &mut Node, md: PmId, su
                 x += ch.notehead_width(meta) / 2.0 - ((bb.sw[0] + bb.ne[0]) / 2.0) * 10.0;
             }
             add_smufl(container, &nota.symbol, x, nota.y, fs, env);
+        }
+    }
+
+    // ---- 双音震音：起头和弦与同声部下一个收尾和弦之间的杠 ----
+    for (i, &a) in pm.chords.iter().enumerate() {
+        let ca = &score[a];
+        let Some(strokes) = tremolo_pair_of(ca, true) else { continue };
+        let (voice, staff) = (ca.src.voice, ca.src.staff);
+        let next = pm.chords[i + 1..].iter().copied().find(|&b| score[b].src.voice == voice && score[b].src.staff == staff && score[b].src.grace.is_none());
+        if let Some(b) = next.filter(|&b| tremolo_pair_of(&score[b], false).is_some()) {
+            draw_tremolo_pair(score, container, a, b, strokes, md, sub_staff);
         }
     }
 

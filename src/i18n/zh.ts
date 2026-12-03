@@ -681,6 +681,7 @@ export const zh = {
   "feat.staccatissimo": "楔形顿音（会与点状顿音并成同一个顿音）",
   "feat.arpeggio": "琶音",
   "feat.notehead": "叉形、圈叉等符头（简谱印成节奏音符 X）",
+  "feat.tremoloPair": "两音之间的震音（会写成各占一半的两个音）",
   "loss.body": "这份谱里有 {n} 样东西，存成 {format} 之后会丢：",
   "loss.continue": "要继续吗？",
   // 解析诊断（随解析按界面语言产出）
