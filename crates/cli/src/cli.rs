@@ -25,12 +25,25 @@ pub fn usage() -> String {
       格式：{list}；缺省 shige
       路线：缺省自动（先按五线谱认，一页谱表都没有再走简谱），--kind 指定
       批量：多个文件或目录一起给，同一进程跑完（一个文件一首；目录取里面的图片与 PDF，不递归）；-o 给目录则逐个写文件
+      分谱合订（一个 PDF 里各乐器的分谱依次排、每份首页重印页眉）：总谱之外各份另写一份 <曲>-<声部名>，带自己那份的页眉
       歌词：-l/--lyrics 给同一首诗歌的歌词文本（.txt/.lrc），只配单张简谱；形近字按歌词选字、补漏字，
             两边不一致处打到 stderr，--lyrics-report 另落 JSON；
             写 123 时还按歌词的段落与唱法在谱上切段落 [P:x]、写逐遍演唱顺序 %%sing
             （歌词与谱面反复对不上时以歌词为准，差异打到 stderr；--no-sing 不生成）
 "
     )
+}
+
+/// 声部名放进文件名：路径分隔符、Windows 不许的字符换成「_」，空白并成一个「_」。
+fn file_safe(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.trim().chars() {
+        let c = if c.is_whitespace() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c };
+        if !(c == '_' && out.ends_with('_')) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `-f` 的值 → 格式
@@ -208,11 +221,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         // 参照歌词互证：改字、补字要在写出之前
         let mut lc = None;
         let mut fit = None;
-        let staff = matches!(got, Got::Staff(_));
+        let staff = matches!(got, Got::Staff { .. });
+        // 分谱合订：各份另写（声部名, 编码好的）
+        let mut part_encs: Vec<(String, Encoded)> = Vec::new();
         let enc = match got {
-            Got::Staff(xml) => {
+            Got::Staff { xml, parts } => {
                 if ref_lyrics.is_some() {
                     eprintln!("[歌词核对] 参照歌词只用于简谱，五线谱未核对");
+                }
+                for (pn, px) in &parts {
+                    match write_music_xml_as(o.format, px) {
+                        Ok(e) => part_encs.push((pn.clone(), e)),
+                        Err(e) => eprintln!("✗ {name}（{pn}）: 转 {} 失败：{}", o.format.id(), message_zh(&e)),
+                    }
                 }
                 write_music_xml_as(o.format, &xml)
             }
@@ -235,26 +256,37 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 continue;
             }
         };
-        let write = |dst: &Path| std::fs::write(dst, &enc.bytes).map_err(|e| format!("写不了 {}：{e}", dst.display()));
+        let write = |dst: &Path, enc: &Encoded| {
+            std::fs::write(dst, &enc.bytes).map_err(|e| format!("写不了 {}：{e}", dst.display()))?;
+            eprintln!("已写入 {}", dst.display());
+            Ok::<(), String>(())
+        };
         match &o.out {
-            Some(out) if out_is_dir => {
-                let stem = f.file_stem().map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned());
-                let dst = out.join(stem + o.format.ext());
-                write(&dst)?;
-                eprintln!("已写入 {}", dst.display());
-            }
+            // 各份写在总谱旁边：`<曲>-<声部名><扩展名>`
             Some(out) => {
-                write(out)?;
-                eprintln!("已写入 {}", out.display());
+                let (dir, stem) = if out_is_dir {
+                    (out.clone(), f.file_stem().map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned()))
+                } else {
+                    (out.parent().map(Path::to_path_buf).unwrap_or_default(), out.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned()))
+                };
+                write(&if out_is_dir { dir.join(stem.clone() + o.format.ext()) } else { out.clone() }, &enc)?;
+                for (pn, pe) in &part_encs {
+                    write(&dir.join(format!("{stem}-{}{}", file_safe(pn), o.format.ext())), pe)?;
+                }
             }
             None => {
                 let mut s = stdout.lock();
-                if multi {
-                    writeln!(s, "# ===== {name} =====").map_err(|e| e.to_string())?;
-                }
-                s.write_all(enc.text.as_bytes()).map_err(|e| e.to_string())?;
-                if !enc.text.ends_with('\n') {
-                    s.write_all(b"\n").map_err(|e| e.to_string())?;
+                let sections = std::iter::once((None, &enc)).chain(part_encs.iter().map(|(pn, pe)| (Some(pn), pe)));
+                for (pn, e) in sections {
+                    match pn {
+                        Some(pn) => writeln!(s, "# ===== {name} · {pn} =====").map_err(|e| e.to_string())?,
+                        None if multi || !part_encs.is_empty() => writeln!(s, "# ===== {name} =====").map_err(|e| e.to_string())?,
+                        None => {}
+                    }
+                    s.write_all(e.text.as_bytes()).map_err(|e| e.to_string())?;
+                    if !e.text.ends_with('\n') {
+                        s.write_all(b"\n").map_err(|e| e.to_string())?;
+                    }
                 }
                 s.flush().map_err(|e| e.to_string())?;
             }

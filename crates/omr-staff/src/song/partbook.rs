@@ -1,7 +1,7 @@
 //! **分谱合订**：一个 PDF 里各乐器的分谱一份接一份排（每份从新的一页起，首页重印整套页眉），
 //! 按页眉把页分组，整曲照常拼成一条后按组把小节切开，各组成一个声部（名字取谱表左边或页眉上印的乐器名）。
 use super::*;
-use dolce_omr_core::text::header::{CreditType, Justify};
+use dolce_omr_core::text::header::{Credit, CreditType, Justify};
 use std::ops::Range;
 
 fn norm(s: &str) -> String {
@@ -40,7 +40,8 @@ fn name(pages: &[Page]) -> Option<String> {
     p0.text.credits.iter().filter(|c| c.justify == Justify::Left && c.kind != Some(CreditType::Title)).min_by(|a, b| a.rect.1.total_cmp(&b.rect.1)).map(|c| norm(&c.text))
 }
 
-/// 照分组把整曲的各声部切开：第 g 组第 p 声部成新的一个声部（组内次序不变），系统的行改指新声部、小节号改成新声部里的下标。
+/// 照分组把整曲的各声部切开：第 g 组第 p 声部成新的一个声部（组内次序不变），系统的行改指新声部、小节号改成新声部里的下标；
+/// 各声部记下自己那一组首页的页眉（`Part::credits`，写出时另成一份谱）。
 /// 切开处起头没印的谱号、调号、拍号照前面现行的补上（各份分谱在 MusicXML 里要自带）。原声部是别组合出来的大谱表、这一组只用上谱表的，
 /// 切开后去掉下谱表。关联表（`assignment`）仍是原来的槽位。
 pub(super) fn split(song: &mut Song, pages: &[Page], gs: &[Range<usize>]) {
@@ -75,6 +76,8 @@ pub(super) fn split(song: &mut Song, pages: &[Page], gs: &[Range<usize>]) {
     let mut next_lo = vec![0usize; nparts];
     for (g, range) in gs.iter().enumerate() {
         let nm = name(&pages[range.clone()]);
+        // 这一份自己的页眉：这一组首页印的，乐器名那条归声部名
+        let own: Vec<Credit> = pages[range.start].text.credits.iter().filter(|c| nm.as_deref() != Some(norm(&c.text).as_str())).cloned().collect();
         for (p, part) in old.iter().enumerate() {
             let Some((a, b)) = span[g][p] else { continue };
             let lo = a.max(next_lo[p]);
@@ -93,7 +96,7 @@ pub(super) fn split(song: &mut Song, pages: &[Page], gs: &[Range<usize>]) {
             carry_attrs(&part.measures[..lo], &mut measures[0], staves == 2);
             new_idx[g][p] = Some(song.score.parts.len());
             lo_of[g][p] = lo;
-            song.score.parts.push(Part { measures, staves, name: nm.clone() });
+            song.score.parts.push(Part { measures, staves, name: nm.clone(), credits: Some(own.clone()) });
         }
     }
     let mut slot_at = vec![(0usize, 1u8); nslot * gs.len()];

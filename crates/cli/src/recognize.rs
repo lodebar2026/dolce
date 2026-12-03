@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 /// 识别产物：判分脚本 `--from` 读的那几样文件的内容。
 pub enum RecOutput {
     /// 五线谱：MusicXML 与版面摘要（形状见私有仓库 `chorus-opslib.mjs::recLayoutOf`；独唱谱只要 `notes` / `rowSp`）
-    Staff { musicxml: String, layout: String },
+    /// `parts`：分谱合订拆开的各份（声部名, MusicXML），不是合订为空。
+    Staff { musicxml: String, layout: String, parts: Vec<(String, String)> },
     /// 简谱：识别结果（形状同 web `omr/types.ts::RecognizedScore`）与直出模型写成的 123（同编辑器落地：`omr-core::todoc::jianpu` → `emit_123`）
     Jianpu { recognized: String, text123: String },
 }
@@ -43,7 +44,7 @@ pub fn recognize(kind: &str, inputs: &[String], ocr: &CachedOcr) -> Result<RecOu
         return Err("没有找到谱表".into());
     }
     let song = assemble(&pages, None);
-    Ok(RecOutput::Staff { musicxml: score_to_music_xml(&song.score), layout: song.layout_json() })
+    Ok(RecOutput::Staff { musicxml: score_to_music_xml(&song.score), layout: song.layout_json(), parts: dolce_omr_core::todoc::staff::part_music_xmls(&song.score) })
 }
 
 fn jianpu_output(score: &dolce_omr_jianpu::result::RecognizedScore) -> Result<RecOutput, String> {

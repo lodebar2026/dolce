@@ -291,7 +291,43 @@ fn marks_in(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
     if (words::has_staff_term(t) && latin_count(t) >= 3 && t.chars().count() <= 32 && han_count(t) == 0) || (above && exact && han_hint(t)) {
         return vec![Mark { x, rect: r, dir: Dir::Words { text: t.to_string(), above, jump: None } }];
     }
+    // 开头一个方括号里的汉字段落名、后面接中文表情（「【引子】欢快 热烈地」，同接着节拍器时等号前那截一样整条记一条），末尾可带排练号「[A]」
+    if above && exact {
+        if let Some(rest) = lead_section(t) {
+            let (hint, tail) = match rest.rfind(['[', '【']) {
+                Some(k) if rehearsal(&rest[k..]).is_some() => (rest[..k].trim(), Some(rest[k..].trim())),
+                _ => (rest, None),
+            };
+            if han_hint(hint) {
+                let cs = &seg.chars;
+                let cut = tail.map_or(cs.len(), |_| cs.iter().rposition(|c| c.ch == '[' || c.ch == '【').unwrap_or(cs.len()));
+                let mut end = cut;
+                while end > 0 && cs[end - 1].ch == ' ' {
+                    end -= 1;
+                }
+                let mut out = vec![Mark { x, rect: span(0, end), dir: Dir::Words { text: cs[..end].iter().map(|c| c.ch).collect::<String>().trim().to_string(), above, jump: None } }];
+                if let Some(tl) = tail.and_then(rehearsal) {
+                    out.push(Mark { x: cs.get(cut).map_or(x, |c| c.x0), rect: span(cut, cs.len()), dir: Dir::Rehearsal(tl) });
+                }
+                return out;
+            }
+        }
+    }
     Vec::new()
+}
+
+/// 行首方括号（`【】` / `[]`）里一到四个汉字的段落名：回其后的部分（去掉首尾空白）。
+fn lead_section(t: &str) -> Option<&str> {
+    let t = t.trim();
+    let close = match t.chars().next()? {
+        '【' => '】',
+        '[' => ']',
+        _ => return None,
+    };
+    let k = t.find(close)?;
+    let inner = t[t.chars().next()?.len_utf8()..k].trim();
+    let n = inner.chars().count();
+    ((1..=4).contains(&n) && inner.chars().all(dolce_omr_core::text::chars::is_han)).then(|| t[k + close.len_utf8()..].trim())
 }
 
 /// 各条带的行 → 各行谱的歌词与记号（与 `staves` 同序）。`exact`：字取自 PDF 文字层。

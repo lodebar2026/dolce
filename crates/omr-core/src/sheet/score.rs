@@ -305,6 +305,9 @@ pub struct Part {
     /// 声部名（谱表左边印的、或分谱合订里各份页眉上的乐器名）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// 分谱合订里这一份自己的页眉（这一组首页印的，去掉乐器名那条）；`Some` 即这个声部是合订里单独的一份，写出时另成一份谱（[`Score::part_scores`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Vec<Credit>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -314,4 +317,20 @@ pub struct Score {
     #[serde(default)]
     pub credits: Vec<Credit>,
     pub parts: Vec<Part>,
+}
+
+impl Score {
+    /// 分谱合订拆成的各份（声部名或「声部 n」、只含这一个声部的谱，页眉换成这一份自己的）。不是合订的回空。
+    pub fn part_scores(&self) -> Vec<(String, Score)> {
+        self.parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let credits = p.credits.clone()?;
+                let title = credits.iter().find(|c| c.kind == Some(crate::text::header::CreditType::Title)).map(|c| c.text.trim().to_string()).filter(|t| !t.is_empty()).or_else(|| self.title.clone());
+                let name = p.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("声部{}", i + 1));
+                Some((name, Score { title, credits, parts: vec![Part { credits: None, ..p.clone() }] }))
+            })
+            .collect()
+    }
 }

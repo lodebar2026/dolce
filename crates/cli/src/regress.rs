@@ -128,8 +128,16 @@ fn ref_name(kind: &str) -> String {
 fn write(dir: &Path, base: &str, r: RecOutput) -> Result<(), String> {
     let w = |ext: &str, s: &str| fs::write(dir.join(format!("{base}.{ext}")), s).map_err(|e| e.to_string());
     match r {
-        RecOutput::Staff { musicxml, layout } => {
+        RecOutput::Staff { musicxml, layout, parts } => {
             w("rec.musicxml", &musicxml)?;
+            // 分谱合订拆开的各份（判分按声部名取同名那份比，见私有仓库 `chorus-ops.mjs::pickPart`）
+            let p = dir.join(format!("{base}.rec.parts.json"));
+            if parts.is_empty() {
+                let _ = fs::remove_file(&p);
+            } else {
+                let v: Vec<_> = parts.iter().map(|(n, x)| serde_json::json!({ "name": n, "xml": x })).collect();
+                fs::write(&p, serde_json::to_string(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            }
             w("rec.json", &layout)
         }
         RecOutput::Jianpu { recognized, text123 } => {
@@ -142,7 +150,7 @@ fn write(dir: &Path, base: &str, r: RecOutput) -> Result<(), String> {
 /// 拷一首的识别产物（`<base>.rec.*`）。
 fn replay(from: &Path, to: &Path, base: &str) -> Result<(), String> {
     let mut n = 0;
-    for ext in ["rec.musicxml", "rec.json", "rec.123"] {
+    for ext in ["rec.musicxml", "rec.json", "rec.123", "rec.parts.json"] {
         let f = from.join(format!("{base}.{ext}"));
         if f.exists() {
             fs::copy(&f, to.join(format!("{base}.{ext}"))).map_err(|e| e.to_string())?;

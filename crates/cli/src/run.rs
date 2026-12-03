@@ -1,6 +1,6 @@
 //! `dolce run`：批量识别、出 JSON（私有仓库的自检脚本吃它）。每个文件一首，判路同编辑器（`dolce-omr::recognize`：先按五线谱认，一页谱表都没有再走简谱）。
 //!
-//! 每认完一首往 stdout 写一行 JSON：`{"file", "kind": "staff", "xml"}`（带识别 id 的 MusicXML）、`{"file", "kind": "jianpu", "score"}`（`RecognizedScore`）
+//! 每认完一首往 stdout 写一行 JSON：`{"file", "kind": "staff", "xml"}`（带识别 id 的 MusicXML；分谱合订另带 `parts: [{name, xml}]`，各份一份）、`{"file", "kind": "jianpu", "score"}`（`RecognizedScore`）
 //! 或 `{"file", "error"}`；各步进度写 stderr（`{"file", "done", "total", "stage"}` 一行一条，`--progress` 时才写）。
 //! 给人用的识别（出各格式、参照歌词）在 [`crate::cli`]。
 use crate::recognize::open_ocr;
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 pub const USAGE: &str = "  dolce run <文件…|目录…> [--kind=auto|staff|jianpu] [--cache=OCR缓存.json] [--progress]
       批量识别（图片 jpg/png/webp/bmp/tif 与 PDF，一个文件一首；目录取里面这些文件，不递归、按名排序），每首往 stdout 写一行 JSON：
-      {file, kind: \"staff\", xml} / {file, kind: \"jianpu\", score} / {file, error}；--progress 时 stderr 逐步写 {file, done, total, stage}
+      {file, kind: \"staff\", xml[, parts: [{name, xml}]]} / {file, kind: \"jianpu\", score} / {file, error}（parts：分谱合订拆开的各份）；--progress 时 stderr 逐步写 {file, done, total, stage}
 ";
 
 /// 能识别的扩展名（小写）。
@@ -40,9 +40,9 @@ pub fn expand(inputs: &[String]) -> Vec<PathBuf> {
     out
 }
 
-/// 认完一首：五线谱给带识别 id 的 MusicXML，简谱给识别结果。
+/// 认完一首：五线谱给带识别 id 的 MusicXML（分谱合订另有各份：声部名与那一份的 MusicXML），简谱给识别结果。
 pub enum Got {
-    Staff(String),
+    Staff { xml: String, parts: Vec<(String, String)> },
     Jianpu(Box<RecognizedScore>),
 }
 
@@ -61,7 +61,7 @@ pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache:
     let threads = std::env::var("DOLCE_OCR_SESS").ok().and_then(|v| v.parse().ok()).filter(|&v: &usize| v > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(3));
     let rec = ocr.rounds(|| dolce_omr::recognize(&doc, ocr, &opts, &Hook { on: Some(&send), cancel: None }), |o, q| o.fill_local(q, threads))?;
     Ok(match rec {
-        Recognition::Staff { session, .. } => Got::Staff(dolce_omr::staff_output(&session).0),
+        Recognition::Staff { session, .. } => Got::Staff { xml: dolce_omr::staff_output(&session).0, parts: dolce_omr_core::todoc::staff::part_music_xmls(&session.song().score) },
         Recognition::Jianpu { score, .. } => Got::Jianpu(Box::new(score)),
     })
 }
@@ -69,7 +69,8 @@ pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache:
 fn one(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache::CachedOcr, progress: bool) -> Result<serde_json::Value, String> {
     let file = path.display().to_string();
     Ok(match recognize_file(path, kind, ocr, progress)? {
-        Got::Staff(xml) => json!({ "file": file, "kind": "staff", "xml": xml }),
+        Got::Staff { xml, parts } if parts.is_empty() => json!({ "file": file, "kind": "staff", "xml": xml }),
+        Got::Staff { xml, parts } => json!({ "file": file, "kind": "staff", "xml": xml, "parts": parts.iter().map(|(n, x)| json!({ "name": n, "xml": x })).collect::<Vec<_>>() }),
         Got::Jianpu(score) => json!({ "file": file, "kind": "jianpu", "score": score }),
     })
 }

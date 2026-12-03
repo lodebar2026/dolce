@@ -38,6 +38,11 @@ pub fn score_to_music_xml(score: &os::Score) -> String {
     to_music_xml(&score_to_doc(score))
 }
 
+/// 分谱合订的各份各写一份 MusicXML（声部名, 文本；见 [`os::Score::part_scores`]）。不是合订的回空。
+pub fn part_music_xmls(score: &os::Score) -> Vec<(String, String)> {
+    score.part_scores().into_iter().map(|(n, s)| (n, score_to_music_xml(&s))).collect()
+}
+
 fn rid_of(src: &Src) -> Option<String> {
     src.rid.map(|r| r.to_string())
 }
@@ -674,7 +679,7 @@ pub fn score_to_doc(score: &os::Score) -> Built {
         })
         .collect();
     song.credits = (!credits.is_empty()).then_some(credits);
-    let empty = os::Part { measures: vec![os::Measure::default()], staves: 1, name: None };
+    let empty = os::Part { measures: vec![os::Measure::default()], staves: 1, name: None, credits: None };
     let parts: Vec<&os::Part> = if score.parts.is_empty() { vec![&empty] } else { score.parts.iter().collect() };
     for (pi, p) in parts.iter().enumerate() {
         b.open.clear();
@@ -716,7 +721,7 @@ mod tests {
     }
 
     fn one(measures: Vec<OMeasure>) -> Score {
-        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None }] }
+        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None, credits: None }] }
     }
 
     #[test]
