@@ -161,13 +161,23 @@ pub fn recognize_ink_hooked(ink: &Ink, num_h: f64, ocr: &CachedOcr, hook: &Hook)
         let bars: usize = notes.iter().map(|r| r.barline_xs.len()).sum();
         let chord_n: usize = notes.iter().map(|r| r.nums.iter().filter(|n| n.chord.as_deref().is_some_and(|c| !c.is_empty())).count()).sum();
         if bars >= 4 && (chord_n as f64) < bars as f64 * 0.4 {
-            for n in notes.iter_mut().flat_map(|r| r.nums.iter_mut()) {
+            // 只在一两行配和弦的（泥土音乐 101 只有首行 G Em Am7 D7）：一行里小节小节都落着和弦（三小节以上）的是真和弦，那几行留下；
+            // 弧、点、页眉读成的稀拉几个凑不满一整行
+            let full_row = |r: &notes::RowNotes| {
+                let mut hit: Vec<usize> = r.nums.iter().filter(|n| n.chord.as_deref().is_some_and(|c| !c.is_empty())).map(|n| r.barline_xs.iter().filter(|&&x| x < n.bbox.cx()).count()).collect();
+                hit.dedup();
+                r.barline_xs.len() >= 3 && hit.len() >= r.barline_xs.len()
+            };
+            let keep: Vec<bool> = notes.iter().map(full_row).collect();
+            for n in notes.iter_mut().zip(&keep).filter(|(_, &k)| !k).flat_map(|(r, _)| r.nums.iter_mut()) {
                 n.chord = None;
                 n.chord_offset = None;
                 n.chord_upper = None;
                 n.extra_chords.clear();
             }
-            score.chord_regions.clear();
+            // 留下的行上方带里的和弦框照留（上一行的底到本行的顶之间）
+            let bands: Vec<(f64, f64)> = (0..rows.len()).filter(|&i| keep[i]).map(|i| (if i == 0 { 0.0 } else { rows[i - 1].bottom_at(w / 2.0) }, rows[i].top_at(w / 2.0))).collect();
+            score.chord_regions.retain(|r| bands.iter().any(|&(a, b)| r.bbox.cy() > a && r.bbox.cy() < b));
         }
     }
     ocr.barrier()?;

@@ -1784,6 +1784,11 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
             if same_row && gap <= hh * 0.1 && gap >= -hh {
                 return true;
             }
+            // 西文标题词距拉得宽、det 在词间切开的（泥土音乐 101「Say」|「Yes to Jesus」，两框间隔约四分之一字高，与框内词距相当）：
+            // 两边挨着的都是字母、空当不过半个字高的是同一行，并回时补空格
+            if same_row && gap > 0.0 && gap <= hh * 0.5 && j.text.trim_end().chars().last().is_some_and(|c| c.is_ascii_alphabetic()) && l.text.trim_start().chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+                return true;
+            }
             // 两字名中间空一格（与三字名对齐，「田　汉作词」「聂　耳作曲」，issue 47）：det 把姓单框出来。
             // 左框是一个汉字、右框以职能词收尾、中间空当不过一字半的，是同一条署名
             if same_row && gap > 0.0 && gap <= hh * 1.5 && j.text.trim().chars().count() == 1 && j.text.trim().chars().all(is_han) && l.text.trim().chars().all(is_han) && ends_with_role(&l.text) {
