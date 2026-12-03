@@ -87,6 +87,7 @@ pub(super) fn merge(parts: Vec<Part>, pairs: &[usize], cross: &[super::spans::Cr
                         m.repeat_start |= low.repeat_start;
                         m.ending_start = m.ending_start.take().or(low.ending_start.clone());
                         m.ending_stop = m.ending_stop.take().or(low.ending_stop.clone());
+                        m.multi_rest = low.multi_rest;
                     }
                     // 调号、拍号两谱表共用：上面那行没读出、下面那行读出了的取下面的（不然合成大谱表后丢了）
                     m.attrs.key = m.attrs.key.or(low.attrs.key);

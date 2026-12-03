@@ -197,6 +197,15 @@ fn page_med(page: &Page) -> f64 {
 /// 房子的横线右端离谱表右端不过这么多（相对线距）、又没有收口的钩，算画到行尾（下一行接着）。
 const VOLTA_TO_END: f64 = 2.5;
 
+/// 页内杠组号（`Chord::beam`）换成整曲唯一的（高 16 位页号、低 16 位页内号；0 仍是不在杠上）。
+fn beam_id(pn: usize, local: u32) -> u32 {
+    if local == 0 {
+        0
+    } else {
+        ((pn as u32 + 1) << 16) | (local & 0xffff)
+    }
+}
+
 /// 弱起与跨行劈开的小节按拍数定（各声部的小节结构相同，按全部声部量）：
 /// 曲首小节不满拍、又是整拍的是弱起；系统首小节与上一系统末小节都不满、合起来正好一小节的是跨行劈开的后半截
 /// （或上一小节各声部都不满、有一个声部两半合起来正好一小节）；
@@ -619,7 +628,7 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                                     let h = &ch.heads[0];
                                     doubts.push(Doubt { rid: hs[0].src.rid, ..Doubt::new(at, ids.at(head_rect(h.x, h.y, sp)).rect, codes::HEAD_WEAK) });
                                 }
-                                ms[j].events.push(Event { onset, voice, tuplet: ch.tuplet, src: hs, graces: gs, alts: meter::chord_menu(ch, head_med), ..Event::new(ps, ch.ntype(), ch.dots, ch.stem.map(|s| s.up)) });
+                                ms[j].events.push(Event { onset, voice, tuplet: ch.tuplet, src: hs, graces: gs, alts: meter::chord_menu(ch, head_med), beam: beam_id(pn, ch.beam), ..Event::new(ps, ch.ntype(), ch.dots, ch.stem.map(|s| s.up)) });
                                 ms[j].events.len() - 1
                             }
                         };

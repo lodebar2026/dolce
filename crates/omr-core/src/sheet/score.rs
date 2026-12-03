@@ -239,11 +239,14 @@ pub struct Event {
     /// 挂在前面的倚音（自左而右；每个是一个小音符或倚音和弦的各音；写出成带斜杠的小音符）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graces: Vec<Vec<Pitch>>,
+    /// 杠组号（整曲内唯一；同一条杠连着的音同号，写出时同一声部里挨着的同号音连成一组 `<beam>`）。0 = 不在杠上。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub beam: u32,
 }
 
 impl Event {
     pub fn new(pitches: Vec<Pitch>, ntype: NoteType, dots: u8, stem_up: Option<bool>) -> Self {
-        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new() }
+        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), beam: 0 }
     }
 
     /// 这个音（休止为 None）的识别出处。
@@ -284,6 +287,13 @@ pub struct Measure {
     pub ending_start: Option<Ending>,
     #[serde(default)]
     pub ending_stop: Option<Ending>,
+    /// 谱面上印成一个多小节休止的起始小节：连自己共几小节（后面那几个整小节休止是拼接时展开的；写成 `measure-style/multiple-rest`）。普通小节为 0。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub multi_rest: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

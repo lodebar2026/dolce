@@ -482,6 +482,9 @@ impl Builder {
         for a in attrs_of(&m.attrs, &m.staff_attrs, mi == 0, (mi == 0 && multi).then_some(p.staves)).into_iter().chain(m.mid.iter().filter_map(|a| attrs_of(a, &[], false, None))) {
             merge_attrs(out.attrs.get_or_insert_with(MeasureAttrs::default), a);
         }
+        if m.multi_rest > 1 {
+            out.attrs.get_or_insert_with(MeasureAttrs::default).multi_rest = Some(m.multi_rest as f64);
+        }
         if let Some(c) = std::iter::once(&m.attrs).chain(&m.mid).filter_map(|a| a.clef).next_back() {
             *perc = c.sign == OClefSign::Percussion;
         }
@@ -496,7 +499,9 @@ impl Builder {
         for v in voices {
             let mut es: Vec<&os::Event> = m.events.iter().filter(|e| e.voice.max(1) == v).collect();
             es.sort_by_key(|e| e.onset);
+            let mut beams = beam_vals(&es).into_iter();
             for e in es {
+                let bv = beams.next().flatten();
                 let onset = e.onset as f64;
                 if onset > cursor {
                     cursor = onset;
@@ -522,6 +527,7 @@ impl Builder {
                     out.elements.push(Element::Chord(gc));
                 }
                 let mut ch = self.chord_of(e, *perc, multi, cursor);
+                ch.beams = bv;
                 if cursor != end {
                     ch.onset = Some(cursor);
                 }
@@ -586,6 +592,56 @@ impl Builder {
         self.flush_marks();
         out
     }
+}
+
+/// 一个声部一小节里各音的 `<beam>`（按起拍排好的事件）。同一杠组（`Event::beam`）、前后挨着的八分及更短的音连成一组，
+/// 休止、别的组、时值改成四分以上的（满拍裁决改过）都断开；组里不到两个音不写。
+/// 第一层 begin / continue / end；第 n 层前后音也有第 n 层的连上，都没有的是断杠：组头朝后（forward hook），其余朝前（backward hook，附点节奏的半截杠）。
+fn beam_vals(es: &[&os::Event]) -> Vec<Option<Vec<BeamVal>>> {
+    let levels = |e: &os::Event| -> usize {
+        if e.pitches.is_empty() || e.beam == 0 {
+            return 0;
+        }
+        match e.ntype {
+            os::NoteType::Eighth => 1,
+            os::NoteType::N16th => 2,
+            os::NoteType::N32nd => 3,
+            _ => 0,
+        }
+    };
+    let mut out: Vec<Option<Vec<BeamVal>>> = vec![None; es.len()];
+    let mut i = 0;
+    while i < es.len() {
+        if levels(es[i]) == 0 {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < es.len() && levels(es[j]) > 0 && es[j].beam == es[i].beam {
+            j += 1;
+        }
+        if j - i >= 2 {
+            let lv: Vec<usize> = es[i..j].iter().map(|e| levels(e)).collect();
+            for (k, &n) in lv.iter().enumerate() {
+                let vals = (1..=n)
+                    .map(|l| {
+                        let prev = k > 0 && lv[k - 1] >= l;
+                        let next = k + 1 < lv.len() && lv[k + 1] >= l;
+                        match (prev, next) {
+                            (true, true) => BeamVal::Continue,
+                            (true, false) => BeamVal::End,
+                            (false, true) => BeamVal::Begin,
+                            (false, false) if k == 0 => BeamVal::ForwardHook,
+                            (false, false) => BeamVal::BackwardHook,
+                        }
+                    })
+                    .collect();
+                out[i + k] = Some(vals);
+            }
+        }
+        i = j;
+    }
+    out
 }
 
 /// 房号（0 不算）
@@ -740,5 +796,20 @@ mod tests {
         assert!(x.contains("<tied type=\"start\" number=\"1\" orientation=\"over\" id=\"omrT1\"/>") && x.contains("<tied type=\"stop\" number=\"1\"/>"));
         assert!(x.contains("<wedge type=\"crescendo\"/>") && x.find("<wedge type=\"stop\"/>").unwrap() > x.rfind("</note>").unwrap());
         assert!(x.contains("<ending number=\"1\" type=\"start\">1.</ending>") && x.contains("<repeat direction=\"backward\"/>"));
+    }
+    #[test]
+    fn beams_and_multi_rest() {
+        let n = |t: ONoteType, beam: u32, onset: u32| Event { onset, beam, ..Event::new(vec![OPitch { step: 0, octave: 5, alter: 0 }], t, 0, Some(true)) };
+        // 附点八分 + 十六分（半截杠朝前）、十六分 + 八分（组头半截杠朝后）、另一组的两个八分不并进来
+        let mut a = n(ONoteType::Eighth, 7, 0);
+        a.dots = 1;
+        let es = [a, n(ONoteType::N16th, 7, 18), n(ONoteType::N16th, 8, 24), n(ONoteType::Eighth, 8, 30), n(ONoteType::Eighth, 9, 48), n(ONoteType::Eighth, 9, 60)];
+        let r = beam_vals(&es.iter().collect::<Vec<_>>());
+        use BeamVal::*;
+        assert_eq!(r, vec![Some(vec![Begin]), Some(vec![End, BackwardHook]), Some(vec![Begin, ForwardHook]), Some(vec![End]), Some(vec![Begin]), Some(vec![End])]);
+        let mut first = OMeasure { attrs: Attrs { time: Some(OTime { beats: 4, beat_type: 4, symbol: TimeSymbol::Normal }), ..Attrs::default() }, multi_rest: 3, ..OMeasure::default() };
+        first.events.push(Event::new(vec![], ONoteType::Whole, 0, None));
+        let x = score_to_music_xml(&one(vec![first]));
+        assert!(x.contains("<multiple-rest>3</multiple-rest>"), "{x}");
     }
 }

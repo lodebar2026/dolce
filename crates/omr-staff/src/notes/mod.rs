@@ -65,6 +65,9 @@ pub struct Chord {
     pub tails: u8,
     /// `tails` 数的是符杠（否则是符尾）。
     pub beamed: bool,
+    /// 杠组号（一页内从 1 起；同一条杠连着的干同号，[`beams`]）。0 = 不在杠上。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub beam: u32,
     /// 附点数。
     pub dots: u8,
     /// 贴头奏法（[`artics`]）。
@@ -79,6 +82,10 @@ pub struct Chord {
     /// 挂在前面的倚音，自左而右；每个倚音是一根干上的几个头（谱位；倚音和弦不止一个）。混排页取自简谱行，`mixed::fuse::attach_graces`。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graces: Vec<Vec<i32>>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// 一行谱的音符（按 x 排）。
@@ -257,7 +264,7 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
                 cs.bottom = cs.bottom.max(st.bottom);
                 c.heads.push(h);
             }
-            _ => row.chords.push(Chord { x: h.x, heads: vec![h], stem: st, tails: 0, beamed: false, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }),
+            _ => row.chords.push(Chord { x: h.x, heads: vec![h], stem: st, tails: 0, beamed: false, beam: 0, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }),
         }
     }
     for row in rows.iter_mut() {
@@ -307,7 +314,7 @@ pub fn head_near(f: &PageFrame, attrs: &[RowAttrs], si: usize, x: f64, y: f64) -
     let (score, hx, hy, pos) = best.filter(|b| b.0 >= floor)?;
     let head = Head { staff: si, x: hx, y: hy, pos, kind: heads::HeadKind::Filled, fill: 1.0, score, acc: None, cross: false, rid: None };
     let stem = stems::find_stem(&f.stem_ink(), &head, sp, f.unit.thick, None, &|_| false);
-    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() };
+    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() };
     let tails = beams::lone_tails(&f.ink, &chord, sp, f.unit.thick);
     Some((head, stem, tails))
 }

@@ -36,7 +36,8 @@ pub(super) struct Pending {
     pub(super) src: Src,
 }
 
-/// 多小节休止展开：`extra` 是 (系统内第 j 小节, 要补几个)；补的小节各一个整小节休止，第 j 小节的右线（样式、反复结束）挪到补的最后一个上。
+/// 多小节休止展开：`extra` 是 (系统内第 j 小节, 要补几个)；补的小节各一个整小节休止，第 j 小节的右线（样式、反复结束）挪到补的最后一个上，
+/// 第 j 小节记下连自己共几小节（`Measure::multi_rest`，写出端照谱面并回一个）。
 /// 这一行已记下的弧端、等着接的半条弧，小节号在 j 之后的跟着顺移。
 pub(super) fn expand_multi_rests(ms: &mut Vec<Measure>, extra: &[(usize, usize)], from: usize, recs: &mut [SpanRec], pending: &mut [Pending]) {
     for &(j, k) in extra.iter().rev() {
@@ -44,6 +45,7 @@ pub(super) fn expand_multi_rests(ms: &mut Vec<Measure>, extra: &[(usize, usize)]
             continue;
         }
         let (right, rep_end) = (ms[j].right.take(), std::mem::take(&mut ms[j].repeat_end));
+        ms[j].multi_rest = k as u32 + 1;
         for n in 0..k {
             let mut m = Measure::default();
             m.events.push(Event::new(vec![], dolce_omr_core::sheet::score::NoteType::Whole, 0, None));

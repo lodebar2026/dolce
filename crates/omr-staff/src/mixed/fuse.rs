@@ -247,7 +247,7 @@ pub fn apply(c: &Ctx, notes: &mut RowNotes, bounds: &[f64], wants: &[Option<u32>
                     let pos = dia(c.clef, 0) - (base + tonic(c.key) + n.digit as i32 - 1 + 7 * n.octave);
                     let (kind, tails) = shape_of(t);
                     let head = Head { staff: c.si, x, y: c.st.y_of(x, pos as f64), pos, kind, fill: 1.0, score: 1.0, acc: None, cross: false, rid: None };
-                    new_chords.push(Chord { x, heads: vec![head], stem: None, tails, beamed: false, dots, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() });
+                    new_chords.push(Chord { x, heads: vec![head], stem: None, tails, beamed: false, beam: 0, dots, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() });
                 }
                 stats.inserted += 1;
             }
@@ -381,7 +381,7 @@ mod tests {
 
     fn chord(x: f64, pos: &[i32]) -> Chord {
         let heads = pos.iter().map(|&p| Head { staff: 0, x, y: 100.0 + p as f64 * 5.0, pos: p, kind: HeadKind::Filled, fill: 1.0, score: 1.0, acc: None, cross: false, rid: None }).collect();
-        Chord { x, heads, stem: None, tails: 0, beamed: false, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }
+        Chord { x, heads, stem: None, tails: 0, beamed: false, beam: 0, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }
     }
 
     fn jp(xs: &[(f64, u8, i32)]) -> JpRow {

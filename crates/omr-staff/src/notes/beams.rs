@@ -3,6 +3,7 @@
 //! - 一段厚墨沿直线一路连到同一行另一根符干同样位置的厚墨段，是**符杠**（两端都有干才成立）；两根干各记一层。
 //! - 已有符杠的干上，另一段到不了别的干的厚墨是**断杠**（附点节奏里的半截杠），也记一层。
 //! - 一层符杠都没有的干，右侧贴着的厚墨段是**符尾**，几段就是几条。
+//! - 杠连着的干编成一组（`Chord::beam`），写出端按组写 `<beam>`。
 //!
 //! 探的是原图（谱线上的存疑像素算墨：杠压着线的地方本来就连着）；孤零零的谱线比杠薄得多，过不了厚度下限。
 use super::{Chord, RowNotes};
@@ -152,6 +153,7 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             }
         }
     }
+    let mut through: Vec<(usize, usize)> = Vec::new();
     // 杠从中间一根同行干的干身上穿过去（干端越过杠没多远、干端探不到杠：干顶粘着连音数字之类）：这根干也挂在这条杠上
     for &(a, b, (xa, ya), (xb, yb)) in &crossed {
         for m in a + 1..b {
@@ -168,6 +170,7 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             let beam_at = |x: i64| (-tol..=tol).any(|dy| ink.at(x, y.round() as i64 + dy) == INK);
             if over > 0.0 && over <= CROSS_OVER * sp && y > st.top as f64 && y < st.bottom as f64 && beam_at(st.x - d) && beam_at(st.x + d) {
                 full[m].push(y);
+                through.push((a, m));
                 // 干停在杠上：越过去的那截是别的墨，截掉
                 let s = rows[r].chords[i].stem.as_mut().unwrap();
                 if s.up {
@@ -178,8 +181,35 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             }
         }
     }
+    // 杠组：连上的两根干、杠穿过的干与杠的左端干同组（并查集，组号按最左一根干的次序从 1 起）
+    let mut up: Vec<usize> = (0..stemmed.len()).collect();
+    fn root(up: &mut [usize], mut k: usize) -> usize {
+        while up[k] != k {
+            up[k] = up[up[k]];
+            k = up[k];
+        }
+        k
+    }
+    for (a, b) in crossed.iter().map(|&(a, b, _, _)| (a, b)).chain(through.iter().copied()) {
+        let (ra, rb) = (root(&mut up, a), root(&mut up, b));
+        up[ra.max(rb)] = ra.min(rb);
+    }
+    let mut group = vec![0u32; stemmed.len()];
+    let mut next = 0u32;
+    for k in 0..stemmed.len() {
+        if full[k].is_empty() {
+            continue;
+        }
+        let r = root(&mut up, k);
+        if group[r] == 0 {
+            next += 1;
+            group[r] = next;
+        }
+        group[k] = group[r];
+    }
     for (k, &(r, i, sp)) in stemmed.iter().enumerate() {
         let c = &mut rows[r].chords[i];
+        c.beam = group[k];
         if full[k].is_empty() {
             // 没有符杠：右侧的厚墨段是符尾；PROBE 处变细漏掉时再贴近干根部探一次，并确认外侧仍有实墨
             let mut n = right[k].1.len();
