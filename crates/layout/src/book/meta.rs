@@ -1,4 +1,4 @@
-//! 书级元数据（照 `src/pdflayout/bookmeta.ts`）：原书上那些 musicxml 装不下的内容——调号拍号原文、段落词、
+//! 书级元数据（照 私有仓库 `pdflayout/bookmeta.ts`）：原书上那些 musicxml 装不下的内容——调号拍号原文、段落词、
 //! 花边框 / 线框里的注解、目录、首句索引、扉页与前言、页码标签、花边纹样。
 //!
 //! 输入是原书的版面规格（[`crate::book::spec::PageSpec`]），外加逐字覆盖（校对.db 的 `glyph_fix`，[`CharOverride`]）。

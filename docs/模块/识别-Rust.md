@@ -890,7 +890,7 @@ GT 由 TS 的报告生成（`book-check.mjs --make-gt`），两边读法不同�
 - **网页版两份 wasm**（`scripts/build-wasm.mjs`）：`dolce_omr_wasm` 只开 simd128，`dolce_omr_wasm_relaxed` 另开 relaxed-simd（tract 的 8×8 矩阵内核改用融合乘加，
   Chromium 里一页快一成多）；`worker.ts` 按 `WebAssembly.validate` 探到的支持挑一份（Safari 没有 relaxed-simd）。两份各用自己的 cargo target 目录。
 - **PDF 只走 PDFium**：编辑器、网页版、命令行都不再用 pdf.js（P12 删了 `pdfjs-dist`）。dev 脚本里还要 pdf.js 的（矢量版面核对、截图）单独装在 dev 的 `tools/pdfjs/`。
-- 留后：`pdflayout/inventory.ts` / `bookprofile.ts` 的 `VecPage` 仍由 dev 脚本经 pdf.js 取（计划里的 `dolce vecdump` 没做）。
+- 读原书 PDF 的分析模块（私有仓库 `pdflayout/`，产出成书 A 路吃的 `PageSpec`）照旧经 pdf.js 取对象，定为不迁（见 [架构](../架构.md) §8.4），计划里的 `dolce vecdump` 不做。
 
 ## 编辑器侧（TS：结果落地、核对与改动）
 

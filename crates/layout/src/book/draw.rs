@@ -1,4 +1,4 @@
-//! DrawList（照 `src/pdflayout/drawlist.ts` 的类型与 `shiftDrawPageX` / `drawPageStats`）：**两条重排路与 PDF 输出之间的唯一契约**。
+//! DrawList：**两条重排路与 PDF 输出之间的唯一契约**。
 //!
 //! A 路 relayout：`PageSpec` + BookStyle → `relayout::spec_to_draw_page`；B 路 rebuild：场景树 → `scenedraw::page_items_to_draw_page`；
 //! 两路汇合交 PDF 写出端。坐标一律 SVG 系（左上原点、y 向下、单位 pt）。

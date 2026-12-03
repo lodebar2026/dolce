@@ -6,6 +6,8 @@
 过去这种 PDF 只能栅格化后走光栅 OMR（`decode.ts` → CCL → PaddleOCR）。
 本篇是另一条路：**直接读 PDF 的矢量对象**。
 
+> 读原书版面那一摊（下文的 `pdflayout/…`）在私有仓库、经 pdf.js 取对象，定为不迁 Rust（见 [架构](../架构.md) §8.4）。
+
 样本是本地一本 666 页的诗歌集 PDF，
 配套 GT 有 568 份 `.musicxml`（含 `<harmony>`）+ 568 份 `.jpwabc`。
 
@@ -22,10 +24,10 @@
 ## 数据流
 
 ```
-PDF → extractVectorPage      src/omrkit/vector.ts       路径对象 + ctm + clip + 虚线参数
-    → detectProfile          src/omr/bookprofile.ts  字号族 / 版心 / 页眉页脚带
-    → classifyPage           src/omr/inventory.ts    每个对象归一个语义类，列出归不掉的
-    → shapeKey + 字典        src/omrkit/glyphdict.ts    形状 → 字符
+PDF → extractVectorPage      pdflayout/vector.ts      路径对象 + ctm + clip + 虚线参数
+    → detectProfile          pdflayout/bookprofile.ts 字号族 / 版心 / 页眉页脚带
+    → classifyPage           pdflayout/inventory.ts   每个对象归一个语义类，列出归不掉的
+    → shapeKey + 字典        pdflayout/glyphdict.ts   形状 → 字符
     → 与 GT 逐项对比          ../dev/scripts/pdf-diff.mjs            差异清单 + 准确率矩阵
 ```
 
@@ -33,6 +35,7 @@ PDF → extractVectorPage      src/omrkit/vector.ts       路径对象 + ctm + c
 
 ```bash
 npm run build:cli                  # 把 src/ 打成 out/cli/index.js 供 .mjs import
+node ../dev/scripts/build-pdflayout.mjs           # 私有仓库的 pdflayout/ → out/pdflayout/index.js
 node ../dev/scripts/vector-shot.mjs 60            # 矢量重绘 vs pdfjs 光栅渲染，逐像素核对抽取正确性
 node ../dev/scripts/gen-pagemap.mjs               # 页 → 曲 映射 → testdata/500/pagemap.json
 node ../dev/scripts/gen-glyphdict.mjs             # 字形字典自举 → testdata/500/glyphdict.json
@@ -215,7 +218,7 @@ path 对象**——「≥7 片」的判据根本看不见它，那条边就落�
 
 结果：4~5 轮收敛，**6186 个形状类定出 4343 个，覆盖 96.97% 的字形实例**。
 
-## 逐页排版信息（`src/pdflayout/spec.ts` + `../dev/scripts/page-report.mjs`）
+## 逐页排版信息（`pdflayout/spec.ts` + `../dev/scripts/page-report.mjs`）
 
 把每一页整理成「足以照着排回去」的结构化描述：页型 / 曲目落位（曲号、标题、署名、逐谱行的
 小节线 x 与逐音符 x、和弦行、逐段歌词行）/ 页眉 / 页脚 / 花边文字框 / 线框 / 其它文本行。

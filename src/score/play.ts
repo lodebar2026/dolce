@@ -296,7 +296,7 @@ export function toMidi(src: PlaySource, opts?: PlayOptions, click = false): Uint
 // ───────────────────────── 断句 ─────────────────────────
 
 /**
- * **「一行放不放得下」的真实判据**（`pdflayout/browser.ts::measureChordSpans` 量出来的）。
+ * **「一行放不放得下」的真实判据**（`crates/layout/src/book/scenedraw.rs::measure_book_spans` 量出来的）。
  *
  * 用户口径：**「不要算格数，真实坐标排一遍，放不下再补刀」**。格数（`LineInfo.cells`）
  * 是近似——同样 30 格，歌词字多的行、带八度点与附点的行都更宽；照它判，排版器会在我们的
@@ -437,7 +437,7 @@ export interface PhraseOptions {
    *  用户口径：不管成书还是其它歌谱排版，平行句都更优先于标点（逗号 4、句号 6）。默认 8。 */
   parallelScore?: number;
   /**
-   * **真实坐标**（`pdflayout/browser.ts::measureChordSpans`）。给了它，「这一套方案放不放得下」
+   * **真实坐标**（`crates/layout/src/book/scenedraw.rs::measure_book_spans`）。给了它，「这一套方案放不放得下」
    * 就按真实宽度判（与排版器折行同一把尺子）；没给就退回按格数（`maxCells`）估。
    * 用户口径：不要算格数，真实坐标排一遍。
    */

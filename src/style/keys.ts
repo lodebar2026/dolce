@@ -151,7 +151,7 @@ export function keysOfBlock(block: "jianpu" | "staff" | "break"): Record<string,
   return block === "jianpu" ? JIANPU_KEYS : block === "staff" ? STAFF_KEYS : BREAK_KEYS;
 }
 
-/** `@flow` 的键。`song-start` 归混排歌本（`pdflayout/songbook.ts`），其余是成书的起排位置（→ `BookStyle.titleBlock`）。 */
+/** `@flow` 的键。`song-start` 归混排歌本（`crates/layout/src/book/songbook.rs`），其余是成书的起排位置（→ `BookStyle.titleBlock`）。 */
 export const FLOW_KEYS: Record<string, string | null> = {
   "song-start": null,
   "number-baseline": "numberBaseline",
@@ -161,7 +161,7 @@ export const FLOW_KEYS: Record<string, string | null> = {
   "footer-baseline": "footerBaseline",
 };
 
-/** `@toc`：成书目录与索引页的几何（→ `BookStyle.toc`，排法在 `pdflayout/bookparts.ts::tocPages`）。
+/** `@toc`：成书目录与索引页的几何（→ `BookStyle.toc`，排法在 `crates/layout/src/book/parts.rs::toc_pages`）。
  *  混排歌本的目录走模板区域 `@template toc`，不读这一块。`leader` 是字符串，其余是裸数（pt）。 */
 export const TOC_KEYS: Record<string, string> = {
   "title-baseline": "titleBaseline",

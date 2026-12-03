@@ -2222,7 +2222,7 @@ TS 识别时代它挂在各段歌词落位之后、`resolveSlurRefits` 与「有
 
 CLI 识别吃带内嵌位图的 PDF（每页取源图，同上；歌本切分 `split` 用的是同一份 `pdf.node.ts`）；纯矢量 PDF 在 Node 里没有渲染器，直接报错
 （歌本切分例外：转曲矢量歌本自己把对象画成 SVG 交 sharp，见下）。矢量那一摊
-（`vector.ts`/`vectext.ts`/`inventory.ts` + `pdflayout/`）仍只在浏览器与 `cli/index.ts` 那条链上。
+（`vector.ts`/`vectext.ts`/`inventory.ts` 等）现在在私有仓库的 `pdflayout/`，只给生成与核对脚本用。
 
 ### 歌本切分（原 `omr-cli.mjs split`、`src/omr/booksplit/`，现 `dolce split`、`dolce-omr::book`）
 

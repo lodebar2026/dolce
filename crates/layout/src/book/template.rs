@@ -1,4 +1,4 @@
-//! 成书那一路的模板件（照 `src/pdflayout/booktemplate.ts`）：模板排版结果 → DrawList 图元，外加 `key-meter()` 组件
+//! 成书那一路的模板件：模板排版结果 → DrawList 图元，外加 `key-meter()` 组件
 //! （调号 + 叠排拍号 + 避让首行）。模板排版本身在 `dolce_engrave::style::template`。
 //!
 //! [`BookRegionEnv`] 是 dev `rebuild.mjs::regionEnv` 那份环境（字段经 `songFields(undefined, fields)`、字号取本曲回传或样式表、

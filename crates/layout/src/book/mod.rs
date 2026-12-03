@@ -1,4 +1,4 @@
-//! 成书排版（照 `src/pdflayout/` 与 dev `rebuild.mjs` 的整本那一层）。只供对拍（L6），TS 那份照旧在用；判据与阈值照搬，原文注释里的曲目病例留在 TS 那份。
+//! 成书排版（dev `rebuild.mjs` 整本那一层的实现）。判据与阈值由原 TS 照搬，原文注释里的曲目病例留在 git 历史的 TS 那份；读原书 PDF 的分析在私有仓库 `pdflayout/`。
 //!
 //! - [`draw`]：DrawList（`drawlist.ts`）——两条重排路与 PDF 输出之间的唯一契约，外加对开镜像平移、逐角色计数
 //! - [`spec`]：原书一页的版面规格 `PageSpec`（`spec.ts` 的类型；由原书 PDF 抽出，Rust 这边只读 JSON）

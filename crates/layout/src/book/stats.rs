@@ -1,4 +1,4 @@
-//! 从原书的版面规格统计出 BookStyle（照 `src/pdflayout/stats.ts`）。
+//! 从原书的版面规格统计出 BookStyle（照 私有仓库 `pdflayout/stats.ts`）。
 //!
 //! 统计的是中位数（原件排好付印，抖动来自轮廓量测）；角色判定用 PageSpec 的具名字段位置。
 //! BookStyle 用 `serde_json::Value` 承载（同 `dolce_engrave::style::bookstyle`），BookProfile 只读用到的几项。

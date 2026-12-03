@@ -1,4 +1,4 @@
-//! A 路 relayout（原位替换，照 `src/pdflayout/drawlist.ts` 的 `specToDrawPage` / `chordLineRole` / `bodyHeight`）：
+//! A 路 relayout（原位替换）：
 //! `PageSpec` + BookStyle → DrawPage。位置照原件，字号取同类型中位数（偏差 25% 以上才留原字号）。
 
 use crate::book::draw::{DrawItem, DrawPage, DrawPath, DrawRect, DrawText, InkSpan, PageMeta, PageSong};

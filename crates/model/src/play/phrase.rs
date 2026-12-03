@@ -109,7 +109,7 @@ pub struct Span {
     pub x1b: Option<f64>,
 }
 
-/// **「一行放不放得下」的真实判据**（`pdflayout/browser.ts::measureChordSpans` 量出来的）。
+/// **「一行放不放得下」的真实判据**（`dolce_layout::book::scenedraw::measure_book_spans` 量出来的）。
 ///
 /// 用户口径：**「不要算格数，真实坐标排一遍，放不下再补刀」**。格数是近似——同样 30 格，歌词字多的行、
 /// 带八度点与附点的行都更宽；照它判，排版器会在断点之外**又折一刀**，而 `rebuild.mjs` 的容量收敛循环

@@ -1,4 +1,4 @@
-//! 混排歌本（照 `src/pdflayout/songbook.ts`）：清单里的一串 MusicXML → 整本的 DrawPage。
+//! 混排歌本：清单里的一串 MusicXML → 整本的 DrawPage。
 //!
 //! 流程同 TS（移植自原排版程序的歌本链路）：`songFrames`（首帧带标题块、末帧带页脚块）→ `flow`（帧间距、放不下或强制就换页）
 //! → `drawPages`（标题块、谱行、页脚块落到页上，页面树 → DrawList）→ `tocPages`（目录，A4 pt 口径、点线填到页码前）。

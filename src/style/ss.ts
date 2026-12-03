@@ -61,7 +61,7 @@ export type RegionName = (typeof REGION_NAMES)[number];
 
 /** 区域、行、格认得的属性（消费端是 `template.ts::layoutRegion` 与各调用方）。认不出的解析期就报 `行:列`。 */
 const REGION_PROPS = new Set(["flow", "align-x", "inset", "display", "line-height", "extent", "gap-after"]);
-/** `step`/`repeat`：按条目重复的行（目录，`pdflayout/songbook.ts::tocPages`）。 */
+/** `step`/`repeat`：按条目重复的行（目录，`crates/layout/src/book/songbook.rs::toc_pages`）。 */
 const ROW_PROPS = new Set(["baseline", "top", "gap-before", "step", "repeat"]);
 const CELL_PROPS = new Set(["content", "role", "at", "dx", "dy", "line-height", "avoid"]);
 /** 模板组件：实现由调用方经 `RegionEnv.components` 注入。 */
@@ -695,7 +695,7 @@ export interface AvoidSpec {
   scan: number;
 }
 
-/** 解开 `avoid`。解析期用它校验（给 `tok` 就报 `行:列`），`pdflayout/booktemplate.ts` 排版时用它取值。 */
+/** 解开 `avoid`。解析期用它校验（给 `tok` 就报 `行:列`），`crates/layout/src/book/template.rs` 排版时用它取值。 */
 export function parseAvoid(e: Expr, tok?: { line: number; col: number }): AvoidSpec {
   const bad = (msg: string): never => {
     throw new SsError(`avoid ${msg}（写法：avoid: 角色… [gap 数] [scan 数]）`, tok?.line ?? 0, tok?.col ?? 0);

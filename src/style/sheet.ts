@@ -10,7 +10,7 @@ import type { BookStyle } from "./bookstyle";
 import type { TemplateSheet } from "./ss";
 import type { Length } from "./units";
 
-/** 版面角色。成书那一路的判定依据是 PageSpec 的字段位置（见 pdflayout/stats.ts）。 */
+/** 版面角色。成书那一路的判定依据是 PageSpec 的字段位置（见私有仓库 pdflayout/stats.ts）。 */
 export type StyleRole =
   | "title" // 歌曲标题（原书是魏碑类，与歌词的宋体不是一套）
   | "songNumber" // 曲号 028 / J07
