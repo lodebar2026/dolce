@@ -693,9 +693,9 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             let mut foreign = 0;
             for mut seg in read_segs(ink, &claims, ocr, row.band.slope, y0, y1, xa, xb, Some(&mut ranks), Some((one, &mut foreign))) {
                 // 跳转记号（Fine、D.S. al Fine）不是词：记下位置挂到音上，从行里拿掉
-                if let Some((word, x, keep)) = jump_in(&seg) {
+                if let Some((word, x, cut)) = jump_in(&seg) {
                     jumps.push((i, word, x, (y0 + y1) as f64 / 2.0));
-                    seg.truncate(keep);
+                    seg.drain(cut);
                     if seg.iter().all(|c| c.ch == ' ') {
                         continue;
                     }
@@ -746,8 +746,17 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             let han = han_count(&text);
             if han > 0 {
                 let mid = w / 2.0;
-                // 画在图框里的字（谱尾的徽标）不算：块落在一个比两行字还大的块的外框里
-                let big: Vec<&Rect> = ink.comps().iter().filter(|k| k.rect.h >= one * 2.0 && k.rect.w >= one * 2.0).map(|k| &k.rect).collect();
+                // 画在图框里的字（谱尾的徽标）不算：块落在一个比两行字还大的块的外框里。
+                // 外框连本谱行的数字也包住的是整页的边框，不是徽标框（整页带框的谱，字全在页框里）
+                let (ra, rb) = (row.top_at(mid), row.bottom_at(mid));
+                let (rx0, rx1) = row.cells.first().zip(row.cells.last()).map_or((mid, mid), |(a, b)| (a.x0 as f64, b.x1 as f64));
+                let big: Vec<&Rect> = ink
+                    .comps()
+                    .iter()
+                    .filter(|k| k.rect.h >= one * 2.0 && k.rect.w >= one * 2.0)
+                    .map(|k| &k.rect)
+                    .filter(|b| !(b.x <= rx0 && b.right() >= rx1 && b.y <= ra && b.bottom() >= rb))
+                    .collect();
                 let blobs = ink
                     .comps()
                     .iter()
@@ -1206,19 +1215,26 @@ pub fn split_spanning_words(notes: &mut [RowNotes]) {
     }
 }
 
-/// 一段字里的跳转记号：整段是记号，或含汉字的段末尾带一个写全的（`远。Fine`、`D.C.`）。
-/// 回 (记号, 起始 x, 记号之前留几个字)。`D.S. al Fine` 记成 `D.S.`（同 TS `normalizeJump`：收尾 Fine 由写出端推）。
-fn jump_in(seg: &[Ch]) -> Option<(&'static str, f64, usize)> {
+/// 一段字里的跳转记号：整段是记号，或含汉字的段末尾带一个写全的（`远。Fine`、`D.C.`），
+/// 或段头一个写全的、后面紧接着词（`D.C.感恩祂爱`：小字记号写在反复回去那句词的左上角，读进同一段）。
+/// 回 (记号, 起始 x, 段里要拿掉的字区间)。`D.S. al Fine` 记成 `D.S.`（同 TS `normalizeJump`：收尾 Fine 由写出端推）。
+fn jump_in(seg: &[Ch]) -> Option<(&'static str, f64, std::ops::Range<usize>)> {
     let text: String = seg.iter().map(|c| c.ch).collect();
     let m = chords::JUMP.find_iter(&text).next()?;
     let han = text.chars().any(is_han);
     let full = m.as_str().contains("Fine") || m.as_str().matches(['.', '·']).count() >= 2;
     let before = text[..m.start()].chars().count();
     let after = text[m.end()..].trim();
-    if han && !(full && after.is_empty()) {
+    let lead = text[..m.start()].trim().is_empty();
+    let cut = if han && full && lead && !after.is_empty() {
+        before..text[..m.end()].chars().count()
+    } else {
+        before..seg.len()
+    };
+    if han && !(full && (after.is_empty() || lead)) {
         return None;
     }
-    if !han && !text[..m.start()].trim().is_empty() {
+    if !han && !lead {
         return None;
     }
     let t: String = m.as_str().chars().filter(|c| !c.is_whitespace() && !".,·".contains(*c)).collect::<String>().to_uppercase();
@@ -1231,7 +1247,7 @@ fn jump_in(seg: &[Ch]) -> Option<(&'static str, f64, usize)> {
     } else {
         "D.C."
     };
-    Some((word, seg.get(before).map_or(0.0, |c| c.x0), before))
+    Some((word, seg.get(before).map_or(0.0, |c| c.x0), cut))
 }
 
 /// 谱后单独排版的附段歌词（诗行，不跟音符对齐）：以段号起头的一段，字数与第 1 段前几行谱的字位数对得上（差不过 2）时，
