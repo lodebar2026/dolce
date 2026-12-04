@@ -403,19 +403,22 @@ pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx
             continue;
         }
         let top = row.top_at(b.cx());
-        if b.bottom() > top + h * 0.25 || b.bottom() < top - h * 0.5 {
+        // 离行带顶的远近按压着的最下面那道减时线量（十六分倚音两道线把小数字抬高一截），这里先只拦太低的
+        if b.bottom() > top + h * 0.25 || b.bottom() < top - h * 1.0 {
             continue;
         }
-        let Some(owner) = out.nums.iter().position(|n| n.bbox.x >= b.right() - 2.0 && n.bbox.x - b.right() < h * 0.9) else { continue };
-        // 正对着某个数字头顶的是连音数字（三连音的「3」在中间那个音上方）；倚音在主音左上的空当里
-        if out.nums.iter().any(|n| b.cx() > n.bbox.x && b.cx() < n.bbox.right()) {
+        // 主音的格可能被倚音底下小弧的尾巴（粘到主音左上角）往左撑宽：主音按中心在小数字右边、左缘离它不过 0.9 字号找
+        let Some(owner) = out.nums.iter().position(|n| n.bbox.cx() > b.right() && n.bbox.x - b.right() < h * 0.9) else { continue };
+        // 正对着某个数字头顶的是连音数字（三连音的「3」在中间那个音上方）；倚音在主音左上的空当里。
+        // 按离数字中心半个数字宽量，不按格的左右缘（撑宽的格把左上角的倚音也罩进去）
+        if out.nums.iter().any(|n| (b.cx() - n.bbox.cx()).abs() < med_w_all * 0.5) {
             continue;
         }
         // 底下压着几道减时线：逐行看有没有横贯小数字的墨段（≥ 0.8 宽），连着的几行算一道
         let (xa, xb) = ((b.x - b.w * 0.4).round() as i64, (b.right() + b.w * 0.4).round() as i64);
         // 横墨往左右两边都伸出去 0.7 个字号开外的是连音弧、括线的顶（三连音头上的小「3」），不是减时线
         let reach = (h * 0.7).round() as i64;
-        let (mut div, mut in_run, mut arched) = (0u32, false, false);
+        let (mut div, mut in_run, mut arched, mut low) = (0u32, false, false, b.bottom());
         for y in b.bottom().round() as i64 + 1..(b.bottom() + h * 0.6).round() as i64 {
             let (mut best, mut cur) = (0, 0);
             for x in xa..=xb {
@@ -430,12 +433,15 @@ pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx
             if wide && !in_run {
                 div += 1;
             }
+            if wide {
+                low = (y + 1) as f64;
+            }
             if wide && (1..=reach).all(|d| ink.at(xa - d, y)) && (1..=reach).all(|d| ink.at(xb + d, y)) {
                 arched = true;
             }
             in_run = wide;
         }
-        if div == 0 || div > 3 || arched {
+        if div == 0 || div > 3 || arched || low < top - h * 0.5 {
             continue;
         }
         let dot = dots.iter().any(|o| (o.cx - b.cx()).abs() <= (b.w * 0.5).max(h * 0.2) && b.y - o.rect.bottom() >= -2.0 && b.y - o.rect.bottom() < h * 0.5);

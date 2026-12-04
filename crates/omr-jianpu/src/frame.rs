@@ -424,9 +424,34 @@ fn find_rows_at(ink: &Ink, num_h: f64, ocr: &CachedOcr, known: bool) -> Vec<RowF
     rows.sort_by(|a, b| a.band.top0.total_cmp(&b.band.top0));
     settle_high_dashes(&mut rows);
     settle_dots(&mut rows);
+    drop_frame_cells(ink, &mut rows);
     settle_bars(ink, &mut rows);
     drop_bracket_cells(ink, &mut rows);
     rows
+}
+
+/// 整页带边框的谱：页框的左右竖边纵贯行带，切成了行首行尾的小节线格（行末的终止线后面又多一道细线，盖掉了终止线）。
+/// 页框是一整块、外框把本行别的格都包在里面；落在它左右竖边上（离边不过 0.3 字号）的格拿掉。
+fn drop_frame_cells(ink: &Ink, rows: &mut [RowFrame]) {
+    for row in rows.iter_mut() {
+        let h = row.h();
+        let (t, b) = (row.band.top0, row.band.bottom0);
+        let edge = h * STROKE_W;
+        let near = |k: &Comp, c: &Cell| (c.x0 as f64 >= k.rect.x - 1.0 && c.x1 as f64 <= k.rect.x + edge) || (c.x0 as f64 >= k.rect.right() - edge && c.x1 as f64 <= k.rect.right() + 1.0);
+        let frames: Vec<&Comp> = ink
+            .comps()
+            .iter()
+            .filter(|k| k.rect.y < t && k.rect.bottom() > b && k.rect.h >= h * 4.0)
+            .filter(|k| {
+                let inner: Vec<&Cell> = row.cells.iter().filter(|c| !near(k, c)).collect();
+                inner.len() >= 2 && inner.iter().all(|c| c.x0 as f64 > k.rect.x && (c.x1 as f64) < k.rect.right())
+            })
+            .collect();
+        if frames.is_empty() {
+            continue;
+        }
+        row.cells.retain(|c| !frames.iter().any(|k| near(k, c)));
+    }
 }
 
 /// 连谱号（竖线、方括号、花括号）落在行带里的那一截被切成了格（赞美诗歌 946 的花括号读成音「1」）：跨两行以上、不贴纸边的竖高块，
