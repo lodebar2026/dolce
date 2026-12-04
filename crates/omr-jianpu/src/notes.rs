@@ -182,8 +182,11 @@ pub fn build(ink: &Ink, row: &RowFrame, ocr: &CachedOcr, ctx: crate::marks::RowC
     let rects: Vec<Rect> = digit_cells.iter().map(|c| c.rect()).collect();
     let texts = crate::read::cells(ink, ocr, &rects, |i| digit_cell(ink, &rects[i])).unwrap_or_else(|_| vec![String::new(); rects.len()]);
     let mut read: Vec<Option<u8>> = Vec::with_capacity(texts.len());
+    // 整格读不出数字、从候选字里补出来的（♯ 常读成「H」「升」，候选里排着 4）
+    let mut from_alt: Vec<bool> = Vec::with_capacity(texts.len());
     for (i, t) in texts.iter().enumerate() {
         let mut d = digit_of(t);
+        from_alt.push(d.is_none());
         // 读出括号的不往候选里找数字（前奏括号「(5 … 1)」的括号候选里排着 1，issue 41）
         if d.is_none() && !t.trim().is_empty() && !t.trim().chars().all(|c| "()（）".contains(c)) {
             d = crate::frame::alt_digit(ink, ocr, &rects[i], &digit_cell(ink, &rects[i]));
@@ -194,13 +197,13 @@ pub fn build(ink: &Ink, row: &RowFrame, ocr: &CachedOcr, ctx: crate::marks::RowC
         }
         read.push(d);
     }
-    // 又高又窄的 ♯ 自成一格、读成「1」：整块（格子被行带截过，取格里最大的连通块）顶比紧挨着的右邻数字高出两成字高、
+    // 又高又窄的 ♯ 自成一格、读成「1」或读不出字靠候选补成数字（选本诗歌 712 第 18 首「3.♯2」的淡印 ♯ 读「H」、候选补成 4）：整块（格子被行带截过，取格里最大的连通块）顶比紧挨着的右邻数字高出两成字高、
     // 缝不过半个字号、形状判得出 ♯ 的不是数字，留给临时号（`marks::apply`）
     for i in 0..read.len().saturating_sub(1) {
         let (c, nr) = (digit_cells[i].rect(), digit_cells[i + 1].rect());
         let Some(r) = ink.comps().iter().map(|k| k.rect).filter(|k| k.x < c.right() && k.right() > c.x && k.y < c.bottom() && k.bottom() > c.y).max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h))) else { continue };
         let gap = nr.x - r.right();
-        if read[i] == Some(1) && read[i + 1].is_some_and(|d| d != 0) && gap >= 0.0 && gap <= h * 0.5 && nr.y - r.y >= nr.h * 0.2 && r.bottom() <= nr.bottom() + nr.h * 0.1 && crate::marks::accidental_of(ink, &r) == Some("sharp") {
+        if (read[i] == Some(1) || (from_alt[i] && read[i].is_some())) && read[i + 1].is_some_and(|d| d != 0) && gap >= 0.0 && gap <= h * 0.5 && nr.y - r.y >= nr.h * 0.2 && r.bottom() <= nr.bottom() + nr.h * 0.1 && crate::marks::accidental_of(ink, &r) == Some("sharp") {
             read[i] = None;
         }
     }
