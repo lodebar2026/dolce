@@ -1707,7 +1707,7 @@ fn foot_rule(ink: &Ink, rows: &[RowFrame], lines: &[(i64, i64)], hh: f64) -> Opt
 static FOOT_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[(（]\s*(\d{1,3})\s*[)）]").unwrap());
 
 /// 分隔线下的注释各行 → 一条条注：按题号标签分块，块内各行连读，在块首与句末（。；！？及右括号）之后的「N.」处切成一条条；
-/// 块首那条保留题号标签（写出时按本曲题号挑块，见 `todoc::jianpu::own_footnotes`）。汉字间的空格去掉、贴着汉字的半角标点改全角。
+/// 块首那条保留题号标签（别首的注也照记，靠标签分）。汉字间的空格去掉、贴着汉字的半角标点改全角。
 pub(crate) fn footnote_items(lines: &[String]) -> Vec<String> {
     let mut blocks: Vec<(String, String)> = Vec::new();
     for l in lines {
