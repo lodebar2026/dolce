@@ -7,7 +7,7 @@ use dolce_engrave::style::ss::Region;
 use dolce_engrave::style::template::{layout_region, FieldValue, FontMetricsLike, Placed, RegionEnv};
 use dolce_model::view::ast::Metadata;
 
-use super::ctx::{font, text};
+use super::ctx::{font, rect, text};
 use crate::grid::JianpuGrid;
 use crate::model::PlacedScore;
 use crate::util::max;
@@ -93,7 +93,10 @@ struct FootEnv<'a> {
 
 impl RegionEnv for FootEnv<'_> {
     fn field(&self, path: &str) -> Option<Vec<FieldValue>> {
-        let arr = |v: &Vec<String>| Some(v.iter().map(FieldValue::text).collect());
+        // 长过版心的一条折成几行（选本诗歌的词语注释一条一两百字）
+        let width = self.content.1 - self.content.0;
+        let f = font(&self.m.style.font.text.family, footer_size(self.m, "header"), false);
+        let arr = |v: &Vec<String>| Some(v.iter().flat_map(|t| wrap_line(t, width, &|s: &str| f.measure_text(self.env.mc, s))).map(|t| FieldValue::text(&t)).collect());
         match path {
             "pageText.bottomLeft" => arr(&self.meta.bottom_left),
             "pageText.bottomCenter" => arr(&self.meta.bottom_center),
@@ -122,6 +125,47 @@ impl RegionEnv for FootEnv<'_> {
     }
 }
 
+/// 一条页脚字按宽折行：逐字往下排，排不下处断开；不断在西文词与数字中间（整词挪到下一行），
+/// 句读与右括号不落行首（留在上一行行尾，宁可略出一点）。不超宽的原样返回。
+fn wrap_line(t: &str, width: f64, measure: &dyn Fn(&str) -> f64) -> Vec<String> {
+    if width <= 0.0 || measure(t) <= width {
+        return vec![t.to_string()];
+    }
+    let cs: Vec<char> = t.chars().collect();
+    let word = |c: char| c.is_alphanumeric() && (c as u32) < 0x2000;
+    let no_head = |c: char| "，。、；：！？）)」』”’,.;:!?".contains(c);
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < cs.len() {
+        let mut end = start + 1;
+        while end < cs.len() && measure(&cs[start..=end].iter().collect::<String>()) <= width {
+            end += 1;
+        }
+        if end < cs.len() {
+            // 西文词、数字不拆：退到词头（整行一个长词的照断）
+            let mut e = end;
+            while e > start + 1 && word(cs[e]) && word(cs[e - 1]) {
+                e -= 1;
+            }
+            if e > start + 1 {
+                end = e;
+            }
+            while end < cs.len() && no_head(cs[end]) {
+                end += 1;
+            }
+        }
+        let line: String = cs[start..end].iter().collect();
+        if !line.trim().is_empty() {
+            out.push(line.trim().to_string());
+        }
+        start = end;
+    }
+    out
+}
+
+/// 页脚分隔线的粗细（字号的倍数）
+pub const RULE_WEIGHT: f64 = 0.05;
+
 /// 一首的页脚：区域顶在 `low` 之下一个歌词字高处。没有页脚文字为 None；有则 (底, 图元)
 fn footer_at(c: &FootCtx, region: &Region, song: usize, low: f64, shift_x: f64) -> Option<(f64, Vec<Node>)> {
     let m = c.m;
@@ -144,6 +188,12 @@ fn footer_at(c: &FootCtx, region: &Region, song: usize, low: f64, shift_x: f64) 
     let mut items = vec![];
     for p in &res.items {
         let Placed::Text(p) = p else { continue };
+        // 单独一个「-」的一行是通栏分隔线（文本谱 `BL:-`，选本诗歌附段与注释之间那道）：横贯版心，落在这一行字身中部
+        if trim(&p.text) == "-" {
+            let th = p.size * RULE_WEIGHT;
+            items.push(rect(c.ink, fe.content.0, p.y - p.size * 0.35 - th / 2.0, fe.content.1 - fe.content.0, th));
+            continue;
+        }
         let f = font(&m.style.font.text.family, p.size, false);
         let w = f.measure_text(c.env.mc, &p.text);
         let x = match p.align.as_str() {
@@ -153,7 +203,10 @@ fn footer_at(c: &FootCtx, region: &Region, song: usize, low: f64, shift_x: f64) 
         };
         items.push(text(&p.text, x, p.y, f, c.ink, c.env));
     }
-    Some((low + m.style.size.lyric + res.span, items))
+    // 模板的 block 流按每行一个字号累计高度，没算进行距；多行（折行的长注释）时底边按实际排出的末行算
+    let last = res.items.iter().filter_map(|p| if let Placed::Text(t) = p { Some(t) } else { None }).max_by(|a, b| a.y.total_cmp(&b.y));
+    let ink_bottom = last.and_then(|t| fe.font_metrics(&t.role, t.size).map(|fm| t.y + fm.height - fm.ascent)).unwrap_or(0.0);
+    Some((max(low + m.style.size.lyric + res.span, ink_bottom), items))
 }
 
 /// 模板角色 → 字号：尺子的 `size` 与页眉四项（角色名与字段同名）

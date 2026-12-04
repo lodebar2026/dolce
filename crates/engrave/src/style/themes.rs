@@ -124,7 +124,7 @@ const PRINT_FOOT_SS: &str = r#"
   flow: block;
   align-x: content;
   line-height: 1.35em;
-  row { left: "{pageText.bottomLeft | dash-empty | lines-trim}" as header; }
+  row { left: "{pageText.bottomLeft | lines-trim}" as header; }
   row(gap-before: 4) { center: "{pageText.bottomCenter | dash-empty | lines-trim}" as header; }
   row(gap-before: 4) { right: "{pageText.bottomRight | dash-empty | lines-trim}" as header; }
 }

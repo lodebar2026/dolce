@@ -340,9 +340,17 @@ fn has_hwid(s: &str) -> bool {
 }
 
 /// 模板排出的文字 → 文字节点（逐字笔位自己算，见 TS 注释：标点不挤压、开 hwid 的标点排半格、西文段整段量保字距）
-fn placed_to_text_frames(page: &mut Node, placed: &[Placed], sheet: &StyleSheet, families: &FamilyMap, mc: &MeasureCtx) {
+/// 单独一个「-」的一行是通栏分隔线（文本谱 `BL:-`）：从左缘画到对称的右缘（`page_w` 给了才画，页眉不画）
+fn placed_to_text_frames(page: &mut Node, placed: &[Placed], sheet: &StyleSheet, families: &FamilyMap, mc: &MeasureCtx, page_w: Option<f64>) {
     for p in placed {
         let Placed::Text(p) = p else { continue };
+        if p.text.trim() == "-" {
+            if let Some(w) = page_w.filter(|&w| w > 2.0 * p.x) {
+                let th = p.size * dolce_layout_jianpu::compose::footer::RULE_WEIGHT;
+                page.push(dolce_engrave::prims::fill_rect(0.0, p.x, p.y - p.size * 0.35 - th / 2.0, w - 2.0 * p.x, th));
+            }
+            continue;
+        }
         let font = font_of(sheet, families, &p.role, p.size);
         let features = sheet.role_prop(&p.role, "features").filter(|v| !v.is_null()).map(js_to_string).unwrap_or_default();
         let hwid = has_hwid(&features);
@@ -482,7 +490,7 @@ pub fn layout_mixed_songbook(input: &SongbookInput, env: &Env) -> Result<Songboo
         if frm.head {
             let e = s.env(families, mc, margin + frm.ypos, page_no);
             let head = layout_region(s.head.as_ref(), &e).map_err(ss_err)?;
-            placed_to_text_frames(page, &head.items, s.sheet, families, mc);
+            placed_to_text_frames(page, &head.items, s.sheet, families, mc, None);
         }
         let mut sys_grp = draw_system(&own.score, frm.sys);
         sys_grp.m = Matrix33::from_affine([1.0, 0.0, 0.0, 1.0, margin + own.score[frm.sys].left_margin, margin + frm.ypos + frm.top_y + frm.music_y_offset]);
@@ -490,7 +498,7 @@ pub fn layout_mixed_songbook(input: &SongbookInput, env: &Env) -> Result<Songboo
         if frm.foot {
             let e = s.env(families, mc, margin + frm.ypos + frm.bottom_text_y_offset, page_no);
             let foot = layout_region(s.foot.as_ref(), &e).map_err(ss_err)?;
-            placed_to_text_frames(page, &foot.items, s.sheet, families, mc);
+            placed_to_text_frames(page, &foot.items, s.sheet, families, mc, Some(s.page_w));
         }
     }
 
