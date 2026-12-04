@@ -1648,6 +1648,39 @@ static METER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d{1,2})\s*[/／]
 static TITLE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\d{1,4})\s*[.．、]?\s*([一-鿿].*)$").unwrap());
 /// 书眉：书名后接曲号（`青年诗歌—015`），或曲号在前、隔着破折号接书名（`060—青年诗歌`；不带破折号的「1942我们是一家人」是曲号加曲名）。曲号去掉前导零。
 static BOOK_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:[一-鿿]{2,8}\s*[—\-－–_]*\s*0*(\d{1,4})|0*(\d{1,4})\s*[—\-－–_]+\s*[一-鿿]{2,8})\s*$").unwrap());
+/// 页眉一框末尾（或开头）粘着的页码（选本诗歌 712「宝血的洗净　13」「救主耶稣　1」：det 把书眉与页码框成一行）：
+/// 框贴着页面左右外缘（外侧一成半以内），外缘那头是一到三位数字（四位的是年份，「合译1932」），与里头的汉字隔着一个字宽上下的空当。去掉页码。
+fn strip_page_number(chars: &mut Vec<Ch>, b: &Rect, page_w: f64) {
+    let solid: Vec<usize> = (0..chars.len()).filter(|&i| chars[i].ch != ' ').collect();
+    let hw: Vec<f64> = solid.iter().map(|&i| &chars[i]).filter(|c| is_han(c.ch)).map(|c| c.x1 - c.x0).collect();
+    if hw.len() < 2 {
+        return;
+    }
+    let cw = median(&hw, 0.0);
+    let run = |idx: &mut dyn Iterator<Item = &usize>| idx.take_while(|&&i| chars[i].ch.is_ascii_digit()).count();
+    // 右缘：末尾的数字段
+    if b.x + b.w >= page_w * 0.85 {
+        let n = run(&mut solid.iter().rev());
+        if (1..=3).contains(&n) && n < solid.len() {
+            let (d0, prev) = (solid[solid.len() - n], solid[solid.len() - n - 1]);
+            if is_han(chars[prev].ch) && chars[d0].x0 - chars[prev].x1 >= cw * 0.8 {
+                chars.truncate(prev + 1);
+                return;
+            }
+        }
+    }
+    // 左缘：开头的数字段
+    if b.x <= page_w * 0.15 {
+        let n = run(&mut solid.iter());
+        if (1..=3).contains(&n) && n < solid.len() {
+            let (d1, next) = (solid[n - 1], solid[n]);
+            if is_han(chars[next].ch) && chars[next].x0 - chars[d1].x1 >= cw * 0.8 {
+                chars.drain(..next);
+            }
+        }
+    }
+}
+
 /// 页码紧贴书名、没有破折号的书眉（「018青年诗歌」）：只在框缩在页面一侧、位置在标题上部时才算（与「277从前所珍爱」这种曲号前缀同形）。
 static RUNNING_HEAD_NODASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\d{1,4}\s*[一-鿿]{2,8}\s*$").unwrap());
 /// 署名末尾紧贴汉字的年份（可带「-」接卒年）。
@@ -1857,7 +1890,8 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
         // 补词间空格（rec 不吐空格，`YouhavemadeapromisetotheLord`）：按框里的空白列；署名里名字与职能词之间的空当照谱面补
         let sw = strip.w as f64;
         let chars = spread_all(got.iter().map(|c| (c.ch.as_str(), c.x0, c.x1)), |r| b.x + r * sw, |c| Some(fold(c)));
-        let chars = box_spaces(ink, &none, &b, &chars);
+        let mut chars = box_spaces(ink, &none, &b, &chars);
+        strip_page_number(&mut chars, &b, w);
         let mut text: String = chars.iter().map(|c| c.ch).collect();
         if CREDIT_ROLE.is_match(&text) {
             text = han_gaps(&chars, b.h);
