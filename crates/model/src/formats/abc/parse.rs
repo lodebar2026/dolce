@@ -1763,11 +1763,22 @@ fn apply_instruction(ctx: &mut Ctx, song: &mut Song, ins: Instruction, source: S
         "indexright" => page_text(song).index_right = Some(ins.value),
         "topleft" => page_text(song).top_left.push(ins.value),
         "topright" => page_text(song).top_right.push(ins.value),
-        "bottomleft" => page_text(song).bottom_left.push(ins.value),
-        "bottomcenter" => page_text(song).bottom_center.push(ins.value),
-        "bottomright" => page_text(song).bottom_right.push(ins.value),
+        "footer" => add_footer(page_text(song), &ins.value),
         "linebreak" => push_raw(song, "linebreak", parse_linebreak(&ins.value).into()),
         _ => push_raw(song, &name, ins.value),
+    }
+}
+
+/// `%%footer`（abcm2ps 的格式参数）：行与行之间写两个字符 `\n`，一行里左、中、右三栏用真 Tab 隔开，栏可空。
+/// abcm2ps 只认两行、后一条覆盖前一条；这里行数不限、几条累加（曲末的注一条一行）。
+fn add_footer(pt: &mut PageText, value: &str) {
+    for line in value.split("\\n") {
+        let mut cols = line.split('\t').map(js::trim);
+        for arr in [&mut pt.bottom_left, &mut pt.bottom_center, &mut pt.bottom_right] {
+            if let Some(t) = cols.next().filter(|t| !t.is_empty()) {
+                arr.push(t.to_string());
+            }
+        }
     }
 }
 
@@ -2683,5 +2694,20 @@ mod tests {
         let out = crate::formats::abc::emit::emit_abc(&doc);
         assert!(out.contains("%%layout 五线谱 break=A"), "{out}");
         assert!(!out.contains("I:layout"), "{out}");
+    }
+
+    /// `%%footer`（abcm2ps 写法）：`\n` 分行、真 Tab 分左中右栏；I: 写法同义；写回合成一条
+    #[test]
+    fn footer_abcm2ps_roundtrip() {
+        let doc = parse_abc("X:1\nT:t\n%%footer -\\n1.注一\\n\t中\t右\nI:footer 2.注二\nM:4/4\nL:1/4\nK:C\nCDEF|]\n");
+        let pt = doc.songs[0].page_text.as_ref().unwrap();
+        assert_eq!(pt.bottom_left, vec!["-", "1.注一", "2.注二"]);
+        assert_eq!(pt.bottom_center, vec!["中"]);
+        assert_eq!(pt.bottom_right, vec!["右"]);
+        let out = crate::formats::abc::emit::emit_abc(&doc);
+        // 模型里三栏各存一列，写回时第 i 行由各栏第 i 条拼成
+        assert!(out.contains("%%footer -\t中\t右\\n1.注一\\n2.注二\n"), "{out}");
+        let back = parse_abc(&out);
+        assert_eq!(back.songs[0].page_text, doc.songs[0].page_text);
     }
 }

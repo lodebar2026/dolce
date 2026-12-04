@@ -714,7 +714,9 @@ pub fn parse_instruction(value: &str) -> Instruction {
     if v.is_empty() {
         return Instruction { name: String::new(), value: String::new() };
     }
-    let rest = v[k..].trim_start_matches(js::is_space);
+    // 名字后的空白跳过，但 Tab 只当一个分隔：`%%footer <Tab>中<Tab>右` 开头的 Tab 是栏位（左栏空）
+    let sep = v[k..].chars().next().map_or(0, char::len_utf8);
+    let rest = v[k + sep..].trim_start_matches(|c| c != '\t' && js::is_space(c));
     Instruction { name: v[..k].to_lowercase(), value: rest.to_string() }
 }
 

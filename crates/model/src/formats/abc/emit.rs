@@ -341,6 +341,24 @@ fn is_numeric_label(s: &str) -> bool {
 }
 
 /// `split(/\r\n?|\n/)`
+/// 页脚三栏 → `%%footer` 的正文（abcm2ps 写法）：第 i 行由三栏各自第 i 条拼成，栏间真 Tab、末尾空栏省掉，行间两个字符 `\\n`。全空回 None
+fn footer_value(pt: &crate::doc::PageText) -> Option<String> {
+    let lines = |arr: &Vec<String>| -> Vec<String> { arr.iter().flat_map(|t| split_lines(t)).map(|t| js::trim(t).to_string()).filter(|t| !t.is_empty()).collect() };
+    let cols = [lines(&pt.bottom_left), lines(&pt.bottom_center), lines(&pt.bottom_right)];
+    let n = cols.iter().map(Vec::len).max().unwrap_or(0);
+    if n == 0 {
+        return None;
+    }
+    let rows: Vec<String> = (0..n)
+        .map(|i| {
+            let cells: Vec<&str> = cols.iter().map(|c| c.get(i).map_or("", String::as_str)).collect();
+            let keep = cells.iter().rposition(|c| !c.is_empty()).map_or(0, |k| k + 1);
+            cells[..keep].join("\t")
+        })
+        .collect();
+    Some(rows.join("\\n"))
+}
+
 fn split_lines(s: &str) -> Vec<&str> {
     let mut out = vec![];
     let b = s.as_bytes();
@@ -1940,9 +1958,6 @@ impl Emitter {
             for (key, arr) in [
                 ("topleft", &pt.top_left),
                 ("topright", &pt.top_right),
-                ("bottomleft", &pt.bottom_left),
-                ("bottomcenter", &pt.bottom_center),
-                ("bottomright", &pt.bottom_right),
             ] {
                 for t in arr {
                     for line in split_lines(t) {
@@ -1951,6 +1966,9 @@ impl Emitter {
                         }
                     }
                 }
+            }
+            if let Some(f) = footer_value(pt) {
+                l.push(format!("%%footer {f}"));
             }
         }
         for (key, vals) in song.meta.iter().flatten() {

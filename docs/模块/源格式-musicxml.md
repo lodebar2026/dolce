@@ -65,7 +65,7 @@ TS 侧拿到的模型是 JSON 镜像：可绑对象的身份 `_oid` 摘下记在
   以前 `notes` 恒为空，小钗 8 条延音线、m91 两个叠音读进来就没了，五线谱也全画在第三线。写出照显示位置写，
   只有简谱来源（没有显示位置）的才写斜线符头——以前一律写 `slash`，打击乐谱往返一趟符头全变斜线。
 - **副标题与页脚只写在 `<credit>` 里的**（《八段锦》的「（民乐合奏）」、每页「《八段锦》（民乐合奏） n」），转简谱文本时
-  照 `credit-type` 与位置落成 `T:` 第二行、`I:bottomcenter`（`crates/model/src/jianpuproject.rs::header_from_credits`，末尾页码去掉）；简谱视图同一份。
+  照 `credit-type` 与位置落成 `T:` 第二行、页脚中栏（123 的 `%%footer`；`crates/model/src/jianpuproject.rs::header_from_credits`，末尾页码去掉）；简谱视图同一份。
   页眉里没写类型、又不是标题/副标题/署名的几条（左上的出处、右上的诗歌本名、标题下的英文标题）按 `justify` 落成 `I:topleft` / `I:topright` / 副标题
   （`headTextFromCredits`）；投回 MusicXML 时页面文字的左上、右上写成靠左、靠右的无类型 credit，标题也补一条 title credit（`crates/model/src/xmlproject.rs::credits_of`）。
 - **署名照谱面印的写**（`crates/model/src/jianpuproject.rs::printed_creators`）：`<creator>` 的每个词（按空白与标点切、不分大小写）都出现在页眉某条 credit 里的，

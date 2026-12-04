@@ -46,7 +46,7 @@ export const EXAMPLES_123: NotationExample[] = [
     body: [
       "文件开头是一组字段：`X:` 曲号、`T:` 标题（第二条 `T:` 是副标题）、`C:` 词曲署名（可写多条）、`K:` 调号、`M:` 拍号、`Q:` 速度。",
       "调号写首调 `K:1=G`（也认 ABC 的 `K:G`）；速度 `Q:1/4=76` 是每分钟 76 拍，试听与导出 MIDI 按它走。",
-      "页脚写 `I:bottomleft` `I:bottomcenter` `I:bottomright`（左、中、右）。",
+      "页脚照 abcm2ps 写一条 `%%footer`：行与行之间写 `\\n`，一行里左、中、右三栏用 Tab 隔开。",
       "下面这段渲染出标题页的抬头版式。",
     ],
     code: "X:1\nT:奇异恩典\nT:Amazing Grace\nC:词 John Newton\nC:曲 美国民谣\nK:1=G\nM:3/4\nQ:1/4=76\n5, | 1 - 3_ 1_ | 3 - 2 | 1 - 6, | 5, - |]",
