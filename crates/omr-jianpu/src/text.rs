@@ -1258,6 +1258,12 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
     }
     let slope = rows[rows.len() - 1].band.slope;
     let hh = median(&lines.iter().map(|l| (l.1 - l.0 + 1) as f64).collect::<Vec<_>>(), 1.0);
+    // 谱后横贯版心的一道细横线（选本诗歌 712 附段与注释之间）：线下各行是页脚注释，不当附段
+    let rule = foot_rule(ink, rows, lines, hh);
+    if std::env::var("OMR_JP_DEBUG").is_ok() {
+        eprintln!("谱后分隔线 {rule:?}");
+    }
+    let mut foot_lines: Vec<(i64, Vec<Ch>)> = Vec::new();
     // 各段文字，带栏位（段左缘）与行的上下沿
     let mut segs: Vec<(f64, i64, Vec<Ch>, i64)> = Vec::new();
     for &(y0, y1) in lines {
@@ -1265,12 +1271,28 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
             if std::env::var("OMR_JP_DEBUG").is_ok() {
                 eprintln!("谱后 y{y0}: {}", seg.iter().map(|c| c.ch).collect::<String>());
             }
+            if rule.is_some_and(|r| y0 > r) {
+                // 同一行读成几截的按左右接上
+                match foot_lines.last_mut() {
+                    Some((y, l)) if *y == y0 => {
+                        let x = l.last().map_or(0.0, |c| c.x1);
+                        l.push(Ch { ch: ' ', x0: x, x1: x });
+                        l.extend(seg);
+                    }
+                    _ => foot_lines.push((y0, seg)),
+                }
+                continue;
+            }
             for part in split_inner_labels(seg) {
                 if let Some(x) = part.first().map(|c| c.x0) {
                     segs.push((x, y0, part, y1));
                 }
             }
         }
+    }
+    if rule.is_some() && !foot_lines.is_empty() {
+        footnotes.push("-".to_string());
+        footnotes.extend(footnote_items(&foot_lines.iter().map(|(_, l)| l.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>()));
     }
     // 分栏排的附段（青年诗歌 177「二.」「三.」、202「二」「四」左右两栏各是一段）：同一行有两段以段号「二」以上起头，
     // 这些段号的左缘是栏首，栏首上的段不当前一栏诗句的后半句接回去（左右半行连读的〔190〕每块只有一个段号，不受影响）
@@ -1285,7 +1307,8 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
             label_cols.extend(same);
         }
     }
-    // 同一行里隔着不大空当的后一段是诗句中间断开的后半句（不是另一栏），接回左边那段——除非它以带分隔的段号起头
+    // 同一行里隔着不大空当的后一段是诗句中间断开的后半句（不是另一栏），接回左边那段——除非它以带分隔的段号起头；
+    // 本页没有并排段号的不分栏，空当再大也是同一句的后半（选本诗歌 712 附段上下半句之间空出三个多字）
     let strict_start = |seg: &[Ch]| {
         let t: Vec<char> = seg.iter().map(|c| c.ch).filter(|c| !" (（".contains(*c)).collect();
         t.first().is_some_and(|c| CN_NUM.contains(*c) || c.is_ascii_digit()) && t.get(1).is_some_and(|c| STANZA_SEP.contains(*c) || ")）".contains(*c) || c.is_ascii_digit())
@@ -1322,7 +1345,7 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
     let mut kept: Vec<(f64, i64, Vec<Ch>, i64)> = Vec::new();
     for s in segs {
         match kept.last_mut() {
-            Some(k) if k.1 == s.1 && s.0 - k.2.last().map_or(0.0, |c| c.x1) <= hh * 3.0 && !strict_start(&s.2) && !col_head(s.0, k.0) => {
+            Some(k) if k.1 == s.1 && (label_cols.is_empty() || s.0 - k.2.last().map_or(0.0, |c| c.x1) <= hh * 3.0) && !strict_start(&s.2) && !col_head(s.0, k.0) => {
                 let x = k.2.last().map_or(0.0, |c| c.x1);
                 k.2.push(Ch { ch: ' ', x0: x, x1: x });
                 k.2.extend(s.2);
@@ -1331,27 +1354,29 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
         }
     }
     let mut segs = kept;
-    // 分栏：左缘相差不过 3 行高的归一栏
+    // 分栏：左缘相差不过 3 行高的归一栏；本页没有并排段号的不分栏，只按上下读（段号行比续行往左凸出几个字，〔选本诗歌 712〕）
     let mut cols: Vec<f64> = Vec::new();
     for s in &segs {
-        if !cols.iter().any(|&c| (c - s.0).abs() <= hh * 3.0) {
+        if !cols.iter().any(|&c| label_cols.is_empty() || (c - s.0).abs() <= hh * 3.0) {
             cols.push(s.0);
         }
     }
     cols.sort_by(f64::total_cmp);
-    let col_of = |x: f64| cols.iter().position(|&c| (c - x).abs() <= hh * 3.0).unwrap_or(0);
+    let col_of = |x: f64| cols.iter().position(|&c| label_cols.is_empty() || (c - x).abs() <= hh * 3.0).unwrap_or(0);
     segs.sort_by(|a, b| col_of(a.0).cmp(&col_of(b.0)).then(a.1.cmp(&b.1)));
     // 谱里已有的段数（各音歌词段数的最大）
     let score_verses = notes.iter().flat_map(|rn| rn.nums.iter().map(|n| n.lyrics.len())).max().unwrap_or(1).max(1);
     // 以段号起头的切成段（带各行原文与源框）
     let mut blocks: Vec<(String, Vec<Ch>, Vec<TextRegion>)> = Vec::new();
     let mut prev_bot: Option<i64> = None;
+    // 分隔线下的注释已先记进 footnotes；这里只看本轮读到的「注：」
+    let notes_before = footnotes.len();
     for (_, y0, seg, y1) in segs {
         let text: String = seg.iter().map(|c| c.ch).collect();
         let (xa, xb) = (seg.first().map_or(0.0, |c| c.x0), seg.last().map_or(0.0, |c| c.x1));
         let region = TextRegion { text: text.clone(), bbox: Rect::new(xa, y0 as f64, xb - xa, (y1 - y0 + 1) as f64), chars: Vec::new() };
         // 「注：…」起头的整段是页脚注：从这一行起，行距不过 1.5 倍行高的接续行并成一条；隔开的下一个「注」另起一条（同 TS stanzas.ts）
-        if FOOTNOTE.is_match(text.trim_start()) || !footnotes.is_empty() {
+        if FOOTNOTE.is_match(text.trim_start()) || footnotes.len() > notes_before {
             let t = text.trim().to_string();
             if FOOTNOTE.is_match(&t) {
                 footnotes.push(t);
@@ -1634,6 +1659,89 @@ static BRACKET_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\[［【]
 static BRACKET_OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\[［])\s*").unwrap());
 static BRACKET_CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*([\]］])$").unwrap());
 static NAME_YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([A-Za-z])\((\d{4})\)").unwrap());
+/// 谱后横贯版心的细横线（附段与注释之间的分隔线）：末行谱之下、长过页宽四成、不比一笔厚，且线下还有字行。回线底 y。
+fn foot_rule(ink: &Ink, rows: &[RowFrame], lines: &[(i64, i64)], hh: f64) -> Option<i64> {
+    let w = ink.w() as i64;
+    let ya = rows.last()?.bottom_at(w as f64 / 2.0).ceil() as i64 + 1;
+    crate::notes::hlines(ink, 0, w, ya.max(0), ink.h() as i64, w * 2 / 5)
+        .into_iter()
+        .filter(|l| ((l.y1 - l.y0 + 1) as f64) <= (hh * 0.2).max(2.0) && lines.iter().any(|t| t.0 > l.y1))
+        .map(|l| l.y1)
+        .min()
+}
+
+/// 题号标签「(18)」：选本诗歌一页的注释按曲分块，块首记本曲题号（前一首的注可能续到这一页）。
+static FOOT_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[(（]\s*(\d{1,3})\s*[)）]").unwrap());
+
+/// 分隔线下的注释各行 → 一条条注：按题号标签分块，块内各行连读，在块首与句末（。；！？及右括号）之后的「N.」处切成一条条；
+/// 块首那条保留题号标签（写出时按本曲题号挑块，见 `todoc::jianpu::own_footnotes`）。汉字间的空格去掉、贴着汉字的半角标点改全角。
+pub(crate) fn footnote_items(lines: &[String]) -> Vec<String> {
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for l in lines {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(m) = FOOT_TAG.captures(t) {
+            blocks.push((format!("({})", &m[1]), t[m.get(0).unwrap().end()..].trim_start().to_string()));
+            continue;
+        }
+        match blocks.last_mut() {
+            Some((_, b)) => {
+                if b.chars().last().is_some_and(|c| c.is_ascii_alphanumeric()) && t.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+                    b.push(' ');
+                }
+                b.push_str(t);
+            }
+            None => blocks.push((String::new(), t.to_string())),
+        }
+    }
+    let wide = |c: char| is_han(c) || ('\u{3000}'..='\u{303f}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c);
+    let mut out = Vec::new();
+    for (tag, body) in blocks {
+        let cs: Vec<char> = body.chars().collect();
+        let mut t: Vec<char> = Vec::with_capacity(cs.len());
+        for (i, &c) in cs.iter().enumerate() {
+            let prev = t.last().copied();
+            let next = cs.get(i + 1).copied();
+            if c == ' ' && prev.is_some_and(wide) && next.is_some_and(wide) {
+                continue;
+            }
+            let full = match c {
+                ':' => Some('：'),
+                ';' => Some('；'),
+                ',' => Some('，'),
+                '?' => Some('？'),
+                '!' => Some('！'),
+                _ => None,
+            };
+            match full {
+                Some(f) if prev.is_some_and(|p| is_han(p) || ")）".contains(p)) || next.is_some_and(is_han) => t.push(f),
+                _ => t.push(c),
+            }
+        }
+        // 条号：块首或句末之后的一两位数字跟一个点，点后不是数字（「(约十八 1、2)」「诗四十 12)」不切）
+        let mut cuts = vec![0usize];
+        for i in 1..t.len() {
+            if !t[i].is_ascii_digit() || t[i - 1].is_ascii_digit() || !"。；！？)）".contains(t[i - 1]) {
+                continue;
+            }
+            let d = t[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if d <= 2 && t.get(i + d).is_some_and(|c| ".．".contains(*c)) && t.get(i + d + 1).is_some_and(|c| !c.is_ascii_digit()) {
+                cuts.push(i);
+            }
+        }
+        cuts.push(t.len());
+        for (k, w) in cuts.windows(2).enumerate() {
+            let item = t[w[0]..w[1]].iter().collect::<String>().trim().to_string();
+            if !item.is_empty() {
+                out.push(if k == 0 { format!("{tag}{item}") } else { item });
+            }
+        }
+    }
+    out
+}
+
 /// 谱后的注：行首「注：」「(注:」（OCR 偶把冒号读成分号）。
 static FOOTNOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[(（]?注\s*[:：;；]").unwrap());
 /// 速度前的音符带附点：`♩.=`、`J.=`（rec 把四分音符读成 J、d）。
@@ -2943,5 +3051,16 @@ fn place_chords(rn: &mut RowNotes, mut cands: Vec<ChordCand>, regions: &mut Vec<
             nums[i].chord_offset = Some(frac);
         }
         regions.push(TextRegion { text: c.tok.clone(), bbox: c.bbox, chars: Vec::new() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::footnote_items;
+
+    #[test]
+    fn footnote_items_split_by_number_and_tag() {
+        let lines = ["(17)1.客西马尼:园名。2.他心如蜡熔化:见", "诗二十二14。", "(18)1.权能是在血:你愿脱罪担免审判吗?奇妙的(彼前一18、19;启一5)。2.这泉:指主宝血。"].map(String::from);
+        assert_eq!(footnote_items(&lines), ["(17)1.客西马尼：园名。", "2.他心如蜡熔化：见诗二十二14。", "(18)1.权能是在血：你愿脱罪担免审判吗？奇妙的(彼前一18、19；启一5)。", "2.这泉：指主宝血。"]);
     }
 }

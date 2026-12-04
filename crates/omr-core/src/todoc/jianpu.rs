@@ -465,9 +465,9 @@ pub fn recognized_to_doc(score: &RecognizedScore) -> Built {
     if !score.credits_top_left.is_empty() {
         song.page_text.get_or_insert_with(empty_page_text).top_left.extend(score.credits_top_left.iter().cloned());
     }
-    // 谱后的注（「注：…」）记页脚左（文本谱 `BL:`）
+    // 谱后的注（「注：…」、分隔线下的注释）记页脚左（文本谱 `BL:`，分隔线本身记 `-`）
     if !score.footnotes.is_empty() {
-        song.page_text.get_or_insert_with(empty_page_text).bottom_left.extend(score.footnotes.iter().cloned());
+        song.page_text.get_or_insert_with(empty_page_text).bottom_left.extend(own_footnotes(&score.footnotes, title.as_deref()));
     }
     // 页眉并排印着的其余拍号（混合拍）与拍号后面那段说明文字（「混合拍」）
     if score.meters.len() > 1 {
@@ -880,4 +880,76 @@ fn ending_of(text: &str, kind: EndingType) -> Ending {
         .filter(|v| v.is_finite() && *v > 0.0)
         .collect();
     Ending::new(numbers, kind, Some(text.to_owned()))
+}
+
+/// 页脚注释里按题号标签「(18)」分的块（识别端只在块首那条留标签）：标题读得出第几首（「第十八首」「18」）、
+/// 又有同号的块时只留本曲那块（前一首的注续印到本页的不要）；都去掉标签。分隔线 `-` 在块前，照留。
+fn own_footnotes(items: &[String], title: Option<&str>) -> Vec<String> {
+    let tag = |t: &str| -> Option<(u32, usize)> {
+        let r = t.strip_prefix('(')?;
+        let end = r.find(')')?;
+        Some((r[..end].parse().ok()?, end + 2))
+    };
+    let own = title.and_then(song_number);
+    let has_own = own.is_some_and(|n| items.iter().any(|t| tag(t).is_some_and(|g| g.0 == n)));
+    let mut cur: Option<u32> = None;
+    let mut out = Vec::new();
+    for t in items {
+        let body = match tag(t) {
+            Some((n, len)) => {
+                cur = Some(n);
+                &t[len..]
+            }
+            None => t.as_str(),
+        };
+        if has_own && cur.is_some_and(|c| Some(c) != own) {
+            continue;
+        }
+        out.push(body.to_string());
+    }
+    out
+}
+
+/// 标题里的曲序：「第十八首」「第 375 首」，或整个标题就是数字。
+fn song_number(title: &str) -> Option<u32> {
+    let t: String = title.chars().filter(|c| !c.is_whitespace()).collect();
+    let inner = t.strip_prefix('第').and_then(|r| r.strip_suffix('首')).unwrap_or(&t);
+    if let Ok(n) = inner.parse() {
+        return Some(n);
+    }
+    if !t.starts_with('第') {
+        return None;
+    }
+    let digit = |c: char| "零一二三四五六七八九".chars().position(|d| d == c).map(|k| k as u32);
+    let (mut total, mut cur) = (0u32, 0u32);
+    for c in inner.chars() {
+        match c {
+            '十' => {
+                total += cur.max(1) * 10;
+                cur = 0;
+            }
+            '百' => {
+                total += cur.max(1) * 100;
+                cur = 0;
+            }
+            _ => cur = digit(c)?,
+        }
+    }
+    Some(total + cur).filter(|&n| n > 0)
+}
+
+#[cfg(test)]
+mod footnote_tests {
+    use super::{own_footnotes, song_number};
+
+    #[test]
+    fn song_number_and_own_block() {
+        assert_eq!(song_number("第十八首"), Some(18));
+        assert_eq!(song_number("第一百零五首"), Some(105));
+        assert_eq!(song_number("第 375 首"), Some(375));
+        assert_eq!(song_number("至大医生"), None);
+        let items = ["-", "(17)1.甲。", "2.乙。", "(18)1.丙。", "2.丁。"].map(String::from);
+        assert_eq!(own_footnotes(&items, Some("第十八首")), ["-", "1.丙。", "2.丁。"]);
+        assert_eq!(own_footnotes(&items, None), ["-", "1.甲。", "2.乙。", "1.丙。", "2.丁。"]);
+    }
 }
