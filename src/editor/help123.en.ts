@@ -20,7 +20,7 @@ export const EXAMPLES_123_TEXT_EN: { title: string; body: string[] }[] = [
     body: [
       "A file starts with fields: `X:` number, `T:` title (a second `T:` is the subtitle), `C:` credits (may repeat), `K:` key, `M:` time signature, `Q:` tempo.",
       "Write the key as movable do, `K:1=G` (ABC's `K:G` also works); `Q:1/4=76` means 76 beats per minute, used by playback and MIDI export.",
-      "Footers use abcm2ps' `%%footer`: separate lines with `\\n`, and the left, center and right parts of a line with Tab.",
+      "Footers use abcm2ps' `%%footer`: separate lines with `\\n`, and the left, center and right parts of a line with Tab (pressing Tab in the editor inserts one; to leave the editor press Esc, then Tab). A lone `-` in the left part draws a rule across the text width, e.g. `%%footer -\\n1.Note one\\n2.Note two`.",
       "The example below renders the header layout of a title page.",
     ],
   },

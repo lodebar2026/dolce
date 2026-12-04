@@ -3,7 +3,7 @@
 
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { Compartment, EditorState, MapMode, Prec } from "@codemirror/state";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, insertTab } from "@codemirror/commands";
 import { sniffDialect, type Dialect } from "../fanqie";
 import type { Diagnostic, ElementId, LayoutSpec, ScoreDoc } from "../model/doc";
 import { applyBreaks } from "../model/breaks";
@@ -358,6 +358,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
           lineNumbers(),
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
+          // Tab 插真制表符（`%%footer` 分左中右栏要用）；要移出焦点先按 Esc 再按 Tab（CodeMirror 自带），Shift+Tab 照旧往回移
+          keymap.of([{ key: "Tab", run: insertTab }]),
           // 双击歌词 / 页眉进来改字时的回车：按格式换行或结束改字（不是文字时照旧插换行）
           Prec.highest(keymap.of([
             { key: "Enter", run: () => this.visual.textEnter(false) },
