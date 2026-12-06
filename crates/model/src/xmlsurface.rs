@@ -263,7 +263,11 @@ impl Surface {
             .collect()
     }
 
-    /// `<attributes>` 里的 `<part-symbol top-staff bottom-staff>`
+    /// `<attributes>` 里的 `<part-symbol top-staff bottom-staff>`：多谱表声部的大括号。
+    ///
+    /// 元素空着按 MusicXML 规范缺省 **brace**；整个不写时五线谱引擎（`read.rs::part_groups_of`，只管单独成组的
+    /// 多谱表声部）同样当 brace——从前不认，Finale 导出的钢琴谱（不写 part-symbol、也不写分组）与识别稿两行谱前
+    /// 都没有大括号。Sibelius 把钢琴写成 brace 分组的照分组。写了 `top-staff` / `bottom-staff` 只括那几行。
     pub fn part_symbol_of(&self, attrs: Option<Oid>) -> Option<(String, Option<f64>, Option<f64>)> {
         let t = self.tree();
         let ps = child(t, self.of0(attrs?)?, "part-symbol")?;

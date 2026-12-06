@@ -2,6 +2,14 @@
 //! 附点/增时线、减时线）。**接口约定**：`render::draw_sys_staff` 调。
 //!
 //! **逐音成柱**：每个音一个组，里面依次是临时记号、数字、八度点、附点或增时线；减时线是跨音的，各柱画完再画。
+//!
+//! 附件（高音点 / 低音点 / 减时线 / 附点、临时记号、倚音、调号）的画法与落点走谱面公共那一份
+//! （`dolce_engrave::stack` 墨迹到墨迹等距、`augdot`、`accidental`、`grace`），间距是 `stack-gap × 简谱层数字墨迹高`，
+//! 随谱高缩放；原 C++ 工程的 tenths 常量（`jpOctaveUpY` 等）与对应样式键已删。
+//! **不要**改回「按减时线墨迹底往下均分」的自算口径：谱高 30 时减时线比成品高 1.5 tenths，低音点跟着整摞错开，
+//! 红蓝对照里每个音都带红蓝边。八度点与附点画的是矢量圆而非 `.` 字形，圆心落在该字形的**墨心**上（原实现给的是基线笔位）。
+//! 数字字体 `mix_font()` 是现取的（`jianpu_font` 按 `mix_staff_height / 40` 缩小），改了谱高或简谱字体就跟着变。
+//! cue 音（`<type size="cue">`，和弦内的小音）不进简谱层：选旋律音时跳过。
 
 use dolce_model::base::fraction::Fraction;
 use dolce_model::base::js;
@@ -131,6 +139,7 @@ fn draw_column(score: &StaffLayout, col: &mut Node, md: PmId, c: ChordId, n: Not
     if !score[n].jp_melody {
         return;
     }
+    // cue 音不进简谱层（简谱层选旋律音时跳过）
     if ch.cue() {
         return;
     }
@@ -323,6 +332,10 @@ fn draw_grace_hook(score: &StaffLayout, container: &mut Node, md: PmId, chords: 
 }
 
 /// Draw time signature for jp/mixed staff（render.cpp::drawTime Mixed branch）。
+///
+/// 竖向只认拍值字号：混排的数字是 0.75 H，按谱面档（0.5625 H）反算的常量在这里会挤成一团。
+/// KL2020 为对齐原 C++ 工程成品，由该书 `@jianpu { legacy-time-sig: true }`（`musicpp_jp_time_sig`）单独恢复旧版数字基线、
+/// 左对齐和按 advance 取分数线长度，不改其他歌本。
 fn draw_jp_time_signature(score: &StaffLayout, container: &mut Node, mif: MeasId, ps: PsRef, x: f64, env: &Env) {
     let eng = &score.options;
     let time = score.part_staff(ps).get_time(&score[mif].offset);
@@ -407,6 +420,7 @@ fn draw_jp_key(score: &StaffLayout, mif: MeasId, ps: PsRef, st: usize, sys: SysI
     }
 
     // 转调记号随谱高等比缩放用 mixFont；升降号是 csym 字形，写在音名之前并抬高。
+    // 升降号必须用 csym 字形（`KeyLabel` 内取），不能换成普通五线谱 accidentalFlat/Sharp：字形本身就不同
     let jp_font = if eng.jp_key_jianpu_font { eng.jianpu_font.clone() } else { score.mix_font() };
     let k = KeyLabel::new(
         "1",

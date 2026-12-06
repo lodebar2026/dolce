@@ -28,10 +28,14 @@ use std::collections::HashMap;
 // -----------------------------------------------------------------------
 // formatMixedScore（formatScorePAO port, without per-song hacks）
 
-/// 混排简谱层顶（数字顶）到自动放置的文字记号基线的净空：留给简谱层上方的弧与高音点（tenths）
+/// 混排简谱层顶（数字顶）到自动放置的文字记号基线的净空：留给简谱层上方的弧与高音点（tenths）。
+/// 自动铺排里没写 default-y 的速度/文字记号（`TextBlock.auto_y`）混排时一律抬到简谱层之上再空这么多，
+/// 否则「♩=90」压在简谱数字上。
 const MIXED_TEXT_CLEAR: f64 = 16.0;
 
 /// 文字块的高（避让用）：乐谱字体按字号的 0.6 估墨迹，文字照字体盒（`textInkHeight`）。
+/// 乐谱字体（Bravura）**不能按字体度量**：它的 ascent−descent 约 4 em，一个「♩」就把块高撑成几个字号，
+/// 横向撞上往上摞时整摞抬出老高。
 fn text_ink_height(t: &TextBlock, mc: &MeasureCtx) -> f64 {
     let mut h = 0.0;
     for it in &t.data {
@@ -44,7 +48,8 @@ fn text_ink_height(t: &TextBlock, mc: &MeasureCtx) -> f64 {
     h
 }
 
-/// 文字块墨迹的横向范围（相对块左缘，`textInkSpan`）
+/// 文字块墨迹的横向范围（相对块左缘，`textInkSpan`）。判撞按墨迹不按前进宽：
+/// 「（副歌）」这类全角括号的前进宽一半是空白，按前进宽量就把旁边的和弦算成撞上、白白往上摞（008）。
 fn text_ink_span(t: &TextBlock, mc: &MeasureCtx) -> [f64; 2] {
     let w = t.width(mc);
     if t.data.iter().any(|it| it.text == "\n") {
@@ -78,8 +83,15 @@ fn text_ink_span(t: &TextBlock, mc: &MeasureCtx) -> [f64; 2] {
 
 /// 五线谱档：谱表内容上沿到和弦符号墨迹底的净空（tenths）。五线谱档**不用** `calc_mixed_staff_y` 的 harmonyY——
 /// 那是给混排的（按简谱层的高音点、弧中段再往上加），放到五线谱上和弦离谱表太远。
+/// 带坐标的谱也按它重定和弦行：原文和弦的 default-y 常贴着谱表上沿（Finale 出的 500 首是 9），
+/// 朝上符干、符杠一高就压上去（007、008），所以和弦行一律让开谱面内容（`min_y`），不照原文的 y。
 const HARMONY_STAFF_GAP: f64 = 6.0;
 
+/// 混排：简谱层叠上去，再排谱表上方那一摞。与原 C++ 工程 `formatScorePAO` 同语义：
+/// 谱表间距照 MusicXML `staff-distance` 原值，**不按包围盒抬高**。从前有一段跨声部「包围盒 + 12」的兜底，原程序没有；
+/// 成品各行谱表间距正是 staff-distance + 40，兜底让《受苦圣徒，到基督前》第 1、2 行各多出 13、9 tenths、末行谱挤到第二页。
+/// 删掉后 KL2020 40 首里 20 首帧高变小、全都向成品靠拢（抽 4 首逐谱线量，差 ≤3 tenths），其余混排逐页不变。
+/// 原程序的 `guessOctaveKeyA`（按调猜八度点）也不在这里：八度点由语义层 `degree.octaveShift` 给。
 pub fn format_mixed_score(score: &mut StaffLayout, jianpu_part: usize) {
     if score.parts.is_empty() {
         return;
@@ -103,6 +115,9 @@ pub fn format_mixed_score(score: &mut StaffLayout, jianpu_part: usize) {
 }
 
 /// 简谱层所在声部的谱表在某个系统里藏着：这一系统的简谱层改叠在第一个可见谱表上（单行与两行系统交替的简线混排，用户提的口径）。
+/// 缺省叠在「简谱旋律取自」那个声部；它在某系统 `staff-details print-object="no"`（只印了另一个声部）时，不留空、借第一个可见谱表。
+/// `notation` 按 tick 切：系统首拍切过去、下一系统首拍切回。借去的声部的和弦 y、文字抬升（`place_part_above_staff` 的 `hosting_only`）
+/// 只在它叠着的那几个系统里算，别的系统照五线谱；整首都可见的混排结果不变。
 /// 返回借去叠简谱层的声部（不含 `p`，插入序）。
 fn mixed_hosts_by_system(score: &mut StaffLayout, p: PartId) -> Vec<PartId> {
     let mut hosts: Vec<PartId> = Vec::new();
@@ -140,7 +155,12 @@ const TOUCH_TOL: f64 = 0.5;
 /// 行首 segno / coda 离小节号右缘（tenths）
 const AFTER_BAR_NUMBER: f64 = 3.0;
 
-/// 第一声部谱表上方那一摞（`placeAboveStaff`）：混排与五线谱档共用。
+/// 第一声部谱表上方那一摞（`placeAboveStaff`）：混排与五线谱档共用，**带坐标的谱也走**（原文和弦贴谱表上沿，见 `HARMONY_STAFF_GAP`）。
+/// 次序同简谱：和弦行贴谱面内容，房号线、谱表上方的文字在它之上。
+///
+/// 源谱版面档（`keep_breaks`）**逐个声部做**：首个声部常整行不印（合唱谱人声进来之前），文字挂在下面的声部上，
+/// 只叠首个声部时望十架曲首的速度与「unis.」叠成一团；摞完文字谱表变高了，重量谱表的不碰距离（`auto_staff_distances`）。
+/// 别的档仍只叠首个声部，`hosts` 是混排借去叠简谱层的声部（`mixed_hosts_by_system`），只在借去的系统里排。
 pub fn place_above_staff(score: &mut StaffLayout, mixed: bool, hosts: &[PartId]) {
     let ps: Vec<PartId> = if score.keep_breaks {
         (0..score.parts.len()).map(PartId).collect()
@@ -219,6 +239,18 @@ fn sky_top(sky: &[f64], x0: f64, x1: f64) -> f64 {
     top
 }
 
+/// 一个声部各系统谱表上方的和弦行、房号线、上方歌词与文字记号（速度、「（副歌）」、排练号、segno/coda）。
+///
+/// - 谱表上方的文字（速度记号除外）**与和弦同一基线**（用户定：贴近音符、约与和弦同高），混排时不低于简谱层之上（`floor`）；
+///   横向（按墨迹，`text_ink_span`）撞上和弦、房号线或别的文字才往上摞（`rise_clear_of`）。自动铺排的谱仍整行摞在和弦行之上。
+/// - 源谱版面档（无和弦行、非混排）：文字按它横向跨过的那一段音符、弧、连音数字的轮廓贴（`sky_top`），不按整行最高的音一律抬——
+///   低音谱表一处高音会把整行「unis.」「dim.」抬到顶线上 90，原谱贴在低音处。写了 default-y 的力度与文字（`source_y`：声部标签
+///   「Alto」「Men」、「rit.」）照原位，只按跨过那段轮廓让开，不再抬到整行最高处之上（从前「Alto」抬到顶线上 53，女高到女低要 122，原谱 88）。
+/// - segno / coda（原文没写坐标的）：记在小节头、小节末的居中骑在那根小节线上；行首小节不骑系统起始线（免得压小节号与括号）；
+///   五线谱档无和弦行时竖向按局部轮廓贴着谱表（`sign_low`，有和弦行的不贴），贴谱表的行首那个接在小节号右边、谱号上方（八段锦钢片琴 m33）。
+///   贴着的不随整行文字抬高：原谱 m77|m78、m32 末的 ⊕ 都贴在谱表上，【E】在它右边。
+/// - 排练号是套框的文字块（`boxed`）；同一拍上的文字、速度记号接在框右边排成一行（「【A】欢快 热烈地 ♩=144」，文字与速度分成几条 direction 也照接），
+///   竖向与框居中。
 fn place_part_above_staff(score: &mut StaffLayout, p: PartId, mixed: bool, hosting_only: bool) {
     if score[p].staves.is_empty() {
         return;
@@ -285,6 +317,7 @@ fn place_part_above_staff(score: &mut StaffLayout, p: PartId, mixed: bool, hosti
             let mut floor = if mixed { -min_y + mix_staff_dist + mix_staff_height + MIXED_TEXT_CLEAR } else { -min_y + MIXED_TEXT_CLEAR };
             let mut placed: Vec<PBox> = Vec::new();
             if has_harmony {
+                // 自动铺排：整行摞在和弦行之上；带坐标的：与和弦同基线，和弦当障碍、撞上才摞
                 if score.auto_layout {
                     floor = js::max(floor, harmony_y + 3.0 + upper_step + harm_top + MIXED_TEXT_CLEAR / 2.0);
                 } else {
@@ -437,7 +470,9 @@ fn place_part_above_staff(score: &mut StaffLayout, p: PartId, mixed: bool, hosti
                     let me = &score[m];
                     let offset = score[t].offset;
                     let at_end = offset.compare_to(&me.dur) >= 0 && me.dur.to_float() > 0.0;
+                    // 行首小节不骑系统起始线（压小节号与括号）
                     let at_start = offset.to_float() == 0.0 && sys_measures[0] != m;
+                    // 贴谱表的行首那个接在小节号右边、谱号上方（八段锦钢片琴 m33）
                     if sign_low && offset.to_float() == 0.0 && sys_measures[0] == m && me.show_bar_number && !hide_bar_number {
                         let shift = mx + Font::new(score.options.word_font.clone(), 20.0).measure_text(mc, &me.number) + AFTER_BAR_NUMBER - x0;
                         score[t].x += shift;
@@ -479,6 +514,7 @@ fn place_part_above_staff(score: &mut StaffLayout, p: PartId, mixed: bool, hosti
                 } else if let (Some(sk), true, false) = (&sky, score[t].auto_y, tempo) {
                     score[t].y = sky_top(sk, x0, x1) + MIXED_TEXT_CLEAR;
                 } else if keep_source {
+                    // 照原图高度，只在横向跨过那段轮廓压着时让开
                     let sk = sky.as_ref().expect("keepSource 有轮廓");
                     score[t].y = js::max(score[t].y, sky_top(sk, x0, x1) + MIXED_TEXT_CLEAR - MIXED_TEXT_CLEAR / 2.0);
                 }
@@ -527,7 +563,8 @@ const FRAME_GAP: f64 = 20.0;
 const TITLE_OFFSET: f64 = 170.0; // hh(150) + 20
 /// 自动铺排：标题块最低一行的基线到首行谱内容顶的余量
 const TITLE_GAP: f64 = 30.0;
-/// 页眉墨迹底到首行谱内容顶的最小净空
+/// 页眉墨迹底到首行谱内容顶的最小净空：页眉不得压到首行，带坐标的谱也算（005 的作曲行原先压在首行和弦上）。
+/// 页脚同用这道空：本页内容只排到页脚墨迹顶之上这么远（`ContentLimit`）。
 const HEADER_GAP: f64 = 12.0;
 /// 源谱版面档：上下两个系统按轮廓判碰后至少留的空
 const SOURCE_SYSTEM_GAP: f64 = 12.0;
@@ -625,7 +662,8 @@ fn system_skyline(score: &StaffLayout, s: SysId) -> SysSky {
     SysSky { top, bot, x0: js::round(sys.left_margin / SKYLINE_BIN) }
 }
 
-/// 上下两个系统首谱表顶线之间至少多远才不相碰（`systemGap`）
+/// 上下两个系统首谱表顶线之间至少多远才不相碰（`systemGap`）：按横向轮廓逐段比上一系统的下沿与下一系统的上沿，
+/// 错开在不同 x 上的低音与高音不互相撑；两系统横向对不上时退回整行最低对整行最高。
 fn system_gap(score: &StaffLayout, a: SysId, b: SysId) -> f64 {
     let pa = system_skyline(score, a);
     let pb = system_skyline(score, b);
@@ -769,6 +807,13 @@ impl SourceFlow<'_, '_, '_> {
     }
 }
 
+/// 源谱版面档的装页：页照原谱分，各系统落在原谱位置（`want` = 原谱系统距离），与上一系统按轮廓相碰（`system_gap`）才往下让。
+/// - 上一系统比原谱长高了（谱表距离按轮廓撑开的总和，对 `src_distance` 量，`growth`）或自己往下让过，这一系统跟着顺延、
+///   保住原谱两系统之间的空。从前只照原位，长高的那截吃掉系统间的空、贴到 12（破碎 p5 49 小节那行与下一行）。
+/// - 一页排不下先按比例压：系统间多出的空，与系统内谱表距离多出不碰距离（`min_distance`）的那截，同一个比例；
+///   压到底才把末行挪下页。没有页眉的页首行可上探到离纸边 5mm（`SOURCE_MIN_TOP_PT`）。
+/// - 挪下去的行先试着并进下一页；并进去会把那一页原有的行再挤出去时，挪下去的行**单独成页**，后面各页照原谱。
+///   不然一处排不下就逐页往后挤：望十架从前十页挪了 15 行，这样只多一页。
 fn source_flow(score: &mut StaffLayout, items: &mut [FrameItem], limit: &mut ContentLimit) -> Vec<LayoutFrame> {
     let ph = limit.get(score, 0.0);
     let rise = js::max(0.0, score.defaults.top_margin - SOURCE_MIN_TOP_PT / score.scaling);
@@ -848,6 +893,7 @@ fn header_lines(
         let role = header_role_of_credit(cr.r#type.as_deref(), Some(justify), max_credit_size > 0.0 && cr.font_size == max_credit_size);
         let hf = role.and_then(|r| score.options.header_fonts.get(r.as_str()));
         let hf_size = hf.and_then(|h| h.size).filter(|v| *v != 0.0 && !v.is_nan());
+        // 源谱版面档：页眉带原图位置照原样排、字号以谱里量的为准，不让样式的页眉角色字号盖掉
         let fnt_sz = if score.keep_breaks && cr.font_size > 0.0 {
             cr.font_size / score.scaling
         } else if let Some(sz) = hf_size {
@@ -949,7 +995,9 @@ fn draw_frames(
     pages
 }
 
-/// 每页内容（从上边距量）最多能排多深（`contentLimit`，按页缓存）
+/// 每页内容（从上边距量）最多能排多深（`contentLimit`，按页缓存）。
+/// 页脚虽不占版面（照原坐标画、不让位），**装页时要让开**：Sibelius 的页脚常在下边距线以上，
+/// 这一页内容只排到页脚墨迹顶之上 `HEADER_GAP`，不然末行下方的力度压在页脚上（八段锦扬琴第 1 页 m30 的 *mf*）。
 struct ContentLimit {
     footers: Vec<usize>,
     page_height: f64,
@@ -972,7 +1020,9 @@ impl ContentLimit {
     }
 }
 
-/// 页脚 credit：落在页面下四分之一的（`footerCredits`）；整页 credit 全都落在那里的首页不算。回 `score.credits` 的下标
+/// 页脚 credit：落在页面下四分之一的（`footerCredits`）；整页 credit 全都落在那里的首页不算。回 `score.credits` 的下标。
+/// 页脚不当页眉：照原坐标画在它那一页、不让位。以前页脚算进页眉墨迹，首行让到页脚底下，第一页的谱全出了纸（《八段锦》分谱）。
+/// 首页整页 credit 都在页底的，是 Sibelius 把标题块压到页底的导出 bug，仍当页眉重排（`header_lines` 的 `reanchor_top`）。
 fn footer_credits(credits: &[ScoreCredit], page_height: f64) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
     let low = |c: &ScoreCredit| c.y < page_height / 4.0;
@@ -1029,6 +1079,7 @@ pub fn layout_staff_pages(score: &mut StaffLayout, mixed: bool, jianpu_part: usi
         };
         let crs: Vec<&ScoreCredit> = items[0].credits.iter().map(|&i| &score.credits[i]).collect();
         let heads = header_lines(score, &crs, d.top_margin, d.page_height, d.page_width, false);
+        // 页眉不得压到首行：量页眉墨迹底，带坐标的谱也算（源谱版面档首行只让开页眉墨迹）
         if !heads.is_empty() {
             offset = js::max(offset, js_max_of(heads.iter().map(|h| h.y + h.ink_bottom)) - d.top_margin + HEADER_GAP);
         }

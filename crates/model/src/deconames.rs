@@ -84,7 +84,8 @@ pub fn rehearsal_of(name: &str) -> Option<String> {
     Some(crate::base::js::trim(v).to_owned())
 }
 
-/// 排练号自带方头括号（谱面印「【A】」）：照原样排字、不再套方框
+/// 排练号自带方头括号（谱面印「【A】」，MusicXML `enclosure="none"`）：照原样排字、不再套方框（五线谱档 `frameless`）。
+/// 其余排练号是套方框的粗体文字块；同一拍上的文字、速度记号接在框右边排成一行（「【A】欢快 热烈地 ♩=144」）。
 pub fn rehearsal_bracketed(text: &str) -> bool {
     let t = crate::base::js::trim(text);
     t.strip_prefix('【').and_then(|r| r.strip_suffix('】')).is_some_and(|m| !m.is_empty() && !m.contains(['\n', '\r', '\u{2028}', '\u{2029}']))

@@ -328,7 +328,8 @@ impl<'d> StaffLayout<'d> {
     }
 
     /// NoteEntry::layout。`stem_clear`：符干朝下（干贴在符头左缘、正在临时记号右边）的和弦，临时记号离干至少再让这么多；
-    /// 0 = 照原 C++ 工程只让符头（TS 缺省参数 0）
+    /// 0 = 照原 C++ 工程只让符头（TS 缺省参数 0）。自动铺排传 `ACC_DOWNSTEM_CLEAR`（2；只隔 1 时还原号的竖笔与干并成一根粗线，
+    /// 用户提的）；带坐标的原文与只留旋律后的重排传 0、不变
     pub fn entry_layout(&mut self, e: EntryId, sibelius: bool, stem_clear: f64) {
         self[e].dot = DotLayout::default();
         self[e].leger = LegerLayout::default();

@@ -49,6 +49,9 @@ fn seg_dy(s: &HarmonySeg, scl: f64, size: f64) -> f64 {
 }
 
 /// 分段总宽：各段 advance × 各自缩放。
+///
+/// 和弦居中用的就是这个宽，照原 C++ 工程 `TextBlock::width`：上 / 下标按 0.75 缩放**后**的宽。
+/// 按未缩放算，A(sus4) 这类长上标整体左偏。
 pub fn harmony_width(segs: &[HarmonySeg], word_font: &Font, music_font: &Font, env: &Env) -> f64 {
     let mut w = 0.0;
     for s in segs {

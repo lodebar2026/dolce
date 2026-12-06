@@ -431,7 +431,7 @@ impl<'d> StaffLayout<'d> {
             }
         }
 
-        // 放到上方的连音数字（自动铺排：符杠在上时数字随符杠，见 autoPlaceTuplets）
+        // 放到上方的连音数字（自动铺排：符杠在上时数字随符杠，见 autoPlaceTuplets）：不算进来就压简谱的减时线
         let fs_scale = music_size / 40.0;
         for &t in &self[pt].tuplets {
             let tp = &self[t];
@@ -625,7 +625,8 @@ impl<'d> StaffLayout<'d> {
 
     /// 本谱表在这一行的**横向轮廓**：按 `SKYLINE_BIN` 宽分段，每段记墨迹伸到谱表顶线以上多高（`above`，≥0）、
     /// 以下多深（`below`，≥ 谱表高）。源谱版面档定谱表距离用（`autoStaffDistances`）：上一行的低音与
-    /// 下一行的高音错开在不同 x 上时，整行最低点对整行最高点要白白多留一大截。
+    /// 下一行的高音错开在不同 x 上时，整行最低点对整行最高点要白白多留一大截（钢琴两行谱原谱 61、整行比 106）。
+    /// 原谱距离作底、只撑不压；跨谱表的弧不算。
     /// 认的东西与 `getYBound` / `autoExtent` 同一份；横向位置拿不准的（文字指示、和弦）按所在小节整宽算。
     /// `notes_only`：只量音符、弧、连音数字（不量歌词、文字、和弦）——谱表上方的文字按它贴（`placePartAboveStaff`）。
     pub fn sys_staff_skyline(&self, s: SysId, k: usize, notes_only: bool) -> Skyline {

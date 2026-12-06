@@ -62,7 +62,8 @@ pub const ORIGINAL_NOTE_SIZE: f64 = 12.0;
 /// 出厂纸。
 pub const PAPER_DEFAULT: &str = "长图";
 
-/// 五线谱/混排的出厂纸。
+/// 五线谱/混排的出厂纸：155×240mm（歌本开本，用户定）。五线谱一贯按实际纸张排，不跟简谱档的「长图」——
+/// 长图宽 1000pt、页高随内容，短曲子排出来是一张扁图。选长图时也按这张纸的宽排（[`staff_long_image_width`]）。
 pub const STAFF_PAPER_DEFAULT: &str = "155×240mm";
 
 /// 五线谱/混排选了「长图」时的纸宽。

@@ -43,7 +43,7 @@ pub struct Tied {
     pub notes: SpanNotes,
     /// 0 middle, 1 up, -1 below
     pub y_offset_type: f64,
-    /// 源谱写了朝向（`<tied orientation>`）：`above` 照它，`guessTiedPlacement` 不再猜
+    /// 源谱写了朝向（`<tied orientation|placement>`，只在自动铺排时读）：`above` 照它，`guessTiedPlacement` 不再猜
     pub src_dir: bool,
 }
 
@@ -71,6 +71,7 @@ impl Tuplet {
 pub const MIXED_GRACE_CHORD_GAP: f64 = 5.0;
 
 /// 混排里房号在简谱层之上占的高度（tenths）：竖脚 20 + 离简谱层 16 + 横线上方余量 4。
+/// 混排的房号排在简谱层之上（离简谱层那道空给高音点与简谱连音弧），系统纵向范围同步加这一截，行距随之撑开。
 pub const MIXED_ENDING_BAND: f64 = 40.0;
 
 #[derive(Clone, Debug, Default)]
@@ -149,7 +150,8 @@ impl Default for OctaveLine {
 /// 琶音线（`arpeggioGroup` 的 x）在和弦墨迹左缘（符头、临时记号取最左）往左这么多（tenths）；
 /// 波浪线墨迹在 x 右边 3.9～8.4，离符头约 0.36 格（照八段锦钢片琴原 PDF 量的约 0.3 格）
 pub const ARPEGGIO_LEAD: f64 = 12.0;
-/// 排版给琶音在和弦左边让出的宽：线的墨迹左缘到和弦墨迹左缘
+/// 排版给琶音在和弦左边让出的宽：线的墨迹左缘到和弦墨迹左缘（`pass.rs::entry_reach` 算进槽宽，首音的琶音不压小节线）。
+/// 画法与简谱共用 `dolce_engrave::arpeggio`，画在符头与临时记号左边
 pub const ARPEGGIO_RESERVE: f64 = ARPEGGIO_LEAD - 3.9;
 
 /// 琶音（model.hpp:435 Arpeggiate）：同一 offset 上的一组音符。

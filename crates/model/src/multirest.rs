@@ -1,5 +1,6 @@
 //! 多小节休止（`MeasureAttrs.multiRest`）在**谱面上**并成一个小节。
 //! 模型里那 n 个小节一个不少，只有排版视图先过这一道；并不了的照常排、`multiRest` 摘掉免得误画。
+//! 五线谱 / 混排在排版前过这一道（模型不动），并成的那一小节画 H 形横杠、小节数照原谱用正文衬线体。
 
 use crate::doc::*;
 use crate::helpers::break_after;

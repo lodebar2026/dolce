@@ -54,7 +54,8 @@ pub fn arc_extent(e: &ArcEnds) -> [f64; 2] {
 }
 
 impl<'d> StaffLayout<'d> {
-    /// 五线谱 slur/tied 锚点（SpanObj::slurTiedPos）。
+    /// 五线谱 slur/tied 锚点（SpanObj::slurTiedPos）。y 含谱表偏移（`pm_staff_y`），即按声部第一谱表量：
+    /// 拿它算第二谱表起的纵向范围（`sys_staff_auto_extent`、轮廓、`pass.rs::system_lowest`）要折回本谱表。
     pub fn slur_tied_pos(&self, chl: Option<ChordId>, chr: Option<ChordId>, above: bool) -> (Pt2, Pt2) {
         let eng = &self.options;
         let mut pl = Pt2::default();

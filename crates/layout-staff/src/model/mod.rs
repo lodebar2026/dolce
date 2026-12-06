@@ -496,7 +496,9 @@ ids! {
 
 // ---------------- 选项 / Defaults / Score ----------------
 
-/// MusicXML 生态惯用的 `<scaling>`：7mm 对 40 tenths，折成 pt / tenths。
+/// MusicXML 生态惯用的 `<scaling>`：7mm 对 40 tenths，折成 pt / tenths。缺 `<scaling>` 时按它。
+/// 从前 `StaffLayout.scaling` 初值是 1、缺省回退永远不触发，文本格式派生与识别出的谱一切按 pt 给的字号（和弦、标题）
+/// 只有应有的一半。带 `<scaling>` 的谱不受影响。
 pub const DEFAULT_SCALING: f64 = (7.0 * 72.0) / 25.4 / 40.0;
 
 pub use dolce_engrave::style::staff::JP_FONT_FAMILY;
@@ -626,7 +628,8 @@ pub struct StaffLayout<'d> {
     pub credits: Vec<ScoreCredit>,
     /// 原谱不带版面坐标、由 `pass` 自动铺排（文本格式派生、识别出的）。纵向避让那几条只对它开
     pub auto_layout: bool,
-    /// 自动铺排但**照原谱分行分页**（识别结果）。横向、纵向间距仍自动算，只是行与页不重排
+    /// 自动铺排但**照原谱分行分页**（识别结果）。横向、纵向间距仍自动算，只是行与页不重排。
+    /// 触发条件：第一声部有带 `<system-layout>` 的 `new-system` / `new-page`，且设置里没换纸、没改谱表大小（`read.rs::layout_staff`）
     pub keep_breaks: bool,
     /// 自动铺排时 `new-system` / `new-page` 是硬断点：源谱版面档（`keepBreaks`），或源文写明的换行（`sourceBreaks`）
     pub hard_breaks: bool,

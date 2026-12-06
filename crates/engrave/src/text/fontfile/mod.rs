@@ -230,7 +230,8 @@ impl Face {
     }
 
     /// 整形（横排、缺省特性外加 `features`，如 `halt`；前缀 `-` 的是关掉，如 `-kern`）。AAT 字体关掉竖排替换：morx 的缺省开关里常开着它，
-    /// 系统排版器横排时自己关（`pdfwrite.mjs::horizontalFontkit` 同一个毛病）。
+    /// 系统排版器横排时自己关（`pdfwrite.mjs::horizontalFontkit` 同一个毛病）。整形库照开的话，苹果的楷体「，。」
+    /// 换成竖排字形、墨在字身右上角（出 PDF 时最显眼）。
     pub fn shape(&self, text: &str, features: &[&str]) -> Vec<Shaped> {
         self.shape_lang(text, features, "")
     }

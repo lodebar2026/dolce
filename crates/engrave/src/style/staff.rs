@@ -48,7 +48,7 @@ pub struct StaffPage {
     pub r#override: Option<bool>,
 }
 
-/// 五线谱 / 混排引擎的选项（字段序同 TS 的声明序，各字段的说法见 `mixed/model.ts`）。
+/// 五线谱 / 混排引擎的选项（字段序同原 TS 的声明序）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MixedOptions {
@@ -57,8 +57,13 @@ pub struct MixedOptions {
     pub harmony_y_pos: f64,
     pub hide_bar_number: bool,
     pub initial_key_time: bool,
+    /// 简谱层印调号「1=X」（曲首与转调处）。歌本 KL2020 的单曲版不印（成品曲首、转调处都没有），
+    /// 接排版要印——同一本书两种装页口径的这类差异走清单 `styleByFlow` 的叠加样式表，不复制整份 `.ss`。
     pub show_key_change_jp: bool,
     pub jp_key_jianpu_font: bool,
+    /// 旧版拍号笔位（样式键 `legacy-time-sig`）：数字基线照原 C++ 工程、左对齐、分数线长按 advance 取。
+    /// 只为 KL2020 对齐原工程成品，由该书 `@jianpu { legacy-time-sig: true }` 单独打开，不改别的歌本。
+    /// 缺省口径下拍号的竖向只认拍值字号：混排字号是 0.75 H，按谱面档（0.5625 H）反算的常量在这里会挤成一团。
     pub musicpp_jp_time_sig: bool,
     pub musicpp_hwid_glyphs: bool,
     pub line_widths: LineWidths,
@@ -67,7 +72,15 @@ pub struct MixedOptions {
     /// 歌词标点挤压档（样式键 `lrc-punct-compress`）
     pub punct_compress: String,
     pub chinese_hyphen: bool,
+    /// 只留旋律的**第二步**（清单 `layout.melody-only`）：读完整条、弧与延音线配完对且方向推断完之后，
+    /// 每和弦只留简谱印的那个音（`remove_none_melody`）。第一步（读谱前只裁到 P1）在模型层
+    /// `melodyonly::keep_first_part`。次序照原 C++ 工程 `util/pao.cpp`；见 `keep_first_part` 的注释。
     pub melody_only: bool,
+    /// 谱行包围盒里文字行高按**字号**算（原程序口径；带 `nominalSize` 的记号行取原字号，不按墨高）。
+    /// 缺省按 ascent−descent（约 1.45 个字号），歌本那样《我心等候祢》拆行后会挤成两页，所以歌本开；
+    /// 按墨高时《基督是锚》segno 那行谱上移约 11 tenths。开了之后 `<direction>` 多行文字块**画的**行高也按字号
+    /// （与包围盒同口径），否则画得比包围盒高，《那一天正来临》开头的楷体引言压进简谱与歌词。
+    /// 编辑器混排视图不开：开了 568 份里 104 份版面会变。
     pub text_line_height_by_size: bool,
     pub harmony_size: f64,
     pub chord_plain: bool,
@@ -79,16 +92,21 @@ pub struct MixedOptions {
     pub header_fonts: HeaderFonts,
     pub staff_size_mm: Option<f64>,
     pub lyric_pt: Option<f64>,
+    /// 自动段号（样式键 `verse-numbers`，与简谱同一键、同一口径；issue 24）。歌本缺省 `never`，照书里原样。
     pub verse_numbers: String,
     pub verse_number_auto_min: f64,
+    /// 段号按墨迹摆：右缘离首字左缘 0.3 字号。歌本关掉，照 musicpp 的固定偏移（对齐原 C++ 工程成品）。
     pub verse_label_by_ink: bool,
     pub source_breaks: bool,
     pub stack_gap: f64,
     pub jp_grace_scale: f64,
+    /// cue 音符的缩放（符头、符干、符尾、符杠）
     pub cue_size: f64,
+    /// 倚音的缩放（0.65）：照 `cue_size` 的 0.8 画倚音看着跟正常音符差不多大
     pub grace_size: f64,
     pub music_font: Font,
     pub jianpu_font: Font,
+    /// 和弦字体（只要族名）。编辑器缺省 Times New Roman；歌本用思源黑体——原 C++ 工程 `Engraver::wordFont` 的缺省值。
     pub word_font: String,
 }
 
@@ -136,7 +154,12 @@ impl Default for MixedOptions {
 }
 
 impl MixedOptions {
-    /// 谱表上那层简谱用的字：`jianpuFont` 按 `mixStaffHeight / 40` 缩小（派生量，样式表不单独设它）。
+    /// 谱表上那层简谱用的字：`jianpuFont` 按 `mixStaffHeight / 40` 缩小。
+    ///
+    /// **派生 getter**：以前构造时算死一次，改了谱高或简谱字体它不跟。样式表换字体写 `note { font: … }`，
+    /// 不单独设它。简谱层附件的间距是 `stack-gap × 简谱层数字墨迹高`（随谱高缩放）；
+    /// **不要**改回「按减时线墨迹底往下均分」的自算口径：谱高 30 时减时线比成品高 1.5 tenths，
+    /// 低音点跟着整摞错开，红蓝对照里每个音都带红蓝边。
     pub fn mix_font(&self) -> Font {
         self.jianpu_font.with_size((self.jianpu_font.size * self.mix_staff_height) / 40.0)
     }

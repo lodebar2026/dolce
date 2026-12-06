@@ -1,5 +1,7 @@
 // Ported from mp/smufl/smufl.kt - SMuFL (Bravura) glyph codes + metadata.
 // Use fromCharCode to keep the PUA codepoints unambiguous in source.
+// 新字形要同时进 `GlyphCodes` 与下面的 `codeToName`，并同步进 crates/engrave/src/scene/smufl/codes.rs 的 `GLYPHS`，
+// 缺一处取墨迹盒就报「unknown smufl glyph」。
 import { asset } from "../common/asset";
 
 export const GlyphCodes = {

@@ -3,6 +3,16 @@
 //! 流程同 TS（移植自原排版程序的歌本链路）：`songFrames`（首帧带标题块、末帧带页脚块）→ `flow`（帧间距、放不下或强制就换页）
 //! → `drawPages`（标题块、谱行、页脚块落到页上，页面树 → DrawList）→ `tocPages`（目录，A4 pt 口径、点线填到页码前）。
 //! 判据、浮点次序连同 TS 的毛病一起搬。
+//!
+//! **几何以成品 PDF 为准，不以原程序的式子为准**：
+//! - 标题块里经文的位置、行距与块高是按 KL2020-1219 p2/p4/p17 量回的（原式算出来经文低 9.4pt、谱面低 18~23pt，
+//!   写在该书 `kl2020.ss` 里）；页脚块照原式（成品逐点对上）。字高按字号算（原程序 `Font::height()` 就是字号），ascent 取字体的。
+//! - 标题居中轴和页脚右栏右缘取**每曲 MusicXML 的 `page-width`**（原程序是 `titlePage/lastPage->width`），不是歌本模板的 1322；
+//!   最终输出纸张仍固定为 A4。《受苦圣徒，到基督前》的源宽是 1354，误用 1322 会让标题左移 16 tenths、右栏左移 32 tenths。
+//!   flow（接排）与单曲成品的这两块相同，不需要为它们设置不同样式。
+//!
+//! 歌本与编辑器混排视图不同的几项（[`songbook_staff_input`]）：不印简谱调号「1=X」（成品曲首、转调处都没有；
+//! 由书的样式表关，接排版要印的走清单 `styleByFlow` 叠加样式表）；和弦字体用思源黑体；记号行高按原字号；段号照书原样。
 
 use std::cell::RefCell;
 
@@ -150,17 +160,21 @@ pub fn songbook_staff_input(xml: &str, entry: &ManifestSong, rules: &[StyleRule]
     apply_manifest_song(song, entry);
     let c = ctx(&[("engine", Value::String("staff".into())), ("mode", Value::String("mixed".into()))]);
     let sheet = compute_style_for_paper(&[theme(ThemeId::Staff), rules], &c);
-    // 只留旋律第一步：裁到 P1
+    // 只留旋律第一步：裁到 P1（读谱前只裁声部）。第二步删非旋律音要等引擎配完弧与延音线、推断完方向，
+    // 删早了方向退化、多 8 tenths（《祂怜悯更多》《所有美善力量》），次序照 util/pao.cpp，见 `melodyonly` 模块头
     let melody_only = meta_flag(song, "layout.melody-only") == Some(true);
     if melody_only {
         keep_first_part(song);
     }
+    // 文字行高按字号（原程序口径）：缺省按 ascent−descent（约 1.45 个字号）时《我心等候祢》拆行后挤成两页；
+    // 记号行高按原字号（`nominalSize`），按墨高《基督是锚》segno 那行谱上移约 11 tenths。编辑器不开（568 份里 104 份版面会变）
     let mut options = MixedOptions { hide_bar_number: true, text_line_height_by_size: true, jp_key_jianpu_font: true, ..MixedOptions::default() };
     // 歌词标点走半身式
     options.punct_compress = "halfwidth".into();
-    // 和弦字体：书的缺省，样式表里 `chord { font: … }` 要盖得住它
+    // 和弦字体：书的缺省（思源黑体 = 原 C++ 工程 `Engraver::wordFont` 缺省值；编辑器仍 Times New Roman），
+    // 样式表里 `chord { font: … }` 要盖得住它
     options.word_font = BOOK_FALLBACK_FAMILY.into();
-    // 段号照书里原样，不自动补
+    // 段号照书里原样，不自动补；源里的段号照 musicpp 的固定偏移摆，不按墨迹
     options.verse_numbers = "never".into();
     options.verse_label_by_ink = false;
     apply_staff_style(&mut options, &sheet);
@@ -339,7 +353,16 @@ fn has_hwid(s: &str) -> bool {
     s.match_indices("hwid").any(|(i, _)| (i == 0 || !word(b[i - 1])) && (i + 4 >= b.len() || !word(b[i + 4])))
 }
 
-/// 模板排出的文字 → 文字节点（逐字笔位自己算，见 TS 注释：标点不挤压、开 hwid 的标点排半格、西文段整段量保字距）
+/// 模板排出的文字 → 文字节点。标题块 / 页脚的逐字笔位自己算：
+/// - 单字 advance、**不挤压标点**（成品「内。（来6：19）」都是全宽）。
+/// - 西文连续段按整段前缀量（保住 kerning），两头垫「|」防首尾空格量成 0。
+/// - 开 `features: hwid` 的角色里全角标点占半格、墨迹居中（成品页脚「17：20，21；路」每个 0.5em），口径与歌词那条
+///   `musicppHwidGlyphs` 相同。**保留中文字形，不换 ASCII 标点**：`《》「」【】` 根本没有半角形（《求主使我成长》页脚
+///   「增修自《恩颂圣歌》，2018」照全角画，书名号两侧各空半格），换得出来的那几个 ASCII 字形也与成品对不上
+///   （逗号落基线、冒号分号墨更短）。
+/// - 不用浏览器整串前缀宽：Chrome 缺省 `text-spacing-trim` 会压掉「。（」里左括号的左半格，出 PDF 画全宽字形时
+///   括号被下一个字盖住。
+///
 /// 单独一个「-」的一行是通栏分隔线（文本谱 `BL:-`）：从左缘画到对称的右缘（`page_w` 给了才画，页眉不画）
 fn placed_to_text_frames(page: &mut Node, placed: &[Placed], sheet: &StyleSheet, families: &FamilyMap, mc: &MeasureCtx, page_w: Option<f64>) {
     for p in placed {
@@ -502,7 +525,11 @@ pub fn layout_mixed_songbook(input: &SongbookInput, env: &Env) -> Result<Songboo
         }
     }
 
-    // 出 PDF 按角色（= 字体族）挑字体文件；粗体、斜体各是另一份字体文件，角色名带「 Bold」「 Italic」
+    // 出 PDF 按角色（= 字体族）挑字体文件；粗体、斜体各是另一份字体文件，角色名带「 Bold」「 Italic」。
+    // 出 PDF 是逐字画轮廓、没有「合成粗体」这回事：不带标志《为基督大业》的 `D.S.` 会画成常规字重；
+    // 斜体（`<words font-style="italic">`）靠整串全名找到 Times New Roman Italic.ttf，只按首词找会落到 Times.ttc。
+    // 思源黑体的 Bold 与 Regular 同在一个 ttc 里，`kl2020.ss` 为它单开一条 `@font-face hei-bold`（face 名不同）；
+    // `@font-face georgia` 的族名本来就叫 Georgia Bold，角色名会叠成「Georgia Bold Bold」
     let used: RefCell<IndexSet<String>> = RefCell::new(IndexSet::new());
     let mut role_of = |_: &Node, t: &TextShape| -> String {
         let fam = format!("{}{}{}", t.font.family, if t.font.bold { " Bold" } else { "" }, if t.font.italic { " Italic" } else { "" });

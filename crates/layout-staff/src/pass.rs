@@ -5,6 +5,18 @@
 //! TS 里按对象作键的两张表（`slotCache: WeakMap<StaffLayout, Slot[][]>`、`squeezeOf: WeakMap<MeasureLayout, Squeeze>`）
 //! 放进 `StaffLayout::pass_cache`（[`PassCache`]，按小节下标）：节奏槽头一回算时会动音符 x（`entryReach`），
 //! 之后都走缓存，缓存得跟着这份谱走，`staff_chord_spans` 在排完之后再问也不重算。
+//!
+//! **两种谱两套口径**：
+//! - 带版面坐标的 MusicXML（`auto_layout` 为假）照原 C++ 工程排，这里只做 `layout_attr` 等原样那几步与
+//!   `clear_lyrics_below_notes`；下面各条「自动铺排」的判据都不走它，免得原文排好的版面变样。
+//! - **自动铺排**（原文不带版面坐标：文本格式转来的、识别出的）：小节宽、断行、音符横向、倚音、连音数字、
+//!   松叶、歌词高度、谱表间距、页眉都在这里算（`auto_*`）。
+//! - **源谱版面档**（`StaffLayout.keep_breaks`，`read.rs` 定：自动铺排、第一声部有带 `<system-layout>` 的
+//!   `new-system` / `new-page`，且设置里没换纸、没改谱表大小）：照原谱分行分页、纸与谱表大小，间距自动算——
+//!   行是硬断点（`source_breaks`），各行按 `system-margins` 铺满、末行也拉满，过满的行按 `justify_source_system` 压；
+//!   谱表距离按横向轮廓（`skyline_gap`）；`place_dynamics_below` / `settle_source_marks` 处理照原图位置放的记号。
+//!   ABC 源文（未开按乐句重排）只借这一档的「硬断点 + 过满整行压」（`StaffLayout.hard_breaks`，`written_breaks`），
+//!   压不下的行才在行内再拆；纵向与装页仍自动，`%%newpage` 处换页。
 
 // 照 TS 的写法（按下标走表、先声明后赋值），便于逐行对照
 #![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
@@ -115,25 +127,31 @@ const SQUEEZE_MIN_SLOT: f64 = 16.0;
 const HARD_MIN_SLOT: f64 = 13.0;
 /// 第二档相邻两个字之间留的空
 const HARD_LYRIC_SPACE: f64 = 2.0;
-/// 第二档小节两头的留白
+/// 第二档小节两头的留白（自然宽的两头合计 32 收到这么多）
 const HARD_MEASURE_PAD: f64 = 12.0;
 /// 墨迹右缘到下一个音（没有临时记号时）至少留的空
 const INK_CLEAR: f64 = 3.0;
-/// 自动铺排：符干朝下的和弦，临时记号离那根贴在符头左缘的干再多让这么多
+/// 自动铺排：符干朝下的和弦，临时记号离那根贴在符头左缘的干再多让这么多（`NoteEntry.layout` 的 `stemClear`，
+/// 那根干记成边界）。只隔 1 时还原号的竖笔与干并成一根粗线（用户提的）。带坐标的原文不走这条。
 const ACC_DOWNSTEM_CLEAR: f64 = 2.0;
-/// 压缩时下一个音的临时记号离本拍位墨迹留的空
+/// 压缩时下一个音的临时记号离本拍位墨迹（多是符干）留的空；最紧一档 `TIGHT_ACC_CLEAR`。
+/// 用户要求还原号别贴着前面的干，所以比没有临时记号时的 `INK_CLEAR` 宽。
 const ACC_STEM_CLEAR: f64 = 5.0;
-/// 第三档（最紧）
+/// 第三档（最紧）：只剩一个符头宽、字可以贴字，小节两头留白收到 `TIGHT_MEASURE_PAD`、行首净空收到 `TIGHT_ATTR_GAP`。
+/// 用户定：过密时宁可让音符挨近小节线、空间尽量均分。
 const TIGHT_MIN_SLOT: f64 = 12.0;
 const TIGHT_INK_CLEAR: f64 = 1.5;
 const TIGHT_ACC_CLEAR: f64 = 3.5;
 const TIGHT_MEASURE_PAD: f64 = 4.0;
-/// 压紧的行里行首谱号调号右缘到首音的净空
+/// 压紧的行里行首谱号调号右缘到首音的净空（自然宽 `AUTO_ATTR_GAP` 16 收到这么多）
 const TIGHT_ATTR_GAP: f64 = 6.0;
 const AUTO_GRACE_STEP: f64 = 14.0; // 倚音一个占多宽
-const AUTO_GRACE_GAP: f64 = 14.0; // 最靠近主音的那个倚音与主音之间再多留的空
+/// 最靠近主音的那个倚音与主音之间再多留的空。取 8 时单颗倚音的符尾贴到主音符头上。
+const AUTO_GRACE_GAP: f64 = 14.0;
 
-/// 临时记号左缘离前一个音右缘至少留这么多（tenths）
+/// 临时记号左缘离前一个音右缘至少留这么多（tenths）。自动铺排里各拍位的槽宽算进临时记号与左翻符头
+/// 往左伸出的那截（`entry_reach`）：首音让出这截（从前升号贴着小节线），前一槽至少放得下
+/// 「本拍墨迹右缘（符头、附点）+ 下一个音的那截 + 这道空」，这截过满时不压。
 const AUTO_ACC_CLEAR: f64 = 4.0;
 /// 一个附点（连同它前面的空）占的宽，tenths
 const AUTO_DOT_STEP: f64 = 6.0;
@@ -164,7 +182,7 @@ const AUTO_TITLE_FS: f64 = 20.0; // pt
 const AUTO_CREDIT_FS: f64 = 11.0; // pt
 const AUTO_LYRIC_GAP: f64 = 10.0; // 音符/符干/弧最低点到首行歌词字顶的净空
 const AUTO_LYRIC_STAFF_GAP: f64 = 20.0; // 谱表底线到首行歌词字顶至少留的距离
-const SOURCE_LYRIC_STAFF_GAP: f64 = 10.0; // 源谱版面档
+const SOURCE_LYRIC_STAFF_GAP: f64 = 10.0; // 源谱版面档：歌词字顶离谱表底线的最小空隙收到这么多
 const AUTO_LYRIC_ROW: f64 = 22.0; // 相邻 verse 行距的下限
 const AUTO_DIRECTION_Y: f64 = 46.0; // 速度记号默认高度（谱表上方）
 const AUTO_STAFF_GAP: f64 = 12.0; // 上一谱表最低处到下一谱表最高处的净空
@@ -271,6 +289,8 @@ fn verse_index(num: &str) -> f64 {
 }
 
 /// 一个和弦前（`after` = 后）挨着的那串倚音：同声部同谱表、在元素流里紧挨着它的 grace 和弦，按离它由远到近排。
+/// 自动铺排里倚音挨着主音排，主音前的槽宽留出这串倚音（`auto_measure_slots` 的 `grace_lead` / `grace_tail`）；
+/// 倚音不进 `NoteEntry`，它的加线在渲染时按小号符头补画。
 fn graces_of(score: &StaffLayout, md: PmId, ch: ChordId, after: bool) -> Vec<ChordId> {
     let list = &score[md].chords;
     let i: isize = list.iter().position(|&c| c == ch).map_or(-1, |p| p as isize);
@@ -316,6 +336,14 @@ fn auto_slot_width(dur_quarters: f64) -> f64 {
 
 /// 本小节各拍位上音符墨迹的横向范围，相对符头列的 x（各谱表各声部取并）。
 /// 量法：把这一拍位的和弦先放在 x = 0，照 `autoPlaceNotes` 同一套（`applyFlipOffset` + `NoteEntry.layout`）排一遍临时记号。
+///
+/// - `left`：临时记号与左翻符头往左伸出的那截；带琶音再让出 `ARPEGGIO_RESERVE`（琶音画在符头与临时记号左边，
+///   首音的琶音也就不压小节线）。
+/// - `ink`：墨迹右缘＝符头、附点、不在杠里的朝上符尾、休止字形，只给压缩用的最小宽。
+/// - `by_staff`：同样的量**逐谱表**（声部:谱表）记一份，压缩的最小宽取同一谱表相邻两个音
+///   （本音墨迹右缘 + 下一个音往左伸出那截），差额按自然宽的比例摊到两音之间的各槽上；小节末一个音也算
+///   （不然压紧时符尾贴到小节线上）。从前按拍位跨谱表合起来压在本拍位的槽上：左手附点四分的附点、
+///   单独八分音符的符尾把右手同一拍的十六分音符槽撑宽，伴奏忽宽忽窄（破碎 m84）。
 fn entry_reach(score: &mut StaffLayout, mi: usize, by_staff: &mut Vec<(String, Vec<InkAt>)>) -> HashMap<String, Reach> {
     let meta = score.meta;
     let mut out: HashMap<String, Reach> = HashMap::new();
@@ -647,7 +675,11 @@ fn auto_measure_slots(score: &mut StaffLayout, mi: usize) -> Vec<Slot> {
             );
         }
     }
-    // 歌词的中心距折到两字之间的各槽上
+    // 歌词的中心距折到两字之间的各槽上：同段相邻两字的中心距（半宽和 + 字距）约束两字之间那几个槽**合起来**的宽，
+    // 差额按各槽自然宽的比例摊开。全补在前一个字的槽上时，一个八分音符的字跨两个十六分音符槽，伴奏就一宽一窄；
+    // 从前单字宽撑在字自己的槽上，后面钢琴插进来的十六分音符槽又各占一格，一个字实际占了一个半字宽——
+    // 破碎 m30–33 / m34–37 两行最小宽 1360 / 1524 对版心 1046，只能整体等比压，字、休止、临时记号、符头压成一团。
+    // 这条与上面的墨迹只改压缩用的 `min` / `hard` / `tight`，自然宽（`slot`，折行与铺得下的行）照旧。
     for pr in &lyric_pairs {
         let ia = find_slot(&slots, &pr.a);
         let ib = find_slot(&slots, &pr.b);
@@ -1087,6 +1119,14 @@ fn auto_justify_systems(score: &mut StaffLayout) {
 }
 
 /// 源谱版面档的一行：放得下就照常按自然宽等比拉；放不下只压时值撑出来的那截，连这些都放不下才整体等比压。
+///
+/// 过满的行**整行共用一个间距系数 `s`**，二分到正好铺满：各槽取 `max(下限, s·slot)`——按时值的自然宽乘同一个系数、
+/// 夹在本档下限之上。短音先压到下限，长音仍按时值多留一点，疏的小节把地方让给密的（用户提的），
+/// 又不至于把音少的小节压扁（下限一样宽时四分音符与十六分音符一样窄）。下限分档（`Squeeze.mode`）：
+/// ① `Slot.min`；② `Slot.hard`（音符最小格 13、歌词字距 2，小节两头留白 32 → 12）；
+/// ③ `Slot.tight`（只剩一个符头宽、字可以贴字，两头留白 → 4、行首谱号调号后的净空 16 → 6；
+/// 用户定过密时宁可让音符挨近小节线、空间尽量均分）；④ 连 tight 都放不下才整体等比。
+/// 最小宽按**墨迹**算（`entry_reach` 的 `by_staff`），歌词按同段相邻两字的中心距约束（见 `auto_measure_slots`）。
 fn justify_source_system(score: &mut StaffLayout, sys: SysId, avail: f64, attr: &[f64]) {
     let lead = auto_lead(score, score[sys].first_measure);
     let ms = score[sys].measures.clone();
@@ -1244,7 +1284,7 @@ fn auto_place_notes(score: &mut StaffLayout) {
                     let n = score[c].notes[k];
                     score[n].x = x;
                 }
-                // 和弦里的二度：翻到另一侧的那个头错开一个头宽
+                // 和弦里的二度：翻到另一侧的那个头错开一个头宽（从前只有 Sibelius 原文做）
                 score.chord_apply_flip_offset(c);
                 // 倚音挨着主音排：前倚音在左、由近到远一个一个往左数，后倚音在右
                 let before = graces_of(score, md, c, false);
@@ -1284,7 +1324,8 @@ fn auto_place_notes(score: &mut StaffLayout) {
                     score[l].x = x;
                 }
             }
-            // 速度/文字记号：无 default-y 时抬到谱表上方；字号统一到歌词字号
+            // 速度/文字记号：无 default-y 时抬到谱表上方（记 `auto_y`，混排时 `format_mixed_score` 再抬到简谱层之上，
+            // 否则「♩=90」压在简谱数字上）；字号统一到歌词字号
             for k in 0..score[md].text_blocks.len() {
                 let t = score[md].text_blocks[k];
                 let tb = &mut score[t];
@@ -1292,6 +1333,9 @@ fn auto_place_notes(score: &mut StaffLayout) {
                     tb.y = AUTO_DIRECTION_Y;
                     tb.auto_y = true;
                 }
+                // 源谱版面档照原图量的字号与高度（`source_y` / `source_size`）：力度，以及写了 default-y 的文字
+                // （声部标签「Alto」「Men」、「rit.」）都照原字号、不统一成歌词字号；谱表上方的只按横向跨过那段轮廓让开
+                // （`pages.rs::place_above_staff`），不抬到整行最高处之上——从前「Alto」抬到顶线上 53，女高到女低要 122，原谱 88
                 if tb.source_size {
                     continue;
                 }
@@ -1311,7 +1355,9 @@ fn auto_place_notes(score: &mut StaffLayout) {
     }
 }
 
-/// 没给 default-y 的松叶：照五线谱的惯例放在谱表下方，起头那一行最低处之下一道空。只管第一谱表。
+/// 没给 default-y 的松叶：照五线谱的惯例缺省放在谱表**下方**，起头那一行最低处之下一道空；歌词让开它
+/// （`system_lowest` 的 `with_wedges`）。只管第一谱表。
+/// 自动高度只看本声部（传 `[p]`）：从前并上了全部声部的最低点，长笛下面的松叶沉到钢琴右手上。
 fn auto_place_wedges(score: &mut StaffLayout) {
     for p in part_ids(score) {
         for k in 0..score[p].wedges.len() {
@@ -1330,6 +1376,10 @@ fn auto_place_wedges(score: &mut StaffLayout) {
 
 /// 歌词 y：逐 system、逐声部逐谱表取那一谱表往下伸的最低点（符头、朝下符干、下方记号与连音数字、下方弧**画出来的真实曲线底**——
 /// 与绘制同一份几何 `model/arc.rs`），各 verse 行整齐地排在它下面；音符都在谱表里时也离底线留够，不贴线。
+///
+/// **谱表上方的歌词**（`<lyric placement="above">`，`LyricLayout.above`）摞在本谱表最高处（`autoExtent`）之上，段号小的在上；
+/// 这一谱表这一行有上方的词时，下方各段从最小的段号起排（`skip`），不给分去上方的段号空出行。
+/// 轮廓、`getYBound`、上方文字叠放都把上方的词算进去。
 fn auto_place_lyrics_y(score: &mut StaffLayout) {
     let font = score.defaults.lyric_font.clone();
     let fm = font.metrics(score.mc);
@@ -1363,7 +1413,8 @@ fn auto_place_lyrics_y(score: &mut StaffLayout) {
                 };
                 let skip = if !above.is_empty() { nums(score, &lyrics).first().copied().unwrap_or(0.0) } else { 0.0 };
                 let base = js::max(system_lowest(score, sys, true, &[p], staff) + AUTO_LYRIC_GAP, 40.0 + staff_gap) + ascent;
-                // 源谱版面档：原图量了这一段的基线就照它（中位数），只是不高过让开音符的那条线
+                // 源谱版面档：歌词写了 `default-y`（识别稿量的基线，`LyricLayout.srcY`）就取本行这一段的中位数，
+                // 与让开音符的自动高度取较低的那个（不高过让开音符的那条线）
                 let mut src_of: HashMap<String, f64> = HashMap::new();
                 if score.keep_breaks {
                     let mut by_num: Vec<(String, Vec<f64>)> = Vec::new();
@@ -1409,6 +1460,7 @@ fn auto_place_lyrics_y(score: &mut StaffLayout) {
 }
 
 /// 带版面坐标的谱：歌词照谱里给的 y 排，但只许往下让、不许往上提。
+/// 只动谱表下方的词（`y <= 0`）；上方的歌词（正的 `default-y`）不跟着往下让。
 fn clear_lyrics_below_notes(score: &mut StaffLayout) {
     let ascent = -score.defaults.lyric_font.metrics(score.mc).ascent;
     for si in 0..score.systems.len() {
@@ -1492,7 +1544,8 @@ fn system_lowest(score: &StaffLayout, sys: SysId, with_wedges: bool, parts: &[Pa
                 arcs.push(score.tied_ends(sys, t, Some(Notation::Normal)));
             }
         }
-        // 弧按声部第一谱表量，第二谱表起折回本谱表
+        // 弧按声部第一谱表量（`model/arc.rs::slur_tied_pos` 加了 `staffY`），第二谱表起折回本谱表。
+        // 从前没折回，钢琴低音谱表的弧被当成在下方一整个谱表距离处，谱表间距撑开两三倍（所有自动铺排都受影响）
         let off = if staff != 0.0 && !staff.is_nan() {
             pm_at(score, p, score[sys].first_measure).map_or(0.0, |md| score.pm_staff_y(md, staff as usize))
         } else {
@@ -1535,7 +1588,9 @@ fn system_lowest(score: &StaffLayout, sys: SysId, with_wedges: bool, parts: &[Pa
     max_down
 }
 
-/// 多谱表的谱：上一谱表往下伸的与本谱表往上伸的之间留够净空。只撑大、不缩小。
+/// 多谱表的谱：上一谱表往下伸的与本谱表往上伸的之间留够净空。只撑大、不缩小——源谱版面档以原谱距离作底
+/// （首回记进 `src_distance`，装页量「长高了多少」对它比）。
+/// `pages.rs::place_above_staff` 摞完谱表上方的文字记号后会再调一遍，重量谱表的不碰距离。
 pub fn auto_staff_distances(score: &mut StaffLayout) {
     for si in 0..score.systems.len() {
         let sys = SysId(si);
@@ -1562,6 +1617,13 @@ pub fn auto_staff_distances(score: &mut StaffLayout) {
 }
 
 /// 源谱版面档：写着 `placement="below"` 的力度记号放回下方。
+///
+/// - 力度：有歌词放在歌词行、贴那个字左边（前一个字留的空不够就仍在上方）；没有歌词放在谱表下方最低处之下，
+///   **不算松叶**——与松叶同排一行（原谱「mf ＜ f」）；算上就摞到松叶下面、长笛到钢琴右手撑开一倍。
+/// - 文字记号（「(+ Bass)」）：放在谱表下方最低处之下，有歌词就在末行歌词之下。
+/// - 之后 `pages.rs` 的上方文字叠放不再把这些抬回上方。
+/// - 歌词与文字块的横向按左缘 `x + x_offset` 起量（`LyricLayout.updateWidth` 把居中折进了 `x_offset`）；
+///   从前当中心再减半宽，偏左半个字。
 fn place_dynamics_below(score: &mut StaffLayout) {
     let mc = score.mc;
     for si in 0..score.systems.len() {
@@ -1676,10 +1738,16 @@ fn lowest_hit(ink: &[Ink], staff: f64, x0: f64, x1: f64, bottom: f64, top: f64) 
     low
 }
 
-/// 源谱版面档：照原图位置放的、在谱表下方的力度与松叶，压上歌词的挪到下面。
+/// 源谱版面档：照原图位置放的、在谱表下方的力度与松叶，在歌词排好后查一遍，压上歌词的挪开；不撞照原位。
+///
+/// 撞上的是同一行（基线差不到半个字号）的字就先往左挪到贴着那个字左缘（原谱「f 求用…」；那里放得下、
+/// 不出本行左缘才挪），不行再挪到撞上的那几行之下。
+/// 力度的原位来自 `<dynamics font-size>`（没写 16pt）与 `default-y`（`MeasureText.sourceY` / `sourceSize`），
+/// 不改成缺省高度、不统一成歌词字号；OCR 读出、没量到墨迹框的力度也不按歌词字号缩（Bravura 16pt 缩到 10pt 只剩一半大）。
 fn settle_source_marks(score: &mut StaffLayout) {
     let mc = score.mc;
-    // 小节内某拍位的横坐标（相对小节）：取落在这一拍上的和弦的符头 x，没有就退回 `getEntPos`
+    // 小节内某拍位的横坐标（相对小节）：取落在这一拍上的和弦的符头 x，没有就退回 `getEntPos`。
+    // 不能直接用 `getEntPos`：它的拍位表那时还没按铺好的音符更新，量出来左右颠倒、从不判撞（破碎 m81 女低渐弱压字）
     let ent_x = |score: &StaffLayout, mif: MeasId, t: &Fraction| -> f64 {
         let mut x = f64::INFINITY;
         for p in part_ids(score) {
@@ -1781,7 +1849,9 @@ fn settle_source_marks(score: &mut StaffLayout) {
 }
 
 
-/// 源谱版面档：两行谱按横向轮廓（`SysStaff.skyline`）算不相碰的距离，再留 `AUTO_STAFF_GAP`。
+/// 源谱版面档：两行谱按横向轮廓（`SysStaff.skyline`，`SKYLINE_BIN` 一段）算不相碰的距离，再留 `AUTO_STAFF_GAP`。
+/// 上一行的低音与下一行的高音错开在不同 x 上时，整行最低对整行最高要多留一大截（钢琴两行谱原谱 61、整行比 106）。
+/// 原谱距离作底、只撑不压（`auto_staff_distances` 取 max）；跨谱表的弧不算进轮廓。
 fn skyline_gap(score: &StaffLayout, upper: usize, lower: usize, sys: SysId) -> f64 {
     let a = score.sys_staff_skyline(sys, upper, false);
     let b = score.sys_staff_skyline(sys, lower, false);
@@ -1794,7 +1864,9 @@ fn skyline_gap(score: &StaffLayout, upper: usize, lower: usize, sys: SysId) -> f
     need + AUTO_STAFF_GAP
 }
 
-/// 标题/词曲信息按页面重排：标题居中大字，作词/作曲逐行靠右小字，堆叠在标题下方。
+/// 标题/词曲信息按页面重排：标题、副标题、经文居中，作词/作曲等署名逐行**靠右**、右缘对版心右缘（同简谱档），
+/// 堆叠在标题下方。源谱版面档的页眉带原图位置时不走这里（`finish_mixed_score` 的 `placed_header`），照原样排、
+/// 字号以谱里量的为准，不让样式的页眉角色字号盖掉。
 fn auto_layout_header(score: &mut StaffLayout) {
     let d = &score.defaults;
     let (page_width, page_height, right_margin) = (d.page_width, d.page_height, d.right_margin);
@@ -1866,6 +1938,8 @@ fn auto_layout_header(score: &mut StaffLayout) {
 }
 
 /// 自动铺排的谱：连音的音符全在同一组符杠下、符干同向时，数字放到符杠那一端、不画方括号。
+/// 缺省放在符头一侧带括号，会和同在那一侧的延音线/圆滑线挤成一团。放到上方的连音数字要算进混排简谱层的抬高
+/// （`calcMixedStaffY`），否则压简谱的减时线。带坐标的原文不走这条，照旧对齐原 C++ 工程。
 fn auto_place_tuplets(score: &mut StaffLayout) {
     for p in part_ids(score) {
         let groups: Vec<BeamId> = score[p].measures.iter().flat_map(|&md| score[md].beams.iter().copied()).collect();
@@ -1982,6 +2056,8 @@ fn layout_attr(score: &mut StaffLayout) {
         mif.data_pos = xpos;
         mif.data_end = mif.width;
 
+        // 系统行尾的预告调号/拍号：上一行末小节让出 `key_change_width` / `time_change_width`，绘制时只按各自的宽向左放；
+        // 额外的 5 tenths 是小节线与预告属性的间距，已在这里的 dataEnd 与小节线位置中预留，绘制时不再重复扣
         if nsys && mif.index > 0 {
             let pi = mif.index - 1;
             let psys = score.measures[pi].system.expect("小节已分到系统里");
@@ -2071,7 +2147,9 @@ fn update_ent_pos(score: &mut StaffLayout) {
     }
 }
 
-/// 写在小节末的跳转字（`/^\s*(Fine|D\.\s*[CS]\..*|To\s*Coda.*)\s*$/i`）
+/// 写在小节末的跳转字（`/^\s*(Fine|D\.\s*[CS]\..*|To\s*Coda.*)\s*$/i`）。
+/// 右对齐的 Fine / D.S. / D.C. / To Coda 右缘贴本小节的右小节线（`update_data_x_pos`）：原文 default-x 是按原排版的
+/// 小节宽给的，重排后照它画就探出线外。（房号线在和弦之上、跳转字在房号线之上，同简谱的堆叠顺序。）
 fn is_jump_word(s: &str) -> bool {
     let t = js::trim(s);
     // `.` 不吃行终止符

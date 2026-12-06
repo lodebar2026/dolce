@@ -152,13 +152,13 @@ pub struct ChordLayout<'d> {
     pub divisions: f64,
     /// 小节内起点（四分音符为 1）：`<backup>`/`<forward>` 游标折算好的，引擎一切按它定时间
     pub offset: Fraction,
-    /// 整小节休止（读到时按那一刻的小节长判；无 `<type>` 的休止也算）
+    /// 整小节休止（读到时按那一刻**拍号**折算的小节长判，见 `read.rs::load_measure`；无 `<type>` 的休止也算）
     pub measure_rest: bool,
     pub double_side: bool,
     /// 无符干（全音符）默认 0，与 musicpp 一致；有符干者在 calcStemLen 赋值
     pub stem_len: f64,
     pub stem_up: bool,
-    /// 源谱版面档：原图符干末端的 y（与 `note_cy` 同一坐标，来自 `<stem default-y>`）
+    /// 源谱版面档：原图符干末端的 y（与 `note_cy` 同一坐标，来自识别稿的 `<stem default-y>`，`read.rs::calc_stem_len` 记）
     pub src_tip_y: Option<f64>,
     /// 跨谱表符杠时符干延伸量（model.hpp stemExtra / styler.cpp calcSlopeLen）
     pub stem_extra: f64,
@@ -215,7 +215,8 @@ impl<'d> ChordLayout<'d> {
     pub fn slash(&self) -> bool {
         self.src.notes.iter().any(|n| n.notehead.as_deref().map(js::trim) == Some("slash"))
     }
-    /// 叉形 / 圈叉符头（整个和弦同一形状才换，打击乐谱的单音）：`"x"` / `"circle-x"`
+    /// 叉形 / 圈叉符头（整个和弦同一种 `<notehead>` 才换，打击乐谱的单音）：`"x"` / `"circle-x"`。
+    /// 字形照时值取 SMuFL 的实心、二分、全音符那一款（`sym`）；音位按 `<unpitched>`（`read.rs::process_note`）
     pub fn cross_head(&self) -> Option<&'static str> {
         let h = self.src.notes.first().and_then(|n| n.notehead.as_deref()).map(js::trim)?;
         if (h == "x" || h == "circle-x" || h == "cross") && self.src.notes.iter().all(|n| n.notehead.as_deref().map(js::trim) == Some(h)) {
@@ -571,6 +572,7 @@ impl<'d> StaffLayout<'d> {
 
     /// 二度翻到符干另一侧的符头横移一个符头宽（朝上的往右、朝下的往左）。音符 x 要先定好：
     /// Sibelius 原文在读入时（它的 default-x 不含这一截），自动铺排在 `autoPlaceNotes` 定好 x 之后。
+    /// 从前只有 Sibelius 原文做，自动铺排的二度翻过去的符头不横移。
     pub fn chord_apply_flip_offset(&mut self, c: ChordId) {
         let width = smufl_width(self.meta, &self[c].sym());
         let up = self[c].stem_up;

@@ -62,7 +62,8 @@ fn add_filled_quad(g: &mut Node, lx: f64, ly: f64, rx: f64, ry: f64, thick: f64)
     g.push(n);
 }
 
-/// 断奏楔（staccatissimo）画实心三角：宽 0.54 格、高 0.77 格，尖朝符头。
+/// 断奏楔（staccatissimo）照原谱画实心三角：宽 0.54 格、高 0.77 格，尖朝符头。
+/// 不用 Bravura 的 `articStaccatissimo*` 字形：它的楔太瘦，印出来像一道竖线。
 const WEDGE_W: f64 = 5.4;
 const WEDGE_H: f64 = 7.7;
 fn draw_staccatissimo(g: &mut Node, cx: f64, y: f64, above: bool) {
@@ -80,7 +81,9 @@ fn draw_staccatissimo(g: &mut Node, cx: f64, y: f64, above: bool) {
 }
 
 // -----------------------------------------------------------------------
-/// 多小节休止：谱表中线上一道粗横杠（两头竖线从第二线到第四线），谱表上方印小节数。
+/// 多小节休止：谱表中线上一道粗横杠（两头竖线从第二线到第四线，H 形），谱表上方印小节数。
+/// 小节数照原谱用正文衬线体（`word_font`），不用 SMuFL 拍号数字。几小节在排版前已并成这一小节
+/// （`dolce_model::multirest`，模型不动），这里只剩一个休止。
 const MULTIREST_NUM_SIZE: f64 = 27.0;
 fn draw_multi_rest(g: &mut Node, score: &StaffLayout, mif: MeasId, env: &Env) {
     let eng = &score.options;
@@ -101,6 +104,14 @@ fn draw_multi_rest(g: &mut Node, score: &StaffLayout, mif: MeasId, env: &Env) {
 
 /// 全音符震音一道斜线的横宽（tenths）
 const WHOLE_TREMOLO_W: f64 = 12.4;
+/// 全音符的单音震音：`n` 道斜线，左缘在 `x0`、斜线组中心纵向在 `cy`。
+///
+/// 斜线不用 Bravura 的 tremolo 字形（太平），照原谱（Sibelius）自己画陡一些的平行四边形。
+/// 摆位（调用处算）照原谱、用户定：画在假想符干那一侧——斜线组中心在符干起端的音头
+/// （符干朝下是最高的头）往符干方向 1 格、音头中心右边约 1.7 格，和音落在两头之间。
+/// 八段锦九份分谱量下来原谱逐处手调过（竖向 −0.5～2 格），通则取的是多数；原文记了位置的
+/// （`<tremolo default-x default-y>` → `Notations.tremolo_pos`，斜线墨迹中心相对符头左缘 / 谱表顶线）照它画，矢量识别照原位写出。
+/// 没照 GB/T 46846 7.8.3.3 b)：那里是居中画在假想符干上（音头正上 / 正下方）。
 fn draw_whole_tremolo(g: &mut Node, n: f64, x0: f64, cy: f64) {
     let (w, r, t, s) = (WHOLE_TREMOLO_W, 5.3, 3.0, 4.5);
     let mut i = 0.0;
@@ -148,7 +159,9 @@ fn chord_heads(score: &StaffLayout, c: ChordId, sub_staff: usize) -> Option<(f64
 }
 
 /// 双音震音：两个和弦之间的几道杠（粗细、层距同符杠）。有符干的（二分及更短）接在两根符干的末端；
-/// 全音符没有符干，杠悬在两个和弦之间，按两个和弦合起来离中线最远的音定上下（同符干朝向的通则），挨着最外的符头
+/// 全音符没有符干，杠悬在两个和弦之间（两端各离符头 0.3 格），按两个和弦合起来离中线最远的音定上下（同符干朝向的通则），
+/// 最里一道离最外的符头中心一格半，斜度跟两个和弦最外的音走、至多半格——照 Sibelius 原谱（I will follow him 钢琴 m77–78）。
+/// 起止：`Notations.tremolo_start` 到同声部下一个 `tremolo_stop`（调用处配）。
 fn draw_tremolo_pair(score: &StaffLayout, container: &mut Node, a: ChordId, b: ChordId, strokes: f64, md: PmId, sub_staff: usize) {
     let (Some((_, ar, at, ab)), Some((bl, _, bt, bb))) = (chord_heads(score, a, sub_staff), chord_heads(score, b, sub_staff)) else {
         return;
@@ -294,7 +307,7 @@ fn draw_chord_normal(score: &StaffLayout, md: PmId, c: ChordId, sub_staff: usize
     if ch.rest() {
         return finish(cg);
     }
-    // 单音震音：tremolo1–4 字形压在符干中段；全音符没有符干，斜线照原谱自己画
+    // 单音震音：tremolo1–4 字形压在符干 3/5 处；全音符没有符干，斜线照原谱自己画（见 draw_whole_tremolo）
     let strokes = ch.src.notations.as_ref().and_then(|n| n.tremolo);
     let tremolo = match strokes {
         Some(s) if s != 0.0 && !s.is_nan() => {
@@ -397,6 +410,8 @@ pub fn draw_notes_normal(score: &StaffLayout, container: &mut Node, md: PmId, su
             let left = if short { stem_x - ch.notehead_width(meta) } else { stem_x };
             add_smufl(container, &breath_comma(), left + ch.notehead_width(meta) + 8.0, -5.0, fs, env);
         }
+        // 上下与 `nota.y` 读入时已定：奏法原文写了 `placement` 的照写（`Notations.artic_placement`，落在符干一侧的贴着符干端），
+        // 没写的照通则；波音、颤音、回音、上下弓（`outside`）一律在上，摞在符头/符干顶与谱表顶线之上
         for nota in &ch.notations {
             let mut x = stem_x + nota.dx;
             if short {
@@ -453,7 +468,8 @@ pub fn draw_notes_normal(score: &StaffLayout, container: &mut Node, md: PmId, su
             let ly = -ledger_line * 5.0;
             add_line(container, lx1 - 3.0, ly, lx2 + 3.0, ly, eng.line_widths.leger);
         }
-        // 附点无条件照 ent.dot.dots 画
+        // 附点无条件照 ent.dot.dots 画。别加「本小节得有非休止的附点音符」这层外条件：
+        // 只有附点休止的小节（《那一天正来临》）附点会整条吞掉
         for &dot_line in &ent.dot.dots {
             add_smufl(container, &gs("augmentationDot"), ent.dot.dot_pos, -5.0 * dot_line, fs, env);
         }
@@ -527,6 +543,7 @@ fn build_beam_items(score: &StaffLayout, chords: &[ChordId]) -> Vec<BeamItem> {
     items
 }
 
+/// 一组符杠。自动铺排时杠中间的休止让开符杠（`StaffLayout::beam_clear_rests`）量的杠几何与这里同一套，改一边要同改。
 fn draw_beam_group(score: &StaffLayout, container: &mut Node, chords: &[ChordId], stf_y: f64, scale: f64) {
     let items = build_beam_items(score, chords);
     if items.is_empty() {
@@ -741,10 +758,14 @@ fn draw_tuplet(score: &StaffLayout, container: &mut Node, obj: TupletId, env: &E
 // -----------------------------------------------------------------------
 // drawEnding（render.cpp::drawEnding）
 
-/// 混排里房号竖脚底离简谱层原点的空（高音点 + 简谱连音弧）。
+/// 混排里房号竖脚底离简谱层原点的空（高音点 + 简谱连音弧）。房号排在简谱层之上，
+/// 系统纵向范围同步加 `MIXED_ENDING_BAND`，行距随之撑开。
 const MIXED_ENDING_GAP: f64 = 16.0;
 
 /// 一个房在本系统里的横向范围与 `yPos`（`yPos − 30` 是房号基线、竖脚底，再往上 20 是括线；None = 缺省位置 0）。
+///
+/// 竖向堆叠顺序同简谱：**房号线在和弦之上、跳转字在房号线之上**，有和弦行就按和弦行定。
+/// 带坐标的五线谱档从前把房号线固定在谱表上方 30–50，和弦抬高后两者压在一起（018），现在与自动铺排一样按和弦行定。
 pub fn ending_place(score: &StaffLayout, e: EndingId, sys: SysId, mixed: bool) -> EndingPlace {
     let obj = &score[e];
     let s = &score[sys];
@@ -778,6 +799,8 @@ pub fn ending_place(score: &StaffLayout, e: EndingId, sys: SysId, mixed: bool) -
     EndingPlace { left, right, y_pos, starts_here, ends_here }
 }
 
+/// 房的括线与房号：画法与简谱引擎共用 `dolce_engrave::ending::add_ending_bracket`（房号从横线往下按墨迹定位）。
+/// 跨系统的房按系统裁段，续段不画左脚、不印房号。
 fn draw_ending(score: &StaffLayout, container: &mut Node, obj: EndingId, sys: SysId, mixed: bool, env: &Env) {
     let EndingPlace { left, right, y_pos, starts_here, ends_here } = ending_place(score, obj, sys, mixed);
     let eng = &score.options;
@@ -813,9 +836,12 @@ fn part_staff_offset(score: &StaffLayout, sys: SysId, p: PartId, staff: usize) -
     score[sys].ypos_part(p, staff) - score[sys].ypos_part(p, 0)
 }
 
-/// 源谱版面档：松叶止端离小节线至少留的空（tenths）
+/// 源谱版面档：松叶止端离小节线至少留的空（tenths）。止端的 `relative-x` 是原图上的间距，
+/// 重排紧了会推过小节线、伸出系统（破碎 m80 钢琴），画时收在止端小节里。
 const WEDGE_BAR_CLEAR: f64 = 3.0;
 
+/// 松叶。开口读 `spread`（`Wedge.spread`，没写缺省 15）、两端加 `relative-x`（`dx_left` / `dx_right`）：
+/// 这两项只在源谱版面档（`keep_breaks`，照原图的识别稿）认；带坐标的原文照原 C++ 工程一律 15、不加偏移。
 fn draw_wedge(score: &StaffLayout, container: &mut Node, obj: WedgeId, sys: SysId) {
     let w = &score[obj];
     let ypos = part_staff_offset(score, sys, w.span.part, w.staff) + w.ypos;
@@ -876,6 +902,9 @@ fn draw_pedal_line(score: &StaffLayout, container: &mut Node, obj: PedalId, sys:
 }
 
 /// 八度线：起头印「8va」（15ma；印在下方的 8vb / 15mb），后面一道虚线到止点，止点竖钩朝谱表。
+/// 虚线收在范围里最后一个音的符头右缘，高度让开范围里的符头；跨系统按系统裁段，续段只印「8」「15」。
+/// （符头按记谱放低一 / 两个八度是读入时做的：MusicXML 的音高是实际音高，见 `read.rs::scan_octave_spans`。）
+/// 限制：文字块与歌词还不给它让位——语料里还没有带八度线的谱。
 fn draw_octave_line(score: &StaffLayout, container: &mut Node, obj: OctaveId, sys: SysId, env: &Env) {
     let eng = &score.options;
     let o = &score[obj];
@@ -1043,7 +1072,8 @@ pub fn draw_lrc(score: &StaffLayout, container: &mut Node, data: PmId, sub_staff
         let prefix = lrc.prefix();
         if !prefix.is_empty() {
             let cnt = prefix.encode_utf16().count() as f64;
-            // 段号按墨迹摆：右缘离首字左缘留 0.3 字号；成书照 musicpp 的固定偏移
+            // 段号（源里带的 `verse_label` 与自动补的同一种画法）按墨迹摆：右缘离首字左缘留 0.3 字号；
+            // 歌本关掉 `verse_label_by_ink`，照 musicpp 的固定偏移
             let px = if eng.verse_label_by_ink {
                 x + lrc.x_offset - lrc.font.run(env.mc, &prefix, lrc.compress).width - lrc.font.size * 0.3
             } else {
@@ -1066,7 +1096,8 @@ fn harmony_segs(score: &StaffLayout, h: HarmId) -> Vec<HarmonySeg> {
     }
 }
 
-/// 一个和弦符号画出来的宽（同 `drawHarmony` 的字体与分段），谱表上方文字避让用
+/// 一个和弦符号画出来的宽（同 `drawHarmony` 的字体与分段），谱表上方文字避让用。
+/// 照原 C++ 工程 `TextBlock::width`：上/下标按 0.75 缩放后的宽（`harmony_width` 逐段乘缩放）；按未缩放算，A(sus4) 这类长上标整体左偏。
 pub fn harmony_width_of(score: &StaffLayout, h: HarmId) -> f64 {
     let eng = &score.options;
     let fontsz = eng.harmony_size / if score.scaling > 0.0 { score.scaling } else { 0.45 };
@@ -1078,7 +1109,8 @@ pub fn draw_harmony(score: &StaffLayout, container: &mut Node, data: PmId, sub_s
     let eng = &score.options;
     let fontsz = eng.harmony_size / if scaling > 0.0 { scaling } else { 0.45 };
     let word_font = Font::new(eng.word_font.as_str(), fontsz);
-    // SMuFL csym 字形用同字号的 "Bravura Text"
+    // SMuFL csym 升降号 / 质量记号必须用真实的 "Bravura Text"（同字号）：它与 Bravura 的逐字形比例并不统一，
+    // 不能拿 Bravura 整体乘 0.8 代替
     let music_font = Font::new("Bravura Text", fontsz);
     // 整小节休止的混排小节，offset==0 的和弦标记右移 15
     let pm = &score[data];
@@ -1125,7 +1157,8 @@ fn draw_text_block(score: &StaffLayout, container: &mut Node, t: TextId, env: &E
             continue;
         }
         w += it.pad_before.unwrap_or(0.0) + it.font.measure_text(env.mc, &it.text);
-        // 行高与谱行包围盒（tightLineHeights）同一口径
+        // 行高与谱行包围盒（tight_line_heights）同一口径：开 text_line_height_by_size（歌本）时画的行高也按字号，
+        // 否则画得比包围盒高，《那一天正来临》开头的楷体引言压进简谱与歌词
         let fm = it.font.metrics(env.mc);
         h = js::max(h, if by_size { it.nominal_size.unwrap_or(it.font.size) } else { fm.descent - fm.ascent });
     }
@@ -1166,6 +1199,7 @@ fn draw_text_block(score: &StaffLayout, container: &mut Node, t: TextId, env: &E
         container.push(tf);
         xpos += it.font.measure_text(env.mc, content);
     }
+    // 排练号（`boxed`）套方框；文字自带方头括号的（「【A】」，`enclosure="none"`，`frameless`）照原样排字、不套框
     if t.boxed && !t.frameless {
         // 排练号的方框：按首行字的墨迹上下沿、整块宽，四周留 0.25 个字号
         let Some(it0) = t.data.iter().find(|it| it.text != "\n") else { return };
@@ -1311,7 +1345,7 @@ fn draw_staff(score: &StaffLayout, container: &mut Node, ps: PsRef, staff_lines:
 // -----------------------------------------------------------------------
 // drawClef
 
-/// 打击乐谱号画两道细竖线：各粗 0.2 格、相隔 0.3 格，从第二线到第四线。占位仍按字形宽，竖线画在它中间
+/// 打击乐谱号照原谱画两道细竖线（不用 Bravura 字形）：各粗 0.2 格、相隔 0.3 格，从第二线到第四线。占位仍按字形宽，竖线画在它中间
 fn draw_percussion_clef(container: &mut Node, xpos: f64, sc: f64) {
     let (w, gap, glyph_w) = (2.0 * sc, 3.0 * sc, 15.28 * sc);
     let x0 = xpos + (glyph_w - (2.0 * w + gap)) / 2.0;
@@ -1630,7 +1664,8 @@ fn draw_part_groups(score: &StaffLayout, container: &mut Node, sys: SysId, env: 
 const PART_NAME_GAP: f64 = 25.0;
 
 /// 声部名：首个系统印全名、之后印缩写，右对齐在系统左缘外，纵向居本声部各可见谱表的中线；多行名逐行排。
-/// 只在源谱版面档印（`keepBreaks`）。
+/// 全名 `<part-name>`、缩写 `<part-abbreviation>`，字号取 `<part-name font-size>`（`Part.name_size`）。
+/// 只在源谱版面档印（`keep_breaks`）：那里行首缩进照原谱来、原谱在那里印着名字；自动铺排不留缩进，印了会出版心。
 fn draw_part_names(score: &StaffLayout, container: &mut Node, sys: SysId, env: &Env) {
     let s = &score[sys];
     let first = sys.0 == 0;
@@ -1714,7 +1749,7 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
                 }
             }
             if s.key_change_width > 0.0 && m.index + 1 < score.measures.len() {
-                // 5 tenths 是小节线与预告属性之间的空隙，不属于调号宽度
+                // 5 tenths 是小节线与预告属性之间的空隙，不属于调号宽度：已在数据区和小节线位置（draw_barline）里预留，这里不再重复扣
                 end_pos -= s.key_change_width;
                 let next = MeasId(m.index + 1);
                 if !is_jp {
@@ -1773,6 +1808,8 @@ pub fn draw_system(score: &StaffLayout, sys: SysId) -> Node {
         draw_sys_staff(score, &mut res, sys, k, ypos, env);
         ypos += st.height();
     }
+    // 身份标签（与简谱同一套，编辑器播放线、点选、可视化编辑经身份索引认）：系统组带 `system`、data 记谱表带上下沿；
+    // 歌词字（`syllable`，段号是源段号）、弧（`slur`）、小节线（`barline` + 全曲小节下标）同样挂标签，不加类名、不包组，SVG 输出不变
     res.add_class(STAFF_SYSTEM);
     res.id = Some(ident(IdentityKind::System));
     let mut d = Map::new();

@@ -191,7 +191,8 @@ fn path_data(p: &PathShape, m: &Mat6) -> String {
     d
 }
 
-/// 前缀以空格结尾时 SVG 量宽会把尾部空格去掉：尾部空白单独量了补上
+/// 逐字笔位的前缀宽。前缀以空格结尾时 SVG 量宽会把尾部空格去掉：尾部空白单独量了补上
+/// （不补的话「呼求， 听我」印成「呼求，听 我」）。
 fn prefix_x(font: &Font, chars: &[char], i: usize, env: &Env) -> f64 {
     let prefix: String = chars[..i].iter().collect();
     let trail_start = prefix.char_indices().rev().take_while(|(_, c)| js::is_space(*c)).last().map(|(k, _)| k);

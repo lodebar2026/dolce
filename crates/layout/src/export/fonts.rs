@@ -9,6 +9,7 @@
 //! krilla 建不出字体对象（`Font::new` 返回空：表坏、只有位图）或写出时报字体错（子集化失败）就记成**转曲**，
 //! 之后这一面的字一律画轮廓、另加不可见的文字层保住可搜。整份写出时 krilla 仍报某字体错（子集不同触发的），
 //! 写出端把它补记成转曲后重写一遍（见 `pdf::finish_with_retry`）。
+//! 病例：CFF 轮廓的字体（思源黑体、Bravura）子集化后不合规（从前 JS 写出端 pdf-lib 就是这样），走轮廓画。
 
 use std::cell::RefCell;
 use std::sync::Arc;

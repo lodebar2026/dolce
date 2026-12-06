@@ -219,7 +219,10 @@ pub enum Edge {
     After,
 }
 
-/// 图元的身份标签（`ItemIdentity`）：画的是谁。
+/// 图元的身份标签（`ItemIdentity`）：画的是谁。编辑器放试听播放线、认点选、可视化编辑都经它建的身份索引
+/// （`layout/scoreindex.ts`）。简谱与五线谱 / 混排同一套：五线谱每个和弦的符头、符干、符尾收进一个组（标签 `note` + 元素 id），
+/// 简谱叠层每一柱同样；每行系统的组标 `system`（`data` 记谱表带上下沿，混排连同简谱层）；歌词字、弧、小节线、标题块各行
+/// 也挂标签，但**不加类名、不包组**，SVG 输出不变（只多一层恒等变换的 `<g>`，画面不变）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     pub kind: IdentityKind,

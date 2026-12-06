@@ -344,7 +344,8 @@ impl<'a, 'd> Loader<'a, 'd> {
             }
         }
         for mk in marks {
-            // 延音线朝向只在自动铺排时照源谱：带坐标的原文照原 C++ 工程按声部与符干猜
+            // 延音线朝向只在自动铺排时照源谱（`<tied orientation|placement>` → `Tied.src_dir`，`part_guess_tied_placement` 不再猜）：
+            // 带坐标的原文照原 C++ 工程按声部与符干猜（那边从不读这个属性）
             if mk.kind == MarkType::Tied {
                 if !auto_layout {
                     continue;
@@ -434,13 +435,17 @@ impl<'a, 'd> Loader<'a, 'd> {
         self.pair_octaves();
         self.process_lrc_extend();
         self.sl.part_guess_tied_placement(self.part);
-        // 只留旋律放在**最后**（util/pao.cpp:1003）
+        // 只留旋律放在**最后**（util/pao.cpp:1003）：要等弧与延音线配完对、方向也推断完再删。
+        // 删早了 `part_guess_tied_placement` 看到的全是单音 Entry，方向退化成按符干猜，还会多加 `y_offset_type` 的 8 tenths
+        // （《祂怜悯更多》《所有美善力量》末两行的延音线）。和弦符号不受影响——它在小节表里，不挂音符
         if self.sl.options.melody_only {
             self.remove_none_melody();
         }
     }
 
-    /// Part::removeNoneMelody（model.cpp:2312）
+    /// Part::removeNoneMelody（model.cpp:2312）：清单 `layout.melody-only` 的第二步（`MixedOptions.melody_only`），
+    /// 每和弦只留简谱印的那个音，再重猜符干、重排符杠。次序照 `util/pao.cpp` 分两步：读谱前只裁声部
+    /// （`dolce_model::melodyonly::keep_first_part`，P1 内部一个音不动），这一步要等整条读完（见 `load` 末尾）。
     fn remove_none_melody(&mut self) {
         let sib = self.encoder == Encoder::Sibelius;
         let p = self.part;
@@ -513,6 +518,8 @@ impl<'a, 'd> Loader<'a, 'd> {
     }
 
     /// 八度线（`<octave-shift>`）覆盖哪些音：记谱要挪的度数，起止按谱表配对，止点之前（不含）的音都算在里面。
+    /// MusicXML 的音高是实际音高，8va / 15ma 底下的符头要按记谱放低一 / 两个八度（8vb / 15mb 反之）。
+    /// 画法在 `render.rs::draw_octave_line`；文字块与歌词还不给八度线让位（语料里还没有带八度线的谱）。
     fn scan_octave_spans(&mut self) {
         let mut open: Vec<(f64, (f64, f64), f64)> = Vec::new(); // staff → (from, steps)，插入序
         for (mi, m) in self.src.measures.iter().enumerate() {
@@ -658,7 +665,9 @@ impl<'a, 'd> Loader<'a, 'd> {
             self.process_barline(b, mif);
         }
 
-        // 整小节休止照 parser.cpp:1304：拿**当前拍号**折算的小节长 tsDur 比
+        // 整小节休止照 parser.cpp:1304：拿**当前拍号**折算的小节长 tsDur 比，不比本小节实际最大时值——
+        // 弱起/不满小节里一个四分或二分休止恰好等于后者，会被换成全休止字形并居中
+        // （《赞美祂名》第二行末小节、《奇异的爱》《我心灵得安宁》）
         {
             let ts = self.sl[self.part].staves.first().and_then(|s| s.time.last()).map(|e| e.v.clone());
             if let Some(ts) = ts {
@@ -776,7 +785,7 @@ impl<'a, 'd> Loader<'a, 'd> {
         if let (false, Some(p)) = (rest, pitch) {
             self.sl[nt].written_pitch = p.octave * 7.0 + step_diatonic(p.step.as_str()) + self.transpose_steps + self.octave_steps;
         } else if let (false, Some(u)) = (rest, note.and_then(|n| n.unpitched.as_ref()).filter(|u| u.step.is_some())) {
-            // 节奏音符照 `<unpitched>` 的显示位置画，不跟移调
+            // 打击乐谱的节奏音符照 `<unpitched>` 的显示位置画，不跟移调、不跟八度线（符头形状见 `ChordLayout::cross_head`）
             self.sl[nt].written_pitch = u.octave.unwrap_or(4.0) * 7.0 + step_diatonic(u.step.as_ref().map_or("", |s| s.as_str()));
         }
         let pos_oid = note.map_or(src.oid, |n| n.oid);
@@ -873,6 +882,7 @@ impl<'a, 'd> Loader<'a, 'd> {
             if pos.and_then(|p| p.default_y).is_some() {
                 self.sl[lrc].src_y = Some(y);
             }
+            // 歌词 `<text>` 写了字体/字号照它（混排读的标准样式属性之一），没写取 `<lyric-font>`
             let lf = self.font(l.oid);
             let lyric_font = self.sl.defaults.lyric_font.clone();
             self.sl[lrc].font = match &lf {
@@ -1428,7 +1438,11 @@ impl<'a, 'd> Loader<'a, 'd> {
         }
     }
 
-    /// <segno> / <coda> 记号（parser.cpp::processSegno / processCoda）。
+    /// <segno> / <coda> 记号（parser.cpp::processSegno / processCoda）。x 与 `<words>` 同一口径：只有 default-x 是小节内坐标
+    /// （`relative=false`，default-x 与 relative-x 都写了就相加——歌本改谱脚本写的 `x += n`），只有 relative-x 相对拍位；再右移 15。
+    /// 字号取 `<music-font font-size>`，字形照原程序的 Bravura Text（= Bravura × `BRAVURA_TEXT_SCALE`）。
+    /// 从前按拍位、固定 20pt Bravura 时《基督是锚》的 segno 压在 D/F♯ 上、大一圈。
+    /// 原文没写坐标的（`sign_placed` 为假）由版面 pass 挪到小节线上、按轮廓贴谱表。
     fn process_segno(&mut self, blk: TextId, coda: bool, pos: Option<Position>) {
         let size = self.sl.defaults.music_text_font.size / self.sl.scaling;
         let b = &mut self.sl[blk];
@@ -1471,6 +1485,9 @@ impl<'a, 'd> Loader<'a, 'd> {
             b.y += ry;
         }
         // x 口径同 parser.cpp::processTextPos：有 relative-x 就相对拍位；只有 default-x 就是小节内坐标、不加拍位。
+        // Sibelius/Finale 写的都是小节内坐标；一律加拍位时《求主藉异象激动我》的「(副歌)」（default-x=-1）被推到首音上压住简谱
+        // （改过来后 500 首里 11 份右对齐 Fine/D.S. 挪了几个像素）。力度仍按拍位（`process_dynamic`）。
+        // 文字里的换行拆成多行（`TextBlock::add`）；`font-style="italic"` / `font-weight="bold"` 一路带到量字与出 PDF
         let rx = pos.and_then(|p| p.relative_x);
         let dx = pos.and_then(|p| p.default_x);
         if let Some(rx) = rx {
@@ -1577,7 +1594,7 @@ impl<'a, 'd> Loader<'a, 'd> {
     fn make_words_font(&self, f: Option<&FontSpec>) -> Font {
         let fam = f.and_then(|f| f.family.clone()).unwrap_or_else(|| "Times New Roman".into());
         let bold = f.and_then(|f| f.weight.as_deref()) == Some("bold");
-        // 没写字号：照 `<word-font>`
+        // 没写字号：照 `<defaults><word-font>`（005「（副歌）」7.5pt；原先一律 16pt，大一倍）；谱里没给 word-font 才按 16pt
         let d = &self.sl.defaults;
         let tenths = match f.and_then(|f| f.size) {
             Some(sz) => sz / self.sl.scaling,
@@ -1647,6 +1664,10 @@ impl<'a, 'd> Loader<'a, 'd> {
     }
 
     /// 本小节各谱表上并存的声部 → 符干方向。同一谱表只有一个声部时不登记（照旧按音高猜）。
+    /// 没写 `<stem>` 时缺省按音高猜（中线以上朝下），两条并行旋律的符干就混在一起分不出层；所以两个以上 `voice` 时
+    /// 号最小的朝上、其余朝下（制谱通例）。写了 `<stem>` 的不覆盖。这类和弦（`forced_stem`）还要排除在
+    /// `auto_beam_part` 的整组按音高统一方向之外，否则刚分好的层又被并回同一个方向。
+    /// 唯一的来源是 ABC 的 `&` 临时多声部；合唱谱那种自带 `<stem>` 的 MusicXML 不受影响。
     fn load_voice_stems(&mut self, m: &Measure) {
         self.voice_stem.clear();
         let mut by_staff: Vec<(f64, Vec<f64>)> = Vec::new();
@@ -1755,7 +1776,8 @@ impl<'a, 'd> Loader<'a, 'd> {
                 self.sl[ch].beams = beams;
             }
             let g = self.sl.new_beam(BeamGroup { chords: run.clone(), ..BeamGroup::default() });
-            // 组是在 layoutNotes 之后才建的：定完方向把二度错位按新方向重排。方向已按声部定好的不再按音高统一
+            // 组是在 layoutNotes 之后才建的：定完方向把二度错位按新方向重排。方向已按声部定好的（`load_voice_stems`）
+            // 不再按音高统一，否则两声部又并回同一个方向
             if !run.iter().all(|c| self.forced_stem.contains(c)) {
                 self.sl.beam_unify_stem_dir(g);
             }
@@ -1830,7 +1852,8 @@ impl<'a, 'd> Loader<'a, 'd> {
             } else {
                 35.0
             };
-            // 源谱版面档（识别稿）记下原图的符干端点
+            // 源谱版面档（识别稿）记下原图的符干端点，符杠组照它连（`beam_fit_source_tips`）；
+            // 带坐标的原文照原 C++ 工程，不走这条
             if let Some(sy) = sy {
                 if keep_breaks && sy.is_finite() {
                     self.sl[ch].src_tip_y = Some(-sy);
@@ -1857,6 +1880,7 @@ impl<'a, 'd> Loader<'a, 'd> {
                     continue;
                 }
                 let Some(bb) = get_bbox(meta, &flag) else { continue };
+                // 倚音按 `grace_size`（0.65）缩、cue 音符按 `cue_size`（0.8）：照 0.8 画倚音看着跟正常音符差不多大
                 let scale = if c.grace() {
                     grace_size
                 } else if c.cue() || c.notes.iter().any(|&n| self.sl.note_size(n) == 1.0) {
@@ -1883,7 +1907,8 @@ impl<'a, 'd> Loader<'a, 'd> {
     }
 
     fn process_tied(&mut self) {
-        // 只记「已被吃掉的 stop」：一个 stop 只配一次
+        // 只记「已被吃掉的 stop」：一个 stop 只配一次。起点不能也记进来——连续链 A(start) → B(stop+start) → C(stop)
+        // 的 B 既是终点又是起点，两头记进同一个集合会把 B→C 整条丢掉（《那一天正来临》末行）
         let mut used_stops: HashSet<NoteId> = HashSet::new();
         for si in 0..self.tie_starts.len() {
             for ei in 0..self.tie_stops.len() {
@@ -2074,7 +2099,9 @@ fn part_groups_of(score: &StaffLayout, song: &Song) -> Vec<PartGroup> {
     for g in &mut groups {
         if g.parts.len() == 1 && score[g.parts[0]].staves.len() > 1 {
             g.barline = true;
-            // 多谱表声部自己的符号（`<part-symbol>`）：没写按规范缺省 brace。分组本身写了符号的照分组的
+            // 多谱表声部自己的符号（`<part-symbol>`）：没写按 MusicXML 规范缺省 brace。分组本身写了符号的照分组的
+            // （Sibelius 把钢琴写成 brace 分组）。从前不认，Finale 导出的钢琴谱（不写 part-symbol、也不写分组）与识别稿两行谱前
+            // 都没有大括号。写了 top-staff / bottom-staff 只括那几行（`staff_range`）
             if g.symbol == GroupSymbol::None {
                 let idx = g.parts[0].0;
                 let attrs = song.parts.get(idx).and_then(|p| p.measures.first()).and_then(|m| m.attrs.as_ref());
@@ -2214,7 +2241,7 @@ pub fn layout_staff<'d>(
             resized = true;
         }
     }
-    // 谱里给了和弦字号（识别结果照原谱量的）：取中位数，压过样式缺省
+    // 谱里给了和弦字号（`<root-step font-size>`，识别结果照原谱量的）：取中位数，压过样式缺省
     let mut harm_pt: Vec<f64> = Vec::new();
     for p in &song.parts {
         for m in &p.measures {
@@ -2279,6 +2306,8 @@ pub fn layout_staff<'d>(
 
     // 换了纸，谱里按原纸算好的版面坐标就对不上了：整份按新纸自动铺排
     score.auto_layout = override_page || resized || !surface.is_some_and(|s| s.has_embedded_layout(song));
+    // 源谱版面档：自动铺排、第一声部有原谱排出的断点（识别结果由 `omr-core::todoc::staff` 照原图写），且设置里没换纸、
+    // 没改谱表大小——照原谱分行分页、纸与谱表大小，间距自动算。ABC 源文（未开按乐句重排）只借这一档的硬断点（`hard_breaks`）
     score.keep_breaks = score.auto_layout && !override_page && !resized && has_source_breaks(surface, song);
     score.hard_breaks = score.keep_breaks || (score.auto_layout && score.options.source_breaks);
 
@@ -2310,9 +2339,11 @@ pub fn layout_staff<'d>(
     score
 }
 
-/// **自动段号**（同简谱 `place/song.ts::autoVerseNumbers` 的口径，样式键 `verse-numbers`）：一个声部唱两段以上
+/// **自动段号**（同简谱 `place/song.ts::autoVerseNumbers` 的口径，样式键 `verse-numbers`；issue 24）：一个声部唱两段以上
 /// （`auto` 多于 `verseNumberAutoMin` 段）时，每段第一个字前印「1.」「2.」…（`LyricLayout.autoPrefix`）。
-/// 源里任一段首字带了段号的声部整个不补；副歌与非数字段号不标。
+/// 照诗歌本惯例只印一次，不像简谱逐行补。源里任一段首字带了段号（`1.圣`）的声部整个不补；副歌与非数字段号不标。
+/// 源里的段号（`Lyric.verseLabel`：123 `<1.>`、ABC `1.~`、MusicXML 首字里的 `1.`）照源印，与补的同一种画法（`LyricLayout::prefix`）。
+/// 识别结果、123/ABC 转来的谱都不带印刷段号，从前五线谱一个也不印。歌本（`songbook.rs`）缺省 `never`，照书里原样。
 fn auto_verse_numbers(score: &mut StaffLayout) {
     let mode = score.options.verse_numbers.as_str();
     if mode == "never" {

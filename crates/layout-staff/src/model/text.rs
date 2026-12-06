@@ -34,6 +34,8 @@ pub struct LyricLayout<'d> {
     pub y: f64,
     /// 原文写的基线（`<lyric default-y>`）：自动铺排把 `y` 重算掉，源谱版面档拿它对照原图
     pub src_y: Option<f64>,
+    /// 字左缘相对 `x` 的偏移（`lyric_update_width` 把居中折了进来）：横向范围一律从左缘 `x + x_offset` 起量。
+    /// 从前轮廓、上方歌词叠放、`place_dynamics_below` 都当中心再减半宽，偏左半个字
     pub x_offset: f64,
     pub width: f64,
     pub prev: Option<LyricId>,

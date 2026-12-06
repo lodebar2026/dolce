@@ -115,7 +115,11 @@ fn line_el(out: &mut String, l: &crate::scene::LineShape, stroke: &str, transfor
     out.push_str("</line>");
 }
 
-/// 简谱方言：每个节点一个 `<g>`（矩阵在 `<g>` 上），自身图形与子级都在里面。
+/// 简谱方言（谱面那路）：**每个节点**（item 也算）都产生一个 `<g>`（矩阵在 `<g>` 上），自身图形与子级都在里面；
+/// 线、文字、路径的颜色取 item 自己的；**无条件递归**所有子级。
+///
+/// 与 [`mixed_node`] 的五线谱 / 混排方言（矩阵加在叶子上、线与文字写死 black、只递归 Group）是两套输出口径，
+/// 各自的 SVG 输出都不能变；**不许并成同一个遍历**。
 fn jianpu_node(n: &Node, out: &mut String) {
     if n.is_invisible() {
         return;
@@ -145,7 +149,11 @@ fn jianpu_node(n: &Node, out: &mut String) {
     out.push_str("</g>");
 }
 
-/// 五线谱 / 混排方言：只有组出 `<g>`（带 class），叶子自带 transform、落在父级 `<g>` 里；只递归组。
+/// 五线谱 / 混排方言：只有组出 `<g>`（带 class，身份标签组的类名也写在这里），matrix 加在**叶子**上
+/// （叶子自带 transform、落在父级 `<g>` 里）；线与文字**写死 black**（不取 item 颜色）；**只递归 Group**。
+///
+/// 与 [`jianpu_node`] 的简谱方言（每个 item 都产生 `<g>`、颜色取 item、无条件递归）是两套输出口径，
+/// **不许并成同一个遍历**。
 fn mixed_node(n: &Node, out: &mut String) {
     if n.is_invisible() {
         return;

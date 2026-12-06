@@ -1578,6 +1578,9 @@ struct BeamItem {
 /// - 逐层：第 L 层只在第 L−1 层连上的音之间找连续段，≥2 个实音 begin/continue/end，只剩一个写 hook
 ///   （在上一层那段里是头一个朝后 forward，否则 backward）。
 /// - 读入端按 `<type>` 定减时线条数、不读分组，往返不受影响。
+/// - **ABC 来源按空白分组**：ABC 的音长写在 `L:` 里、token 不带减时线条数，解析时每个音记 `beamGroup`；
+///   有分组就按分组连（压过按拍分组），没写减时线条数的按音符类型给层数（`grace_beam_levels`）。
+/// - **倚音另成一组**：123/ABC 等简谱来源里同一声部紧挨着的几颗倚音连一条符杠，层数按各自时值。
 fn auto_beams(m: &mut Measure, levels: &[f64], quarter: f64, time: &Time, first: bool, onset: f64) {
     let beat = if time.beat_type >= 8.0 && time.beats % 3.0 == 0.0 {
         (quarter * 4.0 / time.beat_type) * 3.0

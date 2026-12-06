@@ -13,7 +13,9 @@ pub const STAFF_SYSTEM: &str = "staff-system";
 
 const BLACK: f64 = 0xff000000u32 as f64;
 
-/// 和弦 `id` 的组（见 [`STAFF_CHORD`]）。
+/// 和弦 `id` 的组（见 [`STAFF_CHORD`]）：一个和弦的符头、符干、符尾收进这一组（简谱叠层的每一柱同样），
+/// 标签 `note` + 元素 id，与简谱同一套身份（`dolce_engrave::scene::Identity`），编辑器放播放线、认点选、可视化编辑都经它。
+/// 只多一层恒等变换的 `<g>`，画面不变；`mixed_node` 把组的类名写到 `<g>` 上。
 pub fn chord_group(id: ElementId) -> Node {
     let mut g = Node::group();
     g.add_class(STAFF_CHORD);

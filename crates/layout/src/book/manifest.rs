@@ -40,7 +40,9 @@ pub struct BookManifest {
     pub title: Option<String>,
     /// 歌本样式表（`.ss`）路径
     pub style: String,
-    /// 按装页口径叠加的样式表：`@flow song-start` 的档（`new-page` / `continue`）→ `.ss` 路径，接在 `style` 之后
+    /// 按装页口径叠加的样式表：`@flow song-start` 的档（`new-page` / `continue`）→ `.ss` 路径，解析后接在 `style` 之后。
+    /// 同一本书两种装页口径的版式差异走这里：那份 `.ss` **只写差异**（KL2020 接排版印简谱调号「1=X」、单曲版不印 →
+    /// `kl2020-flow.ss`），不要为此复制整份样式表。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_by_flow: Option<indexmap::IndexMap<String, String>>,
     /// 谱文件根目录
