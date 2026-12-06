@@ -60,7 +60,7 @@ Muse 曲谱软件（Windows）的脚本格式。**ABC 方言**：字段头、小
 | `|1` `:|2` `[2` | 房号；`"1、3"|0`：房号写 0 时用前面引号里的字 |
 | `[K:G]` `[M:3/4]` `[L:1/16]` | 曲中改调、拍号、默认音长（`[L:]` 只管写它的那个声部） |
 
-装饰名与本项目的对应（`model/deconames.ts`）：`HOLD` 延长、`STACC` 顿音、`ATT`/`HAT` 重音、`HUANQI` 换气、
+装饰名与本项目的对应（`crates/model/src/deconames.rs`）：`HOLD` 延长、`STACC` 顿音、`ATT`/`HAT` 重音、`HUANQI` 换气、
 `DANBOYIN` 单波音、`TRILL` 颤音、`SEGNO`/`CODA` 跳转记号。认不出的原样保留、写回。
 
 ## 歌词

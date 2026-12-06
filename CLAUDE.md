@@ -9,28 +9,30 @@ TS 只留编辑器界面、交互与门面（见架构决策 A3/A4）。网页�
 Node 侧（回归脚本、`out/cli`）由 `cli/dolcewasm.node.ts` 载 wasm、量字回调原生模块 `native/textmeasure`（Rust 浏览器口径层，`npm run build:native`）。
 识别结果直出模型在 `crates/omr-core/src/todoc`。
 
-文档分四层，**动某一块之前先翻对应那层**——那些阈值和判据多半是拿具体曲子换来的，别照直觉改：
+文档只放代码装不下的东西；**判据、阈值理由、平台坑、试过不留的做法都写在代码注释里**（模块头 `//!`、常量与函数上的 `///` / JSDoc）。
+那些阈值和判据多半是拿具体曲子换来的，**动某一块之前先读它的模块头注释**，别照直觉改：
 
 - [docs/需求.md](docs/需求.md) 做什么 · [docs/架构.md](docs/架构.md) 怎么分层、哪些决策不要推翻
-- [docs/模块/](docs/模块/) 每个模块一页：职责/入口/判据/回归/限制（18 篇；识别见 [识别-Rust](docs/模块/识别-Rust.md)）
+- 三篇总说明（架构与流程）：[模型](docs/模块/模型.md)、[排版](docs/模块/排版.md)、[识别](docs/模块/识别.md)；其余模块页在 [docs/模块/](docs/模块/)（职责 / 数据流 / 跨文件约定 / 限制）
 - [docs/格式/](docs/格式/) 格式规范：[123格式](docs/格式/123格式.md)（简谱主格式）、[jpwabc](docs/格式/jpwabc.md)、[Muse jcx](docs/格式/jcx.md)；
   样式定制见 [docs/样式机制.md](docs/样式机制.md)
-- [docs/实现/](docs/实现/) 判据与踩坑全录（各模块页开头有指向对应篇的链接；没有单独实现篇的写明判据在本页）
-- 还要做什么只记在本地私有仓库的 `../dev/docs/待办/`（按块分篇、索引见其 README；做完的条目直接删）；README 中英两份（`README.md` / `README.en.md`）要同步改
+- [docs/实现/](docs/实现/) 只留跨模块的说明与不属于单个函数的口径
+- README 中英两份（`README.md` / `README.en.md`）要同步改
 
 ## 命令
 
 构建、类型检查、桌面调试命令见 [docs/架构.md](docs/架构.md)「技术栈与构建」。
-回归脚本、语料与基线不在本仓库（本地私有仓库，从本仓库根跑 `node ../dev/scripts/xxx.mjs`）；
-`scripts/` 只留构建与发布链路：`release.sh`、`release-check.mjs`（发布前验证 wasm 体积、识别耗时与内存，对比上次发布；读数记在私有仓库 `data/release-bench/`）、`pack-cli.mjs`、`win-crt.mjs`、`vcredist.mjs`、`build-wasm.mjs`（网页版识别的 wasm 与编辑器开机要的 dolce-wasm）；命令行全在 Rust `dolce`（`crates/cli`，分发包不带 Node）。
-识别回归走 `cd crates && cargo run --release -p dolce-cli -- regress <档>`（判分脚本、语料、基线在私有仓库，见 [识别-Rust](docs/模块/识别-Rust.md)「回归」）。
-文档里写的 `../dev/scripts/xxx.mjs` 都在私有仓库。
+回归脚本、语料与基线不在本仓库；
+`scripts/` 只留构建与发布链路：`release.sh`、`release-check.mjs`（发布前验证 wasm 体积、识别耗时与内存，对比上次发布）、`pack-cli.mjs`、`win-crt.mjs`、`vcredist.mjs`、`build-wasm.mjs`（网页版识别的 wasm 与编辑器开机要的 dolce-wasm）；命令行全在 Rust `dolce`（`crates/cli`，分发包不带 Node）。
+识别回归走 `cd crates && cargo run --release -p dolce-cli -- regress <档>`（见 [识别](docs/模块/识别.md)「回归」）。
 
 ## 约定
 
-- 测试语料与 GT（`testdata/`）只留本地，不入库；`testdata/` 只放语料与 GT，回归基线、快照、报告等派生数据放本地私有仓库。
+- 测试语料与 GT（`testdata/`）只留本地，不入库；`testdata/` 只放语料与 GT，回归基线、快照、报告等派生数据不放本仓库。
   各模块页的「回归」一节同此。
 - 提交信息用简要中文，不要 `Co-Authored-By` 尾注。
+- **适合放在代码里的不写进文档**：新的判据、阈值理由、平台坑、反面结论（试过不留的）写在相关函数 / 常量 / 模块头的注释里；文档只记跨模块的架构、流程、约定与用户定的口径。读数（步数、百分比、耗时）不写进本仓库的文档。
+- 本仓库的文档与 CLAUDE.md 只写本仓库里有的东西，不写仓库外的脚本、路径与数据目录。
 - **尽量抽成模块 / 函数，不写重复代码**：新路子先找现成的判据、工具函数复用（识别里两条路线、三档共用的放 `omr-core`（`sheet` / `text` 等模块））；要用的函数没导出就导出，夹着 DOM / Tauri 依赖的就把纯逻辑挪进无依赖的模块再两边引用，不另抄一份。
 - TS 严格模式 + `noUnusedLocals/Parameters`。
 - **识别阈值不能为单曲设，只能按特性或上下文特征设**：判据用符号自身的结构特征（笔画、孔、走向），或本页、本行的统计

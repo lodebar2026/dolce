@@ -1,7 +1,7 @@
 //! 识别结果的公共件（简谱、五线谱两条路线同用）：识别 id、源图框、可疑项、落选候选的外观。
 //!
 //! - **识别 id**（[`Rid`]）是元素自己的字段，不是外挂表：编辑器按它把手改放回去，将来 ScoreDoc 迁到 Rust 时原样带进模型。
-//!   前缀口径同 web `staffomr/review.ts::numberOmrIds`：音 `omrN`，歌词字 `omrLN`、文字指示 `omrWN`、力度 `omrDN`、延音线 `omrTN`、弧 `omrSN`。
+//!   前缀（编辑器 `src/editor/omrlinks.ts` 按它认）：音 `omrN`，歌词字 `omrLN`、文字指示 `omrWN`、力度 `omrDN`、延音线 `omrTN`、弧 `omrSN`。
 //! - **源图框**（[`SrcBox`]）一律是原图像素、`Rect`（x, y, w, h），页码 1 起。
 //! - **可疑项**（[`Doubt`]）：定位 + 框 + 原因码 + 说明 + 落选候选；原因码见 [`codes`]，两条路线共一张表。
 use crate::image::Rect;
@@ -129,7 +129,7 @@ pub struct AltView {
     pub score: f64,
 }
 
-/// 一处把握不大的地方（计划 §2.8），随结果交出：核对视图标出来、回归按原因码统计。
+/// 一处把握不大的地方，随结果交出：核对视图标出来、回归按原因码统计。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Doubt {
     #[serde(default, skip_serializing_if = "Option::is_none")]

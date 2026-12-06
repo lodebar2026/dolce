@@ -31,6 +31,8 @@ fn ocr() -> Result<&'static CachedOcr, String> {
 
 /// 交 PDFium 的 emscripten 模块：先调 pdfium-render 导出的 `initialize_pdfium_render(模块, 本模块导出, false)`，再调这个
 /// （取数层有两个接口绕开绑定直接调模块，见 `omr-core::source/src/pdfium_wasm.rs`）。
+/// 只在 wasm 目标下有：取数层的 `set_wasm_module` 只在那里导出（本机 `cargo check --workspace` 不编它）。
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn set_pdfium_module(module: JsValue) {
     dolce_omr_core::source::set_wasm_module(module);

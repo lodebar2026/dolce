@@ -1,4 +1,4 @@
-//! 对应 `src/rasteromr/headmask.ts` 的 `scoreAt`、`scoreAtMasked`（模板值是 f32，累加照 TS 按 f64、同次序）。
+//! 模板值是 f32，累加按 f64、固定次序（结果确定、跨平台逐位相同）。
 
 /// 窗口左上角取 `round(c - m/2)`（JS `Math.round`：.5 向正无穷）。不写成 `floor(v + 0.5)`：
 /// 0.49999999999999994 加 0.5 会舍成 1.0，与 JS 不同；`v - floor(v)` 在这个量级是精确的。

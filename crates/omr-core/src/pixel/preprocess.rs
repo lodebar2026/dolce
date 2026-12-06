@@ -1,5 +1,5 @@
 //! 对应 `src/omrkit/preprocess.ts` 的 `toGray`、`sauvolaMulti` 与 `src/rasteromr/rasterpage.ts` 的 `upsample`。
-//! 浮点算式与取整照 TS 逐项照搬（`|0` 截断、`+0.5|0` 舍入、f64 积分图）。
+//! 浮点算式与取整按 JS 口径（`|0` 截断、`+0.5|0` 舍入、f64 积分图），改了会使阈值边上的像素翻转。
 
 const SAUVOLA_R: f64 = 128.0;
 

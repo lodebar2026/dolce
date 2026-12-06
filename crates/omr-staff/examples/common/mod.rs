@@ -1,4 +1,4 @@
-//! 对账工具的公共件：逐页取底本二值图、读 TS 阶段快照。
+//! 排查工具的公共件：逐页取底本二值图。曲目按私有仓库 `data/{五线谱,合唱谱}/snap/` 下的快照列（旧阶段快照，`dbg_tri` 还拿它的符头框叠图）。
 #![allow(dead_code)]
 use dolce_omr_core::image::Binary;
 use dolce_omr_core::source::raster::{fix_polarity, image_file, page_image, Binarizer, SourceImage};
@@ -45,22 +45,6 @@ pub fn ts_scale(snap: &serde_json::Value, page: usize, rs_space: f64) -> f64 {
         Some(t) if t < rs_space / 1.6 => 2.0,
         _ => 1.0,
     }
-}
-
-/// TS `context` 阶段每行谱的 (首线 y, 小节线 x 升序)。
-pub fn ts_bar_xs(snap: &serde_json::Value, page: usize) -> Vec<(f64, Vec<f64>)> {
-    let Some(s) = stage(snap, page, "context") else { return vec![] };
-    s.lines()
-        .filter_map(|l| {
-            let i = l.find("> {")?;
-            let tag = &l[..i];
-            let top: f64 = tag.split(' ').nth(2)?.split(',').nth(1)?.parse().ok()?;
-            let v: serde_json::Value = serde_json::from_str(&l[i + 2..]).ok()?;
-            let mut xs: Vec<f64> = v["barXs"].as_array()?.iter().filter_map(|x| x.as_f64()).collect();
-            xs.sort_by(f64::total_cmp);
-            Some((top, xs))
-        })
-        .collect()
 }
 
 /// 逐页：(快照键, 页号, 快照, 二值图, 松阈值图)。

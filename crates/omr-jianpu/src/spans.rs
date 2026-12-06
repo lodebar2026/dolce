@@ -1,4 +1,4 @@
-//! JM5 线性符号：弧（圆滑线 / 延音线）。数字行上方的细墨逐列追踪成笔画（`omr-core::sheet::curves`，与五线谱同一层），
+//! 线性符号：弧（圆滑线 / 延音线）。数字行上方的细墨逐列追踪成笔画（`omr-core::sheet::curves`，与五线谱同一层），
 //! 朝上拱、两端落在音上的是弧；两端的音相邻且同音高的是延音线，其余是圆滑线。
 use crate::frame::RowFrame;
 use crate::notes::RowNotes;
@@ -26,7 +26,7 @@ pub struct Halves {
     pub weak_head: Option<usize>,
 }
 
-/// 相邻两行一头开口、一头收口的配成一条跨行圆滑线。单有一头的不记（TS `slur.ts` 跨行圆滑线同判据）。
+/// 相邻两行一头开口、一头收口的配成一条跨行圆滑线。单有一头的不记。
 pub fn pair_halves(notes: &mut [RowNotes], halves: &[Halves]) {
     for i in 0..halves.len().saturating_sub(1) {
         if let (Some(a), Some(b)) = (halves[i].open, halves[i + 1].head.or(halves[i + 1].weak_head)) {
@@ -228,7 +228,7 @@ pub fn arcs(ink: &Ink, row: &RowFrame, rn: &mut RowNotes, y_min: f64, ocr: &Cach
         if row.top_at(ax) - ay > lim || row.top_at(bx) - by > lim || sh.slope().abs() > 0.35 {
             continue;
         }
-        // 整体右偏半个音的排版（圣徒诗歌 11「(3 1) (6̣ 2)」弧脚起在首音右缘外）：按两端配的音组（弧宽对音距、整体偏移取一半，同 TS fitEnds）
+        // 整体右偏半个音的排版（圣徒诗歌 11「(3 1) (6̣ 2)」弧脚起在首音右缘外）：按两端配的音组（弧宽对音距、整体偏移取一半）
         // 是一字多音的形、按最近端配的不是，就改用前者
         let fit = fit_ends(rn, ax, bx, h);
         let (i, j) = match (near(ax), near(bx), fit) {
@@ -697,7 +697,7 @@ fn arc_dots(ink: &Ink, row: &RowFrame, rn: &mut RowNotes, strokes: &[Stroke], ya
     }
 }
 
-/// 房子（判据照 TS `repeats.ts::endingCandidates`）：谱行上方一道够长（≥ 6 字号）、与本行音的横向范围交叠过半的横墨，
+/// 房子：谱行上方一道够长（≥ 6 字号）、与本行音的横向范围交叠过半的横墨，
 /// 左端有下垂的立脚（房括号 ⌐ 必有；歌词、弧、减时线这些长横墨没有）。窗口从数字顶上 3.4 字号起（行内有弧时括线被顶得很高），
 /// 不越过上一行音底下半个字号（那里是上一行的减时线）。房号是括线左端内侧连着的一串小块，逐块读数；读不出时按阅读序 1、2 轮。
 /// 立脚短到二值化后没了的（青年诗歌 178「⌐1」只剩一道横线）：左端紧挨着读得出 1~7 的房号才收，读不出号就不当房子。
@@ -891,7 +891,7 @@ fn trim_gray(g: &dolce_omr_core::ocr::surface::Gray) -> dolce_omr_core::ocr::sur
     out
 }
 
-/// 按弧的两端配起止音：弧宽对音距、整体偏移取一半（同 TS fitEnds）。
+/// 按弧的两端配起止音：弧宽对音距、整体偏移取一半。
 fn fit_ends(rn: &RowNotes, ax: f64, bx: f64, h: f64) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize, f64)> = None;
     for (i, a) in rn.nums.iter().enumerate() {

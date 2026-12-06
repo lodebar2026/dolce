@@ -1,4 +1,4 @@
-//! 重排（按乐句 / 每行 n 小节）一份 `.jpwabc` 原文：**只挪 `.Voice` 里的 `$`**，别的字符一个不动（TS `jianpu/docrelayout.ts::relayoutJpwabcText` 照搬）。
+//! 重排（按乐句 / 每行 n 小节）一份 `.jpwabc` 原文：**只挪 `.Voice` 里的 `$`**，别的字符一个不动。
 //!
 //! `.jpwabc` 是分节文件，整份重出会把写出端装不下的东西（样式、分页描述）一并抹掉；歌词在 `.Words` 里按小节 / 音符号锚定、
 //! 与行结构无关，所以只重切 `.Voice` 的行就够。`.Layout` 里按行号记的 `BreakPoints` 跟着行结构作废（换页改由 `$(true,0,0,true)` 原位表达）。

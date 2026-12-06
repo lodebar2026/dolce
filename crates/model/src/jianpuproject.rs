@@ -1,7 +1,20 @@
 //! MusicXML 形状的 `Song` → **简谱形状**的 `Song`：简谱排版与 123 写出端之前的投影（`src/model/jianpuproject.ts` 是门面）。
 //! 与 `xmlproject` 方向相反，判据同一条（`is_xml_shaped`）。原生 ABC（时值只在 `divisions`、不带 `beams` / `sustains`）同走这一层。
 //!
-//! TS 按 `Song` 对象缓存（WeakMap）；这里不缓存，调用方自己留结果。
+//!
+//! 为什么要投：MusicXML 的 `beams` 是 `<beam>`、`dots` 是 `<dot>`、长音是 `type="half"`；简谱侧读的是减时线条数、简谱附点、增时线。
+//! 不投的话附点二分画成附点四分、没连杠的八分当四分、结构化和弦一个都不显示、普通小节线（MusicXML 不写 `<barline>`）全没了。
+//!
+//! - **时值**按 `<type>` + 附点定名义时值（没有 type 的整小节休止才按 divisions 折算）：四分以上拆增时线（附点二分 = `5 - -`），
+//!   四分以下按基本时值定减时线；长休止拆成几个 0。
+//! - **和弦**：结构化的补原文。一个音前的全部 `<harmony>` 都留着（后面的进 `Chord.laterHarmonies`，各带 `offset`），按拍位挂到增时线上
+//!   （`place_later_harmonies`，落不到整拍上的提前挂到音符上）。小节末还欠着的 `<harmony>`（`fromxml` 放在 `y` 占位符上）位置是
+//!   **小节末 + offset**（负值往回数，常落在前面长音中间），按这个位置找落点；`y` 本身拆掉——简谱侧会把它画成一拍隐藏休止。
+//! - **普通小节线**：没有右线的小节在副本上补一根普通线，否则行视图把它当行末开口的小节、整行并成一两个大小节。
+//! - **页眉**：只写在 `<credit>` 里的副标题、页脚、左上右上文字落成对应字段（`header_from_credits` / `head_text_from_credits`），
+//!   署名照谱面印的写（`printed_creators`）。
+//!
+//! 不缓存，调用方自己留结果。
 
 use crate::directionmarks::{carry_late_directions, lift_lead_tempo};
 use crate::doc::*;

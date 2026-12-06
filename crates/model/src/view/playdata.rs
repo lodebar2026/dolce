@@ -1,5 +1,5 @@
 //! 演唱顺序连同跳转表、速度（TS `score/playtypes.ts::PlayData`）：由 `ScoreDoc` 推出来（[`crate::view::playsong`]、[`crate::view::playdoc`]），
-//! 交给试听（`PlaySource`）、投影档（`expand.ts::walkPlay`）与 `.jpwabc` 写出端。
+//! 交给试听（`PlaySource`）、投影档（[`crate::play::walk::walk_play`]）与 `.jpwabc` 写出端。
 
 use crate::base::Fraction;
 use crate::{ElementId, Song};

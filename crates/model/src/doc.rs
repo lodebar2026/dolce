@@ -1,4 +1,4 @@
-//! `ScoreDoc`——歌谱的**语义模型**（同 `src/model/doc.ts`，逐字段照搬；改结构前先读那份文件开头的说明）。
+//! `ScoreDoc`——歌谱的**语义模型**（JSON 形状同 TS `src/model/doc.ts`，类型由 ts-rs 生成给 TS 核对）。
 //!
 //! 123 格式（简谱主格式）与 MusicXML（五线谱主格式）共用；各格式的排版、试听、MusicXML 导出、双向定位都直接吃它。
 //! MusicXML 独有的表层（版面坐标、符干、字体、读不懂的节点…）**不进本模型**：读入时绑到原节点（`xmlsurface`），
@@ -414,7 +414,7 @@ pub struct Harmony {
     pub root: HarmonyStep,
     /// `<kind>`：major / minor / dominant / major-seventh…
     pub kind: String,
-    /// 面上要印的原文（`<kind text=>`），如 "m7"、"Δ"
+    /// 面上要印的原文（`<kind text=>`），如 "m7"、"Δ"。**空串要留**：`<kind text="">` 是「不印后缀」，与缺省（`None`）不同，混排按两者分。
     #[serde(skip_serializing_if = "Option::is_none")] pub kind_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub bass: Option<HarmonyStep>,
     #[serde(skip_serializing_if = "Option::is_none")] pub degrees: Option<Vec<HarmonyDegree>>,

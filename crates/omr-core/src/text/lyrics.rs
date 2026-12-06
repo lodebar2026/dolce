@@ -2,7 +2,7 @@
 use crate::text::chars::{is_han, is_latin};
 use crate::text::Ch;
 
-/// 贴在字尾的标点。半角句点不算（同 TS `LYRIC_PUNCT`）：英文歌词句末的点谱面上印着、GT 照例不记，rec 也常把字下的墨渣读成点。
+/// 贴在字尾的标点。半角句点不算：英文歌词句末的点谱面上印着、GT 照例不记，rec 也常把字下的墨渣读成点。
 fn is_tail_punct(c: char) -> bool {
     "，。、；：！？…—,;:!?”’)）".contains(c)
 }

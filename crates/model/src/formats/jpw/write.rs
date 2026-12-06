@@ -1,7 +1,6 @@
-//! `.jpwabc` 写出端（同 `model/tojpw.ts::writeJpwabc`）。
+//! `.jpwabc` 写出端。
 //!
-//! 只经输入形状（`JpwScoreIn`）读谱：形状由视图层拼（MusicXML 形状 `model/playdoc.ts::jpwInputOfDoc`、简谱形状
-//! `jianpu/playsong.ts::jpwInputOfSong`，M5 再迁）。TS 的条目是三种对象混排、按有哪些字段认，过边界时由门面打上 `kind`
+//! 只经输入形状（`JpwScoreIn`）读谱：形状由 [`super::input`] 拼（MusicXML 形状、简谱形状两条路）。条目是三种对象混排，过边界时打上 `kind`
 //! （认法的先后同 TS：先换行、再和弦、再小节线，都不是的记 `other`，只占位置）；`endingNum` 的 Set 成数组（插入次序）。
 //! JP-Word 的 `.Voice` 只有单声部：只写第一声部。
 

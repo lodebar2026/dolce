@@ -1,4 +1,4 @@
-//! 交给界面的提示（同 `model/msg.ts::ModelMsg`）：只给键与参数，翻成哪种语言是 TS `t()` 的事。
+//! 交给界面的提示（TS 侧 `src/model/msg.ts::ModelMsg`）：只给键与参数，翻成哪种语言是 TS `t()` 的事。
 
 use serde::{Deserialize, Serialize};
 

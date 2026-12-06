@@ -1,5 +1,5 @@
-//! 123 的字段表、中文别名与 `I:` 指令（同 `abcfamily/fields.ts`），外加 `sing.ts::parseSing`、`jumpmarks.ts::jumpOrnamentName`、
-//! `dialectjcx.ts::parseKeyJcx`、`parsedialect.ts::parseKeyAbc`。正则手写成等价判断（有回退的地方照回退次序试）。
+//! 123 的字段表、中文别名与 `I:` 指令，外加 `%%sing` 解析、跳转记号名、jcx 与 ABC 的 `K:` 读法。
+//! 正则手写成等价判断（有回退的地方照回退次序试）。
 
 use super::u16s::{self, U16};
 use crate::base::{js, Msg, SourceSpan};
@@ -981,7 +981,7 @@ pub fn layout_lines(song: &crate::Song) -> Vec<String> {
     out
 }
 
-/// 内部短名 → 123 记号名（`jumpmarks.ts::BARLINE_ORNAMENT_NAME`）
+/// 内部短名 → 123 记号名
 pub fn barline_ornament_name(name: &str) -> Option<&'static str> {
     Some(match name {
         "hs" => "segno",
@@ -993,7 +993,7 @@ pub fn barline_ornament_name(name: &str) -> Option<&'static str> {
     })
 }
 
-/// 123 的 `!xx!` 是不是小节线上的跳转记号；是则给出内部短名（`jumpmarks.ts`）
+/// 123 的 `!xx!` 是不是小节线上的跳转记号；是则给出内部短名
 pub fn jump_ornament_name(deco: &str) -> Option<&'static str> {
     let k: String = js::trim(deco).to_lowercase().chars().filter(|&c| c != '.' && !js::is_space(c)).collect();
     Some(match k.as_str() {

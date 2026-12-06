@@ -1,5 +1,5 @@
 // 演唱顺序、试听时间轴的数据类与产物形状。判据在 Rust（crates/model/src/play；由 `ScoreDoc` 拼输入在 crates/model/src/view），
-// TS 侧经 `score/play.ts` 调；消费者读产物（试听 `editor/player.ts`、投影档 `jianpu/expand.ts::walkPlay`、断行档 `layout/input.ts`）。
+// TS 侧经 `score/play.ts` 调；消费者读产物（试听 `editor/player.ts`、投影档 `jianpu/expand.ts::walkPlay`（实现 `crates/model/src/play/walk.rs`）、断行档 `layout/input.ts`）。
 
 import { Fraction } from "../common/fraction";
 import type { ElementId } from "../model/doc";
@@ -40,7 +40,7 @@ export class PlayItem extends TimePosition {
   limit = -1;
   /** 从这一小节起接在前面同一行末尾、不另起一行（只在最后一遍唱的「阿们」结尾，`lastVerseTail`） */
   glueFrom = -1;
-  /** 按 `P:` 排的：这一项所在段落的小节。`pass` 是段内第几行词，「这一行词唱完了」只在这些小节里判（dolce-model::play `timeline.rs`、`place/expand.ts`） */
+  /** 按 `P:` 排的：这一项所在段落的小节。`pass` 是段内第几行词，「这一行词唱完了」只在这些小节里判（dolce-model::play `timeline.rs`、`crates/layout-jianpu/src/place/expand.rs`） */
   scope?: ReadonlySet<number>;
   /** 按 `P:` 排的：这一项是进入一个段落（投影档进段不换页，`walkPlay`） */
   sectionEntry?: boolean;

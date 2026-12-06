@@ -1,4 +1,4 @@
-//! **格式能力表**：每种目标格式装得下什么（同 `src/convert/capability.ts`）。
+//! **格式能力表**：每种目标格式装得下什么（TS 门面 `src/convert/capability.ts`）。
 //!
 //! 另存为别的格式之前，算出「这份文档里用到、但目标格式装不下」的东西列给用户（`editor/dialogs.ts::showConfirmDialog`）。
 //! 名字与排序（按界面语言）留在 TS 门面 `convert/capability.ts`。
@@ -8,7 +8,7 @@
 //! | 来源 | 得到的条目 |
 //! |---|---|
 //! | dev `docs/待办/格式与版面.md`「无法表达」的全语料实测 | 文字行 `W:` / 圆滑线 / 多段歌词 / 印刷段号 / 多声部 / 分曲 / 倚音 / 房号 |
-//! | `docs/模块/模型-scoredoc.md` | `playOrder`（`.Repeat`）只有 `.jpwabc` 装得下（`<ending>` 只能整小节），`style` MusicXML 装不下 |
+//! | `docs/模块/模型.md` | `playOrder`（`.Repeat`）只有 `.jpwabc` 装得下（`<ending>` 只能整小节），`style` MusicXML 装不下 |
 //! | `docs/模块/源格式-abc家族.md` | ABC 那一档的 clef/修饰、`Q:` 参照音符长度 |
 //! | `break-roundtrip-check`（断点写回 → 各写出端 → 读回） | 换页（ABC 装不下）；换行含小节中间的，六种都装得下，不列 |
 //!
@@ -182,7 +182,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             XML_ONLY,
         ],
         // MusicXML 装不下的两样：`playOrder` 的 skip/limit（`<ending>` 只能整小节）与样式引用。
-        // 见 `docs/模块/模型-scoredoc.md` 的关键判据。主音唱名（`6=E`）只有 `<fifths>`/`<mode>`，读回不记唱名。
+        // 见 `docs/模块/模型.md` 的关键判据。主音唱名（`6=E`）只有 `<fifths>`/`<mode>`，读回不记唱名。
         // jianpu-ly、Muse、`.jpwabc` 的调号也只写 `1=` 大调 / 调号，主音唱名同样写不出。
         TargetFormat::MusicXml => &[&[F::PlayOrder, F::SingOrder, F::SectionOrder, F::Style, F::LayoutDirectives, F::NestedArc, F::OddTuplet, F::TonicDegree, F::Layouts]],
     };

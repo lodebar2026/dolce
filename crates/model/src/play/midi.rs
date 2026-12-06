@@ -1,4 +1,4 @@
-//! 标准 MIDI 文件（format 1）写出（TS `score/midi.ts` 照搬，原出 mp/score/midi.kt）：指挥轨（速度、拍号、调号）、
+//! 标准 MIDI 文件（format 1）写出：指挥轨（速度、拍号、调号）、
 //! 每声部一轨（note on/off，力度来自力度记号）。音符时刻取 [`crate::play::timeline::build_timeline`]（与试听同一份），
 //! 所以导出的 MIDI 照展开的演唱顺序（反复 / 房号 / D.C. / D.S.）。
 //!

@@ -1,4 +1,4 @@
-//! 矢量页的**混排简谱行**（计划 §5.5「设计 6」/ 9g）：定位、认领、互证都是位图那一份（`mixed::band::find`、`mixed::{has_bands, trial_read,
+//! 矢量页的**混排简谱行**：定位、认领、互证都是位图那一份（`mixed::band::find`、`mixed::{has_bands, trial_read,
 //! finish_rows, settle_bands}`、整曲拼接里的 `fuse`），这里只取原语——
 //!
 //! - 回看墨迹走对象库探针、短竖段取矢量竖线；

@@ -1,4 +1,4 @@
-//! 乐句分析（TS `score/phrase.ts` 照搬）：综合歌词标点 + 音乐信号（延长号/终止线/长音/休止/连线）与「重复旋律」结构，
+//! 乐句分析：综合歌词标点 + 音乐信号（延长号/终止线/长音/休止/连线）与「重复旋律」结构，
 //! 在小节边界上找乐句断点，并凑成不太稀疏也不太密的行长。
 //!
 //! 产物 `measure_breaks`（作为「新行起点」的小节下标，与 `Measure.newSystem` 同义）与 `mid_breaks`
@@ -172,7 +172,7 @@ pub struct PhraseBreaks {
     pub section_cut_chords: Vec<usize>,
     /// 是否已为「副歌起点」安排了段界（含弱起顺延）。
     pub refrain_cut: bool,
-    /// **全部候选断点**（按位置升序，含落在小节中间的那些），给容量补刀用（`applybreaks.ts::pickCuts`）。
+    /// **全部候选断点**（按位置升序，含落在小节中间的那些），给容量补刀用（`play::applybreaks`）。
     pub cuts: Vec<CutCandidate>,
     /// **不许删的断点**（小节下标）：跳转记号（Fine / D.C. / D.S. / To Coda）所在的小节末、转调与前奏之后。
     pub forced: Vec<usize>,

@@ -1,4 +1,5 @@
-//! 连音（三连音等）的画法（`engrave/tuplet.ts`）：括号 / 两段弧 / 只印数字。数字是 SMuFL tuplet 字形，按墨迹居中。
+//! 连音（三连音等）的画法：括号 / 两段弧 / 只印数字。数字是 SMuFL tuplet 字形，按墨迹居中：
+//! 墨迹中心对到括线 y（数字骑在线上），缺口半宽 = 数字墨迹半宽 + `gap_pad`。按字号估偏移不准——Bravura 的 tuplet 字形墨迹只占 em 的一小截。
 
 use dolce_model::base::geom::{Point, Rect};
 use crate::scene::build::update;
@@ -38,7 +39,7 @@ pub struct TupletStyle {
     pub line_width: Option<f64>,
     /// 括号竖脚：从横线量到脚尖的有向长度
     pub foot: Option<f64>,
-    /// 数字两侧各留的空 ÷ 数字字号，缺省 0.15
+    /// 数字两侧各留的空 ÷ 数字字号，缺省 0.15（原先写死字号 1/3、与字形无关，小字号下宽出一大截）
     pub gap_pad: Option<f64>,
     /// `arc` 样子的弧形参数
     pub arc: Option<SlurStyle>,

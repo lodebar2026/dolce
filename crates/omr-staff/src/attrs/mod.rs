@@ -1,4 +1,4 @@
-//! 结构信息（M2）：每行谱开头的谱号 → 调号 → 拍号，行中的切换，同系统互证。跨页沿用在 [`crate::song`]。
+//! 结构信息：每行谱开头的谱号 → 调号 → 拍号，行中的切换，同系统互证。跨页沿用在 [`crate::song`]。
 pub mod agree;
 pub mod lead;
 pub mod units;

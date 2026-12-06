@@ -276,6 +276,11 @@ function chordOnsets(m: Measure): Map<Chord, number> {
   return out;
 }
 
+/**
+ * 当前谱里的歌词字、弧、延音线、力度、文字指示，各带认回识别框用的键与签名（签名 = 宿主音的识别 id + 文字；弧是起止两音）。
+ * `withIds`（MusicXML）按写在节点上的 `omrL` / `omrS` / `omrD` / `omrW` id 认，挪过的字、记号 id 跟着走；文本格式里没有这些 id，
+ * 按「宿主音 + 段号」、再按「宿主音 + 字」（`alt`）认，所以文本格式里挪过的字落成原位改过、挪过的力度落成删掉。
+ */
 export function staffMarksOf(view: StaffView, withIds: boolean): StaffMarkNow[] {
   const out: StaffMarkNow[] = [];
   const attr = (o: object | undefined, role?: "start" | "stop"): string | undefined => (withIds ? surfaceId(o, role) : undefined);

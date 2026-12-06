@@ -1,7 +1,7 @@
-//! 演唱顺序、断句、试听时间轴与 MIDI（TS `score/{playorder,phrase,timeline,midi}.ts` 照搬）。
+//! 演唱顺序、断句、试听时间轴与 MIDI。
 //!
-//! 输入是格式无关的形状（TS 侧 `model/playdoc.ts`、`jianpu/playsong.ts`、`model/phrasedoc.ts`、`jianpu/phrasesong.ts`
-//! 由 `ScoreDoc` 拼好、经 `src/engine/play.ts` 编成 JSON 过边界）；产物里引用输入对象的地方一律回下标，由 TS 侧认回对象。
+//! 输入是格式无关的形状（[`crate::view`] 的 `playdoc` / `playsong` / `phrasedoc` / `phrasesong` 由 `ScoreDoc` 拼好）；
+//! 产物里引用输入对象的地方一律回下标，由调用方认回对象。
 //!
 //! - [`playorder`]：反复、房号、D.C./D.S./Coda、`P:` 段落、逐遍演唱顺序、`.Repeat` → `PlayItem` 序列
 //! - [`phrase`]：乐句断点（歌词标点 + 音乐信号 + 重复旋律，DP 选行）

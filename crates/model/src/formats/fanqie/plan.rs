@@ -1,4 +1,4 @@
-//! 文本谱写出端的弧线规划（同 `fanqie/tofanqie.ts` 的 `planArcs` / `writableMarks` / `positions` / `shortOpenVoltas`）。
+//! 文本谱写出端的弧线规划。
 //!
 //! 写出端整体在 M4 迁；这几样先迁过来，是因为丢失清单（`capability`）要用同一份判据数「写不出来的弧」。
 

@@ -1,4 +1,4 @@
-//! 文件名与按目录核对的报告。对应 web `omr/booksplit/index.ts` 的 `songFileNames` / `checkAgainstToc`。
+//! 文件名与按目录核对的报告。
 use crate::book::plan::SongPlan;
 use crate::book::BookPlan;
 use regex::Regex;

@@ -5,6 +5,10 @@
 //! `Number(s)`（[`number`]）、`parseInt`（[`parse_int`]）、`parseFloat`（[`parse_float`]），
 //! 正则 `\s` 的字符集（[`is_space`]）。Rust 的 `{}` / `{:.N}` / `str::parse` 在指数写法、x.5 进位、
 //! `inf` / `nan` 这些字面上与 JS 不同，写出端与解析器一律走这里。
+//!
+//! 这些口径是从 TS 移植时为零差异定下的；TS 已删，以后要改可以改，但 SVG、写出端的数字会跟着变，先回归。
+//! 同理，过边界的 JSON 一律开 `serde_json` 的 `float_roundtrip`（各 crate 的 `Cargo.toml`），否则坐标、尺寸的末位与 JS 读到的不同；
+//! NaN 过 JSON 成 `null`，`f64` 字段读不进，报 `engine.badInput`。
 use std::cmp::Ordering;
 
 /// JS `Map` / `Set` 的数字键（SameValueZero：`+0` 与 `-0` 同键、NaN 与 NaN 同键），可作 `HashMap` 的键。

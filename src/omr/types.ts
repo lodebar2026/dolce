@@ -1,5 +1,4 @@
-// 简谱 OMR（移植自 ~/proj/musicpp/omr/jianpu.cpp 的 recognition_jp 管线）。
-// 不依赖 OpenCV/Tesseract 原生库：像素运算用纯 TS，OCR 子模块可插拔（现为本地 PaddleOCR）。
+// 简谱识别结果的形状（识别在 Rust：`omr-core::sheet::jianpu` 照这里的形状写出、读回；编辑器侧核对、写出都吃它）。
 
 /** 二值图：1=前景(黑/有墨)，0=背景。row-major，w*h。 */
 export interface Binary {

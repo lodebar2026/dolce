@@ -1,4 +1,4 @@
-//! **符干与挂头**（3.3，最简）：从头两侧贴着的墨里找一根竖笔——纵向连着够长、其中有一段是细的（头叠成的墨柱没有细段）。
+//! **符干与挂头**：从头两侧贴着的墨里找一根竖笔——纵向连着够长、其中有一段是细的（头叠成的墨柱没有细段）。
 //! 同一根竖笔上的头成一个和弦。竖笔直接在原图上量（谱线上的存疑像素算连着：竖笔过线处本来是墨，这里只为不在线上断开）。
 use super::heads::Head;
 use crate::frame::ink::{Probe, BG, INK};
@@ -17,7 +17,7 @@ const THIN_W: f64 = 0.35;
 const STEM_BREAK: f64 = 0.4;
 const STEM_RESUME: f64 = 0.3;
 /// 断口宽过 `STEM_BREAK`、不过 `STEM_BREAK_LONG` 格的，这头连着 `STEM_RESUME` 格以上的细墨、那头同一列连着 `STEM_LONG_SIDE` 格以上的细墨才接
-/// （新编 265 细干在头上方一格不到处断 10 像素；全局放到 0.6 格独唱、合唱都退，见计划文档）。
+/// （新编 265 细干在头上方一格不到处断 10 像素；全局放到 0.6 格独唱、合唱都退）。
 const STEM_BREAK_LONG: f64 = 0.6;
 const STEM_LONG_SIDE: f64 = 0.5;
 /// 松阈值图上整段有墨的断口最宽（相对线距）：扫描件干靠头那段印得淡（新编 263 断 12~14 像素）。
@@ -177,7 +177,7 @@ fn head_edges<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64) -> (i64, i64) {
 }
 
 /// 两声部同音共用一个头：头已挂上干 `st`（朝上的贴右缘、朝下的贴左缘），对侧的缘上另有一根朝反方向的干
-///（细段在反方向、不越过头往 `st` 那一边伸）。回那根干；不是共头回 None。同 TS `notedata.ts::unisonStems`。
+///（细段在反方向、不越过头往 `st` 那一边伸）。回那根干；不是共头回 None。
 pub fn unison_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, edges: Option<(i64, i64)>, st: &Stem, taken: &dyn Fn(i64) -> bool) -> Option<Stem> {
     let cy = h.y.round() as i64;
     let (xl, xr) = edges.unwrap_or_else(|| head_edges(ink, h, sp));

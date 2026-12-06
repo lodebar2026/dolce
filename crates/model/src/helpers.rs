@@ -1,4 +1,4 @@
-//! `ScoreDoc` 的遍历、查询与构造（同 `src/model/helpers.ts`）。
+//! `ScoreDoc` 的遍历、查询与构造（TS 侧同口径的另一份 `src/model/helpers.ts`）。
 //!
 //! 音高 ↔ 度数、临时记号延续这些简谱语义在 `jianpu`，不在这里。
 
@@ -572,7 +572,7 @@ pub fn inline_break_of(el: &Element) -> Option<BreakKind> {
     c.sustains.iter().flatten().find_map(|su| su.line_break_after.clone())
 }
 
-/// 同一个音底下段号重复的依次挪到下一个空号（同 `phrasedoc.ts::distinctNumbers`）：段号序列 → 挪过的段号
+/// 同一个音底下段号重复的依次挪到下一个空号：段号序列 → 挪过的段号
 pub fn distinct_number_seq(numbers: impl IntoIterator<Item = f64>) -> Vec<f64> {
     let mut used: std::collections::HashSet<js::NumKey> = std::collections::HashSet::new();
     let mut max: f64 = 0.0;

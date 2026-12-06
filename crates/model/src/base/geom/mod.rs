@@ -1,4 +1,4 @@
-//! 排版的几何地基，照 `src/common/geom.ts` 与 `src/common/pathbounds.ts`。
+//! 排版的几何地基。
 //!
 //! 口径与 TS 逐字相同要守的几处：
 //! - [`Rect::union`]：自己是空盒（`left >= right || top >= bottom`）时直接取对方，**不**取并——

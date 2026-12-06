@@ -1,9 +1,9 @@
-//! 演唱顺序（TS `score/playorder.ts` 照搬）：反复、房号、D.C./D.S./Coda、多段歌词逐段一遍，推成 [`PlayItem`] 序列；
+//! 演唱顺序：反复、房号、D.C./D.S./Coda、多段歌词逐段一遍，推成 [`PlayItem`] 序列；
 //! 另有按头部 `P:` 排（[`section_play_order`]）、按逐遍演唱顺序排（123 `%%sing`，[`sing_play_order`]）、
 //! 照 `.Repeat` 排（[`play_order_from_spec`]）与按段数整曲逐遍（[`play_order_by_verses`]）。
 //!
-//! 判据从 mp/score 移植。只经下面这组输入形状读谱，`ScoreDoc` 两侧在 TS 拼：MusicXML 形状 `model/playdoc.ts`、
-//! 简谱形状 `jianpu/playsong.ts`。产物的消费者：试听/MIDI（[`crate::play::timeline`]）、投影档（`jianpu/expand.ts::walkPlay`）、断句。
+//! 只经下面这组输入形状读谱，`ScoreDoc` 两侧由 [`crate::view::playdoc`]（MusicXML 形状）、[`crate::view::playsong`]（简谱形状）拼。
+//! 产物的消费者：试听/MIDI（[`crate::play::timeline`]）、投影档（[`crate::play::walk`]）、断句。
 //!
 //! 小节下标、遍号一律用 f64：TS 里跳转落点可能是 `parseInt(名字) - 1`（NaN），NaN 一路传到取小节时才抛错——
 //! 这里同样到取小节时回 `Err`，中间的比较照 JS 的 NaN 口径。

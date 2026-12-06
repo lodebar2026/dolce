@@ -9,6 +9,7 @@ const ARM_SLOPE: f64 = 0.35;
 const ARM_THICK: f64 = 0.3;
 /// 两条边横向交叠不少于较长那条的这么多；尖的一头两边相隔不过、开口一头不少于 / 不多于这么多（相对线距），开口至少是尖的这么多倍。
 const OVERLAP: f64 = 0.6;
+/// `TIP_MAX` 试过放到 0.7（总谱线距小、松叶照常大小时尖端开着 0.6 格上下）：找到了但归属挪了、净得失为零，没改。
 const TIP_MAX: f64 = 0.5;
 const OPEN_MIN: f64 = 0.55;
 const OPEN_MAX: f64 = 3.2;

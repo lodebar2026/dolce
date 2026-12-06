@@ -1,4 +1,4 @@
-//! 文本谱曲中转调 `"k:2"`：新调主音在主调里的级数 ↔ 小节调号（同 `src/model/keyshift.ts`）。按五度圈算。
+//! 文本谱曲中转调 `"k:2"`：新调主音在主调里的级数 ↔ 小节调号（TS 侧同口径的另一份 `src/model/keyshift.ts`）。按五度圈算。
 
 use crate::doc::{Key, Song};
 use crate::base::js;

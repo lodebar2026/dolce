@@ -1,10 +1,10 @@
-//! 试听时间轴（TS `score/timeline.ts` 照搬）：按展开的演唱顺序（反复 / 房号 / D.C. / D.S. / Coda，`PlayData.measures`）
+//! 试听时间轴：按展开的演唱顺序（反复 / 房号 / D.C. / D.S. / Coda，`PlayData.measures`）
 //! 把各声部拍平成发声音符、光标锚点、节拍器、拍号调号变化点。MIDI 写出（[`crate::play::midi`]）与编辑器试听共用这一份，
 //! 两边才对得上。时间以四分音符为单位。
 //!
-//! 输入形状由 TS `jianpu/playsong.ts::playSourceOf` 从 `ScoreDoc` 拼（简谱形状 `playSourceOfSong`、
-//! MusicXML 形状 `model/playdoc.ts::playSourceOfDoc`），经 `src/engine/play.ts` 编成 JSON。
-//! 产物里的和弦用输入里的 `ident` 指（TS 侧按对象编的号，同一个对象同一个号），由 TS 认回对象。
+//! 输入形状由 [`crate::view::playsong::play_source_of`] 从 `ScoreDoc` 拼（简谱形状 `play_source_of_song`、
+//! MusicXML 形状 `view::playdoc::play_source_of_doc`）。
+//! 产物里的和弦用输入里的 `ident` 指（同一个元素同一个号），编辑器侧按它认回元素。
 
 use std::collections::HashMap;
 
@@ -15,7 +15,7 @@ use crate::play::playorder::PlayItem;
 
 /// 谱面没标速度时的 ♩=
 pub const TEMPO: f64 = 90.0;
-/// 力度缺省（没有力度记号时的 note-on velocity）。TS 胶水 `model/playdoc.ts` 拼输入时也用这个数。
+/// 力度缺省（没有力度记号时的 note-on velocity）。拼试听输入（`view::playdoc` / `view::playsong`）时也用这个数。
 pub const DEFAULT_VELOCITY: f64 = 100.0;
 
 /// 混音选项（MIDI 导出与试听共用）。
@@ -288,7 +288,7 @@ fn strip_verse_prefix(text: &str) -> &str {
 }
 
 /// 第 `pass` 遍唱的字：段号对上的那段，没有就取副歌。`borrow`：这一格在第 `pass` 段整首最后一个字之后
-/// （这一段的词唱完了，副歌只写在第 1 段），借段号最小的、这一格写了字的那段——与投影档同一判据（`place/expand.ts::afterVerseEnd`）。
+/// （这一段的词唱完了，副歌只写在第 1 段），借段号最小的、这一格写了字的那段——与投影档同一判据（`dolce-layout-jianpu` `place/expand.rs::after_verse_end`）。
 fn lyric_of_pass(note: Option<&TimelineNote>, pass: f64, borrow: bool) -> Option<(String, bool)> {
     let lyrics = &note?.lyrics;
     if lyrics.is_empty() {

@@ -1,4 +1,4 @@
-//! 文本谱（番茄 / 有谱）→ `FanqieDoc` → `ScoreDoc`（同 `fanqie/parse.ts`）。
+//! 文本谱（番茄 / 有谱）→ `FanqieDoc` → `ScoreDoc`（TS 门面 `src/fanqie/parse.ts`）。
 //!
 //! 单趟字符扫描，不额外造 token 流。方言差异集中在 `dialect` 的 `DialectSpec` 里。三类行：
 //!   头部    `V:` `B:` `Z:` `D:` `P:` `J:`（番茄）/ `T:` `1=C4/4` `XL:` `BC:` …（有谱）

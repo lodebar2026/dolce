@@ -1,10 +1,9 @@
 //! 歌本切分用的三样 OCR（都走 [`CachedOcr`]，第二遍起读缓存）：整片检测 + 逐框读字、单字格认数字、整条重读。
-//! 对应 web `paddleocr.ts` 的 `recognizeRegion` / `recognizeNumerals` / `recognizeTexts`。
 use dolce_omr_core::image::{Binary, Rect};
 use dolce_omr_core::ocr::cache::CachedOcr;
 use dolce_omr_core::ocr::surface::{blit, fit_cell, Gray};
 
-/// 一个字：左缘（`cx`，沿用 TS 的名字，其实是字段起点）与右缘，页面像素。
+/// 一个字：左缘（`cx`，其实是字段起点）与右缘，页面像素。
 #[derive(Clone, Debug, PartialEq)]
 pub struct OChar {
     pub text: String,
@@ -21,7 +20,7 @@ pub struct OcrLine {
 }
 
 impl OcrLine {
-    /// 逐字位置与正文逐字对得上（TS 里 `chars.length === text.length` 的判断）。
+    /// 逐字位置与正文逐字对得上（逐字位置个数与正文字数相同）。
     pub fn chars_aligned(&self) -> bool {
         !self.chars.is_empty() && self.chars.len() == self.text.chars().count()
     }

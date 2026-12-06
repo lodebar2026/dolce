@@ -1,4 +1,4 @@
-//! jianpu-ly 的 `chords=` 行：LilyPond 和弦语法 ↔ 谱上印的文字（同 `jly/jlychords.ts`）。
+//! jianpu-ly 的 `chords=` 行：LilyPond 和弦语法 ↔ 谱上印的文字（TS 门面 `src/jly/jlychords.ts`）。
 //!
 //! 两个方向都用同一张表（读写对称），表外的后缀**保留原文**但写出时会报出来。
 //! 上游把这行原样塞进 `\new ChordNames { \chordmode { … } }`，token 就是 LilyPond 和弦语法：

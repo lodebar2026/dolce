@@ -85,7 +85,7 @@ pub struct Grace {
     pub bbox: Rect,
 }
 
-/// 落选的时值候选（计划 §2.8）：证据差一点没收（或勉强收了）的减时线、附点、增时线。满拍裁决只在这些候选里挑。
+/// 落选的时值候选：证据差一点没收（或勉强收了）的减时线、附点、增时线。满拍裁决只在这些候选里挑。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AltKind {
@@ -159,7 +159,7 @@ pub struct JpNum {
     /// 歌词里的英文词（段、字迹左缘、右缘）：认完弧后按拼写拆到罩着的空音上（`text::split_spanning_words`）
     #[serde(skip)]
     pub word_ext: Vec<(usize, f64, f64)>,
-    /// 歌词汉字的 OCR 候选（参照歌词互证选字用，TS `LyricHooks.rankAlts` / `regionOf` 读它）
+    /// 歌词汉字的 OCR 候选（参照歌词互证选字用，`todoc::reflyrics` 读它）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lyric_alts: Vec<LyricAlt>,
     /// 落选的时值候选（换候选用；TS 的 `JpNum` 没有这一项，读入时忽略）

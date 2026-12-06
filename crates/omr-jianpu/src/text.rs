@@ -1,4 +1,4 @@
-//! JM2 / JM4 文字：谱行之间的歌词行（切行、分段取条送 rec、对到音上）、页眉（标题、署名、曲号、调号、拍号、速度）。
+//! 文字：谱行之间的歌词行（切行、分段取条送 rec、对到音上）、页眉（标题、署名、曲号、调号、拍号、速度）。
 //!
 //! 行按像素的纵向投影切（顺着行带的斜率投影），已归了音符的墨（减时线、低音点）不算字。
 //! 字的分类、切音节、对音、页眉分类用 `omr-core::text`（与五线谱路线同一份）。
@@ -103,7 +103,7 @@ impl VRuns {
 
 /// 弧顶粘着上方的字（和弦字母的脚立在弧上、弧尾穿过字）：块的**下包络**（每列最低墨点）按相邻列落差切成平滑段，最长那段
 /// ≥1.2 字号宽、墨中位厚 ≤0.15 字号、两端比最高处低 ≥0.15 字号（拱形）就是弧；剩下的墨得从弧顶以上 0.3 字号起笔（字立在弧上）。
-/// 回弧的像素（段内每列最低墨点往上一个中位厚；底段整段不过 0.2 字号的列整段归弧）。不是这种块回空。TS `splitArcUnderGlyph` 同判据。
+/// 回弧的像素（段内每列最低墨点往上一个中位厚；底段整段不过 0.2 字号的列整段归弧）。不是这种块回空。
 fn under_glyph_arc(ink: &Ink, k: &Comp, num_h: f64) -> Vec<(i64, i64)> {
     let b = &k.rect;
     if b.w < num_h * 1.5 || b.h <= num_h * 0.8 || b.h > num_h * 2.0 {
@@ -331,17 +331,17 @@ fn read_line(ink: &Ink, claims: &Claims, ocr: &CachedOcr, slope: f64, y0: i64, y
     out
 }
 
-/// 歌词字复核的门：OCR 第一名比第二名高不了这么多（logit 差）就算把握不大（TS `omr/jianpu.ts::LYRIC_DOUBT_MARGIN` 同值）。
+/// 歌词字复核的门：OCR 第一名比第二名高不了这么多（logit 差）就算把握不大。
 pub const LYRIC_DOUBT_MARGIN: f32 = 0.7;
 
-/// 一行字的逐字候选：把握不大的汉字的中心 x；各汉字的前几名候选（中心 x、候选、得分），参照歌词选字用（TS `rankAlts`）。
+/// 一行字的逐字候选：把握不大的汉字的中心 x；各汉字的前几名候选（中心 x、候选、得分），参照歌词选字用。
 #[derive(Default)]
 struct LineRanks {
     doubt_xs: Vec<f64>,
     chars: Vec<(f64, Vec<String>, Vec<f32>)>,
 }
 
-/// 参照歌词选字时看 OCR 前几名（同 TS `rankTextChars(…, 10)`）。
+/// 参照歌词选字时看 OCR 前几名。
 const RANK_K: usize = 10;
 
 /// 同 [`read_line`]，各段分开回。`doubts` 给了：再取逐字前几名（同一条画面，走内容缓存），把握不大的汉字的中心 x 与各汉字的候选记进去。
@@ -470,7 +470,7 @@ struct Pending {
     syls: Vec<(usize, String, bool)>,
     /// 与 `syls` 对齐：音节里那个汉字的 OCR 候选、得分与字框
     alts: Vec<Option<CharAlts>>,
-    /// 逐音节的源框（识别模式按原位逐字叠加，同 TS 歌词单字的 `lyricRegions`）
+    /// 逐音节的源框（识别模式按原位逐字叠加）
     cells: Vec<TextRegion>,
     /// 英文词：(音下标, 字迹左缘, 右缘)，弧认完后按拼写拆（`split_spanning_words`）
     exts: Vec<(usize, f64, f64)>,
@@ -512,7 +512,7 @@ fn margin_label(chars: &[Ch], first_x: f64, h: f64) -> (Option<String>, &[Ch]) {
     if !chars.get(j).is_some_and(|c| is_han(c.ch) || "“‘\"".contains(c.ch)) {
         return (None, chars);
     }
-    // 带序号的副歌标签「(副一)」「(副二)」照原样记成行首标签（同 TS `SIDE_LABEL_RE`，分得出几段副歌）；
+    // 带序号的副歌标签「(副一)」「(副二)」照原样记成行首标签（分得出几段副歌）；
     // 只有「(副)」「(副歌)」、或不带括号的「副」是边注、不记（青年诗歌 190、192、198、200、202）
     if c.ch == '副' {
         let close = chars[i + 1..j].iter().any(|d| ")）".contains(d.ch));
@@ -803,7 +803,7 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             if lr.syls.is_empty() {
                 continue;
             }
-            // 英文按词左缘对位（同 TS：音节起始 x 对音心；长词的字心常落到后一个音上，`dear` 罩着 `1̲ 1̲`）
+            // 英文按词左缘对位（音节起始 x 对音心；长词的字心常落到后一个音上，`dear` 罩着 `1̲ 1̲`）
             let latin = |s: &dolce_omr_core::text::lyrics::Syl| s.text.chars().any(|c| c.is_ascii_alphabetic()) && !s.text.chars().any(is_han);
             let at0 = align(&lr.syls.iter().map(|s| if latin(s) { s.x - s.w / 2.0 } else { s.x }).collect::<Vec<_>>(), &note_xs);
             // 一个英文词底下罩着几个没人认领的音（整词印在两三个音底下、没印连字符）：等弧认完再按拼写切（`split_spanning_words`），
@@ -818,7 +818,7 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
                 .iter()
                 .zip(&at)
                 .map(|(s, &k)| {
-                    // 英文音节后面印着连字符（接下一个音节）的，字后带「-」（同 TS，写出端转 `\-`）
+                    // 英文音节后面印着连字符（接下一个音节）的，字后带「-」（写出端转 `\-`）
                     let hy = matches!(s.syllabic, dolce_omr_core::text::lyrics::Syllabic::Begin | dolce_omr_core::text::lyrics::Syllabic::Middle);
                     let text = if hy { format!("{}-", s.text) } else { s.text.clone() };
                     (note_ix[k], text, s.text.chars().any(is_han) && ranks.doubt_xs.iter().any(|&x| (x - s.x).abs() <= s.w / 2.0 + 0.5))
@@ -858,7 +858,7 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             pend.push(Pending { syls, alts, cells, exts, label: lr.label, region, ratio, gap: (y0 - ya) as f64 });
         }
         // 与同谱行别的歌词行错开、字不落在音下的一行是夹在谱行间的普通文字（青年诗歌 16《神圣罗曼史》第 4 行词下
-        // 「(副歌接下一页 注：…)」只有 0.42，同行四段词都是 1.00；同 TS `misaligned`）。只比同一谱行：四声部谱的词对的是另一声部的音，整行几段一起低
+        // 「(副歌接下一页 注：…)」只有 0.42，同行四段词都是 1.00）。只比同一谱行：四声部谱的词对的是另一声部的音，整行几段一起低
         let ratios: Vec<Option<f64>> = pend.iter().map(|p| p.ratio).collect();
         let misaligned = |k: usize| {
             let Some(a) = ratios[k].filter(|&a| a < 0.6) else { return false };
@@ -928,10 +928,10 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
     stanzas(ink, &claims, rows, notes, labels, ocr, &stanza_lines, stanza_regions, footnotes, post);
 }
 
-/// 剔伪段（同 TS）：谱行下方的噪声、记号（弧与「渐慢 rit.」凑成的一截，迦南 1775）被当成额外的一段词。真段有字的谱行横跨全曲：
+/// 剔伪段：谱行下方的噪声、记号（弧与「渐慢 rit.」凑成的一截，迦南 1775）被当成额外的一段词。真段有字的谱行横跨全曲：
 /// 有字谱行数不到主段（有字谱行最多的那段）一半的，在它出现的那一行还得是完整一行——字数到主段同一谱行的六成——才留
 /// （多段谱的第 2..N 段只印在主歌那几行）。主段是汉字词的只比汉字数（拉丁碎字凑不成一行中文词）。
-/// 段号漏读补齐（同 TS `lyrics.verseLabelFill`）：一谱行上读出来的阿拉伯段号（≥2 个）都恰好是「行序+1」、印法（后缀）一样，
+/// 段号漏读补齐：一谱行上读出来的阿拉伯段号（≥2 个）都恰好是「行序+1」、印法（后缀）一样，
 /// 这一行上别的歌词行没读出号的也照「行序+1」补上——号常与首字或连谱号粘着、读丢（新编赞美诗·四声部 2《三一来临歌》「4圣」）。
 fn fill_verse_labels(labels: &mut [Vec<String>]) {
     for ls in labels.iter_mut() {
@@ -1016,7 +1016,7 @@ fn drop_pseudo_verses(notes: &mut [RowNotes], labels: &mut [Vec<String>], region
     }
 }
 
-/// 曲中斜杠式转拍号（同 TS `meter.slashInline`，选本 376 副歌行首的小号「4/4」）：斜笔（墨都落在从右上到左下的对角带里）左右各贴一个
+/// 曲中斜杠式转拍号（选本 376 副歌行首的小号「4/4」）：斜笔（墨都落在从右上到左下的对角带里）左右各贴一个
 /// 同高的块，右下方紧挨着正常大小的音（那一行的首音；页眉里「G调 6/8」离谱行两个字号开外，不算），同高处没有本行的音。
 /// 两头按数字读成合法拍号（分子 1~16，分母 2 / 4 / 8 / 16）才收，锚到右边第一个音上。
 pub fn slash_meters(ink: &Ink, rows: &[RowFrame], notes: &mut [RowNotes], ocr: &CachedOcr) {
@@ -1085,7 +1085,7 @@ pub fn slash_meters(ink: &Ink, rows: &[RowFrame], notes: &mut [RowNotes], ocr: &
     }
 }
 
-/// 曲中叠排的转拍号（同 TS `meterCandidates`，诗歌本 714 混合拍小节线后的「3/4」）：一道与数字同宽量级的短横（分数线），
+/// 曲中叠排的转拍号（诗歌本 714 混合拍小节线后的「3/4」）：一道与数字同宽量级的短横（分数线），
 /// 正上、正下各紧贴一个字号相当的数字块，都不宽过分数线一半以上；分子、分母各自在同一高度左右 4.5 字号内都有别的数字的，
 /// 是四声部谱夹在两声部之间的减时线，不算。读成合法拍号才收；分母常被当成一个带减时线的音，摘掉。锚到右边第一个音上。
 pub fn stacked_meters(ink: &Ink, rows: &[RowFrame], notes: &mut [RowNotes], ocr: &CachedOcr) {
@@ -1155,7 +1155,7 @@ pub fn stacked_meters(ink: &Ink, rows: &[RowFrame], notes: &mut [RowNotes], ocr:
     }
 }
 
-/// 一个英文词底下罩着几个没人认领的音（整词印在两三个音底下、没印连字符）：按拼写切成那么多段（同 TS `splitSpanningWords`）。
+/// 一个英文词底下罩着几个没人认领的音（整词印在两三个音底下、没印连字符）：按拼写切成那么多段。
 /// 罩住 = 音的中心落在词的字迹范围里；没人认领 = 本段这个音上没字、不是休止、不是弧 / 延音线的后续音（那是一字多音，本就该空着，
 /// `every` 罩着 `2·⌒1̲`）。词心可能落在后一个音上（对音按就近）：往左把字迹范围里空着、不是后续音的也收进来。
 /// 罩着的音比切得出的段多（`cono` 罩着 `6̲ 5̲ 6̲`）：从左取能切出的段数，剩下的是一字多音。弧要先认完，故在认弧之后做。
@@ -1217,7 +1217,7 @@ pub fn split_spanning_words(notes: &mut [RowNotes]) {
 
 /// 一段字里的跳转记号：整段是记号，或含汉字的段末尾带一个写全的（`远。Fine`、`D.C.`），
 /// 或段头一个写全的、后面紧接着词（`D.C.感恩祂爱`：小字记号写在反复回去那句词的左上角，读进同一段）。
-/// 回 (记号, 起始 x, 段里要拿掉的字区间)。`D.S. al Fine` 记成 `D.S.`（同 TS `normalizeJump`：收尾 Fine 由写出端推）。
+/// 回 (记号, 起始 x, 段里要拿掉的字区间)。`D.S. al Fine` 记成 `D.S.`（收尾 Fine 由写出端推）。
 fn jump_in(seg: &[Ch]) -> Option<(&'static str, f64, std::ops::Range<usize>)> {
     let text: String = seg.iter().map(|c| c.ch).collect();
     let m = chords::JUMP.find_iter(&text).next()?;
@@ -1375,7 +1375,7 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
         let text: String = seg.iter().map(|c| c.ch).collect();
         let (xa, xb) = (seg.first().map_or(0.0, |c| c.x0), seg.last().map_or(0.0, |c| c.x1));
         let region = TextRegion { text: text.clone(), bbox: Rect::new(xa, y0 as f64, xb - xa, (y1 - y0 + 1) as f64), chars: Vec::new() };
-        // 「注：…」起头的整段是页脚注：从这一行起，行距不过 1.5 倍行高的接续行并成一条；隔开的下一个「注」另起一条（同 TS stanzas.ts）
+        // 「注：…」起头的整段是页脚注：从这一行起，行距不过 1.5 倍行高的接续行并成一条；隔开的下一个「注」另起一条
         if FOOTNOTE.is_match(text.trim_start()) || footnotes.len() > notes_before {
             let t = text.trim().to_string();
             if FOOTNOTE.is_match(&t) {
@@ -1870,6 +1870,10 @@ fn head_dynamic(text: &str) -> bool {
     !rest.is_empty() && (words::dynamic(&rest).is_some() || (rest.chars().count() <= 3 && rest.chars().all(|c| c.is_ascii_lowercase())))
 }
 
+/// 页眉：首行谱以上 DBNet 检行、逐行读字，按内容认调号（`1=bB`、`D4/4`、中文调名 [`bare_key`]、与拍号同排的光调名字母）、
+/// 拍号、节拍器、纯数字曲号；叠排拍号按「上下两个等高数字、横向对齐」另认（分子读成 8 的按 3，分母只认 2 的幂）；
+/// 其余交 `omr-core::text::header` 分标题与署名，印在标题左边、不低于标题的署名记左上。
+/// 首行谱头顶三个字号以内的和弦行、力度（[`head_dynamic`]）不进页眉；节拍器后连印的汉字表情只取前段认速度。
 pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: &mut RecognizedScore) {
     let w = ink.w() as f64;
     let top = rows[0].top_at(w / 2.0);
@@ -2015,7 +2019,7 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
         .collect();
     let mixed_word = lines.iter().any(|l| l.text.contains("混合拍"));
     for l in lines {
-        // 书眉「青年诗歌—015」「青年诗歌073」「018青年诗歌」：书名带页码，不当标题、也不记曲号（是页码：13 首印在 18 页、53 首在 58 页；同 TS）
+        // 书眉「青年诗歌—015」「青年诗歌073」「018青年诗歌」：书名带页码，不当标题、也不记曲号（是页码：13 首印在 18 页、53 首在 58 页）
         if BOOK_NUMBER.is_match(&l.text) || (RUNNING_HEAD_NODASH.is_match(&l.text) && one_side(&l)) {
             // 书眉在页顶：整行在最大那行字（标题）顶上（署名「戴克斯曲1861」「合译1932」与标题同排或在下面）
             // 书眉框缩在页面一侧、中线在标题上部（det 把大号斜体页码的框撑到与标题一样高、两框交叠一截：青年诗歌 21「青年诗歌021」）
@@ -2151,7 +2155,7 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
             score.title = Some(c[2].trim().to_string());
         }
         for c in &cs {
-            // 引题：标题上方印一行汉字、以破折号引出标题（青年诗歌 77、125「新耶路撒冷——」，同 TS subtitle.leadIn），不与标题居中；
+            // 引题：标题上方印一行汉字、以破折号引出标题（青年诗歌 77、125「新耶路撒冷——」），不与标题居中；
             // 破折号 det 没框进去，看框右边两个字宽里有没有一道横墨，有就补回「——」记副标题
             let (cx0, cy0, cw, ch) = c.rect;
             if !std::ptr::eq(c, t) && score.subtitle.is_none() && cy0 + ch <= t.rect.1 && c.text.trim().chars().all(is_han) && c.text.trim().chars().count() >= 2 && dash_between(ink, cx0 + cw, cx0 + cw + ch * 2.2, cy0, cy0 + ch) {
@@ -2171,11 +2175,11 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
                         cc > pc && pc > t.rect.1 + t.rect.3 / 2.0 && cc - pc <= p.rect.3.max(c.rect.3) * 1.5
                     })
                 } => score.subtitles_more.push(c.text.clone()),
-                // 汉字表情、速度说明（「中速」「稍快」「中速潇酒地」）：没有职能字，不是署名（同 TS，不收）
+                // 汉字表情、速度说明（「中速」「稍快」「中速潇酒地」）：没有职能字，不是署名（不收）
                 Some(CreditType::Composer) | Some(CreditType::Lyricist) | Some(CreditType::Arranger)
                     if c.text.chars().all(|ch| is_han(ch) || ch.is_whitespace()) && !c.text.chars().any(|ch| "词詞曲译譯编編作配撰".contains(ch)) && c.text.chars().any(|ch| "速快慢地".contains(ch)) => {}
                 Some(CreditType::Composer) | Some(CreditType::Lyricist) | Some(CreditType::Arranger) => {
-                    // 整块印在标题左边的署名记左上（同 TS：只比横向，左栏往下排到标题下面的几行也算，马槽歌、三一来临歌）
+                    // 整块印在标题左边的署名记左上（只比横向，左栏往下排到标题下面的几行也算，马槽歌、三一来临歌）
                     let left_of = c.rect.0 + c.rect.2 <= t.rect.0;
                     // 英文名与括号年份之间 CTC 不吐空格（`Brian Doerksen(2002) 词曲`）
                     let t = NAME_YEAR.replace(&c.text, "$1 ($2)").into_owned();
@@ -2194,7 +2198,7 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
     } else if let Some((n, _, _)) = number {
         score.number = Some(n);
     }
-    // 页眉区挂逐字位置：区里的字数与落在区里的那几个 det 框的字数对得上才挂（识别模式逐字对位，同 TS `TextRegion.chars`）
+    // 页眉区挂逐字位置：区里的字数与落在区里的那几个 det 框的字数对得上才挂（识别模式逐字对位）
     // 接续行合成的一条（署名「…&」接下一行）罩着上下两行：按行从上到下、行内从左到右排
     for r in score.header_regions.iter_mut() {
         let mut boxes: Vec<&(Rect, Vec<crate::result::RegionChar>)> = line_chars
@@ -2261,7 +2265,7 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
             *c = AMP.replace_all(c, " & ").into_owned();
         }
     }
-    // 署名里的空当（同 TS spaceIfGap，回源图量墨列）：名字与职能词之间（「林婉容 词曲」有、沧海一声笑「黄 霑作词」没有）、
+    // 署名里的空当（回源图量墨列）：名字与职能词之间（「林婉容 词曲」有、沧海一声笑「黄 霑作词」没有）、
     // 全是汉字的署名里两个人名之间（「刘廷芳 杨荫浏合译」）。两字之间最长的空白列比本框字间空白中位宽出八成、又够 0.2 字高才补
     let regions = score.header_regions.clone();
     for c in score.credits.iter_mut().chain(score.credits_top_left.iter_mut()) {
@@ -2333,7 +2337,7 @@ pub fn header(ink: &Ink, rows: &[RowFrame], num_h: f64, ocr: &CachedOcr, score: 
 }
 
 /// 拉开字距排的书法体标题，det 只框到其中几个字（青年诗歌 98「唯　一　的　愛」只框到「的愛」：「唯」整个漏、「一」只是一道扁横）。
-/// 同 TS `extendSpacedTitle`：页上最大一号的纯汉字框，两侧同一排上不落在任何 det 框里的墨按横向交叠并成字列，从框边往外逐列收
+/// 字距拉开的标题补全：页上最大一号的纯汉字框，两侧同一排上不落在任何 det 框里的墨按横向交叠并成字列，从框边往外逐列收
 /// （列中线在框的纵向范围里、上下不出框三成字高、不高过一点二字高，宽或高够四成字高，与当前边缘的空当不过四个字高）；
 /// 收到了连同原框重新读，读出的汉字数正好是原来的加上新收的列数才换——读不齐宁可不动。
 fn extend_spaced_title(ink: &Ink, ocr: &CachedOcr, num_h: f64, lines: &mut [WordLine]) {
@@ -2395,7 +2399,7 @@ fn key_name(f: i32) -> String {
     NAMES[(f + 7).clamp(0, 14) as usize].to_string()
 }
 
-/// 调号的单字符读法（同 TS `keyByGlyphs` 锚点一）：页眉里首行谱以上、标题中线左边的字号大小的块中找「=」——两道上下对齐的扁横，
+/// 调号的单字符读法：页眉里首行谱以上、标题中线左边的字号大小的块中找「=」——两道上下对齐的扁横，
 /// 左边紧挨一个读得出 1（或就是一根细竖）的块（`二` `三` 的横笔、`♩=95` 的 `=` 靠这条挡掉）；也有反着印的 `C=1`。
 /// 音名组取 `=` 另一侧紧挨着的至多四块（衬线体 E 断成三块再加上标 ♭），碰到拍号的分数线或比字宽的空当就停。
 fn key_by_glyphs(ink: &Ink, ocr: &CachedOcr, x_max: f64, y_min: f64, y_max: f64, num_h: f64) -> Option<i32> {
@@ -2467,7 +2471,7 @@ fn key_by_glyphs(ink: &Ink, ocr: &CachedOcr, x_max: f64, y_min: f64, y_max: f64,
     None
 }
 
-/// 读调号的音名组（同 TS `readKeyGroup`）：底边比其余块高出两成字高、竖长、形状判得出 ♭ / ♯ 的是上标升降号，其余并成一条送读，
+/// 读调号的音名组：底边比其余块高出两成字高、竖长、形状判得出 ♭ / ♯ 的是上标升降号，其余并成一条送读，
 /// 读出一个音名（可带升降号）才算。上标号形状看反的（出了五度圈）翻过来。
 fn read_key_group(ink: &Ink, ocr: &CachedOcr, group: &[Rect]) -> Option<i32> {
     let lowest = group.iter().map(|g| g.bottom()).fold(f64::MIN, f64::max);
@@ -2794,7 +2798,7 @@ pub fn chords_above(ink: &Ink, row: &RowFrame, vruns: &VRuns, rn: &mut RowNotes,
             }
         }
         // 段落词与力度：和弦带也是上一行歌词带的下半截，段落方框（`Chorus`、「(副歌)」）、整块的力度常印在这里（首行上方带除外：
-        // 那里收的多是页眉与音符上方的碎块，读出的噪声足以凑成段落词，同 TS）
+        // 那里收的多是页眉与音符上方的碎块，读出的噪声足以凑成段落词）
         if y_min > 0.0 {
             let x_of = |i: usize| chars.get(i).map_or(0.0, |c| c.x0);
             let cn = CN_SECTION.find(&text).map(|m| (m.start(), m.end(), "(副歌)".to_string()));
@@ -2966,7 +2970,7 @@ fn place_upper_chords(rn: &mut RowNotes, upper: Vec<ChordCand>) {
     }
 }
 
-/// 段落词落位（同 TS）：标记框略偏左于段首音，按 x 找起点音再退回本小节首音；退到休止就停（弱起进段从休止后那个音起）。
+/// 段落词落位：标记框略偏左于段首音，按 x 找起点音再退回本小节首音；退到休止就停（弱起进段从休止后那个音起）。
 fn place_section(rn: &mut RowNotes, x: f64, word: String) {
     let nums = &mut rn.nums;
     let num_h = median(&nums.iter().map(|n| n.bbox.h).collect::<Vec<_>>(), 1.0);
@@ -2997,7 +3001,7 @@ fn dash_beat(n: &crate::result::JpNum, x: f64) -> Option<f64> {
     rs.iter().enumerate().rev().find(|(_, r)| x >= r.x - r.w * 0.5 && x <= r.x + r.w * 0.75).map(|(k, _)| (1 + k) as f64 / (1 + n.augment) as f64)
 }
 
-/// 和弦落到音上（TS `chordline.ts::placeChords` 同判据）。比较基准取**左缘**：和弦的左缘习惯对齐所辖音的左缘。
+/// 和弦落到音上。比较基准取**左缘**：和弦的左缘习惯对齐所辖音的左缘。
 /// 夹在两音之间的：明显贴右邻（0.65 以后）归右邻；0.35 以后、中间隔着小节线、左缘已到线前 0.3 字号以内的是下一小节的强拍和弦
 /// （下一小节首音另有自己的和弦时不动）；其余挂左音 + 拍内偏移。同一音已有和弦：落在本音时值之内的记拍位（长音里换和弦），
 /// 长音上方挤着的依次挂到增时线上，再不然顺延给右邻空位（限一格）；同名的不重挂。

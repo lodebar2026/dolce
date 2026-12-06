@@ -1,4 +1,4 @@
-//! Muse `.jcx` 的字节 ↔ 文本（TS `common/jcxcodec.ts` 照搬；说明书「Muse 保存的文件格式」）：
+//! Muse `.jcx` 的字节 ↔ 文本（说明书「Muse 保存的文件格式」）：
 //!
 //! - `%MUSE2` 开头：3.1 以前的版本存的，简体中文版 GBK、繁体中文版 BIG5；
 //! - `%MUSE3` 开头：3.1 起存的，固定 UTF-8。3.1 以前的 Muse 打不开（乱码）。
@@ -9,6 +9,7 @@
 //! 解码用 encoding_rs（与浏览器 `TextDecoder` 同一套 WHATWG 编码表）。GBK 写出照 TS 的做法建反查表：
 //! 逐个双字节码（首字节 0x81–0xFE、尾字节 0x40–0xFE 除 0x7F）解一遍，解成单个字的记下、先到先得——
 //! 不用 encoding_rs 的 GBK 编码器：它把 € 写成单字节 0x80、能写出 18 个解码时并不还原的私用区字，与 TS 写出的字节不同。
+//! Node 的 ICU 解码器 GBK / BIG5 不全照 WHATWG（BIG5 HKSCS 段出私用区字、坏尾字节不出替换字符）；这里与浏览器一致，Node 命令行读这类字节的结果也就同浏览器。
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

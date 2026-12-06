@@ -77,7 +77,7 @@ pub fn ellipse_open(data: &[u8], w: usize, h: usize, rx: i32, ry: i32) -> Vec<u8
     out
 }
 
-/// 方形结构元 (2r+1)² 的膨胀（`dilate`）或腐蚀，就地写回。积分图按 i32 整型精确累加（同 TS 的 `Integral`）。
+/// 方形结构元 (2r+1)² 的膨胀（`dilate`）或腐蚀，就地写回。积分图按 i32 整型精确累加。
 pub fn box_morph(data: &mut [u8], w: usize, h: usize, r: usize, dilate: bool) {
     let sw = w + 1;
     let mut s = vec![0i32; sw * (h + 1)];

@@ -1,7 +1,11 @@
-//! SMuFL（Bravura）字形码位与元数据，照 `src/smufl/smufl.ts`。
+//! SMuFL（Bravura）字形码位与元数据。
 //!
 //! 元数据（`bravura_metadata.json`）只读两张表：`glyphBBoxes`（紧包围盒，乐谱坐标、y 向上、单位 staff space）
 //! 与 `glyphsWithAnchors`（锚点）。字体盒（ascent / descent）一概不用——Bravura 的全局盒约 4 em，见 CLAUDE.md。
+//!
+//! ⚠ `bBoxNE` / `bBoxSW` 是**乐谱坐标**：y 向上为正，`NE[1]` 是墨迹上缘、`SW[1]` 是下缘（多半 ≤ 0）；
+//! 页面 `Rect` 是 y 向下、`top < bottom`。两者反号且 top / bottom 对调——拿元数据直接当页面盒，整个记号会挪到基线下方一截，
+//! 延长号、重音、Segno、连音数字的避让全偏（多让三四个点，或数字飘在括线上方）。取页面墨迹盒一律走 `prims::music_ink`。
 
 use std::collections::HashMap;
 

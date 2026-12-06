@@ -6,13 +6,13 @@ export type SystemOp = { merge: number } | { split: { system: number; row: numbe
 
 type LrtbBox = { left: number; right: number; top: number; bottom: number };
 
-/** 核对视图用到的一行谱：五条线的 y、各小节的右线与里面各音的框（TS 的 `model.ts::Staff`、Rust 核对 JSON 都满足）。 */
+/** 核对视图用到的一行谱：五条线的 y、各小节的右线与里面各音的框（Rust 核对 JSON 的形状）。 */
 export interface ReviewStaff {
   readonly lineYs: readonly number[];
   readonly bars: readonly { readonly right: number; readonly notes: readonly { readonly box: LrtbBox }[] }[];
 }
 
-/** 核对视图用到的一页结构（TS 的 `SPage`、Rust 核对 JSON 都满足）。 */
+/** 核对视图用到的一页结构（Rust 核对 JSON 的形状）。 */
 export interface ReviewPageGeom {
   readonly staves: readonly ReviewStaff[];
 }
@@ -20,7 +20,7 @@ export interface ReviewPageGeom {
 /**
  * 编辑器（`omrctl.ts`：点谱行菜单 `staffRowAt`、对照视图 `renderStaffPages`、关联表 `staffAssignment`）从整曲结果里读的只有系统表：
  * 各系统在哪一页、由哪几行谱组成。系统里的谱行、页对象与 `pages[].result.page` 里的是**同一个对象**（按引用比）。
- * TS 识别路的 `StaffScore` 原样满足；Rust 那一路由 `omrrust/adapter.ts` 按核对 JSON 拼出。
+ * 由 `omrrust/adapter.ts` 按 Rust 会话的核对 JSON 拼出。
  */
 export interface ReviewGeometry {
   readonly systems: readonly { readonly page: ReviewPageGeom; readonly sys: { readonly staves: readonly ReviewStaff[] } }[];
@@ -67,7 +67,7 @@ export interface StaffReviewResult<P extends StaffReviewPage = StaffReviewPage> 
   markBoxes: Map<string, MarkBox>;
   /** 各系统各谱行现在指派到第几个声部行（`buildScore` 的结果；关联表的初值） */
   assignment(): number[][];
-  /** 按新的指派（`slots[系统][谱行]`，-1 忽略）重建 MusicXML，不重跑识别（Rust 会话是异步的，TS 各路同步回） */
+  /** 按新的指派（`slots[系统][谱行]`，-1 忽略）重建 MusicXML，不重跑识别（Rust 会话是异步的） */
   rebuild(slots: number[][]): Rebuilt | Promise<Rebuilt>;
   /** 改系统切分（合并 / 拆开，`score.ts::restructureSystems`）后按自动指派重建，不重跑识别；做不了返回 null */
   restructure?(op: SystemOp): Rebuilt | null | Promise<Rebuilt | null>;

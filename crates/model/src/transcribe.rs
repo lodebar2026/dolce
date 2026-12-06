@@ -1,4 +1,4 @@
-//! 转记（同 `src/model/transcribe.ts`）：实际音高不动，只把全曲统一到目标首调，并按指定规则重算唱名与升降号。
+//! 转记（TS 门面 `src/model/transcribe.ts`）：实际音高不动，只把全曲统一到目标首调，并按指定规则重算唱名与升降号。
 
 use crate::doc::*;
 use crate::edit::{key_alter, midi_of_pitch, respell_measure, EditHooks};

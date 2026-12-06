@@ -125,7 +125,8 @@ function pdfium(): Promise<void> {
   return pdfiumReady;
 }
 
-/** 打开请求体（`u32 个数` 后逐个 `u32 长度` + 字节，小端，同 `dolce-omr::handle::split_files`）里有没有 `%PDF` 开头的文件。 */
+/** 打开请求体（`u32 个数` 后逐个 `u32 长度` + 字节，小端，同 `dolce-omr::handle::split_files`）里有没有 `%PDF` 开头的文件。
+ *  有才取 PDFium：图片的取数、二值化、识别都不经 PDFium，只认图片时省下这一份下载。 */
 function hasPdf(body: Uint8Array): boolean {
   const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
   if (body.byteLength < 4) return false;

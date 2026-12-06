@@ -1,4 +1,4 @@
-//! 文本及符号（M4）：文字行（[`lines`]）→ 分类与归属（[`classify`]）；页眉另走文字检测（[`header`]）。
+//! 文本及符号：文字行（[`lines`]）→ 分类与归属（[`classify`]）；页眉另走文字检测（[`header`]）。
 //! 这里只定「是什么、归哪一行谱、在哪个 x」；挂到哪个音在整曲拼接时按 x 定（[`crate::song`]）。
 pub mod classify;
 pub mod header;
@@ -20,7 +20,7 @@ pub struct PageText {
     pub credits: Vec<Credit>,
     /// 各条带切出的行（排查与核对用）。
     pub bands: Vec<lines::Band>,
-    /// 落在字行里的假符头（M4 4.7：由页识别从音符里摘掉）。
+    /// 落在字行里的假符头（由页识别从音符里摘掉）。
     pub false_heads: Vec<lines::FalseHead>,
     /// 各行谱左边印的声部名（与 `staves` 同序；分谱、总谱系统开头的「扬琴」「Violin」），没有为 None。
     pub labels: Vec<Option<String>>,

@@ -1,8 +1,24 @@
-//! `.jpwabc` → `ScoreDoc`（同 `model/fromjpw.ts`）。
+//! `.jpwabc` → `ScoreDoc`（TS 门面 `src/model/fromjpw.ts`）。
 //!
 //! 两步：源文 → 源文小节（`SrcMeasure`，歌词按它数小节，照原 JP-Word 口径）；源文小节 → 模型（每根小节线都切小节、
 //! 空小节的线并进下一小节左线、换行记「之后」再翻成「起」、倚音作独立 grace 元素）。
-//! TS 按对象身份记的（小节 → 之后换行、源文音符 ← 歌词）这里改按下标。
+//! 按对象身份记的（小节 → 之后换行、源文音符 ← 歌词）一律按下标记。
+//!
+//! ## 判据（规范与反例见 `docs/格式/jpwabc.md` §4）
+//!
+//! - **曲首就写 `|:`** 不另开空小节，否则歌词整体错后一小节。`|:|` 连写在源文小节里是一个空小节，落模型时并进下一小节左线；
+//!   **歌词落点不数它**（`assign_lyrics`、重排的锚点表同此）：写出端按模型小节数本来就不含它，读入端数了的话 `W1@1,2` 落空、词整体早一格。
+//! - **歌词段锚点 `W2@m,n` 的小节序号**：只有小节**中间**的换行才算开出一个小节，小节末的不算；与写出端（`write.rs` 的歌词锚点）必须同口径。
+//! - **`$` 写在小节中间**（弱起谱的乐句尾）：小节级换行照「这一小节之后」记一份，另在前一个和弦上记 `Chord.lineBreakAfter`；
+//!   `$ |` 与 `| $` 不区分，换行一律落在小节线之后。
+//! - 曲中转拍号 `4/4`、转调 `"1=G"`（同步更新调号状态）、倚音 `{6,}` 用词法里已有的 token 往返（原版 JP-Word 读到会忽略、不报错）。
+//! - **不填绝对音高**（`.jpwabc` 只有度数），导出 MusicXML 由投影层按度数 + 调号推；度数换音名按**调号拼写**，不按 fifths
+//!   （否则 `1=#C` / `1=bD` / `1=#F` / `1=bG` 排不出来）。
+//! - **一房二房没有写法，读入时推**（`infer_endings`，没有 `.Repeat` 时）：只等长不算，结尾的「阿们」不算。
+//! - 演唱顺序：有 `.Repeat` 照它；没有时有 `|: :|` 的照反复记号推（`view::playsong::play_data_of`，用户定），都没有就按段数整曲逐遍。
+//!   推出来的顺序不置 `hasRepeat`，写出端不另补 `.Repeat`（往返定点）。
+//! - 词曲一条写了多行（`作词：…\n作曲：…`）：作者条为 123 的 `C:` 拼成一行，行视图取 credit 原文照分行。
+//! - 不读 `SubTitle` 与文字型 `Expression`；多于音符数的歌词音节在 `assign_lyrics` 截掉。
 
 use super::file::{JpwFile, Section};
 use super::lex::{JpwTok, JpwToken};
@@ -673,7 +689,6 @@ fn new_measure(n: usize) -> Measure {
     Measure { number: (n + 1).to_string(), ..Default::default() }
 }
 
-/// 照原 `fromscore.ts::convertPart`（非 `forMusicXml`）
 fn build_part(src: &[SrcMeasure], ids: &mut IdGen, marks: &mut Vec<Mark>) -> Part {
     let mut part = Part { id: "P1".into(), ..Default::default() };
     // 各小节「之后」的换行（TS 按小节对象记，这里与 `part.measures` 平行；在建的小节另记）

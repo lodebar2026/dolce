@@ -1,4 +1,4 @@
-//! JP-Word `.jpwabc`（TS `jpword/`、`model/fromjpw.ts`、`model/tojpw.ts`）。
+//! JP-Word `.jpwabc` 的读写（TS 门面 `jpword/`、`model/fromjpw.ts`）。
 //!
 //! - [`lex`]：`.Voice` 正文的词法（`lexVoice` / `parseVoiceText`）
 //! - [`mod@file`]：分节文件与各节解析（`JpwFile`）

@@ -388,7 +388,7 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
         }
     }
     let min_area = (sp * sp * 0.06).max(4.0) as usize;
-    // 本页没认出封闭的空心头就不找（TS 同：头盒照本页二分头定）
+    // 本页没认出封闭的空心头就不找：头盒照本页二分头定
     if !taken.iter().any(|(h, _)| h.kind == HeadKind::Half) {
         return Vec::new();
     }

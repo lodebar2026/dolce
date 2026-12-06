@@ -1,5 +1,4 @@
 //! 第一遍逐页扫描：版面几何 + 页脚页码 OCR + 标题候选 OCR + 像目录的页整页 OCR。只留几何与文字，不留像素。
-//! 对应 web `omr/booksplit/scan.ts`。
 use crate::book::layout::{analyze_page, box_of, footer_words, is_music_band, is_title_candidate, page_comps, rects_box, Band, PageComps, PageLayout};
 use crate::book::ocr::{numerals, region, reread, OcrLine};
 use crate::book::source::PageImage;

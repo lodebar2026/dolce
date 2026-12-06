@@ -21,7 +21,8 @@ pub struct TimeSigStyle {
     pub rule_length_ratio: Option<f64>,
 }
 
-/// 数字墨迹与分数线墨迹之间的净距 ÷ 拍值字号。
+/// 数字墨迹与分数线墨迹之间的净距 ÷ 拍值字号。竖向只认拍值字号、上下对称：按某一档数字大小反算的「基线 ÷ H」比例常量，
+/// 换到混排的 0.75 H 数字就散架（两个数字挤到一处、分数线压在下数字上）。分数线长度同理要按数字另给（`rule_length_ratio`）。
 pub const TIME_SIG_GAP_EM: f64 = 1.0 / 9.0;
 pub const TIME_SIG_DIGIT_RATIO: f64 = 0.5625;
 pub const TIME_SIG_RULE_LENGTH_RATIO: f64 = 0.28125;

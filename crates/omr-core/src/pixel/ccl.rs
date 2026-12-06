@@ -1,8 +1,8 @@
 //! 对应 `src/omrkit/ccl.ts::connectedComponents`：墨（值为 1）的 8 邻接块，按行游程并查集。
-//! 块号照「块首像素的光栅序」发（并查集总挂到小号上，根就是块里光栅序最早的那段），与 TS 一致。
+//! 块号照「块首像素的光栅序」发（并查集总挂到小号上，根就是块里光栅序最早的那段），结果确定。
 
 /// 返回扁平块表 `[id, x, y, w, h, area, cx, cy] * n`；`labels` 写标号图（0 = 背景，块号 = 下标 + 1）。
-/// 面积、质心按 f64 照 TS 的累加次序算，结果逐位相同。
+/// 面积、质心按 f64、固定累加次序算，结果逐位确定。
 pub fn connected_components(data: &[u8], w: usize, h: usize, min_area: f64, labels: &mut [i32]) -> Vec<f64> {
     labels.fill(0);
     let mut ry: Vec<u32> = Vec::new();

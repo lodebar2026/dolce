@@ -695,6 +695,7 @@ fn spread_over(slots: &mut [Slot], ia: usize, ib: usize, need_min: f64, need_har
 }
 
 /// 本小节里的连音组跨度 [组首, 组尾音的终点)，各声部重叠的并成一段；跨小节、零长的不算。
+/// 段内 x 随时间线性走、只在组首组尾与外部拍位对齐：逐拍位累加时，三连音八分与另一声部的普通八分合成四个槽、各被歌词撑开，三个音一疏一密。
 fn tuplet_spans(score: &StaffLayout, mi: usize) -> Vec<Span> {
     let mut raw: Vec<Span> = Vec::new();
     for p in part_ids(score) {
@@ -851,7 +852,16 @@ fn print_sets(score: &StaffLayout, input: &LayoutInput) -> (HashSet<usize>, Hash
     (preferred, hard, forced)
 }
 
-/// 计算每小节自然宽度 + 按页宽断行，返回起行的小节序号（含 0）。
+/// 计算每小节自然宽度 + 按页宽断行，返回起行的小节序号（含 0）。只给原文不带版面坐标的谱（文本格式派生、识别出的 MusicXML）。
+///
+/// - `<print new-system>` 是**优选断点**不是硬断点：文本格式里它是简谱视图实际排出的各行首，识别出的谱里是原图分行；
+///   `new-page` 是硬断点；小节中间换行拆出的后半小节（`implicit` 且起新行）是硬断（不换页）——拆它就为在那儿断。
+/// - 整体最优（动态规划）：代价 = Σ 非末行 (1 − 填充率)²（填不到一半 ×3）+ 末行填不到一半的罚分
+///   + 在非优选处断 [`BREAK_OFF_PREFERRED`] + 每跨过一处优选断点 [`BREAK_MERGE`]。校准用例：一行 6 小节只放得下 4 个 → 拆 3+3 不拆 4+2；
+///   两行各填一半 → 并成一行；窄纸剩的半小节不单独拉满一行；末行不孤零零一个小节。
+/// - **ABC 来源例外**（`hard_breaks`）：ABC 的代码换行与 `%%newpage` 本就是谱面换行换页，起行照源文、不走 DP；
+///   过满的行压（`justify_source_system`），连最紧一档都压不下才在行内按自然宽均分几行。
+/// - 行首占位按真实谱号 + 调号 + 拍号宽算（`auto_lead`）：写死的话四个升号带拍号就不够，首音挤出小节线。
 fn auto_layout_widths(score: &mut StaffLayout, input: &LayoutInput) -> BTreeSet<usize> {
     let n = score.measures.len();
     let mut w: Vec<f64> = vec![0.0; n];
@@ -1318,7 +1328,8 @@ fn auto_place_wedges(score: &mut StaffLayout) {
     }
 }
 
-/// 歌词 y：逐 system、逐声部逐谱表取那一谱表往下伸的最低点，各 verse 行整齐地排在它下面。
+/// 歌词 y：逐 system、逐声部逐谱表取那一谱表往下伸的最低点（符头、朝下符干、下方记号与连音数字、下方弧**画出来的真实曲线底**——
+/// 与绘制同一份几何 `model/arc.rs`），各 verse 行整齐地排在它下面；音符都在谱表里时也离底线留够，不贴线。
 fn auto_place_lyrics_y(score: &mut StaffLayout) {
     let font = score.defaults.lyric_font.clone();
     let fm = font.metrics(score.mc);

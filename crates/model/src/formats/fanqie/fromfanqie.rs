@@ -1,4 +1,4 @@
-//! `FanqieDoc` → `ScoreDoc`：文本谱进语义模型的**唯一入口**（同 `fanqie/fromfanqie.ts`）。
+//! `FanqieDoc` → `ScoreDoc`：文本谱进语义模型的**唯一入口**。
 //!
 //! ## 判据：无损
 //!

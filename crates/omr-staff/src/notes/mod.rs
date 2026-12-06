@@ -1,4 +1,4 @@
-//! 音符数据（M3）。现到 4i（另有贴头奏法 [`artics`]、连音候选 [`tuplets`]）：实心头候选（[`heads`]）、空心头与全音符（[`hollow`]）、加线作证（[`ledgers`]）→ 挂符干（[`stems`]）
+//! 音符数据（另有贴头奏法 [`artics`]、连音候选 [`tuplets`]、倚音 [`graces`]）：实心头候选（[`heads`]）、空心头与全音符（[`hollow`]）、加线作证（[`ledgers`]）→ 挂符干（[`stems`]）
 //! → 裁决（[`resolve`]：归属、争同一处墨的候选取舍、同干假头）→ 成和弦；休止（[`rests`]）、符杠符尾（[`beams`]）、临时记号与附点（[`marks`]）。
 //! 满拍裁决（[`meter`]）要小节与拍号，在整曲拼接时逐系统做（[`crate::song`]）。
 pub mod artics;
@@ -101,6 +101,7 @@ pub struct RowNotes {
 
 /// 与墨块 `b` 隔着细缝的别的墨块：同一行里一小截存疑像素（不长过 `slit`）两边分别是 `b` 与另一块的墨。
 /// 符号里两笔之间的细缝正落在线带上时，缝里只有谱线那几行有墨、纵向墨段短，会被当成线，一个符号断成两块（八分休止的圆点与斜笔）。
+/// 只在认休止、临时记号时局部并：试过在墨层全局并，相邻的调号记号被并成一块，撤了。
 pub(crate) fn bridged(f: &PageFrame, b: &Blob, slit: usize) -> Vec<i32> {
     let pw = f.ink.w;
     let (x0, y0, w, h) = (b.rect.x as usize, b.rect.y as usize, b.rect.w as usize, b.rect.h as usize);

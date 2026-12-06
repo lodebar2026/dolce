@@ -1,4 +1,4 @@
-//! 改模型的编辑动作（同 `src/model/edit.ts`）：`.musicxml` 在谱面上改谱走这里，改完经 `toxml` 整份重写。
+//! 改模型的编辑动作（TS 门面 `src/model/edit.ts`）：`.musicxml` 在谱面上改谱走这里，改完经 `toxml` 整份重写。
 //!
 //! **纯模型**。每个动作返回改完要选中什么（`ModelEdit`，和弦按 id 给），调用方按「位置」（`ChordPos`）认回新读出的模型。
 //! TS 里按对象身份记的（`Set<Measure>`、`Map<Chord, …>`）这里按 (曲, 声部, 小节, 下标) 记。

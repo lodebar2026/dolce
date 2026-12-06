@@ -1,4 +1,4 @@
-//! **断行的读写对**：模型里的换行 ↔ 「新行从哪个元素起」（同 `src/model/breaks.ts`）。
+//! **断行的读写对**：模型里的换行 ↔ 「新行从哪个元素起」（TS 门面 `src/model/breaks.ts`）。
 //!
 //! 小节级的在 `Measure.print.newSystem/newPage`（本小节**起**新系统），小节中间的在前一个和弦（或它的增时线）的
 //! `lineBreakAfter` 上。`breaks_of` 读出现有断行，`apply_breaks` 把一组行首写进模型、**替换**原有断行。

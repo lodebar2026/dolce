@@ -14,6 +14,12 @@
 //! 与 `&'d Chord` / `&'d Lyric` / `&'d Harmony` / `&'d Direction`……；MusicXML 表层 `Option<&'d Surface>` 按对象的 `oid` 问，
 //! `Oid::NONE` 或没有表层 = TS 里查不到身份（克隆出来的新对象）。
 //!
+//! ## 出处
+//!
+//! 移植自原 C++ 排版工程（不在本仓库，代码里叫 musicpp）：`render.rs` ↔ `model/render.cpp`、`model/` ↔ `model/model.cpp`、
+//! `read.rs` / `pass.rs` ↔ `mxml/loader.cpp`、`pages.rs` ↔ `util/pao.cpp`；注释里的 `render.cpp:行号` 指那边。改带版面坐标的谱（歌本）
+//! 的行为前先核对原文。原文不带版面坐标的谱走自动铺排（[`pass`]），那一路是本项目自己的判据。
+//!
 //! ## 量字与场景
 //!
 //! 量字走 `dolce_engrave::text::MeasureCtx`、SMuFL 元数据走 `dolce_engrave::scene::smufl::MetaData`，两样合在 `dolce_engrave::scene::build::Env`。

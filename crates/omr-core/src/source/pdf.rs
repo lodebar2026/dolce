@@ -329,7 +329,8 @@ unsafe fn image_obj(l: &Lib, page: FPDF_PAGE, obj: FPDF_PAGEOBJECT, m_page: &M) 
         let n = l.b.FPDFImageObj_GetImageFilter(obj, k, buf.as_mut_ptr() as *mut _, buf.len() as c_ulong) as usize;
         filters.push(String::from_utf8_lossy(&buf[..n.saturating_sub(1).min(buf.len())]).to_string());
     }
-    // 原始尺寸、不按页面缩放的位图（已解码；CCITT / JBIG2 / DCT / Flate 由 PDFium 解）
+    // 原始尺寸、不按页面缩放的位图（已解码；CCITT / DCT（RGB、灰度）/ Flate 实测取得出，JBIG2 语料里没碰到、未验）。
+    // 页上位置只认矩阵：一页好几块图拼的各自带矩阵，由取图层按矩阵拼回（`raster::page_image`）
     let bmp = l.b.FPDFImageObj_GetBitmap(obj);
     if bmp.is_null() {
         return None;
@@ -437,6 +438,10 @@ unsafe fn text_chars(l: &Lib, page: FPDF_PAGE, h: f64, outlines: bool) -> Vec<Te
                 let m = obj_matrix(l, obj);
                 size_scaled = size * (m[2] * m[2] + m[3] * m[3]).sqrt();
                 if outlines && !generated {
+                    // 轮廓直接调原生 `FPDFFont_GetGlyphPath`：它收 Unicode 值、PDFium 内部转字符码。不能用 pdfium-render 的 `font.glyphs()`——
+                    // 它拿 0 号字形试探字形数，符号字体（Maestro）试出 0，之后全部取不到。子集字体里没有 Unicode 映射的字（字符码 0x87 之类，
+                    // PDFium 回的就是码本身）反查不回字符码、取不到轮廓：下游按字框渲染取位图签名兜底，大量出现再考虑解字体程序（`FPDFFont_GetFontData`）。
+                    // 这类字的墨迹框也可能偏（比字宽、左沿越过原点），排字序按框中心、不按左沿。
                     // 字形空间（基线原点、y 向上、已按字号缩放）→ 乘文字对象矩阵的线性部分 → 平移到原点 → 翻成 y 向下
                     let gp = l.b.FPDFFont_GetGlyphPath(f, unicode, size as c_float);
                     if !gp.is_null() {

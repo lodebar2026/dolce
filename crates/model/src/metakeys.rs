@@ -1,4 +1,4 @@
-//! 扩展 meta 的键注册表与读写（同 `src/model/metakeys.ts`）。扩一个数据项只在这里加一行。
+//! 扩展 meta 的键注册表与读写（TS 侧同口径的另一份 `src/model/metakeys.ts`）。扩一个数据项只在这里加一行。
 
 use crate::doc::{Creator, Song, SongMeta};
 use crate::base::js;

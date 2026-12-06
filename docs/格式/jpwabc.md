@@ -97,8 +97,8 @@
 ### 无点「1」的绝对音高
 
 落在 **B3(59) … A4(69)** 这一个八度里；**只有主音字母是 B 的调（B / bB）整体降一个八度**，A / bA 不降。
-依据是《简谱通用规范》第 23–24 页。判据在 `jppitch.ts::MusicCommon.getBasePitch` 与 `jppitch.ts::jpTonicOctaveShift`
-两处，**必须同源**。
+依据是《简谱通用规范》第 23–24 页。判据在 `crates/model/src/play/jppitch.rs::jp_tonic_octave_shift`（TS 侧同口径的另一份在 `src/score/jppitch.ts`：`MusicCommon.getBasePitch` 与 `jpTonicOctaveShift`），
+**必须同源**。
 
 ## 5. `.Words`：歌词
 
@@ -168,7 +168,7 @@ JP-Word 存的是 **Windows 换行（`\r\n`）**，读入端按行切完要去�
 ## 8. 已知缺陷
 
 从前的两条（`{C:…}` 不剥离污染音符解析、`::` / `:|:` 抛错）已修：控制参数读入时剥掉，`::` / `:|:` 读成左右都反复的线。
-500 首语料里都是 0 例，回归靠夹具（`node ../dev/scripts/jpw-fixture-check.mjs`）。
+500 首语料里都是 0 例，回归靠夹具。
 
 ## 9. 表达力边界
 

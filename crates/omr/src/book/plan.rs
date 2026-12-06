@@ -1,5 +1,4 @@
 //! 整本规划（纯计算，不碰像素）：印页码 → 歌谱区、目录投票、标题配号、分段、系统间距与边距、每首的摆放。
-//! 对应 web `omr/booksplit/plan.ts`。
 use crate::book::layout::{is_music_band, Band};
 use crate::book::scan::{PageInfo, TocEntry};
 use dolce_omr_core::geom::{median, quantile};
@@ -36,7 +35,7 @@ pub fn find_region(pages: &[PageInfo]) -> BookRegion {
             *v += 1;
         }
     }
-    // 票数相同取先出现的（同 TS 的 Map 迭代次序）
+    // 票数相同取先出现的（插入次序，结果确定）
     let (mut offset, mut best) = (None, 0);
     for k in order {
         if votes[&k] > best {

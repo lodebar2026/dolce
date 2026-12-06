@@ -3,6 +3,8 @@
 //! - `FPDFPageObj_GetMatrix`：绑定先在本模块内存上开视图、再分配 `Vec`，分配一长内存视图就失效（报 detached ArrayBuffer）
 //! - `FPDFText_GetCharBox`：绑定把出参按 左、上、右、下 的次序交给 PDFium（原型是 左、右、下、上），框读反
 //!
+//! 绕开之后页面内容与原生逐字节相同；唯一的平台差是没嵌入的字体：原生取系统字体、wasm 取 PDFium 内置字体，字形轮廓与字框不同。
+//!
 //! 句柄在 wasm 下就是 PDFium 堆上的地址。
 use js_sys::{Array, Float32Array, Float64Array, Function, Reflect};
 use std::cell::RefCell;

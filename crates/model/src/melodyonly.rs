@@ -1,4 +1,4 @@
-//! 只留旋律（照 `src/model/melodyonly.ts`）：歌本里「只印主旋律」的曲目（清单 `meta["layout.melody-only"]`）与成书读谱都只留第一个声部。
+//! 只留旋律：歌本里「只印主旋律」的曲目（清单 `meta["layout.melody-only"]`）与成书读谱都只留第一个声部。
 //!
 //! 第二步（读完整条后删非旋律音）在混排引擎里（`MixedOptions.melodyOnly`），不在这里。
 

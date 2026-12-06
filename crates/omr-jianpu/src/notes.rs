@@ -1,4 +1,4 @@
-//! JM3 音符数据：带内各格 → 音。数字读数（rec）、增时线、附点在带内；八度点在数字正上 / 正下的小圆块；
+//! 音符数据：带内各格 → 音。数字读数（rec）、增时线、附点在带内；八度点在数字正上 / 正下的小圆块；
 //! 减时线是带下方的细长横墨（按横向游程找，不靠连通块：线与数字、低音点粘着也照样量得出）。
 use crate::frame::{digit_cell, digit_of, Cell, CellKind, RowFrame};
 use crate::prep::{Comp, Ink};
@@ -93,7 +93,7 @@ fn arc_ends(ink: &Ink, x0: i64, x1: i64, y1: i64) -> bool {
     down(x0, -1) && down(x1, 1)
 }
 
-/// 行首印的段落名（「前奏」「前奏：」，同 TS `prelude.rowHead` / `pseudoRow.headWithPrelude`）：行首连着的数字格按贴着的并成块，
+/// 行首印的段落名（「前奏」「前奏：」）：行首连着的数字格按贴着的并成块，
 /// 近方（宽不下于 0.85 高）、不比本行数字矮的块是字（数字是竖长的）；两块以上，或一块却比数字高出一成半，其后还有三个以上的数字格、
 /// 其中七成不是近方的，且块前没有小节线。整块送去读，读出一到四个汉字才算。回（摘掉的格数, 字）。
 fn head_label(ink: &Ink, row: &RowFrame, ocr: &CachedOcr) -> Option<(usize, String)> {
@@ -171,6 +171,10 @@ pub fn dot_like(k: &Comp, h: f64) -> bool {
     w >= h * 0.08 && hh >= h * 0.08 && w <= h * 0.42 && hh <= h * 0.42 && w / hh > 0.55 && w / hh < 1.8 && k.fill() >= 0.55
 }
 
+/// 建音：一行谱的格 → 音。数字格缩进 64×64 一批送 rec，读不出 0–7 的取候选里排最前的 0–7（粗体糊成 8 / B），都不是的不成音；
+/// 读出括号的不找候选（前奏括号），记进 `RowNotes::parens`；又高又窄、读成「1」或靠候选补成数字的 ♯ 不成音，留给认临时号。
+/// 然后按 x 走一遍：数字起音，增时线、附点（中间没隔小节线、离它两个字号以内）记到前一个音；冒号在线右是 `‖:`、在线左是 `:‖`；
+/// 并排两根线是复纵线，右边那根粗的是终止线（行末记 `final_barline`、行中记终止线位置）。行首印的段落名先由 [`head_label`] 摘掉。
 pub fn build(ink: &Ink, row: &RowFrame, ocr: &CachedOcr, ctx: crate::marks::RowCtx) -> RowNotes {
     let h = row.h();
     let mut out = RowNotes::default();
@@ -617,7 +621,7 @@ fn octave_dots(ink: &Ink, row: &RowFrame, out: &mut RowNotes, skip: &[i32], voic
     }
 }
 
-/// 本行歌词字顶线（同 TS `lyricTop`）：数字底（中位）下面 0.9 字号内（不足三块放到 1.4）起头、整字高（≥0.7 字号）、横向在本行音符范围内的块，
+/// 本行歌词字顶线：数字底（中位）下面 0.9 字号内（不足三块放到 1.4）起头、整字高（≥0.7 字号）、横向在本行音符范围内的块，
 /// 顶的中位数；不足三块回 `None`。
 fn lyric_top_line(ink: &Ink, out: &RowNotes, h: f64) -> Option<f64> {
     if out.nums.is_empty() {
@@ -640,7 +644,7 @@ fn lyric_top_line(ink: &Ink, out: &RowNotes, h: f64) -> Option<f64> {
     })
 }
 
-/// 点正下方紧挨着的一小条（0.18 字号高、左右各宽出 0.2 字号）里墨的占比（同 TS `inkBelow`）：字顶笔画与字身之间几乎不留空，
+/// 点正下方紧挨着的一小条（0.18 字号高、左右各宽出 0.2 字号）里墨的占比：字顶笔画与字身之间几乎不留空，
 /// 真低音点到下一行歌词字顶还有半个点径。
 fn ink_below(ink: &Ink, r: &Rect, h: f64) -> f64 {
     let y0 = r.bottom().round() as i64 + 1;
@@ -663,6 +667,9 @@ fn probe_low_dot(ink: &Ink, cx: f64, floor: f64, h: f64) -> Option<Rect> {
 }
 
 /// 高音点粘在数字顶上（粗体本、扫描件印糊的；有的上头还粘着弧）：从数字顶往上开窗找。
+///
+/// 只管粘着数字的点。高音点粘在弧上、不粘数字的（弧的两端正落在点上，迦南 1850 一串 1̇ 读成 1）没收：试过「隔一段空白往上找坠着的圆头」，
+/// 弧的端头、弧谷凑出假点伤处远多于救回的，撤了；要等弧先认下来，再看弧端有没有鼓出圆头。
 fn probe_high_dot(ink: &Ink, cx: f64, top: f64, h: f64) -> Option<Rect> {
     probe_dot(ink, cx, top.round() as i64 - 1, h, -1, true)
 }

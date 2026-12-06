@@ -1,4 +1,4 @@
-//! 组装期的方言钩子（同 `abcfamily/parsedialect.ts`）：时值怎么算、note token 成什么 `Note`、`K:` 怎么读、
+//! 组装期的方言钩子：时值怎么算、note token 成什么 `Note`、`K:` 怎么读、
 //! `-` 是增时线还是 tie、空白算不算符杠分组、歌词跳格记号、多连音怎么收尾。组装逻辑本身三种方言共用（`parse`）。
 
 use super::fields::{parse_key, parse_key_abc, parse_key_jcx, KeyRead};

@@ -76,7 +76,8 @@ fn text_ink_span(t: &TextBlock, mc: &MeasureCtx) -> [f64; 2] {
     }
 }
 
-/// 五线谱档：谱表内容上沿到和弦符号墨迹底的净空（tenths）
+/// 五线谱档：谱表内容上沿到和弦符号墨迹底的净空（tenths）。五线谱档**不用** `calc_mixed_staff_y` 的 harmonyY——
+/// 那是给混排的（按简谱层的高音点、弧中段再往上加），放到五线谱上和弦离谱表太远。
 const HARMONY_STAFF_GAP: f64 = 6.0;
 
 pub fn format_mixed_score(score: &mut StaffLayout, jianpu_part: usize) {
@@ -101,7 +102,7 @@ pub fn format_mixed_score(score: &mut StaffLayout, jianpu_part: usize) {
     }
 }
 
-/// 简谱层所在声部的谱表在某个系统里藏着：这一系统的简谱层改叠在第一个可见谱表上（`mixedHostsBySystem`）。
+/// 简谱层所在声部的谱表在某个系统里藏着：这一系统的简谱层改叠在第一个可见谱表上（单行与两行系统交替的简线混排，用户提的口径）。
 /// 返回借去叠简谱层的声部（不含 `p`，插入序）。
 fn mixed_hosts_by_system(score: &mut StaffLayout, p: PartId) -> Vec<PartId> {
     let mut hosts: Vec<PartId> = Vec::new();

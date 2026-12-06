@@ -1,7 +1,6 @@
 # 源格式：jianpu-ly（`.jly`）
 
-上游语法见 [格式/jianpu-ly](../格式/jianpu-ly.md)（判据、词法表、三个坑）。这一页讲**代码怎么分工**、
-模型怎么对、以及哪些地方是实测换来的。
+上游语法见 [格式/jianpu-ly](../格式/jianpu-ly.md)（判据、词法表、三个坑）。这一页讲**代码怎么分工**、模型怎么对。
 
 ## 文件与职责
 
@@ -9,7 +8,7 @@
 |---|---|
 | `crates/model/src/formats/jly/fromjly.rs`（门面 `src/jly/fromjly.ts`） | **读入**：`scan_word` / `scan_music_line` / `is_jly_music_line`（词法）、`syllables_of`（歌词音节，含占位与连写）、`parse_jly`（装配成 `ScoreDoc`）、`rewrap_jly_text`（曲行重断）；损失清单只出 `Msg` 键，门面按界面语言出字 |
 | `crates/model/src/formats/jly/emit.rs`（门面 `src/jly/tojly.ts`） | **写出**：`plan_jly`（歌词位置 + 圆滑线分组）、`ornaments_before` / `ornaments_after` / `chord_body` / `sustain_of`、`lyric_lines`、`emit_jly_of_score`、`emit_jly(doc)`；装不下的提示以 `%` 注释写进文本、另回 `warnings` |
-| `crates/model/src/formats/jly/input.rs` | 写出端吃的**简谱输入模型** `JScore`：`jly_input_of_doc`（简谱形状走投影档小节、`.jpwabc` 按原文小节，口径同 TS `jianpu/jianpuinput.ts`） |
+| `crates/model/src/formats/jly/input.rs` | 写出端吃的**简谱输入模型** `JScore`：`jly_input_of_doc`（简谱形状走投影档小节、`.jpwabc` 按原文小节） |
 | `crates/model/src/formats/jly/chords.rs`（门面 `src/jly/jlychords.ts`，只给写出端与可视化编辑要的三样） | **和弦符号**两个方向的转换：LilyPond 和弦语法 ↔ 谱上印的文字（`c2.:m7/bes` ↔ `Cm7/Bb`），以及整音符分数 ↔ LilyPond 时值串 |
 | `src/editor/visual/dialects/jly.ts` | **可视化编辑方言**（`DIALECT_JLY`）：顺序无关的 `scan`、规范 `printNote`、`deco`/`annotationText`/`dynamicText`、`tuplet`、`slurNesting`、`lineBreak`；`chordEdit` —— 和弦在 `chords=` 行上，按**时间线**改那一行（点一个音算出它落在第几拍，插进去，并把相邻格的时值切成两段） |
 | `src/editor/formats.ts` | 适配器 `JLY`：`defaultExt ".jly"`、`caps`、`toScoreDoc → parseJly`、`reloadSpec`（读不出音符就拦、先报诊断）、`relayoutText → rewrapJlyText`、`editDialect` |
@@ -44,24 +43,12 @@
 | 页头 / `1=X` / `4/4` / `4=85` | `Song.work` / `Song.key` / `Song.time` / `Song.tempos` |
 | `NextScore` / `NextPart` | 新的 `Song` / 新的 `Part` |
 
-反向（写出）走 `jianpuInputOfDoc(doc) ?? jianpuInputOfJpw(doc)` 拿引擎输入（`JScore`），
-与 `.jpwabc` 写出端（`jpw/write.rs`）同一套口径：**写出端不认 `ScoreDoc` 的类，只看简谱引擎输入**。
+反向（写出）由 `jly/input.rs::jly_input_of_doc` 投影出简谱输入模型（`JScore`），和 `.jpwabc` 写出端同一套口径：**写出端不直接读 `ScoreDoc`，只看投影出的输入**。
 
-## 判据（改之前先读代码里那段注释）
+## 判据
 
-1. **歌词位置 = 发音的和弦**（`isRestToken` 与 `chordBody` 同一份判据）。休止不占（LilyPond 的
-   `\lyricsto` 跳过休止，连带梁的 `q0` 也跳 —— 上游自己的 `use_rest_hack` 就是为这个）；
-   增时线 `-`、附点、连音 `n[ ]`、和弦 `,135'`、倚音都不额外占位（逐项实测）。
-2. **缺格写 `""`**（上游自己的写法），不写就整行左移。
-3. **圆滑线分两种**：真一字多音的组写 `(`（整组只有组首算一个位置），其余写 `\(`；
-   而且 `(` **必须后置**在起音的数字后面 —— LilyPond 把写在音前的 `(` 算在**前一个音**头上，
-   弧内到 `)` 那个音为止都不吃音节。读入端按同一条规则认（前一个 token 是音就算在它头上，
-   否则算在下一个音头上）。
-   延音线在引擎输入里与圆滑线同归成弧：写出端遇到**相邻两个同音、后一个不吃字**的弧写 `~`，其余照上面写 `(` / `\(`。
-4. **拉丁音节一律加引号**：`4`、`s0` 这类"像时值"的字不加引号会被 LilyPond 当跳过记号；
-   引号写法与裸写法画出来的坐标逐一相同。
-5. **小节线必须记进模型**：谱面的小节与曲行都是从 `Measure.barlines` 长出来的。
-   漏了它，整首歌会变成一个没有小节线的长行（音符与歌词挤成一团）—— 这条是踩过的坑。
+歌词位置、缺格占位、两种圆滑线、拉丁音节加引号、小节线必须进模型这几条，都是拿真工具（真 `jianpu-ly` + 真 LilyPond）跑出来、再从产出的 SVG 坐标读回来定的，
+写在 `jly/emit.rs` 与 `jly/fromjly.rs` 的文件头，改之前先读，不要凭直觉改。
 
 ## 已知缺口
 
@@ -77,13 +64,6 @@
 
 ## 验证
 
-判据一律拿**真工具**换：真 `jianpu-ly`（pipx 装的 CLI）+ 真 LilyPond，再从产出的 SVG 里读坐标。
-脚本不进仓库（本项目私有回归脚本在 `../dev`），现有这些是随手放在工作区外的分析目录里：
-
-- 歌词对位往返 200 例（源模型 ↔ 导出再读回，逐音比）；
-- 随机谱面 24 ~ 48 例过**真工具**：逐音节与 SVG 坐标对位（含休止、两种圆滑线、缺格、两段词）；
-- 手写 10 例（缺格 / 行首缺格 / 休止 / 两种圆滑线 / 两段词 / 汉字 / 增时线 / 和弦）；
-- 读入端 9 种上游写法与真工具逐一对上；真语料 29 份往返一致；span 断言 6606/6606；
-- 应用内对照：同一段谱的 `.jly` 与等价 `.123` 在**编辑器自己的排版**下逐音节一致（Playwright 读 SVG 坐标）。
-
-数字见提交信息；判据变更时这些脚本要一起跑。
+判据变更时要拿真工具换证据：真 `jianpu-ly`（pipx 装的命令行）+ 真 LilyPond，再从 SVG 读坐标。
+需要覆盖的情形：歌词对位往返（源模型 ↔ 导出再读回逐音比）、随机谱面过真工具逐音节比坐标（含休止、两种圆滑线、缺格、两段词）、读入端各种上游写法、真语料往返，
+以及应用内同一段谱的 `.jly` 与等价 `.123` 在编辑器自己的排版下逐音节一致。

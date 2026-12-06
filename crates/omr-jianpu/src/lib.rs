@@ -4,16 +4,16 @@
 //!
 //! ## 模块
 //!
-//! - [`prep`]（JM0）：成像、连通块
-//! - [`frame`]（JM1）：数字高、数字行与行带、带内切格（数字 / 小节线 / 增时线 / 点）
-//! - [`notes`]（JM3）：读数、八度点、减时线、建音
-//! - [`marks`]（JM3）：临时升降号、倚音、顿音、重音、波音、延长记号
-//! - [`spans`]（JM5）：弧
-//! - [`beats`]（JM6）：满拍裁决、可疑清单
-//! - [`text`]（JM2 / JM4）：歌词、页眉、调号拍号速度
+//! - [`prep`]：成像、连通块
+//! - [`frame`]：数字高、数字行与行带、带内切格（数字 / 小节线 / 增时线 / 点）
+//! - [`notes`]：读数、八度点、减时线、建音
+//! - [`marks`]：临时升降号、倚音、顿音、重音、波音、延长记号
+//! - [`spans`]：弧
+//! - [`beats`]：满拍裁决、可疑清单
+//! - [`text`]：歌词、页眉、调号拍号速度
 //! - [`vector`]：纯矢量简谱 PDF 路线
 //!
-//! 各模块的判据见仓库 `docs/模块/识别-Rust.md`。
+//! 各阶段的判据写在各模块的注释里；整体架构与流程见仓库 `docs/模块/识别.md`。
 pub mod beats;
 pub mod frame;
 pub mod marks;
@@ -156,7 +156,7 @@ pub fn recognize_ink_hooked(ink: &Ink, num_h: f64, ocr: &CachedOcr, hook: &Hook)
     text::place_key_changes(&rows, &sys, &mut notes, &keys, beats::QUARTER * 4 * score.beats as i64 / score.beat_type.max(1) as i64);
     spans::pair_halves(&mut notes, &halves);
     text::split_spanning_words(&mut notes);
-    // 全局合理性（同 TS）：真配了和弦的谱子基本上每小节至少一个（最稀的一首 0.56 个/小节）；稀稀拉拉几个多半是弧、点、页眉读成的，整批作废
+    // 全局合理性：真配了和弦的谱子基本上每小节至少一个（最稀的一首 0.56 个/小节）；稀稀拉拉几个多半是弧、点、页眉读成的，整批作废
     {
         let bars: usize = notes.iter().map(|r| r.barline_xs.len()).sum();
         let chord_n: usize = notes.iter().map(|r| r.nums.iter().filter(|n| n.chord.as_deref().is_some_and(|c| !c.is_empty())).count()).sum();
@@ -249,7 +249,7 @@ fn promote_glued_up(notes: &mut [notes::RowNotes]) {
     }
 }
 
-/// 隐含延音线（同 TS `impliedTie`）：没词的音与前一个音同音高，就是延音——简谱里同音延续本该有连音线，但跨谱行的弧画不出来
+/// 隐含延音线：没词的音与前一个音同音高，就是延音——简谱里同音延续本该有连音线，但跨谱行的弧画不出来
 /// （原图上就没有），行内的淡弧也可能漏检。有词的音是新音节、不算延音；有词率不到四成的行（前奏、间奏、只印几个「啦」的衬词行）
 /// 没有这条线索，跳过。圆滑线里面不补：一字多音的弧罩着的同音重复是重新发音（1782 `2⌒3 3⌒2` 外面再套一条大弧）。
 fn implied_ties(notes: &mut [notes::RowNotes]) {

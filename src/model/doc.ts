@@ -1,37 +1,15 @@
-// `ScoreDoc`——歌谱的**语义模型**，123 格式（简谱主格式）与 MusicXML（五线谱主格式）共用。
+// `ScoreDoc`——歌谱的**唯一语义模型**，123 格式（简谱主格式）与 MusicXML（五线谱主格式）共用。
+// 本体在 Rust（`crates/model/src/doc.rs`），这里是同形状的 TS 类型；ts-rs 生成的 `engine/gen/doc.gen.ts` 由 `engine/gen/check.ts`
+// 让 tsc 与本文件互相核对，改结构两边一起改。模型的总说明见 `docs/模块/模型.md`。
 //
-// ## 它在四个模型里的位置（**改这个文件前先读这一段**）
-//
-// | 模型 | 现在 | 终局 |
-// |---|---|---|
-// | **`ScoreDoc`**（本文件） | 123 的原生模型 | **唯一语义模型**，其余向它汇聚 |
-// | ~~`Score`~~ | 原先是简谱排版的输入树 | **已删**：旧简谱引擎读 `layout/input.ts` 的只读输入，由 `jianpu/jianpuinput.ts` 从这里投影 |
-// | ~~`MixedScore`~~ | 原先五线谱**语义 + 排版**混在一起 | **已删**：五线谱引擎只留版面态 `StaffLayout`（`mixed/model.ts`），语义一律从这里取 |
-// | ~~`FanqieDoc`~~（`jianpu/ast.ts`） | 原先是文本谱的解析产物 | **已退役**：只剩 `fanqie/parse.ts::parseFanqieAst` → `fanqie/fromfanqie.ts` 之间的中间结果；`parseFanqie` 直出 `ScoreDoc`，乐句重排读原文区间（`Print.source` / `LyricLineInfo.sources`） |
-//
-// 各格式的排版、试听、MusicXML 导出、双向定位都直接吃 `ScoreDoc`，
-// 经 `jianpu/slots.ts::docView` 线性化成排版行（那是排版的事，不是模型的事）。
-//
-// ## 设计依据（不是凭空设计）
-//
-// - 层级照 MusicXML：声部 → 小节 → 元素。`FanqieDoc` 那种扁平元素流每次对接 MusicXML 都得重摊一遍。
-// - 字段清单以混排原先直接读 DOM 的 `mixed/loader.ts` 实读的 88 个 MusicXML 元素为基准（混排改读本模型时缺的都补齐了），叠加 `scripts/census-123.mjs`
-//   对 500 首的实测（`<harmony>` 100% 的曲目都有、`<print new-system>` 100%、`lyric number` 到 8 段）。
-// - **绝对音高与简谱度数并存、可互推**：沿用 `score.ts::Note` 的既有做法（`pitch` + `number/jpOctave`），
-//   换算判据含「无点 1 的绝对音高」那条国标规则，**必须与 `jppitch.ts::jpTonicOctaveShift` 同源**。
-// - **元素一律带稳定 `id`**，`Mark` / 歌词锚点 / `playOrder` 全部引用 id。`FanqieDoc` 用数组下标区间，
-//   插一个元素就全错；MusicXML 用 `number` 属性配对，同样需要显式 id。
-//
-// ## 本轮填到哪
-//
-// 字段**全部定义**（含五线谱侧），但只填 123 与现有来源给得出的部分。标 `[五线谱]` 的本轮
-// **定义但留空**，等 `ScoreDoc ↔ MusicXML` 直通那一轮再填——先把位置留正确，免得将来改结构。
-// 直通已落地。MusicXML 独有的表层（版面坐标、小节宽、符干、对齐、字体、`<system-layout>`、`<staff-details>`、
-// 读不懂的节点…）**不进本模型**：`fromxml.ts` 把模型对象绑到原节点（`xmlsurface.ts` 旁表），
-// 五线谱引擎经那里的查询函数现读，写出端 `toxml.ts` 通用回填。
-//
-// 枚举一律用**字符串字面量联合**、取值与 MusicXML token 同名：JSON 化干净，且与
-// `score/enums.ts` 的字符串枚举值可直接互转。
+// - 层级照 MusicXML：声部 → 小节 → 元素。
+// - **绝对音高与简谱度数并存、可互推**（`pitch` + `degree`），换算只走简谱语义层（`model/jianpu.ts` / Rust `jianpu.rs`）
+//   与 `score/jppitch.ts::jpTonicOctaveShift`（「无点 1 的绝对音高」那条国标规则），不另写一份。
+// - **元素一律带稳定 `id`**，`Mark` / 歌词锚点 / `playOrder` 全部引用 id（不用数组下标：插一个元素就全错）。
+// - MusicXML 独有的表层（版面坐标、小节宽、符干、对齐、字体、`<system-layout>`、`<staff-details>`、读不懂的节点…）
+//   **不进本模型**：读入时绑到原节点（`xmlsurface.ts` 旁表），五线谱引擎经那里的查询函数现读，写出端通用回填。
+// - 枚举一律用**字符串字面量联合**、取值与 MusicXML token 同名（Rust 侧认不得的值原样进 `Other`）。
+// - 标 `[五线谱]` 的字段只有 MusicXML 来源会填；注释写明「文本谱」的字段是排版信息，不是给导出用的。
 //
 // **无 DOM 依赖**（Node CLI 要 import 它）。
 
@@ -99,7 +77,7 @@ export interface Identification {
 }
 
 /** `<credit>`：带版式与坐标的标题块文字。导出 MusicXML 时要照原样写回
- *  （`docs/实现/MusicXML-导出.md`：有任何 `<credit>` 就不再用 `<work-title>` 生成标题）。 */
+ *  （MuseScore 只要有任何 `<credit>` 就不再用 `<work-title>` 生成标题，见 `crates/model/src/toxml.rs` 文件头）。 */
 export interface Credit {
   /** `credit-type`：title / subtitle / composer / lyricist / rights… */
   type?: string;

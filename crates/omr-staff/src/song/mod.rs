@@ -1,7 +1,8 @@
-//! 整曲（M7）：各页的系统按次序接成声部与小节，谱号 / 调号 / 拍号跨行跨页沿用，交出结果模型与版面摘要。
+//! 整曲：各页的系统按次序接成声部与小节，谱号 / 调号 / 拍号跨行跨页沿用，交出结果模型与版面摘要。
 //!
-//! 现在的声部指派很简单：行数最多的系统定声部数，一行谱一个声部；行数少的系统按谱号保序配到声部上（并列时靠下——
-//! 少印的多半是上面的人声行，伴奏在最下）。花括号合大谱表、按歌词 / 音域 / 标签指派留到整曲定稿那一期。
+//! 次序：识别 id 预发（`ids`）→ 声部指派（`assign`：各行特征保序 DP）→ 逐系统接小节、谱号调号拍号沿用、混排互证（[`crate::mixed`]）、
+//! 满拍裁决（[`crate::notes::meter`]）→ 文字、弧、松叶、房子按 x 挂到拍点（`attach`、`spans`）→ 弱起与跨行劈开的小节按拍数定 →
+//! 花括号合大谱表（`grand`）→ 分谱合订切开（`partbook`）。约束（`Constraints`）由会话交进来，改了只重跑这里，不重认。
 use crate::attrs::RowAttrs;
 use crate::mixed::fuse;
 use crate::frame::bars::BarStyle;
@@ -104,7 +105,7 @@ pub fn px(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// TS 那边的框形状（`left / right / top / bottom`）。
+/// 编辑器核对数据里的框形状（`left / right / top / bottom`，web `src/omr/review.ts`）。
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct BoxLrtb {
     pub left: f64,

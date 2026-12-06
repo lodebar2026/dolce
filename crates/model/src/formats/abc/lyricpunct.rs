@@ -1,4 +1,4 @@
-//! 123 歌词行的切分口径（同 `common/cjkpunct.ts` 的歌词那几个判据）：读入（`parse::parse_lyric_line`）与写出共用。
+//! 123 歌词行的切分口径（TS 侧同口径的另一份在 `src/common/cjkpunct.ts`）：读入（`parse::parse_lyric_line`）与写出共用。
 //! TS 是对单个 UTF-16 码元判的（`body[i]`），这里同样按码元：增补平面的字（代理对）一律不算 CJK、不算字母。
 
 use unicode_general_category::{get_general_category, GeneralCategory as G};

@@ -1,6 +1,32 @@
-//! CJK 标点分类与「标点挤压」（CLREQ 3.1.6），照 `src/common/cjkpunct.ts` 的度量那一半。
-//! 道理、各档口径与踩过的坑见 TS 原文注释；这里只搬规则，度量由调用方给（`advance` / `slack`）。
-//! 歌词切分那几张具名字符表（`LYRIC_SPLIT_PUNCT` 等）跟着用到它们的排版期迁过来。
+//! CJK 标点分类与「标点挤压」（CLREQ 3.1.6）。度量由调用方给（`advance` / `slack`），接线在 `MeasureCtx`（`text/mod.rs`）。
+//! TS 侧 `src/common/cjkpunct.ts` 是同口径的一份（编辑器与 Node 脚本用），两边要一起改。
+//!
+//! **为什么挤压而不换字符**：全角标点墨只占半格，两个相邻就空出一个字宽。换成 U+FF61 系半角形的旧做法——印刷字库多半没有那些码位、
+//! 半角 `,` 是西文逗号（宽度巧合、位置不对）、改了内容里的字（简繁、导出、搜索拿到的都被改过）——挤压是排版的事，不改字。
+//!
+//! **两档**（[`CompressMode`]）：`halfwidth` 半身式（句读点号一律占半个字身，对应 OpenType `halt`）、`clreq` 全身式加上下文挤压
+//! （只在相邻标点与行首行末压掉多余的半格，对应 `chws`）。谱面歌词与成书正文都走半身：歌词逐字挂音符、标点只挂在字后，
+//! 原书印的就是半身；走全身会把音符间距整排撑开、成书多出二十来页、规整分行排不出来。编辑器视图的混排歌词用 `clreq`。
+//! 字体带 `halt` / `chws` 就交给字体（`MeasureCtx::has_font_feature` 实测开关前后 advance），没有就走 [`compress_run`]；
+//! 成书那套字体一个都没有。Chromium 缺省的 `text-spacing-trim` 已把相邻全角标点挤过一遍、开关前后量得一样，于是浏览器下也一律走 `compress_run`；
+//! Node 与桌面后端照同一套规则挤（`compat.rs::han_kern_shifts`）。**渲染端绝不再叠 `font-feature-settings`**（会挤两遍）：
+//! 逐字笔位 `charXs` 一路带到 SVG `<text x="…">` 与成书 DrawList 的 `xs`。
+//!
+//! **只压空白，绝不压墨**：压缩量受该侧实际留白（advance − 墨迹，`slack`）封顶——我们只能挪笔位、挪不动字形在方框里的位置，
+//! 照规则压满半格，`》《` 这种墨伸出半格的就压穿。表里**只收全角形**：ASCII 括号与半角形没有那半格，收进来就压到墨上。
+//!
+//! **半身不是把 advance 砍一半**：真 `halt` 换的是窄字形，我们只挪笔位，所以 ①把字形放进半角格里**居中**
+//! （`w = max(0.5em, 墨宽)`，楷体全角括号墨很窄、只压空的那半格两侧还多出边距）；②相邻两个标点之间摞着两截边距，
+//! 再收到 [`PUNCT_PAIR_GAP`]（普通汉字墨间距的量级）。汉字与标点之间不收：那是字形自身的边距。
+//! 起始类的墨在方框右半边，笔位要往左挪半格；点号与收尾类笔位不动、只是下一个字早半格接上。
+//!
+//! **跨音符的一对标点**（`召：` 与 `“将` 分属两个音节）各压各的，由 `dolce-layout-jianpu::place::spacing` 补一道下限：
+//! 挤完的墨间距不许比两字同在一个 `<text>` 里还紧，即前引号的悬挂只吃字距那道呼吸。两头留白要从**挤压后**的笔位起算，
+//! 照字形墨迹算就把已压掉的半格又算一遍，上一个字的尾标点被压住。
+//!
+//! **字符表只集中定义、不统一语义**：`LYRIC_SPLIT_PUNCT` 含数字（行首段号 `1.`）与半角冒号（`呼召:` 引出引语）；
+//! 文本谱那份（`dolce-model::formats::abc::lyricpunct`）含 `、…—～《》` 不含 `「」『』`；`MIXED_PUNCT` 含 `「」` 不含 `、…`；
+//! 断句判据（`dolce-model::play::phrase` 的句末 / 句中标点）与挤压无关，**不要并进来**。
 
 /// 标点的挤压类别。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,9 +128,9 @@ impl CompressMode {
     }
 }
 
-/// 歌词首尾切出去的标点（旧简谱引擎那份，含数字与半角标点；`common/cjkpunct.ts::LYRIC_SPLIT_PUNCT`）。
+/// 歌词首尾切出去的标点（含数字与半角标点，见模块说明）。
 pub const LYRIC_SPLIT_PUNCT: &str = "1234567890.,;:'\"!?。：，；！？“”｡､";
-/// 混排歌词首尾当标点的字（`MIXED_PUNCT`）。
+/// 混排歌词首尾当标点的字（判哪些字算 CJK 主体）。
 pub const MIXED_PUNCT: &str = "「」（），。！；：、“”？｡";
 
 /// 一个字两侧的实际留白（px，advance 减墨迹）。
@@ -156,7 +182,7 @@ pub fn pair_trim_px(mode: CompressMode, prev: &str, next: &str, em: f64, slack: 
     max(0.0, min(r + l, trim_right(prev) * em + trim_left(next) * em - 0.5 * em))
 }
 
-/// 一串字挤压后的逐字笔位与总宽（`compressRun`）。`chars` 按码点。
+/// 一串字挤压后的逐字笔位与总宽。`chars` 按码点。半身式下每个字压多少与前后无关，折行逐字累加就等于整行宽（全身式要看上下文）。
 pub fn compress_run(
     chars: &[&str],
     advance_of: &dyn Fn(&str) -> f64,

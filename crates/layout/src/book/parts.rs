@@ -274,7 +274,8 @@ fn no_line_start(c: char) -> bool {
     "，。、；：！？」』）〉》…·%,.;:!?)]}".contains(c)
 }
 
-/// 中日文折行：按字宽贪心，行首不许出现收尾标点（`wrapText`）。宽度含标点挤压（由 `measure` 量）。
+/// 中日文折行：按字宽贪心，行首不许出现收尾标点。宽度含标点挤压（由 `measure` 量），与落笔（`export/book.rs`）必须同一个挤压，
+/// 否则折行按未挤压宽度算、每行短一截。行末走压缩、**不悬挂**：注解在花边框里，悬挂会压到框上。
 pub fn wrap_text(text: &str, role: &str, size: f64, width: f64, measure: &dyn BookMeasure) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut line = String::new();

@@ -50,7 +50,8 @@ interface Session {
  *  只带 mp3 一份——各家浏览器与桌面 WebView 都能解。 */
 const PIANO_SOUNDFONT = "redist/soundfont/acoustic_grand_piano-mp3.js";
 
-/** 采样音源一次往 smplr 里递多远的音（秒）。后台标签页的定时器会被限到 1 秒一次，窗口要比它长。 */
+/** 采样音源一次往 smplr 里递多远的音（秒）。后台标签页的定时器会被限到 1 秒一次，窗口要比它长。
+ *  不一次全排进去：smplr 的 `stop()` 只停已发声的 voice、不清它自己排队的事件，全排了定位时就撤不干净；陆续递、各音记撤销函数。 */
 const FEED_AHEAD = 2;
 /** 起播前留的一点余量（秒），免得第一个音被 AudioContext 的调度延迟吃掉头。 */
 const LEAD = 0.15;

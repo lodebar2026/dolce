@@ -1,4 +1,4 @@
-//! MusicXML → `ScoreDoc`（同 `src/model/fromxml.ts`，**直通**读进唯一的语义模型）。
+//! MusicXML → `ScoreDoc`（TS 门面 `src/model/fromxml.ts`，**直通**读进唯一的语义模型）。
 //!
 //! 这里只读**语义**进模型，同时把每个模型对象绑到它的原始节点（[`Surface`]）。版面坐标、符干、对齐、字体、
 //! 读不懂的属性与子节点都留在原节点上。**新读一个语义字段时，记得在 `toxml::OWNS` 里认领它**。
@@ -254,6 +254,9 @@ fn alter_left(t: &Tree, parent: NodeId, tag: &str) -> bool {
 }
 
 /// `/^(\d+(?:\s*[-–—~]\s*\d+)?[.．、]|\d+(?=\s))\s*(\S.*)$/su`：首字前的印刷段号 → (段号, 正文)
+///
+/// MusicXML 没有段号元素，诗歌本的惯例（Sibelius 导出、五线谱识别写出）是写进首字 `<text>1.宁</text>`；
+/// 读入时只拆首字（`syllabic` 为 single / begin），写出时 `toxml` 并回去。只写数字段号，`副歌` 这类并进去读不回来。
 pub fn split_verse_label(text: &str) -> Option<(String, String)> {
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
     let d = digits(text);
@@ -555,7 +558,11 @@ struct Pending {
 
 /// MusicXML 用 `number` 属性配对，同类可重叠；**按声部配**（换声部时 `next_part`）。
 /// slur / tuplet 同号未收口又起一个：后起点顶掉前起点（slur 只顶同谱表同声部的）；slur 止端先配同谱表同声部，再同谱表，再别的谱表。
-/// tied 仍按栈配（和弦里几个音同时起），几条同时收时按音高配。
+/// tied 仍按栈配（和弦里几个音同时起），几条同时收时按音高配（三音和弦三条延音线同时起收，只按后进先出会配成交叉）。
+///
+/// **slur 的起止按小节内的时刻配，不按文档序**：一小节里先写完谱表 1 再 `<backup>` 写谱表 2，钢琴跨谱表弧的止端在文档里排在起端前面，
+/// 按文档序会整排错开一个。所以起止先攒着，小节读完按时刻排（同一时刻保持文档序：倚音弧起在倚音、止在同一时刻的主音上）再配。
+/// tied / tuplet 仍按文档序（换了序和弦里几条同时起的会配乱）。两行谱、或同一行两个声部同时各开一条 1 号弧是 Finale 的常见写法，所以顶掉只顶同谱表同声部的。
 #[derive(Default)]
 struct MarkSink {
     marks: Vec<Mark>,

@@ -1,4 +1,4 @@
-//! 成书重排：断句的断点换成「新行从哪个元素起」、段落词挂到和弦上（TS `jianpu/applybreaks.ts` 里改模型的那两个照搬）。
+//! 成书重排：断句的断点换成「新行从哪个元素起」、段落词挂到和弦上。
 //! 断句输入与文档的和弦按元素 id 对上（`ids` 是拍平下标 → 元素 id，同 `phrasedoc::phrase_part_of_doc` 回的那张表）。
 
 use crate::breaks::LineStart;

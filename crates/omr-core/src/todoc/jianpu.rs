@@ -120,6 +120,8 @@ struct ArcPairs {
 /// 所以这里：栈式配对（后开先闭）、给 slur 编 `number`、**配不上对的一律剔除**。
 ///
 /// tie 还多一条：延音线两端音高必须相同。识别把两端读成不同音时那不是延音线，硬输出只会得到一条莫名其妙的长弧，剔除。
+///
+/// 端点落在休止上的圆滑线也整条作废：识别的弧本该连到旁边的音（人工写的谱里 slur 连休止是合法的，只有识别这一路剔）。
 fn pair_arcs(order: &[usize], flat: &Flat, fifths: f64) -> ArcPairs {
     let mut a = ArcPairs::default();
     #[derive(PartialEq)]

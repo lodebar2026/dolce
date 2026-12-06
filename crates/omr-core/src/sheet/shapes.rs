@@ -1,4 +1,4 @@
-//! **字形身份**（计划 §2.7 / §5.5「设计 4」）：音乐字形 → SMuFL 名。文字层的音乐字体字形与转曲对象走同一个入口 [`identify`]。
+//! **字形身份**：音乐字形 → SMuFL 名。文字层的音乐字体字形与转曲对象走同一个入口 [`identify`]。
 //!
 //! 两条来源，依次查：
 //! 1. **轮廓签名字典**：轮廓压成 32×32 位图签名，对 `glyphmap.json`（轮廓聚类 + 人工确认，SMuFL 名；Maestro / Anastasia / Opus 几家）
@@ -300,7 +300,7 @@ pub fn identify(rings: &[Vec<(f64, f64)>], bounds: Option<(f64, f64, f64, f64)>,
 
 /// 跨字体（转曲对象，没有字体与码位）：尺寸差 [`OUTLINE_SIZE_TOL`] em 内取签名最近、距离不过 [`OUTLINE_SIG_MAX`]；
 /// 几乎同形（不过 [`SIG_SAME`]）时尺寸放到 [`SIZE_LOOSE`]（别的字体同一符号比例不同：调号的升号矮三成）；
-/// 小圆点（近圆、不过 [`DOT_MAX_EM`] em）签名抖得厉害，附点放到 [`DOT_SIG_MAX`]。门槛照 TS 转曲那一路（祢話如甘霖：符头 15~28、谱号 26、拍号数字 ~50，文字 90 开外）。
+/// 小圆点（近圆、不过 [`DOT_MAX_EM`] em）签名抖得厉害，附点放到 [`DOT_SIG_MAX`]。门槛取转曲页上符号与文字的签名距离之间（祢話如甘霖：符头 15~28、谱号 26、拍号数字 ~50，文字 90 开外）。
 const OUTLINE_SIZE_TOL: f64 = 0.08;
 const OUTLINE_SIG_MAX: u32 = 60;
 const SIG_SAME: u32 = 20;

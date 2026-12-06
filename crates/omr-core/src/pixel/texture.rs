@@ -1,5 +1,5 @@
 //! 对应 `src/rasteromr/descreen.ts` 的 `halftoneRatio`、`pinholeRatio`、`dropSpecks` 与 `src/rasteromr/rasterpage.ts` 的 `mergeHorizontal`。
-//! 取图时整页逐像素量网点、针孔、孤点与补淡谱线；判据（门槛、取舍）留在 TS，这里只数数、只按给定参数改像素。
+//! 取图时整页逐像素量网点、针孔、孤点与补淡谱线；判据（门槛、取舍）在调用方，这里只数数、只按给定参数改像素。
 
 /// 孤立墨点数与墨点数：3×3 窗口（越界截掉）里墨不过 3 个（含自己）算孤立。
 /// `rows` 长 h（非零 = 量这一行），空切片 = 全量；`on_line` 长 w×h（非零 = 压在谱线上，孤立也不计），空切片 = 都不算。
@@ -73,7 +73,7 @@ fn isolated(data: &[u8], w: usize, x: usize, y: usize) -> bool {
 }
 
 /// 孤点过密的块（`tile` 见方，孤点数 ≥ `min`）连同四邻块里，抹掉孤立的单像素墨点（就地改）。返回过密的块数。
-/// 块计数照 TS 用 u16（`Uint16Array`，溢出回绕）。
+/// 块计数用 u16（溢出回绕；判据按这个口径定的）。
 pub fn drop_specks(data: &mut [u8], w: usize, h: usize, min: u32, tile: usize) -> u32 {
     let cols = w.div_ceil(tile);
     let rows = h.div_ceil(tile);

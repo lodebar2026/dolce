@@ -1,4 +1,4 @@
-//! MIDI → `ScoreDoc`（**MusicXML 形状**：绝对音高 + 每小节 divisions），同 `midi/import.ts`。
+//! MIDI → `ScoreDoc`（**MusicXML 形状**：绝对音高 + 每小节 divisions）（TS 门面 `src/midi/import.ts`）。
 //!
 //! MIDI 只有音高和时间，与 MusicXML 形状同类，所以直接建这一形状的模型：简谱度数、增时线/减时线由
 //! `jianpuproject` 投影（与打开 MusicXML 同一条），要 MusicXML 就走唯一写出端 `toxml`，

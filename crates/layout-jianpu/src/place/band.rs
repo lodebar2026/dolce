@@ -1,4 +1,4 @@
-//! 谱行**上方那一带**的定位（照 `place/band.ts`）：弧、连音、奏法记号、和弦、注释、松叶、转调标签、力度/术语/跳转字、
+//! 谱行**上方那一带**的定位：弧、连音、奏法记号、和弦、注释、松叶、转调标签、力度/术语/跳转字、
 //! 临时伴奏行、房号。堆叠走公共那一份（`dolce_engrave::upperband::stack_upper_band`）。
 //!
 //! TS 以对象身份当堆叠钥匙（`PlacedText` / `PlacedMark` / `PlacedSplit` / `PlacedLayer`），这里盒子自带 `KeyRef`
@@ -644,6 +644,13 @@ impl Group {
 }
 
 /// 力度、术语、跳转字的落位。返回各组（组首在 `texts` 里的下标 → 整组下标）
+///
+/// 写在小节末尾的跳转记号（`Fine` / `D.S.` / `D.C.`，原书印在小节线跟前、与和弦同一条基线）：
+/// - 右缘对到本小节右侧小节线**整组墨迹的右缘**（终止线是细 + 粗两条，对细线左缘会落在粗线左边一大截）；
+///   基线不低于线顶一道空——线比数字高，照和弦基线摆会压在线头上。让位不越过小节线：挪到上一小节就换了意思。
+/// - 纵向在堆叠之后定，基线取**离它最近的那个和弦**（同一行和弦并不等高）；撞了先沿 x 让，让不开才抬，
+///   抬到那一段 x 上最高墨迹之上一格（和弦按墨迹顶，不按字体盒顶），下面什么都没有才退回固定量。
+/// - 挡路的和弦按与判压同一把尺子（含净空容差）筛：按严格重叠筛会一个都选不中，本可往左让却直接抬一层。
 #[allow(clippy::too_many_arguments)]
 fn place_directions(
     items: &[PlacedItem],
@@ -956,7 +963,9 @@ fn place_rehearsal(at: usize, mark: &str, items: &[PlacedItem], boxes: &mut Vec<
     texts.push(t);
 }
 
-/// 和弦横向让位（堆叠之前跑）
+/// 和弦横向让位（堆叠之前跑）。和弦是标记、可以横向伸出音符（原书就这么印）：撞上了后面那个往右挪，
+/// 挪动量封顶 1.2 个字号、不出版心，不往上摞。和弦也不算进「这一行放不放得下」（见 `reflow::natural_spans`），
+/// 算进去宽和弦会把整句挤到下一行。
 fn spread_chords(items: &[PlacedItem], texts: &mut [PlacedText], boxes: &mut [BBox], m: &JianpuGrid, width: f64, kind: TextKind) {
     let size = m.style.size.chord;
     if size <= 0.0 {

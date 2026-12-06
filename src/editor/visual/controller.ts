@@ -1292,7 +1292,7 @@ export class VisualEditController {
 
   /** 点击点落在哪个音符的减时线上（音头正下方那一条带）。
    *
-   *  减时线在模型里不是对象（时值的派生量，见 `docs/模块/模型-scoredoc.md`），谱面上也没有独立 `<g>`，
+   *  减时线在模型里不是对象（时值的派生量，见 `docs/模块/模型.md`），谱面上也没有独立 `<g>`，
    *  所以照附点那套按几何认：认出来选中的是 token 里那串减时线符号（`_` / 文本谱的 `/`）。 */
   private beamAtPoint(cx: number, cy: number): { from: number; to: number } | null {
     const c = this.editCtx(true);

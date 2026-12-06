@@ -1,4 +1,4 @@
-//! ABC 家族的词法产物（同 `abcfamily/types.ts`）。两种方言 token 种类共用，差异只落在 `note` 带什么：
+//! ABC 家族的词法产物。两种方言 token 种类共用，差异只落在 `note` 带什么：
 //! 123 带 `degree`，ABC 带 `step` / `alter` / `num` / `den`。字段「没有」与「0」有别（TS 按有无写出），全用 `Option`。
 
 use crate::base::{Msg, SourceSpan};

@@ -22,7 +22,7 @@
 //! - `tract`：OCR 推理走纯 Rust `tract-onnx`（网页 wasm）。
 //! - `pdf`：`source` 模块，经 PDFium 读 PDF 与图片。
 //!
-//! 各模块的判据见仓库 `docs/模块/识别-Rust.md`。
+//! 架构与流程见仓库 `docs/模块/识别.md`；各模块的判据在其模块头注释里。
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 

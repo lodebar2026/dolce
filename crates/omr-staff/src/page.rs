@@ -172,7 +172,7 @@ pub fn recognize_page(src: &SourceImage, ocr: Option<&dyn DigitReader>) -> Optio
     Some(Page { layout: frame.layout, attrs, notes, text, spans })
 }
 
-/// 一页的输入：像素层（内嵌的谱面大图 / 图片）与矢量层（路径、文字层），可以同时有（计划 §5.5「设计 3」）。
+/// 一页的输入：像素层（内嵌的谱面大图 / 图片）与矢量层（路径、文字层），可以同时有。
 pub struct PageSource {
     pub raster: Option<SourceImage>,
     /// PDF 页的内容（路径、文字层与字形轮廓）；图片文件没有。

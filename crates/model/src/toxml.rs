@@ -1,11 +1,23 @@
-//! `ScoreDoc` → MusicXML（同 `src/model/toxml.ts`，**直通**，与 `fromxml` 互逆）。
+//! `ScoreDoc` → MusicXML（TS 门面 `src/model/toxml.ts`，**直通**，与 `fromxml` 互逆）。
 //!
 //! 语义从模型写；MusicXML 独有的表层（坐标、符干、对齐、字体、读不懂的属性与子节点）在 `fromxml` 绑定的原节点上，
 //! 写出时**通用回填**：属性——原节点上写出端没写、也不归写出端管（`OWNS[标签].attrs`）的，按原顺序接在后面；
 //! 子节点——写出端写了的逐个配对原节点（有绑定的用绑定，其余按「标签 + 同标签第几个」，个别按编号），递归回填；
 //! 原节点里没配上的，标签归写出端管就是模型删了它、丢掉，否则原样保留，插在它原先前面最近一个配上的兄弟之后。
 //!
-//! **元素顺序是硬要求**（`<attributes>` 在音符前、`<harmony>` 在它修饰的音符前、左线最前、右线最后）。
+//! **元素顺序是硬要求**，错了 MuseScore 会拒绝打开或静默错位：
+//! `<measure>` 里 print → 左线 → attributes → direction → (harmony/note)* → raw → 右线；
+//! `<note>` 里 `grace?, chord?, (pitch|unpitched|rest), duration, tie*, voice, type, dot*, accidental?, time-modification?, notehead?, staff?, beam*, notations?, lyric*`。
+//!
+//! 其余硬规矩：
+//! - `<tie>`（播放语义）与 `<tied>`（记号）都写：本应用导入只读 `<tied>`，MuseScore / Dorico 要两者齐全。
+//! - `<beam number>` 是层号，按下标算，不能按值找下标（两层同为 begin 会都写成 1）。
+//! - 简谱来源 `<voice>` 一律写 1：一个 part 就是一个声部，写 2 导入端读不出音符。
+//! - 节奏音符照显示位置写 `<unpitched>`，只有简谱来源（没有显示位置）的才写斜线符头；不可见休止写 `<rest print-object="no">` 且占时值。
+//! - MuseScore 只要文件里有任何 `<credit>` 就不再拿 `<work-title>` 生成标题，所以投影缺 title credit 时补一条；
+//!   `<credit>` 坐标原点在页面左下角、y 轴向上（与小节里相对顶线的 `default-y` 不是一回事），不写坐标会掉到页脚。
+//! - 署 `<encoding><software>Dolce</software>`：混排引擎据此认 `<harmony><offset>`（长音中间换和弦）。
+//! - 版面坐标（`EngravedLayout`）由五线谱引擎排一遍给，不写进模型；底本自带 `<defaults>` 或小节宽 / `default-x` 时一字不改。
 
 use crate::deconames::rehearsal_bracketed;
 use crate::doc::*;
@@ -973,6 +985,7 @@ fn direction_part_xml(o: &mut Out, dir: &PartView, sur: Option<NodeId>, cx: &Ctx
         "wedge" => {
             let ty = match dir.span_type {
                 Some(SpanType::Stop) => "stop".to_owned(),
+                // 跨行的续段原样写 continue，写成 crescendo 读回就成了新起的一条
                 Some(SpanType::Continue) => "continue".to_owned(),
                 _ => dir.wedge_type.map_or("crescendo", |w| w.as_str()).to_owned(),
             };
@@ -1314,6 +1327,8 @@ fn part_xml(o: &mut Out, pi: usize, part: &Part, song: &Song, cx: &Ctx, axis: Op
 
 /// 按各声部共用的时间轴逐格写：这个声部在某格没有小节就写一个只有 `<forward>`（整小节时长）的空小节；
 /// 整组缺席的那几组把谱表藏起来（`<staff-details print-object="no">`），回到有它的组再显示。
+/// 空小节不带音、小节线、房号、跳转，只跟着轴上这一格的拍号 / 调号、换行走。后几组才出场的声部：曲首那个空小节写 divisions、
+/// 谱号（取它头一小节的）和此刻生效的调号拍号，出场那一小节只写与已写出的不同的（照抄会在这个谱表上多印一个拍号），并照样起新系统。
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn axis_measures_xml(o: &mut Out, pi: usize, part: &Part, song: &Song, axis: &TimeAxis, by_start: &MarksBy, by_end: &MarksBy, cx: &Ctx) {
     let local = &axis.local[pi];

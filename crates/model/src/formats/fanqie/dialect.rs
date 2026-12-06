@@ -1,4 +1,4 @@
-//! 文本谱的两种方言与自动嗅探（同 `fanqie/dialect.ts`）。
+//! 文本谱的两种方言与自动嗅探（TS 门面 `src/fanqie/dialect.ts`）。
 //!
 //! - tomato：番茄简谱脚本 v1.0
 //! - shige ：诗歌本文本谱，番茄的变种

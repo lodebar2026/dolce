@@ -20,7 +20,7 @@ impl Binary {
         x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h && self.data[y as usize * self.w + x as usize] != 0
     }
 
-    /// 一位一像素打包（低位在前），阶段缓存与 TS 的二值图缓存都用这个排法。
+    /// 一位一像素打包（低位在前），阶段缓存与回归的二值图缓存都用这个排法。
     pub fn pack_bits(&self) -> Vec<u8> {
         let mut out = vec![0u8; self.data.len().div_ceil(8)];
         for (i, &v) in self.data.iter().enumerate() {
@@ -49,7 +49,7 @@ pub struct Gray {
     pub data: Vec<u8>,
 }
 
-/// 包围盒，xywh。坐标是 f64：TS 那边是 number，量出来的中心、折算后的框都带小数。
+/// 包围盒，xywh。坐标是 f64：量出来的中心、折算后的框都带小数。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f64,

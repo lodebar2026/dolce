@@ -189,7 +189,8 @@ pub fn fold_line_starts(songs: &[LSong], m: &JianpuGrid, ink: &Ink) -> Option<Ve
     folded.then_some(out)
 }
 
-/// 整首的自然横向区间（键为元素 id，按插入序）
+/// 整首的自然横向区间（键为元素 id，按插入序），乐句排版拿它判「一行放不放得下」。
+/// 按列宽量（音符与歌词）：和弦、段落词、表情记号在上方带、不进列宽，所以不算（否则宽和弦把整句挤到下一行）。
 pub fn natural_spans(song: &LSong, m: &JianpuGrid, ink: &Ink) -> Vec<(i64, NaturalSpan)> {
     let mut out: Vec<(i64, NaturalSpan)> = vec![];
     let mut base = 0.0;

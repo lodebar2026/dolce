@@ -14,7 +14,7 @@
 //! - [`page`] / [`song`] / [`session`]：一页的流水线、整曲拼接与可编辑识别会话
 //! - [`vector`]：矢量 PDF 取原语与探针
 //!
-//! 各模块的判据见仓库 `docs/模块/识别-Rust.md`。
+//! 架构与流程见仓库 `docs/模块/识别.md`；各模块的判据在其模块头注释里。
 pub mod attrs;
 pub mod frame;
 pub mod mixed;

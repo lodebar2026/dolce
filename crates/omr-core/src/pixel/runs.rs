@@ -1,7 +1,7 @@
 //! 对应 `src/rasteromr/prims.ts` 的 `runLengths`（逐像素所在墨游程的长度）。
-//! `close1d` 试过移植：TS 本身就是一趟扫描，原生版还多一次返回新数组的拷贝，实测不快（干净 1.06 → 1.07 s、扫描 2.39 → 2.64 s），撤了。
+//! `close1d` 试过做成原生内核：本来就是一趟扫描，原生版还多一次返回新数组的拷贝，实测反而慢，撤了。
 
-/// `vertical` 沿列量，否则沿行量；判墨按非零（同 TS 的真值判断）。
+/// `vertical` 沿列量，否则沿行量；判墨按非零。
 pub fn run_lengths(data: &[u8], w: usize, h: usize, vertical: bool) -> Vec<u16> {
     let mut out = vec![0u16; w * h];
     let (lines, len, step) = if vertical { (w, h, w) } else { (h, w, 1) };

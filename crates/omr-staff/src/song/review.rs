@@ -1,5 +1,5 @@
 //! **核对 JSON**：编辑器对照视图、关联表、谱行菜单、可疑清单与换候选要的东西（交 web `omrrust/adapter.ts` 包成 `StaffReviewResult`）。
-//! 字段名照 `staffomr/review.ts`：`pages[].staves[].lineYs / bars[].right / bars[].notes[].box`、`systems[]`（按页下标与页内谱行下标引用）、
+//! 字段名照 web `src/omr/review.ts` 的 `StaffReviewResult`：`pages[].staves[].lineYs / bars[].right / bars[].notes[].box`、`systems[]`（按页下标与页内谱行下标引用）、
 //! `assignment`、`noteBoxes`、`markBoxes`、`stats`；另有 `doubts`（可疑清单）与 `alts`（各事件的落选候选，按事件第一个音的识别 id）。
 //! 坐标一律是原图像素（`scale` 恒为 1）；页下标 0 起。
 use super::*;

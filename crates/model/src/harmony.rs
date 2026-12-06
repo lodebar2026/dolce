@@ -1,4 +1,4 @@
-//! 结构化和弦符号 → 和弦文本（同 `src/score/harmonyparse.ts`）。与 `harmonyxml.ts::kindOf` 互逆。
+//! 结构化和弦符号 → 和弦文本（TS 侧同口径的另一份 `src/score/harmonyparse.ts`）。与本文件后半「和弦文字 → `<harmony>`」互逆。
 
 use crate::doc::{DegreeType, Harmony, HarmonyStep};
 use crate::base::js;
@@ -172,7 +172,7 @@ pub fn folded_text(h: &Harmony, text: impl Fn(&Harmony) -> String) -> String {
     }
 }
 
-// ───────────────────────── 和弦文字 → `<harmony>`（同 `score/harmonyxml.ts`）─────────────────────────
+// ───────────────────────── 和弦文字 → `<harmony>`─────────────────────────
 
 /// 和弦后缀 → MusicXML `<kind>`
 pub fn kind_of(suffix: &str) -> &'static str {

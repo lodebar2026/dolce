@@ -90,7 +90,9 @@ pub fn jp_number_right(n: &Node, env: &Env) -> f64 {
     measure16(n, env, 0, Some(1)) / 2.0 + measure16(n, env, 1, None) + aug_adv(n)
 }
 
-/// `JpNumber.cx`：首字**墨迹**中心（八度点、弧端、连音括线按它居中）。
+/// `JpNumber.cx`：首字**墨迹**中心（八度点、弧端、连音括线、延长记号按它居中）。按 advance 居中会偏：
+/// 常见中文字体里「1」是比例宽、墨迹中心偏左 em 的 3% 上下，而「1」恰是简谱最常见的数字。
+/// 只用于装饰对齐；横向排版走 `left` / `right` / 宽度，不碰它。
 pub fn jp_number_cx(n: &Node, env: &Env) -> f64 {
     let t = n.text_ref().expect("数字是文字节点");
     let first: String = t.text.chars().take(1).collect();

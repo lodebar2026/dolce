@@ -2,11 +2,11 @@
 
 > 一本歌本一份 `.ss`：**样式**（角色的字体/字号/对齐）+ **模板**（哪个字段排进哪个槽位、按什么格式印）
 > + **装页**（新页/接排/半页起排、目录）。机制与级联见 [../样式机制.md](../样式机制.md)；
-> 数据项（`SongMeta`）见 [../模块/模型-scoredoc.md](../模块/模型-scoredoc.md)。
+> 数据项（`SongMeta`）见 [../模块/模型.md](../模块/模型.md)。
 >
 > 状态：解析/写出（`src/style/ss.ts`）、模板排版（`src/style/template.ts`）、`hymn500` 与 `kl2020` 两份歌本已落地；
-> 原样文档布局的内置表 `original` / `original-shige` 已落地；编辑器按 `I:style` / 手动选 / 自动查找装诗集样式表，
-> 只取字体、页眉字号、纸与配色（见 [../模块/样式与设置.md](../模块/样式与设置.md)），其余见 待办（本地私有仓库 `dev/docs/待办/格式与版面.md`）「歌本」。
+> 编辑器按 `I:style` / 手动选 / 自动查找装诗集样式表，
+> 只取字体、页眉字号、纸与配色（见 [../模块/样式与设置.md](../模块/样式与设置.md)）。
 > **认不出的名字一律解析期报 `行:列`**：规则、区域名、区域/行/格属性、各块的键、角色、过滤器、组件，不静默丢弃。
 
 ## 0. 为什么模板和样式放一个文件
@@ -18,14 +18,14 @@
 曲目清单（有哪些歌、顺序、逐曲 meta 覆盖）是**数据**，不进 `.ss`，放书清单 `book.json`（§8），清单用 `style:` 引用 `.ss`。
 
 **样式表不改谱面内容，也不做逐曲规则**：小音符、段号改写、符干、文字换行、逐曲的和弦/文字位置微调、某段歌词换字体，
-都先用脚本改好 MusicXML（KL2020 见 `../dev/scripts/kl2020-prep.mjs`，写 `<cue/>`、`<stem>`、`relative-x/relative-y`、
+都先用脚本改好 MusicXML（写 `<cue/>`、`<stem>`、`relative-x/relative-y`、
 `<text font-family>` 等标准写法），`.ss` 只管全书统一的版式。写了 `@song` 或 `角色[…]` 的样式表解析时直接报错。
 
-内置一份 + 歌本样例三份（歌本样式照特定印刷本逐点量出，**不在本仓库**，本地私有仓库里留着）：
+内置一份 + 歌本样例三份（歌本样式照特定印刷本逐点量出，**不在本仓库**）：
 
 | 文件 | 歌本 | 基准 |
 |---|---|---|
-| `hymn500-measured.ss` + `hymn500.ss`（不在本仓库） | 诗歌 500 首成书（`engine: book`）：前者是统计生成的实测部分（§10），后者是模板与手调常量，按序叠 | 现有 `rebuild.mjs` 输出逐字节不变 |
+| `hymn500-measured.ss` + `hymn500.ss`（不在本仓库） | 诗歌 500 首成书（`engine: book`）：前者是统计生成的实测部分（§10），后者是模板与手调常量，按序叠 | 成书重排输出逐字节不变 |
 | `kl2020.ss`（不在本仓库） | 声合为一 KL2020（`engine: mixed`） | 单曲版 PDF |
 | `kl2020-flow.ss`（不在本仓库） | 同上的**接排版叠加表**（只含与单曲版的差异，清单 `styleByFlow.continue` 指过来） | 1219 接排版 PDF |
 
@@ -87,7 +87,7 @@
   数值原样存进字段、不在读样式表时乘字号，所以重排结果逐位不变。
 - 简谱只有一个引擎，读 `@jianpu`（尺子 `JianpuStyle`）。多声部才有的 `voice-gap`、`double-barline-gap` 只在多声部谱上起作用。`barline-height`（小节线高，缺省 4/3 em）
   口径同一：上缘在数字基线上 3/4、下缘在下 1/4（缺省即 −1 em / +1/3 em），行内拍号竖向居中于它。
-  各格式实际生效的值由 `../dev/scripts/ruler-compare.mjs` 逐项比（同一测试谱各格式、原样分页与长图）。以前的 `@pu` 块已删。
+  各格式实际生效的值逐项相等（同一测试谱各格式、原样分页与长图）。以前的 `@pu` 块已删。
 - `accidental-side`（`before` / `after`）：调号、转调、和弦根音与低音的升降号写在字母前还是后；**不写 = 照原文**（`Eb` 排 `Eb`、`bE` 排 `bE`），
   纯文本和弦（`chord-plain`）也一样。500 首成书照原书写 `before`。
 - `chord-row-gap`：双排和弦（[123格式](123格式.md) §8.1）上下两排之间的空隙，长度口径同 `chord-gap`；不写 = 和弦字号的 0.3。只有印了上排的谱行才用得上，混排与成书不读。
@@ -106,7 +106,7 @@
 
 ### 2.3 `@break`：断句
 
-行怎么断**与谱式无关**，所以单独一块，不放 `@jianpu`（五线谱以后也用）。现在只有成书（`rebuild.mjs`）读：
+行怎么断**与谱式无关**，所以单独一块，不放 `@jianpu`（五线谱以后也用）。现在只有成书（`dolce-dev book-rebuild`）读：
 
 ```css
 @break { enable: true; target-measures: 0; length-weight: 0.25; break-weight: 3; mid-break: true; parallel-weight: 6; }
@@ -173,7 +173,7 @@ chord { font: hei; }
 | `song-foot` | 本曲末帧之后 | — | block：词曲版权/经文标签 | block：BL/BC/BR |
 | `page-header` | 每页 | 分类名放装订侧 | — | — |
 | `page-footer` | 每页 | `·{n}·` | 不印 | — |
-| `toc` | 目录页 | —（`bookparts.ts::tocPages` 排，几何在 `@toc`） | 诗歌目录（`songbook.ts::tocPages`） | — |
+| `toc` | 目录页 | —（`crates/layout/src/book/parts.rs::toc_pages` 排，几何在 `@toc`） | 诗歌目录（`crates/layout/src/book/songbook.rs::toc_pages`） | — |
 
 认不出的区域名报 `行:列`。区域里只能写区域属性（§4.1）与 `row`，**槽位要写在 `row { }` 里**，直接写在区域里报错。
 
@@ -217,7 +217,7 @@ right { content: "{creators.* | lines-trim | label-by-type}"; role: credit; dx: 
 格属性：`content`、`role`、`at`（绝对 x）、`dx`、`dy`、`line-height`、`avoid`，写别的报 `行:列`。
 
 `avoid: 角色… [gap 数] [scan 数]`（避让）：往上抬，直到让开这些角色的墨迹，再留 `gap` 净距；只看基线下方 `scan` 高的一带
-（缺省不限）。形状在解析期查（`ss.ts::parseAvoid`，成书 `booktemplate.ts` 排版时也用它取值），角色名认不出、`gap`/`scan` 后面不是数都报错。
+（缺省不限）。形状在解析期查（`ss.ts::parseAvoid` / `crates/engrave/src/style/ss.rs::parse_avoid`，成书 `crates/layout/src/book/template.rs` 排版时也用它取值），角色名认不出、`gap`/`scan` 后面不是数都报错。
 
 **行距只有 `line-height` 这一个词**：值是长度，倍数写成 `em`（= 该行角色的字号）。原先 fixed 用 `line-gap`（绝对长度）、
 block 用 `line-height`（倍数）那两套已经合并——同一件事分两个词，写在哪一档要先想一下，得不偿失。
@@ -270,8 +270,8 @@ block 用 `line-height`（倍数）那两套已经合并——同一件事分两
 
 | 组件 | 产出 |
 |---|---|
-| `key-meter()` | 成书调号 + 叠排拍号（`bookparts.ts::keyMeterItems`） |
-| `leader(dots, 到)` | 目录点线（`songbook.ts::tocPages`）：从同行左边文字的右缘塞「.」到 `到`，右端贴齐，比基线高 0.3 个字号 |
+| `key-meter()` | 成书调号 + 叠排拍号（`crates/layout/src/book/parts.rs::key_meter_items`） |
+| `leader(dots, 到)` | 目录点线（`crates/layout/src/book/songbook.rs::toc_pages`）：从同行左边文字的右缘塞「.」到 `到`，右端贴齐，比基线高 0.3 个字号 |
 
 组件格总排在同行文字格之后，组件拿得到同行已排的字（`ComponentCall.row`）。认不出的组件名报 `行:列`。
 
@@ -285,8 +285,8 @@ block 用 `line-height`（倍数）那两套已经合并——同一件事分两
 | `mid-start-gap` | 数（pt） | 成书：半页起排时上一首墨迹底到本首曲号基线的净距 |
 | `footer-baseline` | 数（pt） | 成书：页码基线，谱面下界按它算 |
 
-认不出的键报 `行:列`（键表 `keys.ts::FLOW_KEYS`）。500 首的半页起排与正反面装箱本身在 `rebuild.mjs`（`packMid` / `packAlone`），line-check 把关，样式表里只给上面这几个位置；
-帧间距在 `songbook.ts::FRAME_MARGIN`。**不在样式表里留没人读的键**——写了看着像生效，其实不是。
+认不出的键报 `行:列`（键表 `keys.ts::FLOW_KEYS`）。500 首的半页起排与正反面装箱本身在 `crates/layout/src/book/rebuild.rs`（`pack_mid` / `pack_alone`），line-check 把关，样式表里只给上面这几个位置；
+帧间距在 `crates/layout/src/book/songbook.rs::FRAME_MARGIN`。**不在样式表里留没人读的键**——写了看着像生效，其实不是。
 
 ## 7. 长度表达式
 
@@ -315,11 +315,11 @@ block 用 `line-height`（倍数）那两套已经合并——同一件事分两
 - `styleByFlow: { "new-page": "…", "continue": "…" }`：**按装页口径叠加**的样式表，解析后接在 `style` 之后
   （后者覆盖前者）。同一本书两种口径只差几项时写这个，不要复制整份样式表——KL2020 接排版（对照 1219 版）
   印简谱调号「1=X」、单曲版不印，差异就这一条，落在 `kl2020-flow.ss`（不在本仓库）。
-- 清单由导入脚本从曲目库生成（`gen-manifest-kl2020.mjs`），再由 `kl2020-prep.mjs` 改谱并回写 `file` 与开关；库路径由参数或环境变量给。
+- 清单由导入脚本从曲目库生成，再由改谱脚本改谱并回写 `file` 与开关。
 
 ## 9. 示例
 
-简谱档的出厂数值与页脚区域都写在 `style/themes.ts` 的 print 主题里。三份歌本样式在本地私有仓库（都能被 `../dev/scripts/ss-roundtrip.mjs` 解析、写出、再解析）：
+简谱档的出厂数值与页脚区域都写在 `style/themes.ts` 的 print 主题里。三份歌本样式不在本仓库（都能解析、写出、再解析往返）：
 
 - `hymn500-measured.ss`：统计生成的实测部分（纸、字体、角色、`@jianpu` / `@break` / `@flow`、`@toc` 目录几何）。
 - `hymn500.ss`：fixed 区域（基线写实测数）+ `key-meter()` 组件（避让首行和弦）。
@@ -340,9 +340,9 @@ block 用 `line-height`（倍数）那两套已经合并——同一件事分两
 | `titleBlock` | `@flow`（§6） |
 | `toc` | `@toc { title-baseline; heading-gap-above; heading-gap-below; leader; entry-line-height; entry-first-baseline; left-edge; right-edge; index-columns; index-line-height; index-first-baseline }`（键表 `keys.ts::TOC_KEYS`）。这是成书目录那套固定排法的几何参数，不是模板区域 |
 
-- **一本书两份样式表**：`<id>-measured.ss` 由 `gen-bookstyle.mjs` 从原书统计生成（不要手改，重跑覆盖；
-  断句等调好的开关的默认值在 `bookstyle.ts::defaultBookStyle`，生成时带进去），`<id>.ss` 写模板与手调常量。
-  脚本按这个顺序叠（`node-harness.mjs::loadBookStyle`，`--style=a.ss,b.ss` 可换），书的 id 取后一份的文件名。
+- **一本书两份样式表**：`<id>-measured.ss` 由统计脚本从原书生成（不要手改，重跑覆盖；
+  断句等调好的开关的默认值在 `crates/engrave/src/style/bookstyle.rs::default_book_style`，生成时带进去），`<id>.ss` 写模板与手调常量。
+  按这个顺序叠，书的 id 取后一份的文件名。
 - **不补默认值**：样式表没写的字段在 `BookStyle` 里就不出现，由消费端原来的 `??` 兜底。
 - 原书量到但排版不读的量（描边宽、到谱行的各段距离…）只进统计报告作比对，不进样式表。
 

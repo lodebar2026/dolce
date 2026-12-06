@@ -1,4 +1,4 @@
-//! 文本谱（番茄简谱 / 诗歌本文本谱）的抽象语法树（同 `jianpu/ast.ts`）。
+//! 文本谱（番茄简谱 / 诗歌本文本谱）的抽象语法树（TS 侧同形状的类型在 `src/jianpu/ast.ts`）。
 //!
 //! 每个节点都带 `source` 源码区间（UTF-16）。时值用 `duration` 表示**分母**（4=四分，8=八分……），`dots` 是附点个数。
 //! 文本谱解析器（`dolce-model::formats::fanqie`，进 `ScoreDoc` 之前的中间产物）与排版行视图（[`crate::view::slots`]）产同一套形状。

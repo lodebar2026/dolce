@@ -1,5 +1,6 @@
 //! 原生推理（onnxruntime，经 `ort`）：每个模型一个会话池（缺省 3 会话 × 3 线程，`DOLCE_OCR_SESS` / `DOLCE_OCR_THREADS` 可调）。
 //! onnxruntime 在 x86_64 的 Windows / Linux 上运行时加载随包的官方动态库（[`builder`]），其余平台静态链入。
+//! 会话池的配法：单会话多线程最差，几个会话各少几个线程好；三会话并发时会话内 1~3 线程吞吐差不多。
 //! 回归要确定性时用 1 线程（多线程浮点累加次序不定，末位差会让两可的判断翻转）。
 use crate::ocr::{Infer, Model};
 use ort::session::Session;
@@ -33,7 +34,8 @@ const ORT_LIB: &str = "onnxruntime.dll";
 const ORT_LIB: &str = "libonnxruntime.so";
 
 /// 顺序：环境变量 `ORT_DYLIB_PATH` → 可执行文件同目录（命令行分发包；桌面版 Windows 资源装在 exe 旁）→
-/// 构建时取来的那份（`DOLCE_ORT_DIR`，开发、回归）。
+/// 构建时取来的那份（`DOLCE_ORT_DIR`，开发、回归）。Linux 的 `dlopen` 不搜程序目录，所以程序旁那份也要拼成绝对路径。
+/// 官方 Linux 库只要 glibc 2.28；NuGet 包里没有 osx-x64 的库，Intel Mac 仍静态链。
 #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 fn ort_dylib() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {

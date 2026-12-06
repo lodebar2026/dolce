@@ -46,7 +46,7 @@ pub(super) fn profiles(pages: &[Page]) -> Vec<Vec<StaffProfile>> {
 /// 谱号对上 / 对不上的分（对不上要压得住音域那一项：谱号是硬证据）。同为 G 或 F、只差八度记号的不表态（八度小字常读丢）。
 const CLEF_HIT: f64 = 2.0;
 const CLEF_MISS: f64 = -6.0;
-/// 花括号上下半对上 / 对不上的分。
+/// 花括号上下半对上 / 对不上的分。这一行在花括号里、槽位不在的也按对不上扣（钢琴大谱表的两行别配给合唱声部的槽位）。
 const BRACE_HIT: f64 = 2.0;
 const BRACE_MISS: f64 = -6.0;
 /// 有没有词对上的分（单行漏认只丢这么多，不否决）。

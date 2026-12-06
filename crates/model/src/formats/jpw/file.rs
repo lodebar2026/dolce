@@ -1,4 +1,4 @@
-//! `.jpwabc` 分节文件（同 `jpword/jpwfile.ts`）：按 `.节名` 切节，各节自己解析。
+//! `.jpwabc` 分节文件（TS 门面 `src/jpword/jpwfile.ts`）：按 `.节名` 切节，各节自己解析。
 //!
 //! TS 的「解析不了就 `fromString` 回 null」（含各节 `parse()` 抛异常）这里统一成 `None`。
 //! 行、文字一律按 UTF-16 码元存（原文区间、`alignPos` 都按码元）。

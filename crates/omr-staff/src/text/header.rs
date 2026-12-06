@@ -1,4 +1,4 @@
-//! 页眉（M4 4.6）：页顶到第一行谱之间用文字检测找行、逐行读，再按文字与位置分类（[`dolce_omr_core::text::header`]）。
+//! 页眉：页顶到第一行谱之间用文字检测找行、逐行读，再按文字与位置分类（[`dolce_omr_core::text::header`]）。
 //! 页眉的行左右各一块、上下错开，按投影切不开；这里又没有谱表干扰，检测模型够用。
 use crate::attrs::DigitReader;
 use crate::frame::ink::INK;
@@ -20,7 +20,7 @@ const NEAR: f64 = 6.0;
 const CHORD_NEAR: f64 = 9.0;
 
 /// 页眉各条（字号折成点），与页眉里的速度记号（「♩=110」：等号前只有一个字——音符字形读成 J / q / 」之类——等号后是速度；
-/// 离首行谱远、首行上方那条带收不到，同 TS 转曲路 `findTempoMark`）。
+/// 离首行谱远、首行上方那条带收不到）。
 pub fn page_credits(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> (Vec<Credit>, Vec<Mark>) {
     let Some(first) = f.staves.iter().min_by(|a, b| a.ys[0].total_cmp(&b.ys[0])) else { return (Vec::new(), Vec::new()) };
     let up = f.up;

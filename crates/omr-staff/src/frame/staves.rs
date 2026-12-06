@@ -27,7 +27,8 @@ const CONT_PROBES: [f64; 2] = [1.6, 2.6];
 const TRACK_GAP: f64 = 3.0;
 /// 两截轨迹中心差不过这么多格：横向不重叠是同一行谱断成几截，重叠的是错开一条线凑出的假五连。
 const SAME_STAFF: f64 = 2.5;
-/// 一行谱至少有这么多取样列量到五连（占页宽取样列的比例，另有下限）。
+/// 一行谱至少有这么多取样列量到五连（占页宽取样列的比例，另有下限）。轨迹先短截也收、拼完再按列数筛：
+/// 压满符杠的谱行逐列五连断成许多小截。
 const STAFF_SUPPORT: f64 = 0.12;
 const MIN_COLS: usize = 16;
 /// 偏移曲线的滑动中位数窗口（取样列数）。
@@ -124,6 +125,7 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
         if std::env::var("OMR_STAFF_DEBUG").is_ok() {
             eprintln!("谱行候选 cy {:.0} x{}~{}：{} 列（要 {need}）", r.cy, r.x0, r.x1, xs.len());
         }
+        // 列数不够比例的，过了最低列数、又横跨页宽三分之一以上也留：压满符杠和字的谱行逐列五连漏得多
         if xs.len() < need && (xs.len() < MIN_COLS || r.x1 - r.x0 < bin.w / 3) {
             continue;
         }

@@ -1,4 +1,4 @@
-//! 多小节休止（`MeasureAttrs.multiRest`）在**谱面上**并成一个小节（同 `src/model/multirest.ts`）。
+//! 多小节休止（`MeasureAttrs.multiRest`）在**谱面上**并成一个小节。
 //! 模型里那 n 个小节一个不少，只有排版视图先过这一道；并不了的照常排、`multiRest` 摘掉免得误画。
 
 use crate::doc::*;

@@ -1,4 +1,4 @@
-//! `ScoreDoc`（MusicXML 形状）→ 断句输入；试听旋律档与演唱顺序也用这一份（同原 `model/phrasedoc.ts`）。
+//! `ScoreDoc`（MusicXML 形状）→ 断句输入；试听旋律档与演唱顺序也用这一份。
 //!
 //! 口径（断点写回文档要按 id 对上）：
 //!   - 只留主分支（[`main_voice_of`]）的非倚音和弦；和弦内取最高音（`jianpu::top_note`）
@@ -262,7 +262,7 @@ fn chord_of(el: &Chord, onset: f64, div: f64, slurs: &Slurs) -> ViewResult<Chord
     })
 }
 
-/// 同 `musicxml.ts::findRefrain`：尾部只剩一行歌词的那一段（房内除外）记成副歌。`positions`：各小节起点
+/// 尾部只剩一行歌词的那一段（房内除外）记成副歌。`positions`：各小节起点
 fn find_refrain(measures: &mut [MeasureOut], positions: &[Fraction]) {
     let mut count: Vec<(Fraction, usize)> = vec![];
     let mut in_ending = false;

@@ -37,6 +37,8 @@ ort = { version = "=2.0.0-rc.14", optional = true, default-features = false, fea
 tract-onnx = { version = "0.23", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 # 绑定的 PDFium 版本要与随应用分发的动态库同一个 chromium 构建号，否则绑定时缺符号
+# 特性 pdfium_<构建号> 必须与随包动态库是同一个 chromium 构建号，否则绑定时缺符号（`latest` 跟着 crate 版本走，与本机库对不上时报
+# `FPDF_StructElement_GetRawType` 之类找不到）；换库要两边一起换（另见 build.rs、scripts/build-wasm.mjs）。
 pdfium-render = { version = "0.9.5", default-features = false, features = ["pdfium_7881", "thread_safe", "image_latest"], optional = true }
 
 [target.'cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))'.dependencies]
@@ -82,9 +84,6 @@ required-features = ["pdf"]
 name = "vecdump"
 required-features = ["pdf"]
 
-[[example]]
-name = "vs_ts_raster"
-required-features = ["pdf"]
 
 [lints]
 workspace = true

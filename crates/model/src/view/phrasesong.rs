@@ -1,4 +1,4 @@
-//! 简谱形状的 `ScoreDoc`（文本谱 / 123 / ABC / `.jpwabc`）→ 一个声部的小节序列（同原 `jianpu/phrasesong.ts`）。
+//! 简谱形状的 `ScoreDoc`（文本谱 / 123 / ABC / `.jpwabc`）→ 一个声部的小节序列。
 //!
 //! 经排版行视图（[`crate::view::slots::doc_view`]）读，和简谱档谱面、简谱输入模型是同一批行。小节序列一份三用：
 //! 断句输入（[`phrase_part_of_song`]）、试听 / 演唱顺序（[`crate::view::playsong`]）、`.jpwabc` 写出端输入（`dolce-model::formats::jpw::input`）。
@@ -100,7 +100,7 @@ pub struct MeasureOut {
 }
 
 impl MeasureOut {
-    /// 末和弦的终点。没有和弦时报错（同 `layout/input.ts::measureDuration`）
+    /// 末和弦的终点。没有和弦时报错
     pub fn duration(&self) -> ViewResult<Fraction> {
         match self.entries.last() {
             Some(ChordOut { duration: Some(d), position, .. }) => Ok(position.plus(d)),
@@ -184,7 +184,7 @@ pub fn jp_alter_of(el: &NoteElement) -> &'static str {
     jp_alter_of_accidental(el.accidental.as_ref())
 }
 
-/// 面上的记号 → 单字符记号位（同 `score.ts::Note.init` 的 `JP_ALTER`，双升 / 双降印成 `#` / `b`）
+/// 面上的记号 → 单字符记号位（双升 / 双降印成 `#` / `b`）
 pub fn jp_alter_of_accidental(acc: Option<&Accidental>) -> &'static str {
     match acc {
         Some(Accidental::Sharp) | Some(Accidental::DoubleSharp) => "#",

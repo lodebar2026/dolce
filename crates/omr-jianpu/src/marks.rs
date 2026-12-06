@@ -1,4 +1,4 @@
-//! JM3 其余（7g）：贴着音的记号——临时升降号（数字左上的 ♯ / ♭ / ♮）、倚音（左上的小号数字，底下压着减时线）、
+//! 贴音记号：贴着音的记号——临时升降号（数字左上的 ♯ / ♭ / ♮）、倚音（左上的小号数字，底下压着减时线）、
 //! 数字头顶的顿音 ▼、重音 >、波音（锯齿）、延长记号（小弧扣一个点）。都靠记号自身的形状认，尺寸按本行字号归一。
 //! 认下的连通块记进 `used`：八度点不再收它们（延长记号的点、顿音三角的尺寸都落在八度点那一档里）。
 use crate::frame::{digit_cell, RowFrame};
@@ -87,7 +87,7 @@ fn flagged(ink: &Ink, b: &Rect) -> bool {
     ws.iter().any(|&w| w >= stroke * 1.6)
 }
 
-/// 变音记号的形状（判据照 TS `omr/accidental.ts`）：♯ 四象限都有墨；♭ 右上空、左竖到底；♮ 左竖高、右竖低。
+/// 变音记号的形状：♯ 四象限都有墨；♭ 右上空、左竖到底；♮ 左竖高、右竖低。
 pub fn accidental_of(ink: &Ink, b: &Rect) -> Option<&'static str> {
     accidental_of_by(&|x, y| ink.at(x, y), b)
 }
@@ -280,7 +280,7 @@ impl RowCtx {
     }
 }
 
-/// 高悬又窄的 ♯ 最高到数字的几倍（同 TS `TALL_SHARP_H`）。
+/// 高悬又窄的 ♯ 最高到数字的几倍。
 const TALL_SHARP_H: f64 = 1.6;
 
 pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx: RowCtx) -> Vec<i32> {
@@ -294,7 +294,8 @@ pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx
     let acc_debug = std::env::var("OMR_ACC_DEBUG").is_ok();
     let in_note = |b: &Rect, nums: &[JpNum]| nums.iter().any(|n| b.x < n.bbox.right() && b.right() > n.bbox.x && b.y < n.bbox.bottom() && b.bottom() > n.bbox.y);
 
-    // 临时升降号（判据照 TS `jianpu.ts` 临时号一节）：紧贴数字左边、形状判得出 ♯ / ♭ / ♮ 的一块。
+    // 临时升降号：紧贴数字左边、形状判得出 ♯ / ♭ / ♮ 的一块。
+    // 位置窗口不能放宽：粘着数字的临时号、高悬的大 ♯、上标小 ♭ 想靠放宽窗口收，会把倚音认成临时号（试过，撤了）。
     // 尺子用本行数字的中位高 / 宽（带高被骑在上方的记号撑大）；宽度尺子不算「1」（窄竖笔，满是 1 的行中位宽只剩竖笔宽）。
     let med_w_all = median(&out.nums.iter().map(|n| n.bbox.w).collect::<Vec<_>>(), h * 0.6);
     let med_h = median(&out.nums.iter().filter(|n| n.digit != 0 && n.digit != RHYTHM_DIGIT).map(|n| n.bbox.h).collect::<Vec<_>>(), h * 0.65);
@@ -581,7 +582,7 @@ pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx
             out.mark_ink.extend([k.id, dot.id]);
         }
     }
-    // 下滑音 ↘（同 TS fallOf，迦南诗选 2252「5⌒6↘ 3」）：数字右上紧挨着一笔向右下弯的细线、末端带箭头。与数字靠笔画粗细分——
+    // 下滑音 ↘（迦南诗选 2252「5⌒6↘ 3」）：数字右上紧挨着一笔向右下弯的细线、末端带箭头。与数字靠笔画粗细分——
     // 逐行墨段的中位宽不到左邻数字的六成；下部四成里最宽的一行至少是上部箭杆中位宽的 1.8 倍（箭头）；高 0.5~1.05 字高、不比数字宽出八成，
     // 顶不低于数字顶下 0.2 字高、底收在数字底线上方 0.1 字高
     let run_med = |b: &Rect| {
@@ -683,7 +684,7 @@ pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx
     used
 }
 
-/// segno 𝄋（跳转目标，同 TS `detectSegno`）：不是文字，OCR 够不着，按形认——主体是一块空心的 S（一个字号上下、窄于高、墨占框 28%~62%），
+/// segno 𝄋（跳转目标）：不是文字，OCR 够不着，按形认——主体是一块空心的 S（一个字号上下、窄于高、墨占框 28%~62%），
 /// 斜笔两侧各扣一颗小圆点（对角两侧），或直立的 S 左右齐半高夹着两颗点（`·S·`，青年诗歌 4）。上方带里别的东西（和弦、段落词、房号、倚音）
 /// 都凑不出「一块空心斜体 + 两颗孤立圆点」。左右一个字号内另有与它一般高、或贴着它（空当不到 0.4 字号）的墨块的是字的一半
 /// （选本 375 书眉「难」的「又」、1790「过」的「寸」）；隔开半个字号以上又矮一截的是旁边的和弦字母，不算（基督是我满足 𝄋 右边的「G」）。

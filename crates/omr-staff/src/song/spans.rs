@@ -132,6 +132,7 @@ pub(super) fn outer(e: &End, above: bool) -> Option<Pitch> {
 
 /// 这条弧连的共同音高是不是两端里至少一端朝弧那一侧最外的音：延音线贴着它连的那个头画；
 /// 共用一根干的两个声部，上声部换音、下声部不动时罩在上面的是圆滑线——共同音在两端都不是最上面的。
+/// 试过按「弧端纵向贴着同音级的头（1.3 格内）」分延音线，撤了：漏了头的和弦上延音线离认出的头远，独唱、合唱都退。
 pub(super) fn ties_outer(r: &SpanRec) -> bool {
     [&r.a, &r.b].iter().any(|e| outer(e, r.above).is_some_and(|p| r.a.pitches.contains(&p) && r.b.pitches.contains(&p)))
 }
