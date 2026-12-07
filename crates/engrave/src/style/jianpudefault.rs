@@ -1,8 +1,8 @@
-//! 简谱尺子的出厂值（照 `style/jianpudefault.ts`）：样式表折算与成书折算共同的起点。
+//! 简谱尺子的出厂值：样式表折算与成书折算共同的起点。
 
 use crate::style::jianpustyle::*;
 
-/// 数字上下叠层的空 ÷ 数字墨迹高的缺省（`engrave/stack.ts::STACK_GAP_DEFAULT`）。
+/// 数字上下叠层的空 ÷ 数字墨迹高的缺省（与 [`crate::stack::STACK_GAP_DEFAULT`] 同值）。
 pub const STACK_GAP_DEFAULT: f64 = 0.17;
 
 /// 系统中文字体栈。

@@ -1,11 +1,10 @@
-//! 排版量字层，照 `src/common/measure.ts`（缓存与和后端无关的规则）、`src/pagetree/font.ts`（`Font` 的量法）、
-//! `src/cli/textmeasure.node.ts`（浏览器口径层）。
+//! 排版量字层：缓存与和后端无关的规则、`Font` 的量法、浏览器口径层。
 //!
 //! 分三层，各自可换：
 //! - [`TextMeasurer`]：后端——「这串字在这个字体下多宽、墨在哪」，不缓存。实现有
 //!   [`BrowserCompat`]（套在系统文字引擎上，把结果折成浏览器的口径；桌面 / CLI 用 `native` 模块（`native` 特性）的 CoreText / DirectWrite / Linux 的 fontdb + rustybuzz）、
-//!   [`ReplayMeasurer`]（回放 TS 录下的量字，迁移期把逻辑差与量字差分开），在线版将来是 wasm 导入的浏览器量法；
-//! - [`MeasureCtx`]：一次排版贯穿两引擎的量字上下文——按键缓存、`chws` 探测、挤压后的逐字笔位（取代 TS 全局的 `setMeasureBackend`）；
+//!   [`ReplayMeasurer`]（回放录下的量字，开发用对拍工具拿它把排版逻辑差与量字差分开）；网页版经 dolce-wasm 回调浏览器量字（`crates/wasm` 的 `JsBackend`）；
+//! - [`MeasureCtx`]：一次排版贯穿两引擎的量字上下文——按键缓存、`chws` 探测、挤压后的逐字笔位；
 //! - [`Font`]：族串 + 字号 + 粗斜，量法都经 `MeasureCtx`。
 //!
 //! 坐标口径：基线 y = 0、向下为正，单位 px（= 字号的单位）。
@@ -86,7 +85,7 @@ pub struct FontMetrics {
     pub descent: f64,
 }
 
-/// 量字后端（`MeasureBackend`）。`features` 为空 = 不开特性（TS 的 `undefined` 与 `[]` 同义）。
+/// 量字后端（`MeasureBackend`）。`features` 为空 = 不开特性。
 pub trait TextMeasurer {
     fn glyph(&self, text: &str, family: &str, size: f64, weight: Weight, features: &[String], style: FontStyle) -> TextMetrics;
     fn positions(&self, text: &str, family: &str, size: f64, weight: Weight, features: &[String]) -> Positions;
@@ -159,7 +158,7 @@ fn size_key(size: f64) -> String {
     dolce_model::base::js::num_to_string(size)
 }
 
-/// 一次排版的量字上下文：后端 + 按键缓存（`measure.ts` 的四张缓存表）。
+/// 一次排版的量字上下文：后端 + 按键缓存。
 pub struct MeasureCtx<'a> {
     backend: &'a dyn TextMeasurer,
     text_cache: RefCell<HashMap<String, TextMetrics>>,
@@ -255,7 +254,7 @@ impl<'a> MeasureCtx<'a> {
         SlackLR { left: m.bbox.left, right: m.width - m.bbox.right }
     }
 
-    /// `hasFontFeature`：开 / 关同一样本串比 advance。缓存键只有族与特性（不含字号，同 TS）。
+    /// `hasFontFeature`：开 / 关同一样本串比 advance。缓存键只有族与特性（不含字号）。
     pub fn has_font_feature(&self, family: &str, feature: &str, size: f64) -> bool {
         self.has_font_feature_sample(family, feature, size, "：“")
     }
@@ -288,7 +287,7 @@ impl<'a> MeasureCtx<'a> {
         }
         let own = self.own(family, weight, FontStyle::Normal, &features).and_then(|(f, k)| f.positions(text, size, k));
         let Positions { mut xs, width } = own.unwrap_or_else(|| self.backend.positions(text, family, size, weight, &features));
-        // 起始类标点把笔位往左挪回压掉的那截（绘制端画的是全宽字形），见 TS 注释
+        // 起始类标点把笔位往左挪回压掉的那截（绘制端画的是全宽字形）
         for (i, ch) in chars.iter().enumerate() {
             if trim_left(ch) <= 0.0 {
                 continue;
@@ -319,7 +318,7 @@ impl<'a> MeasureCtx<'a> {
     }
 }
 
-/// 字体：CSS 族串 + 字号（+ 粗 / 斜），照 `pagetree/font.ts`。
+/// 字体：CSS 族串 + 字号（+ 粗 / 斜）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Font {
     pub family: String,

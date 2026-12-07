@@ -1,7 +1,6 @@
-//! 原样文档布局的定位结构（照 `place/model.ts`）：排版行视图 → 各符号、记号、声部、谱组、页的位置。只有数据。
+//! 原样文档布局的定位结构：排版行视图 → 各符号、记号、声部、谱组、页的位置。只有数据。
 //!
-//! 与 TS 的出入只在身份：TS 按对象引用认元素（`PlacedItem.element`、`PlacedText.el`、`PlacedMark.startEl/endEl`、`idOf` 表），
-//! 这里元素是克隆（换了样子的小节线本来也是新对象），身份另存——`PlacedItem.id`（TS `idOf.get(element)`）、
+//! 元素在这里是克隆（换了样子的小节线本来也是新对象），不能按引用认，身份另存——`PlacedItem.id`（模型里的元素 id）、
 //! `PlacedText.at`（挂在本声部 / 本层 `items` 的第几个）、`PlacedMark.start_id/end_id`。
 
 use std::rc::Rc;
@@ -12,7 +11,7 @@ use dolce_model::view::ast::{InlineLayerElement, LyricSyllable, Mark, MusicEleme
 use crate::grid::JianpuGrid;
 use crate::view::{LGroup, LRow};
 
-/// 挂在符号上的一个歌词音节（连同它的归属音 id，TS `syllableOwner`）
+/// 挂在符号上的一个歌词音节（连同它的归属音 id）
 #[derive(Clone, Debug, PartialEq)]
 pub struct Syl {
     pub syl: LyricSyllable,
@@ -31,7 +30,7 @@ pub struct PlacedItem {
     /// 自然宽度
     pub advance: f64,
     pub element: MusicElement,
-    /// 元素 id（TS `idOf.get(element)`；换了样子 / 补出来的小节线没有）
+    /// 模型里的元素 id（换了样子 / 补出来的小节线没有）
     pub id: Option<i64>,
     pub beat: f64,
     pub beats: f64,
@@ -57,7 +56,7 @@ pub struct PlacedMark {
     pub level: f64,
     pub open_left: bool,
     pub open_right: bool,
-    /// 两端落在哪两个符号上（TS `startEl/endEl` 经 `idOf` 认的 id）；`has_ends` 为 TS 有没有设 startEl/endEl
+    /// 两端落在哪两个符号上（元素 id）；`has_ends`：两端是否已落到符号上（现只有 `place/marks.rs` 一处构造，恒为 true）
     pub has_ends: bool,
     pub start_id: Option<i64>,
     pub end_id: Option<i64>,
@@ -160,7 +159,7 @@ impl Face {
 #[derive(Clone, Debug)]
 pub struct PlacedText {
     pub kind: TextKind,
-    /// 挂在哪个符号上：所在 `items` 的下标（TS `el`）
+    /// 挂在哪个符号上：所在 `items` 的下标
     pub at: usize,
     pub text: String,
     pub face: Face,

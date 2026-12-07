@@ -1,4 +1,4 @@
-//! 混排渲染的落笔小工具（线、SMuFL 字形、平移组）（照 `prims.ts`）。五线谱层（`render`）与简谱叠层（`overlay`）共用。
+//! 混排渲染的落笔小工具（线、SMuFL 字形、平移组）。五线谱层（`render`）与简谱叠层（`overlay`）共用。
 
 use dolce_engrave::prims::{line_item, text_item};
 use dolce_model::base::geom::Matrix33;
@@ -23,7 +23,7 @@ pub fn chord_group(id: ElementId) -> Node {
     g
 }
 
-/// 加一条线，返回它在 `g` 子节点里的下标（TS 返回对象引用）。
+/// 加一条线，返回它在 `g` 子节点里的下标。
 pub fn add_line(g: &mut Node, x1: f64, y1: f64, x2: f64, y2: f64, lw: f64) -> usize {
     g.push(line_item(x1, y1, x2, y2, lw, BLACK));
     g.k.len() - 1

@@ -1,5 +1,5 @@
-//! 内联层：`{bz…}` 临时伴奏（主旋律上方小字号行）与 `{dsb…}` 并排块（照 `place/layers.ts`）。
-//! TS 以层对象为键的表在这里按层在 `voice.elements` 里的下标为键。
+//! 内联层：`{bz…}` 临时伴奏（主旋律上方小字号行）与 `{dsb…}` 并排块。
+//! 各层的附带表以层在 `voice.elements` 里的下标为键。
 
 use std::collections::HashMap;
 

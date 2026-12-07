@@ -19,7 +19,7 @@ pub fn glyph_code(name: &str) -> Option<char> {
     GLYPHS.iter().find(|g| g.0 == name).and_then(|g| char::from_u32(g.1))
 }
 
-/// 码位 → 名（`glyphCodeName`；只认 TS `codeToName` 收的那 98 个）。
+/// 码位 → 名（只认 `GLYPHS` 第三列为真的那 98 个，即 `src/smufl/smufl.ts` 的 `codeToName`）。
 pub fn glyph_code_name(c: char) -> Option<&'static str> {
     let cp = c as u32;
     GLYPHS.iter().find(|g| g.1 == cp && g.2).map(|g| g.0)
@@ -60,9 +60,9 @@ pub struct MetaData {
 pub struct UnknownGlyph(pub char);
 
 impl std::fmt::Display for UnknownGlyph {
-    /// 同 TS 的报错文字：`unknown smufl glyph: e0a4`
+    /// 报错文字：`unknown smufl glyph: e0a4`（UTF-16 首码元的十六进制）
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // TS 用 `charCodeAt(0)`：非 BMP 字取高代理
+        // 取 UTF-16 首码元：非 BMP 字报的是高代理
         let mut buf = [0u16; 2];
         let unit = self.0.encode_utf16(&mut buf)[0];
         write!(f, "unknown smufl glyph: {unit:x}")
@@ -88,7 +88,7 @@ impl MetaData {
         self.glyph_bboxes.get(n)
     }
 
-    /// 按码位取紧包围盒；码位不在反查表里报错（同 TS 抛错），在表里但元数据没有给 `Ok(None)`。
+    /// 按码位取紧包围盒；码位不在反查表里报错，在表里但元数据没有给 `Ok(None)`。
     pub fn bbox(&self, c: char) -> Result<Option<&GlyphBBox>, UnknownGlyph> {
         let n = glyph_code_name(c).ok_or(UnknownGlyph(c))?;
         Ok(self.bbox_by_name(n))
@@ -98,7 +98,7 @@ impl MetaData {
         self.glyphs_with_anchors.get(n)
     }
 
-    /// 按码位取锚点；不认识的码位给 None（TS 不抛）。
+    /// 按码位取锚点；不认识的码位给 None（不报错）。
     pub fn anchor(&self, c: char) -> Option<&GlyphAnchor> {
         glyph_code_name(c).and_then(|n| self.anchor_by_name(n))
     }

@@ -1,7 +1,7 @@
-//! 场景 → `.pptx`（照 `editor/pptx.ts`）：页面树的叶子逐个变成 DrawingML 形状——文字成文本框、线与路径成 `custGeom` 自由曲线、
+//! 场景 → `.pptx`（编辑器 `src/editor/pptxexport.ts` 经 dolce-export-wasm 调）：页面树的叶子逐个变成 DrawingML 形状——文字成文本框、线与路径成 `custGeom` 自由曲线、
 //! SMuFL 字按 Bravura 轮廓**转曲**（PPT 里不能指望装了 Bravura）；OOXML 手写、zip 自己打。
 //!
-//! 坐标不走矩阵累积：同 TS `item.pos(null)`，叶子的绝对位置是自己与各级祖先的平移之和（缩放只取叶子自己的 `scaleY` 乘字号）。
+//! 坐标不走矩阵累积：叶子的绝对位置是自己与各级祖先的平移之和（缩放只取叶子自己的 `scaleY` 乘字号）。
 //!
 //! **目标字体的适配**：排版拿 PingFang SC 量，片子里写的是 Microsoft YaHei（投影机与 Windows 上真正用的那份），两套度量不同——
 //! - 竖向：文本框 `anchor="b"`，框底 = 基线 + **雅黑**的 descent（`TARGET_DESCENT`）；
@@ -79,7 +79,7 @@ fn trail_punct(c: char) -> Option<&'static str> {
     })
 }
 
-/// 排版那份字体度量（宿主给：TS `Font.metrics`；ascent 在基线上方为负）
+/// 排版那份字体度量（宿主给；ascent 在基线上方为负）
 #[derive(Clone, Debug, Deserialize)]
 pub struct FontMetric {
     pub font: Font,
@@ -87,12 +87,12 @@ pub struct FontMetric {
     pub descent: f64,
 }
 
-/// 一份片子的料（`editor/pptx.ts::PptxSource` + 底色 + 度量表）
+/// 一份片子的料（各页场景 + 底色 + 度量表）；JSON 由编辑器 `src/editor/pptxexport.ts::pptxInput` 拼，字段两边同改
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxInput {
     pub pages: Vec<Page>,
-    /// 附点离数字的那道空（`engrave/stack.ts`；缺省 0.17）
+    /// 附点离数字的那道空（样式键 `stack-gap`；缺省 0.17）
     #[serde(default = "stack_gap_default")]
     pub stack_gap: f64,
     pub page_width: f64,
@@ -443,7 +443,7 @@ fn rels(items: &[(String, &str, String)]) -> String {
     s + "</Relationships>"
 }
 
-/// 整副片子的部件（名, 内容），次序同 TS（zip 里也按这个次序）
+/// 整副片子的部件（名, 内容），次序固定（zip 里也按这个次序）
 fn deck(slides: Vec<String>, w: i64, h: i64) -> Vec<(String, String)> {
     let n = slides.len();
     let ct = "application/vnd.openxmlformats-officedocument.presentationml";
@@ -555,7 +555,7 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-/// 各页的幻灯片 XML（对拍用：与 TS 逐页比）
+/// 各页的幻灯片 XML
 pub fn slides(input: &PptxInput, bravura: &Face) -> Vec<String> {
     let metrics = input.metrics.iter().map(|m| ((m.font.family.clone(), m.font.size.to_bits(), m.font.bold, m.font.italic), (m.ascent, m.descent))).collect();
     let mut w = Walker { bravura, stack_gap: input.stack_gap, metrics, out: Vec::new() };

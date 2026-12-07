@@ -1,8 +1,8 @@
-//! 排版入口（H 期）：编辑器的排版请求 → 两条引擎 → 各页场景、SVG 与身份表。
+//! 排版入口：编辑器的排版请求 → 两条引擎 → 各页场景、SVG 与身份表。
 //!
-//! 照 TS `layout/painter.ts` 的「请求 → 引擎配置」那一层搬过来：`jianpuCfgOf`（简谱 / 投影档）、
-//! `staffOptionsOf` + `_staffCommit`（五线谱 / 混排）、`measureRequestOf`（乐句重排的自然量宽）。
-//! 引擎本身不动（`dolce-layout-jianpu` / `dolce-layout-staff`，L3–L5 已对拍到位）。
+//! 「请求 → 引擎配置」这一层：[`jianpu_config`]（简谱 / 投影档）、[`layout_staff_doc`]（五线谱 / 混排）、
+//! [`measure_document`]（乐句重排的自然量宽）。请求由编辑器 `src/layout/painter.ts` 经 dolce-wasm 发来，JSON 形状两边要同改。
+//! 引擎本身在 `dolce-layout-jianpu` / `dolce-layout-staff`。
 //!
 //! 宿主无关：量字上下文与 SMuFL 元数据由宿主给（[`Env`]）——网页 wasm 接浏览器量字、桌面原生量字、命令行原生或回放。
 
@@ -34,7 +34,7 @@ pub struct PaperWH {
     pub h: f64,
 }
 
-/// 简谱这一路的请求（TS `JianpuPaintRequest` 去掉 `doc`，文档另给）。
+/// 简谱这一路的请求（编辑器 `src/layout/painter.ts::JianpuPaintRequest` 去掉 `doc`，文档另给；字段两边同改）。
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JianpuRequest {
@@ -58,7 +58,7 @@ pub struct JianpuRequest {
     pub layout: Option<String>,
 }
 
-/// 五线谱 / 混排的请求（TS `StaffPaintRequest` 去掉 `doc`）。
+/// 五线谱 / 混排的请求（编辑器 `src/layout/painter.ts::StaffPaintRequest` 去掉 `doc`；字段两边同改）。
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StaffRequest {
@@ -76,7 +76,7 @@ pub struct StaffRequest {
     pub source_breaks: bool,
 }
 
-/// 一页的几何（TS `PageGeometry`：原生坐标宽高 + 一个原生单位合多少 pt）。
+/// 一页的几何：原生坐标宽高 + 一个原生单位合多少 pt。
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageGeom {
@@ -110,7 +110,7 @@ pub enum Renderer {
     Staff,
 }
 
-/// 给 TS 的概要（`LayoutResult` 里不随页的部分）。
+/// 交给编辑器的概要（排版结果里不随页的部分）。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaidInfo<'a> {
@@ -148,7 +148,7 @@ impl Laid {
         }
     }
 
-    /// 第 `i` 页的 SVG（与 TS `renderPageSvg(...).outerHTML` 逐字节相同）。
+    /// 第 `i` 页的 SVG。
     pub fn svg(&self, i: usize) -> Option<String> {
         self.pages.get(i).map(page_svg)
     }
@@ -275,10 +275,10 @@ pub fn layout_staff_doc(doc: &ScoreDoc, surface: Option<&Surface>, req: &StaffRe
     Ok(Laid { renderer: Renderer::Staff, title, pages, geom, jianpu: None, hits })
 }
 
-/// 自然量宽的结果（TS `measureDocument`）：版心宽与按插入序的 `[元素 id, 区间]`。
+/// 自然量宽的结果（[`measure_document`]）：版心宽与按插入序的 `[元素 id, 区间]`。
 pub type Spans = (f64, Vec<(i64, NaturalSpan)>);
 
-/// `measureRequestOf` + `measureDocument`：清掉换行、整首不折，量第 `song` 首旋律声部（带歌词的那个，没有取第一个）
+/// 清掉换行、整首不折，量第 `song` 首旋律声部（带歌词的那个，没有取第一个）
 /// 每个音的自然横向区间与版心宽。`slide`：按投影档的画法量。没有可量的回 `(0, [])`。
 pub fn measure_document(doc: &ScoreDoc, style: &Option<Value>, width: f64, slide: bool, song: usize, env: &Env) -> Result<Spans, String> {
     let Some(one) = doc.songs.get(song) else { return Ok((0.0, Vec::new())) };
@@ -317,7 +317,7 @@ pub fn measure_document(doc: &ScoreDoc, style: &Option<Value>, width: f64, slide
 
 // ---------------------------------------------------------------- 导出 MusicXML 的版面
 
-/// 导出版面请求（TS `sourceMusicXml` → `engraveScoreDoc`）：纸同屏幕上的五线谱；`sourceBreaks` 同 `StaffRequest`。
+/// 导出版面请求（编辑器 `src/editor/xmllayout.ts` 发来）：纸同屏幕上的五线谱；`sourceBreaks` 同 `StaffRequest`。
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct EngraveRequest {
@@ -325,7 +325,7 @@ pub struct EngraveRequest {
     pub source_breaks: bool,
 }
 
-/// 导出版面给没有身份的对象现发的号（与表层的号错开，同 TS `rustdoc.ts::freshOid`）
+/// 导出版面给没有身份的对象现发的号（与表层的号错开）
 const FRESH_OID: u32 = 0x4000_0000;
 
 /// `doc` 第一首经唯一写出端投成 MusicXML，带上五线谱引擎排出来的版面（与屏幕上的五线谱同一套分行、坐标）：
@@ -392,7 +392,7 @@ fn r1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-/// 排一遍、读出导出版面（TS `xmllayout.ts::writeLayout`）。排出来不是自动铺排、或多小节休止并过（排的不是这份模型）时回 None。
+/// 排一遍、读出导出版面。排出来不是自动铺排、或多小节休止并过（排的不是这份模型）时回 None。
 fn engrave_song(
     song: &dolce_model::doc::Song,
     surface: Option<&Surface>,
@@ -561,7 +561,7 @@ fn engrave_song(
     Ok(Some((SongPatch { defaults, credits, breaks, slurs }, out)))
 }
 
-/// 五线谱的断句尺子请求（TS `MixedSession.staffPhraseLineStarts`）：屏幕上五线谱的纸与样式。
+/// 五线谱的断句尺子请求（编辑器 `src/layout/rustlayout.ts::staffChordSpans` 发来，乐句档的五线谱行首用）：屏幕上五线谱的纸与样式。
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct StaffSpansRequest {

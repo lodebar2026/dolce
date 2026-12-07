@@ -1,16 +1,16 @@
-//! 书级量字（TS `bookparts.ts::Measure` 与 dev `textmetrics.mjs` 那几个口子）：目录引导点要填多宽、注解正文折在哪、
+//! 书级量字：目录引导点要填多宽、注解正文折在哪、
 //! 调号拍号避让——这些量的是**落进 PDF 的那份字体**（与写出端同一份字节、含标点挤压），不是排版引擎的量字。
 //!
-//! 迁移期由 TS 侧录下每次调用（`role` / `text` / `size` → 宽），这里回放（[`ReplayBookMeasure`]）；
-//! 原生实现（读同一份字体文件、整形 + 挤压）到 L7 PDF 写出端时一并做。
+//! 原生实现在 `crate::export::book::BookFonts`（读同一份字体文件、整形 + 挤压）。[`ReplayBookMeasure`] 按录下的调用
+//! （`role` / `text` / `size` → 宽）回放，只有 `dolce-dev` 的 `book-*-check` 对拍工具还在用。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 pub trait BookMeasure {
-    /// 一段字按 `role` 那一档字体、`size` 字号的宽（pt，含标点挤压；TS `metrics.advance(role, text, size)`）
+    /// 一段字按 `role` 那一档字体、`size` 字号的宽（pt，含标点挤压）
     fn advance(&self, role: &str, text: &str, size: f64) -> f64;
-    /// 角色样本字的「墨迹高 ÷ 字号」（TS `metrics.inkRatio(role, sample)`）；量不出为 NaN
+    /// 角色样本字的「墨迹高 ÷ 字号」；量不出为 NaN
     fn ink_ratio(&self, role: &str, sample: &str) -> f64;
 }
 
@@ -36,7 +36,7 @@ fn ink_key(role: &str, sample: &str) -> String {
     format!("i\u{1}{role}\u{1}{sample}")
 }
 
-/// 回放 TS 录下的书级量字；没录到的记进 `misses`、按 0（宽）/ NaN（比例）给
+/// 回放录下的书级量字；没录到的记进 `misses`、按 0（宽）/ NaN（比例）给
 pub struct ReplayBookMeasure {
     table: HashMap<String, f64>,
     pub misses: RefCell<Vec<String>>,

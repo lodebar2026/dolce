@@ -31,7 +31,7 @@ pub struct SpanNotes {
 pub struct Slur<'d> {
     pub span: SpanObj,
     pub notes: SpanNotes,
-    /// 源谱没写朝向：等符干定好后由 `guessTiedPlacement` 定
+    /// 源谱没写朝向：等符干定好后由 `part_guess_tied_placement` 定
     pub auto_dir: bool,
     /// 源标记（导出时把排出来的方向写回去）
     pub mark: Option<&'d DocMark>,
@@ -43,7 +43,7 @@ pub struct Tied {
     pub notes: SpanNotes,
     /// 0 middle, 1 up, -1 below
     pub y_offset_type: f64,
-    /// 源谱写了朝向（`<tied orientation|placement>`，只在自动铺排时读）：`above` 照它，`guessTiedPlacement` 不再猜
+    /// 源谱写了朝向（`<tied orientation|placement>`，只在自动铺排时读）：`above` 照它，`part_guess_tied_placement` 不再猜
     pub src_dir: bool,
 }
 
@@ -77,7 +77,7 @@ pub const MIXED_ENDING_BAND: f64 = 40.0;
 #[derive(Clone, Debug, Default)]
 pub struct Ending {
     pub span: SpanObj,
-    /// TS `startMeasure!`
+    /// 起始小节
     pub start_measure: MeasId,
     pub end_measure: MeasId,
     pub number: String,
@@ -210,7 +210,7 @@ pub struct PartGroup {
     pub staff_range: Option<(usize, usize)>,
 }
 
-/// `guessTiedPlacement` 里的端点（TS 的 `Pt`）；`other` 是另一端在表里的下标。
+/// `part_guess_tied_placement` 里的端点；`other` 是另一端在表里的下标。
 #[derive(Clone, Debug)]
 struct ArcPt {
     note: NoteId,
@@ -353,7 +353,7 @@ impl<'d> StaffLayout<'d> {
         self[p].lrc_extends.push(id);
         id
     }
-    /// 新的琶音组（TS 由读入处 `new Arpeggiate()` 再挂到小节上）。
+    /// 新的琶音组（读入处建好再挂到小节上）。
     pub fn new_arpeggiate(&mut self) -> ArpegId {
         let id = ArpegId(self.arpeggiates.len());
         self.arpeggiates.push(Arpeggiate::default());
@@ -632,7 +632,7 @@ impl<'d> StaffLayout<'d> {
                 continue;
             }
             if vb.is_empty() {
-                // TS console.warn("bad tie at")
+                // 配不上的延音线：跳过，不报错
                 continue;
             }
             let md = self[self[vb[0]].chord].measure;

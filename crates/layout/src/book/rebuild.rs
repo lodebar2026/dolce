@@ -1,10 +1,10 @@
-//! B 路整本（照 dev `rebuild.mjs` 的排版部分）：逐首断句与排版迭代 → 装箱（半页起排、正反面）→ 两遍法装订（前置页、索引）
-//! → 对开镜像 → 注解落位 → 装饰层（页眉页码、标题块）。产出与 TS 写的 `rebuild-drawlist.json` / `rebuild-lines.json` 同形。
+//! B 路整本：逐首断句与排版迭代 → 装箱（半页起排、正反面）→ 两遍法装订（前置页、索引）
+//! → 对开镜像 → 注解落位 → 装饰层（页眉页码、标题块）。产出 `rebuild-drawlist.json` / `rebuild-lines.json` 两份。
 //!
-//! 读语料、读书级元数据库、写 PDF 与 CSV、打日志仍在脚本里；这里吃脚本导出的输入（[`RebuildInput`]：样式表原文、曲目与 musicxml、元数据行），
-//! 排版引擎量字经 [`Env`]、书级量字经 [`BookMeasure`] 注入（迁移期都回放 TS 的录制）。判据与常量照搬，曲目病例见 TS 那份注释。
+//! 读语料、读书级元数据库、写 PDF 与 CSV、打日志在调用方；这里吃导出的输入（[`RebuildInput`]：样式表原文、曲目与 musicxml、元数据行），
+//! 排版引擎量字经 [`Env`]、书级量字经 [`BookMeasure`] 注入（出书用原生量字；`dolce-dev book-rebuild` 不带 `--native` 时回放录制）。
 //!
-//! TS 靠对象引用认页（`b.pages[0] === dp`、`free` 按页作键、撤销半页起排比 `dp !== m.dp`）：这里所有页进一张表（`Book::store`），
+//! 认页不靠对象引用（首页比较、空位按页作键、撤销半页起排比页）：所有页进一张表（`Book::store`），
 //! 乐谱页序列、各首的页、半页起排的现场一律存下标。`ownItems` 在独占页上是**活引用**（后面接排进来的曲子也在里面），照样区分。
 
 use crate::book::draw::{DrawItem, DrawPage, PageMeta, PageSong};
@@ -78,7 +78,7 @@ pub struct RebuildInput {
 pub struct RebuildOut {
     pub drawlist: Value,
     pub lines: Value,
-    /// 与 TS 日志同口径的几行汇总
+    /// 几行汇总日志
     pub log: Vec<String>,
 }
 
@@ -153,7 +153,8 @@ pub fn song_rank(id: &str) -> f64 {
     (pre + n) * 10.0 + suf
 }
 
-/// `jianpuinput.ts::xmlTitleOf`：credit 里的 title，没有就 work-title（与乐章名相同时不算）/ movement-title
+/// MusicXML 的曲名：credit 里的 title，没有就 work-title（与乐章名相同时不算）/ movement-title。
+/// 与编辑器 `src/jianpu/jianpuinput.ts::xmlTitleOf` 同口径，改一边要同改另一边。
 pub fn xml_title_of(song: &Song) -> String {
     for c in song.credits.iter().flatten() {
         if c.kind.as_deref().map(js::trim) != Some("title") {
@@ -437,7 +438,7 @@ impl Ctx<'_> {
     }
 }
 
-/// `phraseLayoutOp` 的写回口径：Rust 改过的断点集合里只有 `measureBreaks` / `midBreaks` / `capacityCuts` 回到 TS，其余字段照旧
+/// 乐句排版一步的写回口径：`f` 改过的断点集合里只写回 `measure_breaks` / `mid_breaks` / `capacity_cuts`，其余字段照旧
 fn layout_op<T>(part: &PhrasePart, brk: &mut PhraseBreaks, f: impl FnOnce(&PhrasePart, &mut PhraseBreaks) -> T) -> T {
     let mut b = brk.clone();
     let out = f(part, &mut b);
@@ -797,7 +798,7 @@ impl<'a> Book<'a> {
         key.and_then(|k| by.get(&k).cloned()).or_else(|| by.values().next().cloned()).unwrap_or_default()
     }
 
-    /// 一页的谱行往上收（`squeezePage`），只收 yMin 以下的行；路径没有 y、不动（同 TS）
+    /// 一页的谱行往上收，只收 yMin 以下的行；路径没有 y、不动
     fn squeeze_page(&mut self, dp: usize, need: f64, y_min: f64) -> f64 {
         if need <= 0.0 {
             return 0.0;

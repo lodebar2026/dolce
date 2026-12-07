@@ -1,4 +1,4 @@
-//! 力度记号 → Bravura 字形串（`engrave/dynamics.ts`）：逐字母拼单字母字形，`sffz`、`rfz` 也画得出。
+//! 力度记号 → Bravura 字形串：逐字母拼单字母字形，`sffz`、`rfz` 也画得出。
 
 use crate::glyph;
 

@@ -1,5 +1,5 @@
-//! 版面态 dump（照 `cli/staffref.ts::staffDump`，键与形两边同一口径）：读入、分系统、排定、装页各阶段同一个口径，对拍逐键比。
-//! 分数写 `[分子, 分母]`，非有限数写 `"NaN"` / `"Inf"` / `"-Inf"`，枚举写 TS 枚举的序号。
+//! 版面态 dump：读入、分系统、排定、装页各阶段同一个口径的 JSON，供 `dolce-dev staff-check` 逐键比。
+//! 分数写 `[分子, 分母]`，非有限数写 `"NaN"` / `"Inf"` / `"-Inf"`，枚举写判别值（`as i32`）。
 
 use crate::model::*;
 use crate::pages::Placed;

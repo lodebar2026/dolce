@@ -1,8 +1,8 @@
 //! 成书这一路排一首：读谱（只留第一首第一声部、去段落词与段号、规整房号）、
 //! 简谱引擎 `book` 档排版、场景树 → DrawList（矩阵展开、逐字笔位实测）、数谱行与最长谱行格数、量自然跨度与一行容量。
 //!
-//! TS 的 `instanceof`（`SmuflText` / `JpNumber` / `Lyric`）在这里看 [`Shape`] 与 [`Role`]；
-//! 回调参数 `roleOf` 是 [`RoleOf`]（缺省 / 成书 / 调用方自己的闭包）。判据、阈值连同 TS 的毛病一起搬。
+//! 叶子是哪类（SMuFL 字 / 简谱数字 / 歌词）看 [`Shape`] 与 [`Role`]；
+//! 落字角色由 [`RoleOf`] 定（缺省 / 成书 / 调用方自己的闭包）。
 
 use std::collections::HashMap;
 
@@ -91,7 +91,7 @@ fn has_cjk(s: &str) -> bool {
     s.chars().any(|c| matches!(c, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'))
 }
 
-/// 文字叶子的角色（TS `roleOfItem`）。`it` 是文字或 SMuFL 字节点。
+/// 文字叶子的角色。`it` 是文字或 SMuFL 字节点。
 pub fn role_of_item(it: &Node, t: &TextShape) -> String {
     let smufl = matches!(it.shape, Shape::Smufl(_));
     let r = if it.has_class("chord-music") || it.has_class("smufl") {
@@ -126,7 +126,7 @@ fn is_verse_label(s: &str) -> bool {
     s.len() >= 2 && s.ends_with('.') && s[..s.len() - 1].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// 简谱引擎排的成书页：文字叶子的角色（TS `bookRoleOf`，`page_items_to_draw_page` 的 `roleOf`）。
+/// 简谱引擎排的成书页：文字叶子的角色（[`page_items_to_draw_page`] 的 [`RoleOf::Book`]）。
 pub fn book_role_of(it: &Node, t: &TextShape) -> String {
     if it.cls.is_empty() && !matches!(it.role, Some(Role::Lyric { .. })) && is_verse_label(&t.text) {
         "verseNum".into()
@@ -135,11 +135,11 @@ pub fn book_role_of(it: &Node, t: &TextShape) -> String {
     }
 }
 
-/// 文字叶子该按哪个角色落字（TS `ToDrawOptions.roleOf`）。
+/// 文字叶子该按哪个角色落字。
 pub enum RoleOf<'a> {
-    /// 不给：`roleOfItem`
+    /// 不给：[`role_of_item`]
     Item,
-    /// `bookRoleOf`
+    /// [`book_role_of`]
     Book,
     /// 调用方自己的（混排按字体族定角色，见 `songbook`）
     Custom(&'a mut dyn FnMut(&Node, &TextShape) -> String),
@@ -155,7 +155,7 @@ impl RoleOf<'_> {
     }
 }
 
-/// TS `ToDrawOptions`（`style` 没用到，不搬）
+/// [`page_items_to_draw_page`] 的选项
 pub struct ToDrawOptions<'a> {
     pub role_of: RoleOf<'a>,
     pub page_no: i64,
@@ -295,8 +295,8 @@ impl Walker<'_, '_, '_> {
     }
 }
 
-/// 页面树 → 扁平 DrawList（TS `pageItemsToDrawPage`）。展开矩阵、逐字实测笔位、颜色照抄。
-/// SMuFL 字取不到盒时同 TS 抛错。
+/// 页面树 → 扁平 DrawList。展开矩阵、逐字实测笔位、颜色照抄。
+/// SMuFL 字取不到盒时报错。
 pub fn page_items_to_draw_page(root: Option<&Node>, w: f64, h: f64, o: ToDrawOptions, env: &Env) -> Result<DrawPage, SceneError> {
     let k = o.scale.unwrap_or(1.0);
     let (ox, oy) = o.offset.unwrap_or((0.0, 0.0));
@@ -345,7 +345,7 @@ pub fn max_staff_row_cells(pages: &[DrawPage]) -> usize {
 
 // ───────────────── 成书 ─────────────────
 
-/// 成书读谱：MusicXML → 文档，只留第一首、第一个声部（主旋律）（TS `bookDocOf`）。
+/// 成书读谱：MusicXML → 文档，只留第一首、第一个声部（主旋律）。
 pub fn book_doc_of(xml: &str) -> Result<ScoreDoc, String> {
     let mut doc = dolce_model::fromxml::load_score_doc(xml).map_err(|m| format!("{m:?}"))?.doc;
     doc.songs.truncate(1);
@@ -412,7 +412,7 @@ fn strip_paren(t: &str) -> &str {
 /// 一条 `<direction>` 去掉段落词文字（与只有标点的文字）之后剩下的（没剩就整条不要）
 fn drop_section_words(d: Direction) -> Vec<Direction> {
     let mut more: Vec<DirectionPart> = d.more.clone().unwrap_or_default().into_iter().filter(|p| !is_word(&p.kind, p.text.as_deref())).collect();
-    // `{ ...d }` 是新对象：TS 里查不到身份
+    // 剩下的部分是新对象，不带原身份（`oid` 清空）
     let mut out = if !is_word(&d.kind, d.text.as_deref()) {
         Direction { oid: Default::default(), ..d }
     } else {
@@ -436,7 +436,7 @@ fn drop_section_words(d: Direction) -> Vec<Direction> {
     vec![out]
 }
 
-/// 成书这一路排一首的结果（TS `JianpuLayout & { naturalH }`）
+/// 成书这一路排一首的结果（简谱排版结果外加首页自然高）
 pub struct BookLayout {
     pub layout: JianpuLayout,
     /// 首页谱行自然叠起来的高（半页起排、紧排用）
@@ -447,14 +447,14 @@ fn style_num(style: &Value, path: &[&str]) -> f64 {
     dolce_engrave::style::value::get_path(style, path).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
 
-/// 成书这一路的尺子（TS `bookStyleOf`：简谱引擎吃的那份 `JianpuStyle`）。
+/// 成书这一路的尺子（简谱引擎吃的那份 `JianpuStyle`）。
 pub fn book_style_of(style: &Value, env: &Env) -> Result<JianpuStyle, String> {
     let layer = vec![StyleRule { when: None, set: json!({ "book": style }) }];
     let sheet = compute_style(&[theme(ThemeId::Book), &layer], &ctx(&[("engine", Value::String("book".into()))]));
     jianpu_style_of(&sheet, env.mc)
 }
 
-/// 成书这一路交给简谱引擎的配置（TS `bookCfgOf`）。
+/// 成书这一路交给简谱引擎的配置。
 pub fn book_cfg_of(style: &Value, page_h: f64, measure: bool, env: &Env) -> Result<JianpuConfig, String> {
     Ok(JianpuConfig {
         style: book_style_of(style, env)?,
@@ -472,7 +472,7 @@ pub fn book_cfg_of(style: &Value, page_h: f64, measure: bool, env: &Env) -> Resu
     })
 }
 
-/// 成书这一路排一首（TS `layoutBookDoc`）：按 BookStyle 排到宽 `style.page.w`、高 `pageH` 的纸上，没有标题页。
+/// 成书这一路排一首：按 BookStyle 排到宽 `style.page.w`、高 `pageH` 的纸上，没有标题页。
 pub fn layout_book_doc(doc: &ScoreDoc, style: &Value, page_h: f64, measure: bool, env: &Env) -> Result<BookLayout, String> {
     let cfg = book_cfg_of(style, page_h, measure, env)?;
     let layout = layout_jianpu(doc, &cfg, env);
@@ -483,7 +483,7 @@ pub fn layout_book_doc(doc: &ScoreDoc, style: &Value, page_h: f64, measure: bool
 /// 版心宽与各音（元素 id）的自然横向区间（按插入序）
 pub type BookSpans = (f64, Vec<(i64, NaturalSpan)>);
 
-/// 真实坐标量一遍（TS `measureBookSpans`）：清掉原谱的换行、整首不折，量每个音的自然横向区间与版心宽。
+/// 真实坐标量一遍：清掉原谱的换行、整首不折，量每个音的自然横向区间与版心宽。
 pub fn measure_book_spans(doc: &mut ScoreDoc, style: &Value, env: &Env) -> Result<BookSpans, String> {
     for song in &mut doc.songs {
         clear_song_breaks(song);
@@ -492,7 +492,7 @@ pub fn measure_book_spans(doc: &mut ScoreDoc, style: &Value, env: &Env) -> Resul
     Ok(r.layout.spans.unwrap_or((0.0, Vec::new())))
 }
 
-/// 空排一遍量「一行放得下几格」（TS `bookCellsPerLine`）。
+/// 空排一遍量「一行放得下几格」。
 pub fn book_cells_per_line(doc: &mut ScoreDoc, style: &Value, env: &Env) -> Result<f64, String> {
     for song in &mut doc.songs {
         clear_song_breaks(song);

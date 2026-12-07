@@ -1,4 +1,4 @@
-//! 混排简谱层一个数字的竖向落点（主音与倚音），画（`overlay`）与量高（`model::part_calc_mixed_staff_y`）共用（照 `jprow.ts`）。
+//! 混排简谱层一个数字的竖向落点（主音与倚音），画（`overlay`）与量高（`model::part_calc_mixed_staff_y`）共用。
 //! 坐标系是简谱层自己的：谱表顶 y = 0、数字基线在 `mixFont.size` 处。
 
 use dolce_model::base::js;
@@ -16,7 +16,7 @@ pub struct JpRow {
     pub st: StackStyle,
 }
 
-/// `melodyNote`：第一个旋律音，没有就取第一个音（和弦没有音 TS 返回 undefined 后续抛错，这里 panic）。
+/// `melodyNote`：第一个旋律音，没有就取第一个音（和弦没有音时 panic）。
 pub fn melody_note(sl: &StaffLayout, c: ChordId) -> NoteId {
     let ch = &sl[c];
     ch.notes.iter().copied().find(|&n| sl[n].jp_melody).unwrap_or_else(|| ch.notes[0])

@@ -1,4 +1,4 @@
-//! 记号层：弧线、多连音、跳房子、渐强渐弱（照 `compose/marks.ts`）。
+//! 记号层：弧线、多连音、跳房子、渐强渐弱。
 
 use dolce_engrave::arc::{slur_tie, ArcKind, SlurStyle};
 use dolce_engrave::ending::{add_ending_bracket, ending_drop, ending_label_dx, EndingBracket, EndingLabel};

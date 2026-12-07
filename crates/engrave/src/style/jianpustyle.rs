@@ -1,9 +1,9 @@
-//! 简谱的尺子（照 `engrave/jianpustyle.ts`）：一份**样式值**（全是 pt，已折算好），简谱引擎从它取。
+//! 简谱的尺子：一份**样式值**（全是 pt，已折算好），简谱引擎从它取。
 //!
 //! 折算只在一处：[`crate::style::jianpu::jianpu_style_of`]（样式表 → 这份）；成书走 [`crate::style::book::book_jianpu_style`]。
 //! 值为 0 的几项是「按引擎缺省 / 按字形量」（各字段注释里写明），不是「没有」。
 //!
-//! 词（枚举值）存成字符串：`@jianpu` 的 `word` 键原样落值（TS 同样不校验），JSON 形状与 TS 一致。
+//! 词（枚举值）存成字符串：`@jianpu` 的 `word` 键原样落值、不校验。
 
 use serde::{Deserialize, Serialize};
 

@@ -1,8 +1,8 @@
-//! 投影档：反复与多段歌词逐遍展开、逐行装满（照 `place/expand.ts`）。
+//! 投影档：反复与多段歌词逐遍展开、逐行装满。
 //!
 //! 按演唱顺序（`PlayItem[]`）把行视图里的小节逐遍切出来，每遍接成一长行、只挂这一遍的歌词，再按版心宽逐行装满，
-//! 拼成一份「展开后的」行视图交给 `layout_song` 照常排。TS 按对象身份记的几张表在这里按下标平行存：
-//! 新行的 `ids` 取源元素的 id（TS `idOf.set(el, id)`）、`owners` 取源音节的归属（`syllableOwner`）、`passes` 是各符号的遍号（`passesOfRow`）。
+//! 拼成一份「展开后的」行视图交给 `layout_song` 照常排。身份表按下标平行存：
+//! 新行的 `ids` 取源元素的 id、`owners` 取源音节的归属音、`passes` 是各符号的遍号。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};

@@ -1,7 +1,10 @@
-//! 构图（照 `layout/jianpu/compose/`）：定位结构 → 场景节点，另含驱动 [`layout_jianpu`]（`compose/index.ts`）。
+//! 构图：定位结构 → 场景节点，另含驱动 [`layout_jianpu`]。
 //!
-//! 与 TS 的出入只在驱动：TS `layoutJianpu` 遇到「窄纸重断行」「连谱号伸进左边距要缩进」就带着新配置递归调自己，
-//! 这里改成显式循环（[`JianpuLayout::passes`] 记实际排了几遍），每遍的触发判据与递归时带的配置同 TS。
+//! 驱动最多排几遍（[`JianpuLayout::passes`] 记实际排了几遍）：
+//! - 源里的行放不下（非成书量宽、非投影档、还没重断过）：按版心宽求新行首改写文档，标「已重断行」再排；
+//!   成书只折放不下的那几行。
+//! - 量出连谱号、段号伸进左边距（最靠左的系统左缘小于版心左缘超过 0.01）：版心左缘让出这一截再排；
+//!   若此前重断过行，退回重断前的源文档、允许重断一次（版心窄了，行首要重求）。让位只做一次。
 
 pub mod barline;
 pub mod brace;
@@ -43,7 +46,7 @@ use footer::{footer_span, layout_footers, FootCtx};
 use header::{paint_slide_lines, HeaderInk};
 use page::{paint_page, system_left};
 
-/// 原样文档排版的外部配置（TS `JianpuLayoutConfig`，去掉只供递归用的 `leftIndent` / `reflowSource`）
+/// 原样文档排版的外部配置（驱动多遍时的缩进与重断前源文档不在这里，见 [`layout_jianpu`]）
 #[derive(Clone, Debug)]
 pub struct JianpuConfig {
     pub style: JianpuStyle,
@@ -69,7 +72,7 @@ pub struct JianpuConfig {
     pub layout: Option<String>,
 }
 
-/// 一份文档排好的原样页面与定位结构（TS `JianpuLayout`）
+/// 一份文档排好的原样页面与定位结构
 #[derive(Debug)]
 pub struct JianpuLayout {
     pub pages: Vec<Node>,
@@ -85,7 +88,7 @@ pub struct JianpuLayout {
     pub line_starts: Vec<i64>,
     /// `measure` 时：版心宽与第一首各音（元素 id）的自然横向区间
     pub spans: Option<(f64, Vec<(i64, NaturalSpan)>)>,
-    /// 实际排了几遍（TS 递归了几层 + 1）
+    /// 实际排了几遍（重断行、左缘让位各多一遍）
     pub passes: u32,
 }
 
@@ -97,10 +100,10 @@ enum PassOut {
     Indent(f64),
 }
 
-/// 排一份文档并生成全部页面（TS `layoutJianpu`）
+/// 排一份文档并生成全部页面
 pub fn layout_jianpu<'e>(source: &ScoreDoc, cfg: &JianpuConfig, env: &'e Env<'e>) -> JianpuLayout {
     let mut cur: Cow<ScoreDoc> = Cow::Borrowed(source);
-    // TS `cfg.reflowSource`：重断行之前的那份
+    // 重断行之前的那份（左缘让位时退回它重断）
     let mut reflow_source: Option<Cow<ScoreDoc>> = None;
     let mut no_reflow = cfg.no_reflow;
     let mut left_indent: Option<f64> = None;

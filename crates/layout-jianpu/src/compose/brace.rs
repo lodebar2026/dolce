@@ -1,4 +1,4 @@
-//! 花括号（连谱号、并排块、词括号）的轮廓路径（照 `compose/brace.ts` 与 `braceglyphs.ts`）。
+//! 花括号（连谱号、并排块、词括号）的轮廓路径。
 
 use dolce_engrave::jpglyph::bracket;
 use dolce_model::base::geom::Matrix33;

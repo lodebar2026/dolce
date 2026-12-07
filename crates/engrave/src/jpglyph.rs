@@ -1,4 +1,4 @@
-//! 简谱记号的字形表（`engrave/jpglyph.ts`）：文本谱 `&xx`、力度、小节线记号、临时记号、连谱号 → Bravura 码位。
+//! 简谱记号的字形表：文本谱 `&xx`、力度、小节线记号、临时记号、连谱号 → Bravura 码位。
 //! 名字表（力度名、术语）在 `dolce_model::marknames`。PUA 码位一律按数写（`cp`），源码里不写字面字符。
 
 use crate::articulation::artic_glyph;
@@ -22,7 +22,7 @@ pub struct OrnamentGlyph {
     pub label: &'static str,
 }
 
-/// `&xx` 记号表（名称取符号中文名的拼音首字母）。键序同 TS。
+/// `&xx` 记号表（名称取符号中文名的拼音首字母）。
 pub const ORNAMENT_NAMES: &[&str] =
     &["yc", "ycy", "bc", "zy", "dy", "hx", "shy", "xhy", "sby", "xby", "cy", "tr", "sg", "xg", "trem1", "trem2", "trem3", "trem4"];
 

@@ -1,8 +1,7 @@
 //! 混排歌本：清单里的一串 MusicXML → 整本的 DrawPage。
 //!
-//! 流程同 TS（移植自原排版程序的歌本链路）：`songFrames`（首帧带标题块、末帧带页脚块）→ `flow`（帧间距、放不下或强制就换页）
+//! 流程（沿用原排版程序的歌本链路）：`songFrames`（首帧带标题块、末帧带页脚块）→ `flow`（帧间距、放不下或强制就换页）
 //! → `drawPages`（标题块、谱行、页脚块落到页上，页面树 → DrawList）→ `tocPages`（目录，A4 pt 口径、点线填到页码前）。
-//! 判据、浮点次序连同 TS 的毛病一起搬。
 //!
 //! **几何以成品 PDF 为准，不以原程序的式子为准**：
 //! - 标题块里经文的位置、行距与块高是按 KL2020-1219 p2/p4/p17 量回的（原式算出来经文低 9.4pt、谱面低 18~23pt，
@@ -100,9 +99,9 @@ pub struct SongbookResult {
 
 struct Frame {
     sys: SysId,
-    /// 清单里的序号（TS `Frame.song`）
+    /// 清单里的序号
     song: usize,
-    /// 在排成功的那些曲子里的序号（TS 的 `frm.sys.score`）
+    /// 在排成功的那些曲子里的序号
     owner: usize,
     top_y: f64,
     height: f64,
@@ -111,7 +110,7 @@ struct Frame {
     last: bool,
     force_new_page: bool,
     bottom_text_y_offset: f64,
-    /// TS `frm.head` / `frm.foot`：排过标题块 / 页脚块（空数组也算）
+    /// 排过标题块 / 页脚块（块里没东西也算）
     head: bool,
     foot: bool,
     ypos: f64,
@@ -144,7 +143,7 @@ fn region_of(sheet: &StyleSheet, name: &str) -> Result<Option<Region>, String> {
     }
 }
 
-/// 一首歌交给五线谱引擎的文档、表层、样式表与选项（TS `songbookStaffInput`）
+/// 一首歌交给五线谱引擎的文档、表层、样式表与选项
 pub struct StaffInput {
     pub doc: ScoreDoc,
     pub surface: Surface,
@@ -152,7 +151,7 @@ pub struct StaffInput {
     pub options: MixedOptions,
 }
 
-/// TS `songbookStaffInput`
+/// 读一首：MusicXML → 文档与表层，套清单覆盖与样式规则
 pub fn songbook_staff_input(xml: &str, entry: &ManifestSong, rules: &[StyleRule]) -> Result<StaffInput, String> {
     let loaded = dolce_model::fromxml::load_score_doc(xml).map_err(|m| format!("{m:?}"))?;
     let mut doc = loaded.doc;
@@ -188,7 +187,7 @@ pub fn songbook_staff_input(xml: &str, entry: &ManifestSong, rules: &[StyleRule]
     Ok(StaffInput { doc, surface: loaded.surface, sheet, options })
 }
 
-/// 一首歌的模板环境（TS `songLayout` 里的 `env(dy, pageNo)`）
+/// 一首歌的模板环境（按竖向偏移与页码给字段）
 struct SongEnv<'a> {
     song: &'a Song,
     sheet: &'a StyleSheet,
@@ -252,7 +251,7 @@ fn ss_err(e: SsError) -> String {
     e.message
 }
 
-/// TS `songLayout`：排一首、分帧（首帧带标题块、末帧带页脚块）
+/// 排一首、分帧（首帧带标题块、末帧带页脚块）
 fn song_layout<'d>(
     inp: &'d StaffInput,
     song_src: &'d Song,
@@ -437,11 +436,11 @@ fn expr_flag(s: &SongLayout, families: &FamilyMap, mc: &MeasureCtx, key: &str) -
     }
 }
 
-/// 混排歌本（TS `layoutMixedSongbook`）
+/// 混排歌本
 pub fn layout_mixed_songbook(input: &SongbookInput, env: &Env) -> Result<SongbookResult, String> {
     let mc = env.mc;
     let families = &input.families;
-    // （清单序号, 错误）：读谱与排版分两趟，最后按清单序排回 TS 逐首 try 的次序
+    // （清单序号, 错误）：读谱与排版分两趟收错，最后按清单序号排好
     let mut errors: Vec<(usize, SongError)> = Vec::new();
     let err_title = |e: &ManifestSong| e.title.clone().unwrap_or_else(|| e.file.clone());
 
@@ -498,9 +497,9 @@ pub fn layout_mixed_songbook(input: &SongbookInput, env: &Env) -> Result<Songboo
     let mut page_scaling: Vec<f64> = Vec::new();
     let mut starts: Vec<usize> = Vec::new();
     for frm in &frames {
-        // TS `songs[frm.song]`：按清单序号取已排成的曲子（前面有曲子出错时会错位，照搬）
-        let s = songs.get(frm.song).ok_or_else(|| format!("第 {} 首的帧找不到曲子", frm.song + 1))?;
-        let own = &songs[frm.owner];
+        // 按 `owner`（在 `songs` 里的位置）取，不按清单序号 `frm.song`：前面有曲子出错时 `songs` 比清单短
+        let s = &songs[frm.owner];
+        let own = s;
         if frm.new_page || page_groups.is_empty() {
             page_groups.push(Node::group());
             page_scaling.push(own.score.scaling);
@@ -569,7 +568,7 @@ pub fn layout_mixed_songbook(input: &SongbookInput, env: &Env) -> Result<Songboo
     Ok(SongbookResult { pages, toc, starts, titles, families, errors, frames: frame_facts })
 }
 
-/// 逐首 try：错误与 panic 都记成出错（TS 的异常）
+/// 逐首兜住：错误与 panic 都记成这一首出错
 fn catch<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,
@@ -579,7 +578,7 @@ fn catch<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 // ───────────────────────── 目录（genTOC） ─────────────────────────
 
-/// 目录页的模板环境（TS `tocPages` 里的 `env(fields)`）
+/// 目录页的模板环境（按字段表给值）
 struct TocEnv<'a> {
     fields: IndexMap<String, Option<FieldExtra>>,
     sheet: &'a StyleSheet,
@@ -671,7 +670,7 @@ impl RegionEnv for TocEnv<'_> {
     }
 }
 
-/// 目录页（A4 pt 口径，`@template toc`；TS `tocPages`）。
+/// 目录页（A4 pt 口径，`@template toc`）。
 fn toc_pages(sheet: &StyleSheet, titles: &[String], starts: &[usize], families: &FamilyMap, used: &RefCell<IndexSet<String>>, mc: &MeasureCtx) -> Result<Vec<DrawPage>, SsError> {
     let region: Region = match sheet.region("toc") {
         None | Some(Value::Null) => return Ok(vec![]),

@@ -1,4 +1,4 @@
-//! 样式表对外的名字 → 各把尺子的内部字段（照 `style/keys.ts`）。
+//! 样式表对外的名字 → 各把尺子的内部字段（编辑器侧 `src/style/keys.ts` 同口径，改一边要同改另一边）。
 //!
 //! `.ss` 里只见**逻辑键**（kebab-case，按谱面内容分）：`@jianpu` = 简谱内容（纯简谱落 `JianpuStyle`，混排落 `MixedOptions` 的简谱层字段），
 //! `@staff` = 五线谱内容（落 `MixedOptions`）。表里缺一边 = 那个模式不支持这个键，解析期就报错（`ss.rs`）。

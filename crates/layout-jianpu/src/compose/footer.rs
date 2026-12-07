@@ -1,4 +1,4 @@
-//! 页脚（BL/BC/BR 模板）的排版（照 `compose/footer.ts`）。
+//! 页脚（BL/BC/BR 模板）的排版。
 
 use dolce_model::base::js::trim;
 use dolce_engrave::Env;
@@ -13,7 +13,7 @@ use crate::model::PlacedScore;
 use crate::util::max;
 use crate::view::LDoc;
 
-/// 页脚要的上下文（TS 从 `OriginalCtx` 里取的那几样）
+/// 页脚要的上下文（[`Ctx`](super::ctx::Ctx) 里的那几样，页脚在建 `Ctx` 之前就要量）
 pub struct FootCtx<'a> {
     pub m: &'a JianpuGrid,
     pub env: &'a Env<'a>,

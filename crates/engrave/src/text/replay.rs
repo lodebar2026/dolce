@@ -1,7 +1,7 @@
-//! 量字回放：TS 排版时录下的后端调用（`measure.jsonl`，一行一条，见 dev `layout-ref.mjs`）原样答回去。
-//! 迁移期用它把「排版逻辑差」与「量字差」分开：Rust 排版吃回放，结果就该与 TS 逐位相同（开发门 ≤ 1e-6）。
+//! 量字回放：把录下的量字后端调用（`measure.jsonl`，一行一条；Node 侧由 `src/common/measure.ts` 的 `recordMeasure` 录）原样答回去。
+//! 开发用对拍工具拿它对冻结参照，把「排版逻辑差」与「量字差」分开：排版吃回放，结果就该与参照逐位相同（开发门 ≤ 1e-6）。
 //!
-//! 录的是 `setMeasureBackend` 装上的那一层（浏览器口径层之上、`measure.ts` 缓存之下），键同 TS 缓存键。
+//! 录的是量字后端那一层（浏览器口径层之上、缓存之下），键见 [`MeasureRecord::key`]。
 //! 没录到的调用记进 [`ReplayMeasurer::misses`]、答 0——调用方跑完查它，不在半路抛。
 
 use std::cell::RefCell;
@@ -76,7 +76,7 @@ impl MeasureRecord {
         }
     }
 
-    /// 拿另一个后端把同一调用再量一遍（原生对 TS 录的那份逐键比）。
+    /// 拿另一个后端把同一调用再量一遍（拿原生量字与录下的那份逐键比）。
     pub fn remeasure(&self, b: &dyn TextMeasurer) -> MeasureRecord {
         match self.clone() {
             MeasureRecord::Glyph { text, family, size, weight, features, style, .. } => {
@@ -118,7 +118,7 @@ impl MeasureRecord {
 pub struct ReplayMeasurer {
     table: HashMap<String, MeasureRecord>,
     misses: RefCell<Vec<String>>,
-    /// 路径盒没录到时照 TS 后端同一算式现算（[`crate::text::browser_path_bounds`]），不记作未录到
+    /// 路径盒没录到时按录制端同一算式现算（[`crate::text::browser_path_bounds`]），不记作未录到
     path_fallback: bool,
     path_fallbacks: std::cell::Cell<usize>,
 }
@@ -129,8 +129,8 @@ impl ReplayMeasurer {
         ReplayMeasurer { table, ..Default::default() }
     }
 
-    /// 路径盒没录到时现算。TS 的 Node 后端路径盒本就是纯算（`f32(pathBounds(d))`），录的键是 `d` 串——
-    /// 弧的坐标经 `cos` / `atan2` / `log10`，Rust 与 V8 末位可能不同，串就对不上；现算与回放同一算式，不掩盖排版差。
+    /// 路径盒没录到时现算。录制端的路径盒本就是纯算（`f32(pathBounds(d))`），录的键是 `d` 串——
+    /// 弧的坐标经 `cos` / `atan2` / `log10`，不同运行时末位可能不同，串就对不上；现算与回放同一算式，不掩盖排版差。
     pub fn with_path_fallback(mut self) -> Self {
         self.path_fallback = true;
         self

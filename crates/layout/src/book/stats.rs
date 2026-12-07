@@ -1,8 +1,7 @@
-//! 从原书的版面规格统计出 BookStyle（照 私有仓库 `pdflayout/stats.ts`）。
+//! 从原书的版面规格统计出 BookStyle。
 //!
 //! 统计的是中位数（原件排好付印，抖动来自轮廓量测）；角色判定用 PageSpec 的具名字段位置。
 //! BookStyle 用 `serde_json::Value` 承载（同 `dolce_engrave::style::bookstyle`），BookProfile 只读用到的几项。
-//! 判据阈值照搬 TS，量法说明与病例在 TS 原文注释里。
 
 use crate::book::measure::BookMeasure;
 use crate::book::meta::{fixed, jsre, max_of, min_of, or, u16len};
@@ -16,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
 
-/// 段落词（印在和弦带里）。词表与 meta.rs 的 `SECTION_WORDS` 同源（TS 这份少「结束」「反复」，照搬）。
+/// 段落词（印在和弦带里）。词表与 meta.rs 的 `SECTION_WORDS` 同源，但这份不含「结束」「反复」（现行口径，统计结果依此）。
 static SECTION_WORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(副歌|间奏|前奏|尾奏|结束句|齐唱|独唱|轮唱|合唱|重唱|末节|尾声)").expect("正则"));
 
@@ -39,7 +38,7 @@ fn ccy(c: &SChar) -> f64 {
     c.y + c.h / 2.0
 }
 
-/// 原书版面画像（TS `BookProfile`，只取统计用到的几项）
+/// 原书版面画像（只取统计用到的几项）
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BookProfile {
@@ -59,7 +58,7 @@ pub struct FamilySpec {
     pub count: f64,
 }
 
-/// 从 profile 推音符字号族（窄字、实例最多；照 `inventory.ts::noteHeightOf`，成书元数据的 `noteH` 由它给）
+/// 从 profile 推音符字号族（窄字、实例最多；成书元数据的 `noteH` 由它给，取不到为 8.3）
 pub fn note_height_of(profile: &BookProfile) -> f64 {
     let mut f: Vec<&FamilySpec> = profile.families.iter().filter(|f| f.count > 100.0 && f.w / f.h < 0.75 && f.h > 4.0).collect();
     js::sort_by(&mut f, |a, b| b.count - a.count);
@@ -77,7 +76,7 @@ pub struct Summary {
     pub mad_ratio: f64,
 }
 
-/// TS `summarize`
+/// 样本摘要：滤掉非有限值后的个数、四分位（按 `floor(f·n)` 取位）与中位绝对偏差比
 pub fn summarize(v: &[f64]) -> Summary {
     let mut s: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
     js::sort_num(&mut s);
@@ -158,7 +157,7 @@ fn chord_line_role(run: &TextRun) -> &'static str {
 static TOC_TAIL: LazyLock<Regex> = LazyLock::new(|| jsre(r"[（(]\d+[)）]\s*$"));
 static DIGIT_END: LazyLock<Regex> = LazyLock::new(|| jsre(r"\d\s*$"));
 
-/// 各角色的字形尺寸样本（TS `collectRoleSamples`）
+/// 各角色的字形尺寸样本
 pub fn collect_role_samples(pages: &[PageSpec], opt: SampleOptions) -> Vec<RoleSample> {
     let from = opt.from_page.unwrap_or(40.0);
     let to = opt.to_page.unwrap_or(560.0);
@@ -251,7 +250,7 @@ pub fn collect_role_samples(pages: &[PageSpec], opt: SampleOptions) -> Vec<RoleS
     out
 }
 
-/// 间距原料（TS `MetricSamples`；各项量法见 TS 字段注释）
+/// 间距原料（各项量法见 [`collect_metric_samples`]）
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricSamples {
@@ -281,7 +280,7 @@ pub struct MetricSamples {
     pub music_to_lyric: Vec<f64>,
     pub lyric_to_lyric: Vec<f64>,
     pub title_to_system: Vec<f64>,
-    /// TS 声明了却从没填（照搬，恒空）
+    /// 没有量法、恒空（输出格式里留着这一项）
     pub credit_to_system: Vec<f64>,
     pub key_meter_to_system: Vec<f64>,
     #[serde(rename = "oddX0")]
@@ -328,7 +327,7 @@ fn push_to(map: &mut Vec<(usize, Vec<usize>)>, k: usize, v: usize) {
     }
 }
 
-/// TS `collectMetricSamples`
+/// 逐页（缺省第 40–560 页）量间距与线宽原料
 pub fn collect_metric_samples(pages: &[PageSpec], opt: SampleOptions) -> MetricSamples {
     let from = opt.from_page.unwrap_or(40.0);
     let to = opt.to_page.unwrap_or(560.0);
@@ -579,7 +578,7 @@ pub fn collect_metric_samples(pages: &[PageSpec], opt: SampleOptions) -> MetricS
     out
 }
 
-/// 目录/索引的版面几何（TS `inferTocRule`）：只出量得到的键，键序同 TS
+/// 目录/索引的版面几何：只出量得到的键，键序固定
 pub fn infer_toc_rule(pages: &[PageSpec]) -> Map<String, Value> {
     let mut toc_gaps = vec![];
     let mut toc_first = vec![];
@@ -691,7 +690,7 @@ fn num(v: f64) -> Value {
     json!(v)
 }
 
-/// 统计 → BookStyle（TS `inferBookStyle`）。`fonts` 由调用方给；量不出样本字墨迹占比时报错（原文）
+/// 统计 → BookStyle。`fonts` 由调用方给；某角色量不出样本字墨迹占比时报错
 pub fn infer_book_style(profile: &BookProfile, pages: &[PageSpec], fonts: &Value, opt: &InferOptions) -> Result<(Value, StyleReport), String> {
     let base = default_book_style();
     let role_font = role_font_defaults();

@@ -1,12 +1,12 @@
-//! 混排上方带、分页、画页（照 `staffpages.ts`）：混排简谱层与谱表上方那一摞（`formatMixedScore` / `placeAboveStaff`），
+//! 混排上方带、分页、画页：混排简谱层与谱表上方那一摞（`format_mixed_score` / `place_above_staff`），
 //! 以及分页 + 标题块（paoSingleScore 的 getFrames / flowLayout / drawFrames 移植）。
 //! 页面尺寸/边距以 MusicXML `<defaults>` 为准，单位 tenths。只产页面树。
 //!
-//! TS 里按对象作键的 `Set<ScoreCredit>` / `Set<PartLayout>` / `Map<Sys, …>` 换成下标；
-//! 页眉块（`FrameItem.credits`）记 `score.credits` 的下标——长图改写 credit 的 y 之后画页眉要看到改过的（TS 是同一对象）。
-//! `contentLimit` 的闭包换成带缓存的结构，`sourceFlow` 的闭包换成 `SourceFlow` 的方法（它要边改谱表距离边量）。
+//! 页眉、声部、系统之间的对应一律记下标；
+//! 页眉块（`FrameItem.credits`）记 `score.credits` 的下标而不拷贝——长图改写 credit 的 y 之后画页眉要看到改过的。
+//! 页脚之上的内容界是带缓存的 `ContentLimit`；源谱版面档装页是 `SourceFlow` 的方法（它要边改谱表距离边量）。
 
-// 照 TS 的写法（先声明后分支赋值、按下标走），便于逐行对照
+// 写法是先声明后分支赋值、按下标走，与移植来源逐行对得上
 #![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 
 use crate::model::{
@@ -688,7 +688,7 @@ struct Trial {
     total: f64,
 }
 
-/// 源谱版面档的装页（`sourceFlow`）：TS 的闭包换成方法
+/// 源谱版面档的装页（`source_flow` 用）：边改谱表距离边量，状态放在这里
 struct SourceFlow<'a, 'b, 'd> {
     score: &'a mut StaffLayout<'d>,
     items: &'a mut [FrameItem],
@@ -1050,7 +1050,7 @@ fn footer_credits(credits: &[ScoreCredit], page_height: f64) -> Vec<usize> {
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
     pub sys: SysId,
-    /// 第几页（0 基）。TS 的 `pageNo` 从 −1 起、首帧必开新页，这里不会是 −1
+    /// 第几页（0 基）。首帧必开新页，所以不会是「还没开页」
     pub page: usize,
     pub top: f64,
 }

@@ -18,7 +18,7 @@
 //!
 //! ## 维护
 //!
-//! 类名、角色、身份与 TS 原版一字不差：`ScorePainter`、成书扁平化、PPTX、可视化编辑都按它们认，别改名。
+//! 场景节点的类名、角色、身份是对外约定：编辑器（`src/layout/painter.ts` 的 `ScorePainter`、`scenejson.ts`）、成书扁平化、PPTX、可视化编辑都按它们认，别改名。
 //! 判据与历史见仓库 `docs/模块/排版-谱面元素.md` 与各文件头注释。
 
 #![cfg_attr(docsrs, feature(doc_cfg))]

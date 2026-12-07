@@ -65,7 +65,7 @@ pub enum BarGlyph {
 
 #[derive(Clone, Debug, Default)]
 pub struct MeasureLayout {
-    /// TS `system!`：分系统之前为 None
+    /// 所在系统：分系统之前为 None
     pub system: Option<SysId>,
     pub number: String,
     /// 多小节休止：这一小节代表几个小节（并过的；0 = 普通小节）。整小节休止画成 H 形横杠加小节数
@@ -298,7 +298,7 @@ impl<'d> StaffLayout<'d> {
             let t = self[c].offset;
             for i in 0..self[c].notes.len() {
                 let nt = self[c].notes[i];
-                // TS `entries[nt.staff]`：谱表号越界时取不到、抛错
+                // 谱表号越界时 panic
                 let sidx = self.note_staff(nt);
                 let key = frac_key(&t);
                 let ent = match entries[sidx].get(&key) {

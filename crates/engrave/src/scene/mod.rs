@@ -1,12 +1,11 @@
-//! 排版的中间表示：纯数据的场景树，取代 TS 有行为的 `PageItem` 类树（`src/pagetree/`）与成书的 `DrawList`。
+//! 排版的中间表示：纯数据的场景树。
 //!
 //! 一页一棵 [`Node`] 树。节点的形（[`Shape`]）只有六种——组 / 裸项 / 路径 / 线 / 文字 / SMuFL 字——
-//! 外加可选的 [`Role`]（TS 里那几个派生类：简谱数字、八度点、减时线、歌词、弧），消费者按 `Role` 分派，
+//! 外加可选的 [`Role`]（简谱数字、八度点、减时线、歌词、弧），消费者按 `Role` 分派，
 //! 不再 `instanceof`。[`Identity`] 是「画的是谁」（播放高亮、点选、可视化编辑按它认），不进 SVG。
 //!
-//! 冻结的场景：读 TS 导出的页面树（`dev/data/ref-layout/` 的 `scene.jsonl`）、
-//! 按两种方言出 SVG（[`svg`]，与 TS `outerHTML` 逐字节相同）、规范化 dump 与比对（[`dump`]）。
-//! 构建期的造法与 `update` / 规范化语义在 [`build`]（L2 起）。
+//! 冻结的场景（每个节点带好盒，可存成 `scene.jsonl` 读回）：按两种方言出 SVG（[`svg`]）、规范化 dump 与比对（[`dump`]，开发用对拍工具用）。
+//! 构建期的造法与 `update` / 规范化语义在 [`build`]。
 
 use dolce_model::base::geom::{Matrix33, Point, Rect};
 use serde::{Deserialize, Serialize};
@@ -20,7 +19,7 @@ pub mod svg;
 /// 模型元素 id（`ScoreDoc` 的 `ElementId`）。
 pub type ElementId = u32;
 
-/// 只占位、不印的图元的类名（四个出口一律跳过，同 TS `INVISIBLE`）。
+/// 只占位、不印的图元的类名（四个出口一律跳过）。
 pub const INVISIBLE: &str = "invisible";
 
 /// 节点的形。JSON 里按 `t` 区分（`g` 组、`i` 裸项、`p` 路径、`l` 线、`x` 文字、`s` SMuFL 字）。
@@ -68,7 +67,7 @@ impl From<Vec<serde_json::Value>> for PathSeg {
             Some("C") => PathOp::C,
             _ => PathOp::Z,
         };
-        // JSON 里没有 NaN：TS 写成 null，读回 NaN
+        // JSON 里没有 NaN：写出时记成 null，读回 NaN
         let pts = v[1..].iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect();
         PathSeg { op, pts }
     }
@@ -99,7 +98,7 @@ pub struct PathShape {
 }
 
 impl PathShape {
-    /// SVG `d`（同 TS `GraphicPath.d`：每段 `op` + 坐标以空格连、段尾一个空格，`Z` 不带空格，整串去首尾空白）。
+    /// SVG `d`（每段 `op` + 坐标以空格连、段尾一个空格，`Z` 不带空格，整串去首尾空白）。
     pub fn d(&self) -> String {
         let mut s = String::new();
         for seg in &self.segs {
@@ -153,7 +152,7 @@ pub struct SmuflShape {
     pub as_path: bool,
 }
 
-/// 节点的角色：TS 里那几个页面树派生类，带上下游（导出、可视化编辑、避让）要读的字段。
+/// 节点的角色：带上下游（导出、可视化编辑、避让）要读的字段。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "k")]
 pub enum Role {
@@ -181,7 +180,7 @@ pub enum Role {
     },
     /// 歌词音节（`Lyric`）：前标点 / 主体 / 后标点三段宽、挤压档、段号
     Lyric { widths: [f64; 3], compress: String, verse: f64 },
-    /// 圆滑线（简谱引擎 `engrave/arc.ts::Slur`）
+    /// 圆滑线（简谱引擎的弧，[`crate::arc`]）
     #[serde(rename_all = "camelCase")]
     Slur { flat_hx: f64 },
     /// 延音线（`Tie`）：连的两个和弦
@@ -195,7 +194,7 @@ pub enum Role {
     },
 }
 
-/// 身份标签的种类（`pagetree/identity.ts::IdentityKind`）。
+/// 身份标签的种类。编辑器（`src/layout/rustlayout.ts` 的 `SceneIdentity`）按 kebab-case 名认，改名两边同改。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IdentityKind {
@@ -220,7 +219,7 @@ pub enum Edge {
 }
 
 /// 图元的身份标签（`ItemIdentity`）：画的是谁。编辑器放试听播放线、认点选、可视化编辑都经它建的身份索引
-/// （`layout/scoreindex.ts`）。简谱与五线谱 / 混排同一套：五线谱每个和弦的符头、符干、符尾收进一个组（标签 `note` + 元素 id），
+/// （`src/layout/scoreindex.ts`）。简谱与五线谱 / 混排同一套：五线谱每个和弦的符头、符干、符尾收进一个组（标签 `note` + 元素 id），
 /// 简谱叠层每一柱同样；每行系统的组标 `system`（`data` 记谱表带上下沿，混排连同简谱层）；歌词字、弧、小节线、标题块各行
 /// 也挂标签，但**不加类名、不包组**，SVG 输出不变（只多一层恒等变换的 `<g>`，画面不变）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -259,7 +258,7 @@ pub struct Node {
     pub w: f64,
     #[serde(default)]
     pub h: f64,
-    /// 排版用的盒（本地坐标；TS `bound` getter 的值）。SMuFL 字的码位不在元数据里时为 None
+    /// 排版用的盒（本地坐标；[`build::bound`] 的值）。SMuFL 字的码位不在元数据里时为 None
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub b: Option<Rect>,
     /// 类名（有序；混排方言写进 `class`）
@@ -302,7 +301,7 @@ impl Node {
 }
 
 /// SVG 方言：简谱那一路（每个节点一个 `<g>`、矩阵加在 `<g>` 上、颜色取节点）与五线谱 / 混排那一路
-/// （只有组出 `<g>`、矩阵加在叶子上、线与字一律黑、只递归组）。见 TS `layout/render.ts` 两个 visitor。
+/// （只有组出 `<g>`、矩阵加在叶子上、线与字一律黑、只递归组）。出法见 [`svg`]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {

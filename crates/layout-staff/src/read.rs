@@ -1,13 +1,13 @@
-//! 读入建树（照 `layout.ts`）：`ScoreDoc`（MusicXML 形状）→ `StaffLayout`（版面态）。从 musicpp mxml/parser.cpp 移植，判据原样。
-//! 各声部读完之后的版面 pass 在 `pass`（`layoutpass.ts`）。
+//! 读入建树：`ScoreDoc`（MusicXML 形状）→ `StaffLayout`（版面态）。从 musicpp mxml/parser.cpp 移植，判据原样。
+//! 各声部读完之后的版面 pass 在 `pass`。
 //!
-//! **接口约定**：调用方先 `prepare_song`（多小节休止并成一小节，并过的新对象清掉 oid——TS 里展开出来的新对象查不到表层身份），
+//! **接口约定**：调用方先 `prepare_song`（多小节休止并成一小节，并过时新建的对象清掉 oid、不按原对象查表层），
 //! 留住那份歌，再 `layout_staff`。
 //!
-//! 与 TS 的对应：`DocPartLoader` 是 `Loader`；按对象作键的 `Map` / `Set` 换成按 id（和弦、音、歌词）或
-//! 按文档对象地址（`tieAboveOf` 的 `DocNote`）作键；要按插入序走的表用 `Vec` 记次序。
+//! 每个声部一个 `Loader`；读入时按节点挂的附加数据按 id（和弦、音、歌词）或
+//! 按文档对象地址（`tie_above_of` 的 `DocNote`）作键；要按插入序走的表用 `Vec` 记次序。
 
-// 照 TS 的写法（先声明后分支赋值、按下标走），便于逐行对照
+// 写法是先声明后分支赋值、按下标走，与移植来源逐行对得上
 #![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 
 use crate::model::*;
@@ -168,7 +168,7 @@ fn measure_timing(m: &Measure) -> Timing {
     Timing { onsets, end_after, end: max_end }
 }
 
-/// `Direction` 自己与 `Direction.more` 的各项（TS 里 `d as DirectionPart`）
+/// `Direction` 自己与 `Direction.more` 的各项，读法一样
 #[derive(Clone)]
 struct PartView<'d> {
     kind: &'d str,
@@ -253,7 +253,7 @@ fn push_keyed<K: PartialEq, T>(m: &mut Vec<(K, Vec<T>)>, k: K, v: T) {
     }
 }
 
-/// `DocPartLoader`
+/// 一个声部的读入器
 struct Loader<'a, 'd> {
     sl: &'a mut StaffLayout<'d>,
     part: PartId,
@@ -730,7 +730,7 @@ impl<'a, 'd> Loader<'a, 'd> {
         let p = self.part;
         for c in a.clefs.iter().flatten() {
             let num = c.staff.unwrap_or(1.0) - 1.0;
-            // TS 谱表号为 0 时取到 staves[-1] 抛错；这里跳过
+            // 谱表号越界（含 0）的跳过
             if num >= 0.0 && num < self.sl[p].staves.len() as f64 {
                 self.sl[p].staves[num as usize].clef.set(tick, make_clef(c));
             }
@@ -1015,7 +1015,7 @@ impl<'a, 'd> Loader<'a, 'd> {
         arp
     }
 
-    /// 撤掉刚建的那条 melisma 线（TS `lrcExtends.pop()`）
+    /// 撤掉刚建的那条 melisma 线
     fn pop_lrc_extend(&mut self) {
         if let Some(id) = self.sl[self.part].lrc_extends.pop() {
             if id.0 + 1 == self.sl.lrc_extends.len() {
@@ -1219,7 +1219,7 @@ impl<'a, 'd> Loader<'a, 'd> {
                 }
                 "rehearsal" => {
                     // 排练号：照文字排，字加粗放大一号、外面套方框（自带【】的不套）。
-                    // TS 拿展开出来的新对象 `{ ...item, type: "words" }` 去读，表层查不到身份
+                    // 改成 words 重读，oid 清掉：不按原 rehearsal 的身份回填表层
                     let w = PartView { kind: "words", oid: Oid::NONE, ..item.clone() };
                     if self.process_words(blk, &w) {
                         let b = &mut self.sl[blk];
@@ -1578,7 +1578,7 @@ impl<'a, 'd> Loader<'a, 'd> {
             None => tempo.and_then(|t| t.per_minute).map(js::num_to_string),
         };
         if let Some(pm) = pm {
-            // 「=」两侧的空与调号「1 = F」同一个（engrave/spacing.ts::EQ_PAD_EM），按字号算
+            // 「=」两侧的空与调号「1 = F」同一个（`dolce_engrave::spacing::EQ_PAD_EM`），按字号算
             let pad = word_font.size * EQ_PAD_EM;
             b.add("=", &word_font, false, None, Some(if any { pad } else { lead }));
             b.add(&pm, &word_font, false, None, Some(pad));
@@ -2128,13 +2128,13 @@ fn part_groups_of(score: &StaffLayout, song: &Song) -> Vec<PartGroup> {
 
 // ---------------- 入口 ----------------
 
-/// 多小节休止在谱面上并成一小节（模型不动，见 `dolce_model::multirest`）。并过时整份是拷贝：TS 里展开出来的
-/// 新对象（歌、各声部、改写过的小节与它的 attrs）查不到表层身份，这里把它们的 oid 清掉；和弦、音、小节线是原对象，号留着。
+/// 多小节休止在谱面上并成一小节（模型不动，见 `dolce_model::multirest`）。并过时整份是拷贝：新建的
+/// 对象（歌、各声部、改写过的小节与它的 attrs）不按原对象查表层，这里把它们的 oid 清掉；和弦、音、小节线是原对象，号留着。
 pub fn prepare_song(song: &Song) -> Cow<'_, Song> {
     match compress_multi_rests(song) {
         Cow::Borrowed(s) => Cow::Borrowed(s),
         Cow::Owned(mut out) => {
-            // 源里 `attrs.multiRest` 为真的小节（含并过的首小节）都是 TS 里展开出来的新对象
+            // 源里 `attrs.multiRest` 为真的小节（含并过的首小节）都是新建的对象
             let mut meas: HashSet<Oid> = HashSet::new();
             let mut attrs: HashSet<Oid> = HashSet::new();
             for m in song.parts.iter().flat_map(|p| p.measures.iter()) {
@@ -2167,7 +2167,7 @@ pub fn prepare_song(song: &Song) -> Cow<'_, Song> {
     }
 }
 
-/// `ScoreDoc` 的一首（MusicXML 形状，已经 [`prepare_song`]）→ `StaffLayout`（TS `layoutStaff`）。
+/// `ScoreDoc` 的一首（MusicXML 形状，已经 [`prepare_song`]）→ `StaffLayout`。
 pub fn layout_staff<'d>(
     song: &'d Song,
     surface: Option<&'d Surface>,
@@ -2339,7 +2339,7 @@ pub fn layout_staff<'d>(
     score
 }
 
-/// **自动段号**（同简谱 `place/song.ts::autoVerseNumbers` 的口径，样式键 `verse-numbers`；issue 24）：一个声部唱两段以上
+/// **自动段号**（同简谱 `dolce_layout_jianpu` 的 `place::song::auto_verse_numbers` 口径，样式键 `verse-numbers`；issue 24）：一个声部唱两段以上
 /// （`auto` 多于 `verseNumberAutoMin` 段）时，每段第一个字前印「1.」「2.」…（`LyricLayout.autoPrefix`）。
 /// 照诗歌本惯例只印一次，不像简谱逐行补。源里任一段首字带了段号（`1.圣`）的声部整个不补；副歌与非数字段号不标。
 /// 源里的段号（`Lyric.verseLabel`：123 `<1.>`、ABC `1.~`、MusicXML 首字里的 `1.`）照源印，与补的同一种画法（`LyricLayout::prefix`）。

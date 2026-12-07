@@ -128,7 +128,7 @@ impl Sys {
         res
     }
 
-    /// TS `yposPart(p, sub = 0)`
+    /// 声部 `p` 第 `sub` 行谱在系统里的 y
     pub fn ypos_part(&self, p: PartId, sub: usize) -> f64 {
         let mut res = 0.0;
         for stf in &self.staves {
@@ -248,7 +248,7 @@ impl<'d> StaffLayout<'d> {
         last.offset.plus(&last.dur)
     }
 
-    /// 跨 part 小节线分组（System::barlineGroups）：`(首行, 末行)`，次序同 TS 的 Map（先各组、再落单的行）。
+    /// 跨 part 小节线分组（System::barlineGroups）：`(首行, 末行)`，次序是先各组、再落单的行。
     pub fn sys_barline_groups(&self, s: SysId) -> Vec<(usize, usize)> {
         let sys = &self[s];
         let mut single: Vec<usize> = Vec::new();
@@ -294,7 +294,7 @@ impl<'d> StaffLayout<'d> {
             let mut last: isize = -1;
             for i in p.0..p.1 {
                 single.retain(|&x| x != i);
-                // TS `this.staves[i].staffVisible`：越界取不到、抛错
+                // 越界 panic
                 if sys.staves[i].staff_visible {
                     if first < 0 {
                         first = i as isize;
@@ -346,7 +346,7 @@ impl<'d> StaffLayout<'d> {
             }
             last = idx as isize;
         }
-        // TS `this.staves[-1]` 取不到、抛错；这里 panic
+        // 一行可见谱表都没有时 first / last 是 −1，取下标 panic
         let [top, _] = self.sys_staff_get_y_bound(s, first as usize);
         let [_, mut bot] = self.sys_staff_get_y_bound(s, last as usize);
         bot -= self[s].ypos(last as usize);
@@ -637,7 +637,7 @@ impl<'d> StaffLayout<'d> {
         let four = Fraction::int(4.0);
         let width = self[s].measures.iter().fold(0.0, |a, &m| a + self[m].width);
         let nf = js::max(1.0, (width / SKYLINE_BIN).ceil());
-        // TS `new Array(n)`：n 非整数 / NaN 抛 RangeError；这里按 usize 截
+        // 宽度为 NaN 时 `as usize` 得 0
         let n = nf as usize;
         let mut above = vec![0.0; n];
         let mut below = vec![stf.height(); n];

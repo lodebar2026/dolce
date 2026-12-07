@@ -1,14 +1,14 @@
-//! 五线谱引擎（混排）的**版面态**（照 `src/mixed/model.ts`，原本从 musicpp model/model.hpp + model.cpp 移植）。
+//! 五线谱引擎（混排）的**版面态**（原本从 musicpp model/model.hpp + model.cpp 移植）。
 //! 单位：tenths（五线谱高 40，线距 10），y 向下，五线谱顶线 y=0。
 //! 水平位置信任 MusicXML 内嵌版面（default-x / measure width），没有时走自动版面（`pass`）。
 //!
 //! **这里不是模型**：根对象 [`StaffLayout`] 与各版面节点只存引擎自己算出来的东西
 //! （坐标、符干、符杠、系统与页、按 tick 查的谱号/调号/拍号索引），语义经各节点的 `src` 从 `ScoreDoc` 取。
 //!
-//! TS 的对象引用全换成下标（见 crate 文档）：节点放在 [`StaffLayout`] 的各张表里，`sl[id]` 取节点；
+//! 节点互指一律用下标（见 crate 文档）：节点放在 [`StaffLayout`] 的各张表里，`sl[id]` 取节点；
 //! 节点自己答得了的写成节点方法，要顺着父指针、别的表去查的写成 `StaffLayout::{节点}_{方法}`。
 
-// 照 TS 的写法（先声明后分支赋值、按下标走谱表），便于逐行对照
+// 写法是先声明后分支赋值、按下标走谱表，与移植来源逐行对得上
 #![allow(clippy::needless_late_init, clippy::needless_range_loop)]
 
 mod arc;
@@ -56,7 +56,7 @@ pub fn is_glyph(s: &str, name: &str) -> bool {
     matches!((it.next(), it.next()), (Some(c), None) if c == gc(name))
 }
 
-/// `meta.getBBox(glyph)`：串整个当一个码位查（多字、空串 TS 抛错，这里 panic，同一句话）。
+/// `meta.getBBox(glyph)`：串整个当一个码位查（多字、空串 panic）。
 pub fn get_bbox<'m>(meta: &'m MetaData, glyph: &str) -> Option<&'m GlyphBBox> {
     let mut it = glyph.chars();
     match (it.next(), it.next()) {
@@ -66,7 +66,7 @@ pub fn get_bbox<'m>(meta: &'m MetaData, glyph: &str) -> Option<&'m GlyphBBox> {
     }
 }
 
-/// `meta.getAnchor(glyph)`：认不得给 None（TS 不抛）。
+/// `meta.getAnchor(glyph)`：认不得给 None（不 panic）。
 pub fn get_anchor<'m>(meta: &'m MetaData, glyph: &str) -> Option<&'m dolce_engrave::scene::smufl::GlyphAnchor> {
     let mut it = glyph.chars();
     match (it.next(), it.next()) {
@@ -251,7 +251,7 @@ impl ClefSig {
         } else if is_glyph(s, "sixStringTabClef") {
             38.0
         } else {
-            // TS console.error("unknown clef sign")
+            // 认不得的谱号：兜底，不报错
             38.0
         }
     }
@@ -297,7 +297,7 @@ impl Default for TimeSig {
 }
 
 /// `String(t)` 的每个数字换成从 `zero` 起的字形（`TimeSig.makeNumber` / `Tuplet.makeNumber`）。
-/// 非数字字符（`-`、`.`）照 TS 的 `zero + code − 48` 算（落到别的码位上）。
+/// 非数字字符（`-`、`.`）也按 `zero + 码位 − 48` 算（落到别的码位上，不另处理）。
 pub fn glyph_digits(zero: char, t: f64) -> String {
     let z = zero as u32 as i64;
     js::num_to_string(t)
@@ -435,7 +435,7 @@ impl PartStaff {
     }
 }
 
-/// 谱表的身份（TS 里直接拿 `PartStaff` 对象）：所属声部与声部内第几行谱。
+/// 谱表的身份：所属声部与声部内第几行谱。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PsRef {
     pub part: PartId,
@@ -541,7 +541,7 @@ pub enum Encoder {
     Sibelius,
     Finale,
     MuseScore,
-    /// 本应用的写出端（`model/toxml.ts`，文本格式派生与导出的 MusicXML）
+    /// 本应用的写出端（`dolce_model::toxml`，文本格式派生与导出的 MusicXML）
     Dolce,
 }
 
@@ -583,13 +583,13 @@ impl MPage {
     }
 }
 
-/// 根对象（TS `StaffLayout`）。各张表见 `ids!`；`parts` / `measures` / `systems` 的次序就是谱面次序。
+/// 根对象。各张表见 `ids!`；`parts` / `measures` / `systems` 的次序就是谱面次序。
 pub struct StaffLayout<'d> {
     /// `ScoreDoc` 里对应的曲子
     pub song: &'d Song,
     /// MusicXML 表层（读 MusicXML 来的谱才有）：按 `oid` 问原文属性
     pub surface: Option<&'d Surface>,
-    /// SMuFL 元数据（TS `options.meta`）
+    /// SMuFL 元数据
     pub meta: &'d MetaData,
     /// 量字
     pub mc: &'d MeasureCtx<'d>,
@@ -637,7 +637,7 @@ pub struct StaffLayout<'d> {
     pub data_x_placed: bool,
     /// 长图：不分页，页高由内容定
     pub long_image: bool,
-    /// 版面 pass 的节奏槽缓存与压缩档（TS `layoutpass.ts` 里按对象作键的 `slotCache` / `squeezeOf`）
+    /// 版面 pass 的节奏槽缓存与压缩档（按小节下标，见 [`crate::pass::PassCache`]）
     pub pass_cache: crate::pass::PassCache,
 }
 
@@ -749,7 +749,7 @@ impl<'d> StaffLayout<'d> {
         self.measures.len()
     }
 
-    /// 谱表对象（TS 里直接持 `PartStaff`）。
+    /// 谱表对象。
     pub fn part_staff(&self, r: PsRef) -> &PartStaff {
         &self.parts[r.part.0].staves[r.sub]
     }

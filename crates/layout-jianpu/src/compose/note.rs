@@ -1,4 +1,4 @@
-//! 音符：数字、升降号、八度点、附点、和弦与注释、倚音、`&xx` 记号（照 `compose/note.ts`）。
+//! 音符：数字、升降号、八度点、附点、和弦与注释、倚音、`&xx` 记号。
 
 use dolce_engrave::accidental::{AccidentalGlyph, AccidentalStyle, DigitRef};
 use dolce_engrave::arpeggio::{arpeggio_group, JP_ARPEGGIO_SIZE};
@@ -140,7 +140,7 @@ fn names(note: &NoteElement) -> Vec<&str> {
 }
 
 /// 一个音符。`key` / `at`：在哪串 items 的第几个（查上方带用）。
-/// 画了主数字（TS `paintNote` 返回的 `num`）时返回这组在 `root` 里的下标——数字是组的头一个子节点，减时线记两端接哪两组。
+/// 画了主数字时返回这组在 `root` 里的下标——数字是组的头一个子节点，减时线记两端接哪两组。
 pub fn paint_note(c: &Ctx, root: &mut Node, it: &PlacedItem, key: ItemsKey, at: usize, x: f64, baseline: f64) -> Option<usize> {
     let dolce_model::view::ast::MusicElement::Note(note) = &it.element else { return None };
     let m = c.m;
@@ -149,7 +149,7 @@ pub fn paint_note(c: &Ctx, root: &mut Node, it: &PlacedItem, key: ItemsKey, at: 
     let half = m.ink.note_height / 2.0;
     let digit_ch = |p: u32| if p == 9 { "X".to_string() } else { p.to_string() };
 
-    // TS 按真值判（0 不算多小节休止）
+    // 0 / NaN 不算多小节休止
     let multi = note.multi_rest.filter(|v| *v != 0.0 && !v.is_nan());
     let mut has_num = false;
     if let (Some(mr), false) = (multi, note.hidden) {

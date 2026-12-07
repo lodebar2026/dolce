@@ -1,4 +1,4 @@
-//! 定位结构的规范化 JSON（对拍用，TS 那份在 `src/cli/layoutref.ts::placedJson`，两边同一口径）：
+//! 定位结构的规范化 JSON（经 wasm `placedJson` 交编辑器 `src/layout/painter.ts::placedJson`，供回归脚本核对几何；改字段要同改读的一侧）：
 //!
 //! ```text
 //! score: {pages:[P], contentBottom, contentRight}

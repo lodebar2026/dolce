@@ -75,13 +75,13 @@ pub struct UpdateReply {
     pub pages: Vec<PageInfo>,
 }
 
-/// 会话调用的失败（同 TS 的 `StaleRevision` / `EngineFailure`）。
+/// 会话调用的失败（前端 `src/engine/api.ts` 的 `StaleRevision` / `EngineFailure` 与此对应，改一边要同改另一边）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum EngineError {
     /// 调用带的修订号已被新的 `update` 取代
     Stale { rev: u32, current: u32 },
-    /// 读不出、排不了、还没实现：`msg` 给状态栏（文字由 TS `t()` 出）
+    /// 读不出、排不了、还没实现：`msg` 给状态栏（文字由前端 `t()` 出）
     Failure { rev: u32, msg: Msg },
 }
 

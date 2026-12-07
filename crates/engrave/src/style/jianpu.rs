@@ -1,9 +1,9 @@
-//! 简谱尺子的折算（照 `style/jianpu.ts`）：computed [`StyleSheet`] → [`JianpuStyle`]。**全仓只此一处**（成书另由 [`crate::style::book`] 出同一类型）。
+//! 简谱尺子的折算：computed [`StyleSheet`] → [`JianpuStyle`]。**全仓只此一处**（成书另由 [`crate::style::book`] 出同一类型）。
 //!
 //! 顺序：出厂（[`default_jianpu_style`]）→ 前景色 / 标题 / 词曲字号 → 预设（`jianpu.preset`）→ 角色字体 → `jianpu.overrides`。
 //! 预设里的公式**原样保留**（常量改存比例会出浮点尾差）。
 //!
-//! 认不出 / 不支持 / 值不对的 override 照 TS 忽略（TS 打一条 console.warn，这里不报：`.ss` 解析期已拒收认不出的键）。
+//! 认不出 / 不支持 / 值不对的 override 一律忽略、不报（`.ss` 解析期已拒收认不出的键）。
 
 use crate::style::book::book_jianpu_style;
 use crate::style::fonts::{family_of_role, FamilyMap};
@@ -152,7 +152,7 @@ fn apply_fonts(st: &mut JianpuStyle, sheet: &StyleSheet) {
 }
 
 /// `@jianpu` 的逻辑键 → `JianpuStyle` 的路径（键表的 `jianpu` 一列）。em = 音符字号，sp = 名义谱高 / 3。
-/// 按路径落值走 JSON（字段名同 TS），值的种类由键表保证。
+/// 按路径落值走 JSON（路径用 serde 的字段名），值的种类由键表保证。
 fn apply_overrides(st: &mut JianpuStyle, sheet: &StyleSheet) {
     let Some(ov) = sheet.jianpu_overrides() else { return };
     let em = st.size.note;
@@ -184,7 +184,8 @@ fn apply_overrides(st: &mut JianpuStyle, sheet: &StyleSheet) {
 }
 
 /// 「PPT 版面」档：投影 / 导出 .pptx 用的那一档（编辑器的默认档）。只固定那些本来就没有 UI 的**笔画类**常量；
-/// 几处刻意背离老档的取舍见 TS 原文注释（小节线上下缘用简谱档那一份、三种点同大……）。
+/// 底子是旧投影档的观感，几处刻意背离：小节线上下缘不覆写、用简谱档那一份（旧档矮三分之一，投影上看不出是小节线），
+/// 拍号比例跟着用缺省；三种点同大。其余逐条注在下面。
 fn apply_pptx_preset(st: &mut JianpuStyle) {
     let em = st.size.note;
     // 音符数字不加粗：投影那一档的观感是既有的，简谱档才照印刷谱加粗

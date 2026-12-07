@@ -1,4 +1,4 @@
-//! 角色 → 一支字（照 `style/fonts.ts`）。四把尺子与模板排版共用这一份解析。
+//! 角色 → 一支字（编辑器侧 `src/style/fonts.ts` 同口径，改一边要同改另一边）。四把尺子与模板排版共用这一份解析。
 //!
 //! 取值顺序：`font: 名` 经 `families` 映射 → `family: "…"` → `@font-face 名` 的 `family` → 调用方给的 `base`。
 //! 字重：角色的 `weight: bold` 或 `@font-face` 的 `bold: true`。

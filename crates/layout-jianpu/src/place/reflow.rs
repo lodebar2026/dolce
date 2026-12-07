@@ -1,4 +1,4 @@
-//! 窄纸整首重新断行（照 `place/reflow.ts`）：源里的行放不下时求新的行首。元素 id 走 `PlacedItem.id` / `LRow.ids`（TS `idOf`）。
+//! 窄纸整首重新断行：源里的行放不下时求新的行首。元素 id 走 `PlacedItem.id` / `LRow.ids`。
 
 use std::collections::HashMap;
 

@@ -1,7 +1,6 @@
-//! 排版的输入（照 `layout/jianpu/input.ts` 与 `jianpu/slots.ts::docView` 门面建表那一段）：
-//! [`dolce_model::view::slots::doc_view`] 的行视图，每行另带三张身份表——TS 按对象身份查的 `idOf` / `syllableOwner`
-//! 在这里按下标平行存：`ids[i]`（行内元素）、`sub_ids[i][k]`（并排块 / 伴奏层里的元素，只收非负）、`owners[line][k]`（歌词音节归属）。
-//! 投影档逐遍展开（`expand.rs`）造的新行照样带这三张表与各符号的遍号（TS `passesOfRow`）。
+//! 排版的输入：[`dolce_model::view::slots::doc_view`] 的行视图，每行另带三张身份表（元素 id、音节归属音），
+//! 按下标平行存：`ids[i]`（行内元素）、`sub_ids[i][k]`（并排块 / 伴奏层里的元素，只收非负）、`owners[line][k]`（歌词音节归属）。
+//! 投影档逐遍展开（`expand.rs`）造的新行照样带这三张表与各符号的遍号。
 
 use std::rc::Rc;
 
@@ -9,7 +8,7 @@ use dolce_model as dm;
 use dolce_model::view::ast::{Metadata, MusicElement, ScoreLine, TextLine};
 use dolce_model::view::slots::{doc_view, SlotRef};
 
-/// 一份文档的排版行视图（TS `DocView`）
+/// 一份文档的排版行视图
 #[derive(Clone, Debug)]
 pub struct LDoc {
     pub songs: Vec<LSong>,
@@ -43,7 +42,7 @@ pub struct LPage {
     pub groups: Vec<Rc<LGroup>>,
 }
 
-/// 一个系统（TS `SystemView` / `VoiceGroup`）
+/// 一个系统（一组同时排的声部）
 #[derive(Clone, Debug)]
 pub struct LGroup {
     pub index: usize,
@@ -52,27 +51,27 @@ pub struct LGroup {
     pub voices: Vec<Rc<LRow>>,
 }
 
-/// 一行（TS `RowView`）：`ScoreLine` + 来源 + 身份表
+/// 一行：`ScoreLine` + 来源 + 身份表
 #[derive(Clone, Debug)]
 pub struct LRow {
     pub line: ScoreLine,
     pub part: usize,
     pub measures: Vec<usize>,
     pub refs: Vec<SlotRef>,
-    /// 与 `line.elements` 平行：元素 id（`idOf`，可为补拍位的负临时号）
+    /// 与 `line.elements` 平行：元素 id（可为补拍位的负临时号）
     pub ids: Vec<Option<i64>>,
-    /// 与 `line.elements` 平行：内联层里各元素的 id（非负的才有，同 TS 只登记模型里有的）；不是内联层为空
+    /// 与 `line.elements` 平行：内联层里各元素的 id（只登记模型里有的，即非负的）；不是内联层为空
     pub sub_ids: Vec<Vec<Option<i64>>>,
-    /// 与 `line.lyrics` 平行：各音节的归属音 id（`syllableOwner`）
+    /// 与 `line.lyrics` 平行：各音节的归属音 id
     pub owners: Vec<Vec<Option<i64>>>,
-    /// 投影档：各符号所在那一遍的遍号（`passesOfRow`，与 `line.elements` 平行）；简谱档为 None
+    /// 投影档：各符号所在那一遍的遍号（与 `line.elements` 平行）；简谱档为 None
     pub passes: Option<Vec<f64>>,
     /// 投影档：(第几遍, 本行第一个符号在这一遍里的下标)；元素 k 是这一遍第 首+k 个符号
     pub slot0: Option<(u32, u32)>,
 }
 
 impl LRow {
-    /// 由一行与 `ids` 建 `sub_ids` / `owners`（规则同 TS `docView`）
+    /// 由一行与 `ids` 建 `sub_ids` / `owners`：内联层取层里的非负 id；第 k 个音节归行里第 k 个跟词（`lyric_anchor`）的音符 / 延音
     pub fn new(line: ScoreLine, part: usize, measures: Vec<usize>, refs: Vec<SlotRef>, ids: Vec<Option<i64>>) -> LRow {
         let sub_ids = line
             .elements

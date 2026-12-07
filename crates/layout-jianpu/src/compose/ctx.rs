@@ -1,8 +1,8 @@
-//! 一次排版的绘制上下文与几样共用的小画法（照 `compose/ctx.ts`）。
+//! 一次排版的绘制上下文与几样共用的小画法。
 //!
-//! TS 的上方带按元素对象分组（`bandOf`）、画的时候按元素查；这里按「哪一串 items + 第几个」查：
+//! 上方带画的时候按「哪一串 items + 第几个」查：
 //! [`Ctx::band`] 记着当前那份带来自哪串 items（`items.as_ptr()` 当记号），查的人报上自己那串的记号与下标，
-//! 对不上就查不到——TS 里拿别的声部的元素去查当前声部的带也是查不到（多声部贯穿小节线那一处就是这样）。
+//! 对不上就查不到——拿别的声部的符号查当前声部的带一律查不到，现行口径如此（多声部贯穿小节线那一处就是这样）。
 
 use std::collections::HashMap;
 
@@ -27,7 +27,7 @@ pub fn items_key<T>(items: &[T]) -> ItemsKey {
     items.as_ptr() as usize
 }
 
-/// 一次原样文档排版的上下文（TS `OriginalCtx`）
+/// 一次原样文档排版的上下文
 pub struct Ctx<'a> {
     pub m: &'a JianpuGrid,
     pub env: &'a Env<'a>,

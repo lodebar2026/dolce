@@ -1,4 +1,4 @@
-//! 跨若干符号的记号（弧线 / 多连音 / 跳房子 / 渐强渐弱）换算成行内坐标，弧按嵌套定层（照 `place/marks.ts`）。
+//! 跨若干符号的记号（弧线 / 多连音 / 跳房子 / 渐强渐弱）换算成行内坐标，弧按嵌套定层。
 
 use dolce_engrave::arc::{arc_clear_shift, arc_rise, jp_arc_y, slur_tie, ArcKind, ArcObstacle, SlurStyle, ARC_CHAIN_INSET_DIV};
 use dolce_engrave::dynamics::DYNAMIC_SIZE;
@@ -242,7 +242,7 @@ fn nests(ii: usize, inner: &Mark, oi: usize, outer: &Mark) -> bool {
     ii != oi && inner.start >= outer.start && inner.end <= outer.end && (inner.start != outer.start || inner.end != outer.end)
 }
 
-/// 第 `at` 条记号外面套着几层（TS 按对象身份在 `marks` 里认，这里给下标）
+/// 第 `at` 条记号外面套着几层（按下标认同一条）
 pub fn arc_nest_depth(at: usize, marks: &[Mark]) -> f64 {
     let mut depth: f64 = 0.0;
     for (k, o) in marks.iter().enumerate() {

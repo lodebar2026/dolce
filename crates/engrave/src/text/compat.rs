@@ -1,4 +1,4 @@
-//! 浏览器口径层，照 `src/cli/textmeasure.node.ts`：系统文字引擎（CoreText / DirectWrite）量出来的数，
+//! 浏览器口径层：系统文字引擎（CoreText / DirectWrite）量出来的数，
 //! 折成浏览器（中文页面里的 SVG `<text>`）的口径——泛称按浏览器缺省展开、族串末尾补标准字体、
 //! ascent/descent 取整（macOS 的 Times/Helvetica/Courier 再加 15% 行高）、单字 advance 向上取到 1/64 px、
 //! 相邻全角标点的缺省挤压（`text-spacing-trim`）、结果过一道 f32。
@@ -320,7 +320,7 @@ impl<S: SystemText> TextMeasurer for BrowserCompat<S> {
     }
 }
 
-/// 路径紧包围盒的浏览器口径：纯算（同 `getBBox()`）再过 f32（同 TS `nodeMeasure().pathBounds`）。
+/// 路径紧包围盒的浏览器口径：纯算（同浏览器 `getBBox()`）再过 f32。
 pub fn browser_path_bounds(d: &str) -> Rect {
     let r = path_bounds(d);
     Rect::new(fround(r.left), fround(r.top), fround(r.right), fround(r.bottom))

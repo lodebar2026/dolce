@@ -4,15 +4,15 @@
 //!
 //! ## 数据：arena + id（`model`）
 //!
-//! TS 的节点类互相用对象引用（父指针、`prev/next`、跨度两端的音……）。这里全部节点放进 [`model::StaffLayout`] 的各张表，
+//! 节点之间要互指（父指针、`prev/next`、跨度两端的音……），所以全部节点放进 [`model::StaffLayout`] 的各张表，
 //! 互指一律用下标（`PartId`、`MeasId`、`PmId`、`ChordId`、`NoteId`、`EntryId`、`LyricId`、`HarmId`、`TextId`、`BeamId`、
-//! `SysId`、各种跨度的下标……），父指针变成 id 字段。TS 里按对象作键的 `Map` / `WeakMap` 换成按 id 的表或字段。
+//! `SysId`、各种跨度的下标……），父指针是 id 字段；要按节点挂附加数据的，用按 id 的表或字段。
 //! 节点自己就能答的（`note.cy()` 只看 `writtenPitch` 与谱号）写成节点上的方法或 `StaffLayout` 上 `{节点}_{方法}` 的方法
-//! （`chord_stem_x(c)`、`measure_get_ent_pos(m, t)`、`sys_ypos(s, stf)`），名字照 TS 方法名蛇形化，读的人对得上。
+//! （`chord_stem_x(c)`、`measure_get_ent_pos(m, t)`、`sys_ypos(s, stf)`）。
 //!
 //! 文档节点（`src`）借用：`StaffLayout<'d>` 持 `&'d Song`（多小节休止并过的那份由调用方先 [`read::prepare_song`] 留住）
 //! 与 `&'d Chord` / `&'d Lyric` / `&'d Harmony` / `&'d Direction`……；MusicXML 表层 `Option<&'d Surface>` 按对象的 `oid` 问，
-//! `Oid::NONE` 或没有表层 = TS 里查不到身份（克隆出来的新对象）。
+//! `Oid::NONE` 或没有表层 = 查不到表层身份（如多小节休止并出来的新对象）。
 //!
 //! ## 出处
 //!
@@ -23,8 +23,8 @@
 //! ## 量字与场景
 //!
 //! 量字走 `dolce_engrave::text::MeasureCtx`、SMuFL 元数据走 `dolce_engrave::scene::smufl::MetaData`，两样合在 `dolce_engrave::scene::build::Env`。
-//! 画出来的是 `dolce_engrave::scene::Node`（子节点次序与 TS 页面树一致，`dolce_engrave` 里已有的画法直接用）。
-//! 浮点运算的次序照 TS 写（回放下要逐位一致）；`Math.round` 用 `dolce_model::base::js::round`，`String(n)` 用 `dolce_model::base::js::num_to_string`。
+//! 画出来的是 `dolce_engrave::scene::Node`（子节点次序是输出的一部分，不随手调；`dolce_engrave` 里已有的画法直接用）。
+//! 浮点运算的次序也别随手调（会让输出逐位变）；取整用 `dolce_model::base::js::round`（半数朝正无穷），数转串用 `dolce_model::base::js::num_to_string`。
 
 pub mod dump;
 pub mod jprow;

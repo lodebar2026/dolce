@@ -1,4 +1,4 @@
-//! 成书样式 ↔ 歌本 `.ss`（照 `style/bookss.ts`）。**成书没有 json**：BookStyle 只是内存里的中间对象，由样式表算出。
+//! 成书样式 ↔ 歌本 `.ss`（编辑器侧 `src/style/bookss.ts` 同口径，改一边要同改另一边）。**成书没有 json**：BookStyle 只是内存里的中间对象，由样式表算出。
 //!
 //! ```text
 //!   book_style_of(sheet, id)   computed 样式表 → BookStyle（rebuild / relayout / 各检查脚本的入口）

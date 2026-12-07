@@ -1,8 +1,8 @@
-//! 场景 → SVG 字符串，照 TS `layout/render.ts`（`renderPageSvg` + `svgVisitor` / `mixedVisitor`）
-//! 与 `layout/svgnode.ts` 的 `outerHTML` 序列化（浏览器 HTML 文档里的写法：属性按设置先后、不补 xmlns、
-//! 每个元素都写结束标签；文字转义 `& < >` 与不换行空格，属性值另转 `"`）。逐字节相同是 L0 的验收门。
+//! 场景 → SVG 字符串：两种方言（[`Dialect`]）的出法，按浏览器 HTML 文档里 `outerHTML` 的写法序列化
+//! （属性按设置先后、不补 xmlns、每个元素都写结束标签；文字转义 `& < >` 与不换行空格，属性值另转 `"`）。
+//! 编辑器身份表的元素先序号（[`crate::scene::index`]）按这份输出数。
 //!
-//! 属性次序有一处要留神：文字先设 `x="0"`，有逐字笔位时再**改** `x`——`Map.set` 改已有键不挪位置，
+//! 属性次序有一处要留神：文字先设 `x="0"`，有逐字笔位时再**改** `x` 的值——改已有属性不挪位置，
 //! 所以 `x` 仍排第一个。
 
 use dolce_model::base::js::{num_to_string, to_fixed};

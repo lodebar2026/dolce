@@ -74,7 +74,7 @@ impl<'d> StaffLayout<'d> {
 
     /// 符杠组中间的休止（`F E 𝄾 F` 一根杠跨过八分休止）让开符杠：休止按单声部摆在谱表中间，杠穿过它或压在它上面。
     /// 杠在上方（符干朝上）就把休止往下挪、杠在下方往上挪，一次一个线距，直到字形离杠内缘 `REST_BEAM_CLEAR`。
-    /// 杠的几何同 `render.ts::drawBeamGroup`：首尾两根干端连线，每层 8、厚 5，朝上时往下长、朝下时往上长。
+    /// 杠的几何同 `render::draw_beam_group`：首尾两根干端连线，每层 8、厚 5，朝上时往下长、朝下时往上长。
     /// 只管单谱表的组；要在音符横坐标与符干长都定了之后调。
     pub fn beam_clear_rests(&mut self, g: BeamId) {
         let chords = self[g].chords.clone();
@@ -333,7 +333,7 @@ impl<'d> StaffLayout<'d> {
                 }
             }
             let cy = (max_y_down + min_y_up) / 2.0 - 2.5;
-            // TS `pts[-1]` 是 undefined、取 `.x` 抛错；这里 panic
+            // 没有朝上或朝下的音时下标是 −1，取下标 panic
             let cx = (pts[up_id as usize].x + pts[down_id as usize].x) / 2.0;
             let first_up = self[chords[0]].stem_up;
             for _tr in 0..2 {

@@ -1,5 +1,5 @@
 //! CJK 标点分类与「标点挤压」（CLREQ 3.1.6）。度量由调用方给（`advance` / `slack`），接线在 `MeasureCtx`（`text/mod.rs`）。
-//! TS 侧 `src/common/cjkpunct.ts` 是同口径的一份（编辑器与 Node 脚本用），两边要一起改。
+//! `src/common/cjkpunct.ts` 是同口径的一份（`src/cli/index.ts` 导出给 Node 脚本用），两边要一起改。
 //!
 //! **为什么挤压而不换字符**：全角标点墨只占半格，两个相邻就空出一个字宽。换成 U+FF61 系半角形的旧做法——印刷字库多半没有那些码位、
 //! 半角 `,` 是西文逗号（宽度巧合、位置不对）、改了内容里的字（简繁、导出、搜索拿到的都被改过）——挤压是排版的事，不改字。
@@ -48,7 +48,7 @@ const CLOSE: &str = "”’）」』》〉】〕］｝";
 const STOP: &str = "。，、；：！？";
 const MIDDLE: &str = "…—‥·・";
 
-/// `punctClass(ch)`。TS 用 `includes`：`ch` 是多字串时按子串找（调用方都只给单字）。
+/// 标点分类。`ch` 是多字串时按子串在类表里找（调用方都只给单字）。
 pub fn punct_class(ch: &str) -> PunctClass {
     if ch.is_empty() {
         return PunctClass::None;
@@ -111,7 +111,7 @@ pub enum CompressMode {
 }
 
 impl CompressMode {
-    /// 样式值 → 挤压档（`clreq` / `halfwidth` / `none`）；认不出的按 `clreq`（同 TS 走了特性那条路以外的缺省）。
+    /// 样式值 → 挤压档（`clreq` / `halfwidth` / `none`）；认不出的按 `clreq`。
     pub fn parse(s: &str) -> CompressMode {
         match s {
             "halfwidth" => CompressMode::Halfwidth,
@@ -234,7 +234,7 @@ pub fn compress_run(
     (xs, x)
 }
 
-/// 按码点切（同 TS `[...text]`）。
+/// 按码点切。
 pub fn code_points(text: &str) -> Vec<&str> {
     text.char_indices().map(|(i, c)| &text[i..i + c.len_utf8()]).collect()
 }

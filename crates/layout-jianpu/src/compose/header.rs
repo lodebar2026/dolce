@@ -1,4 +1,4 @@
-//! 页眉：标题、副标题、词曲、调号拍号、TL/TR、XL/XR（照 `compose/header.ts`）。位置由 `place/header.rs` 定，这里只照它画。
+//! 页眉：标题、副标题、词曲、调号拍号、TL/TR、XL/XR。位置由 `place/header.rs` 定，这里只照它画。
 
 use dolce_engrave::keysig::{key_name_of, KeyLabel, KeyLabelStyle};
 use dolce_engrave::prims::{music_ink, music_text, text_item};

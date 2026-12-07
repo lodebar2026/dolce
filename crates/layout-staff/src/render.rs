@@ -1,7 +1,7 @@
-//! 画一个系统（照 `render.ts`，原本从 musicpp model/render.cpp 移植）。**接口约定**：装页（`pages`）用下面三个。
+//! 画一个系统（原本从 musicpp model/render.cpp 移植）。**接口约定**：装页（`pages`）用下面三个。
 //!
 //! 输入：排好版的 [`StaffLayout`]；输出：场景节点（线、SMuFL 字形文字、路径）。单位 tenths。
-//! TS 里「先 `container.add(x)` 再往 x 里画」的，这里一律先画好 x 再挂上（子节点次序不变）。
+//! 一律先画好子组再挂到父节点上；挂的时机决定子节点次序，次序是输出的一部分。
 
 use std::collections::HashSet;
 
@@ -207,7 +207,7 @@ fn draw_chord_normal(score: &StaffLayout, md: PmId, c: ChordId, sub_staff: usize
     if code.is_empty() {
         return None;
     }
-    // 懒建的和弦组（TS `chordGrp()`）
+    // 懒建的和弦组：头一回要画东西时才建
     let mut cg: Option<Node> = None;
     macro_rules! grp {
         () => {
@@ -293,7 +293,7 @@ fn draw_chord_normal(score: &StaffLayout, md: PmId, c: ChordId, sub_staff: usize
         }
     }
     let head = (head_r > head_l).then(|| (head_l + head_r) / 2.0);
-    // TS：组建时 `data = head`，符头画完再补一次 `data = head`——终值就是 head
+    // 和弦组的 `data` 记符头中心 `cx`：各个返回口都经 `finish` 补上
     let finish = |mut cg: Option<Node>| -> Option<Node> {
         if let (Some(g), Some(cx)) = (cg.as_mut(), head) {
             let mut d = Map::new();
@@ -1246,7 +1246,7 @@ fn draw_line_objs(score: &StaffLayout, container: &mut Node, sys: SysId, p: Part
             }
             miny = st.min_y;
         }
-        // TS 先把简谱层的组挂进 grp（第一个子节点），再往两边画
+        // 简谱层的组画完插成 grp 的第一个子节点（排在其余子节点之前）
         let mut grp_jp = translated(0.0, miny - eng.mix_staff_dist - eng.mix_staff_height);
 
         for &sl in &part.slurs {
@@ -1727,7 +1727,7 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
                 draw_clef(&ps.get_clef(&m.offset), &mut grp, cp, eng.music_font.size, 1.0, env);
             }
         }
-        // TS 两支（行首 / 行中转调）画法相同
+        // 行首与行中转调两种情形画法相同
         if (nsys && !is_jp && m.key_pos.is_some()) || (!nsys && ps.key_change(&m.offset) && m.key_pos.is_some() && !is_jp) {
             draw_key(score, &mut grp, mid, psr, m.key_pos.unwrap_or(0.0) - m.sib_key_offset, env);
         }
@@ -1782,7 +1782,7 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
 // -----------------------------------------------------------------------
 // drawSystem
 
-/// TS `drawSystem(container, sys)` 先把 `res` 加进 container 再返回它；这里只返回 `res`，由调用方改完矩阵再挂上（树一样）
+/// 只返回系统节点，由调用方改完矩阵再挂到页上
 pub fn draw_system(score: &StaffLayout, sys: SysId) -> Node {
     let env = score.env();
     let env = &env;

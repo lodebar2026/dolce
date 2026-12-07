@@ -1,4 +1,4 @@
-//! 歌词：音节、标点挤压、歌词联合括号与注记（照 `compose/lyric.ts`）。
+//! 歌词：音节、标点挤压、歌词联合括号与注记。
 
 use dolce_engrave::syllable::lyric;
 use dolce_engrave::scene::{Identity, IdentityKind, Node};

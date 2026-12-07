@@ -1,4 +1,4 @@
-//! 小节线（含反复点、跳转记号）的绘制（照 `compose/barline.ts`）。
+//! 小节线（含反复点、跳转记号）的绘制。
 
 use dolce_engrave::barline::{BarlineGlyph, BarlineStyle};
 use dolce_engrave::scene::Node;

@@ -25,7 +25,7 @@ pub struct LyricLayout<'d> {
     pub src: &'d DocLyric,
     pub chord: ChordId,
     pub offset: Fraction,
-    /// TS `font!`（读入后由 `setLyricFont` 等定）；造节点时给空族名、0 号
+    /// 字体（读入后由 `part_set_lyric_font` 等定）；造节点时给空族名、0 号
     pub font: Font,
     /// 标点挤压档（`MixedOptions.punctCompress`）：量宽与绘制共用这一个，绝不能各走各的。
     pub compress: CompressMode,
@@ -299,7 +299,7 @@ pub fn harmony_kind_suffix(kind: &str, kind_text: Option<&str>) -> String {
             if let Some(t) = kind_text {
                 return t.to_owned();
             }
-            // TS console.warn("unknown harmony kind")
+            // 认不得的和弦类型：原样印类型名
             return kind.to_owned();
         }
     }
@@ -557,7 +557,7 @@ impl<'d> StaffLayout<'d> {
                 // no suffix
             } else {
                 kt = format!("<{kind}>");
-                // TS console.warn("unknown harmony kind")
+                // 认不得的和弦类型：印成 `<类型名>`
             }
         }
 

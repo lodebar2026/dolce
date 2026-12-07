@@ -1,4 +1,4 @@
-//! 内置主题（照 `style/themes.ts`）：级联的最底层。**切主题 = 换一整层**。
+//! 内置主题（编辑器侧 `src/style/themes.ts` 同口径，改一边要同改另一边）：级联的最底层。**切主题 = 换一整层**。
 //!
 //! | 主题        | 谁在用                                  |
 //! |-------------|-----------------------------------------|
@@ -39,7 +39,7 @@ pub fn paper_size(name: &str) -> Option<Option<(f64, f64)>> {
     STANDARD_PAPERS.iter().find(|(n, _)| *n == name).map(|(_, wh)| Some(*wh))
 }
 
-/// 纸张表的名字，顺序同 TS 的 `Object.keys(PAPER_SIZES)`。
+/// 纸张表的名字，顺序与编辑器侧 `src/style/themes.ts` 的 `PAPER_SIZES` 一致（改一边要同改另一边）。
 pub fn paper_names() -> Vec<&'static str> {
     STANDARD_PAPERS.iter().map(|(n, _)| *n).chain([LONG_IMAGE]).collect()
 }

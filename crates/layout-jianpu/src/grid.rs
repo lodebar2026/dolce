@@ -1,4 +1,4 @@
-//! 简谱引擎的栅格与谱面自带的版面指令（照 `layout/jianpu/metrics.ts`）。
+//! 简谱引擎的栅格与谱面自带的版面指令。
 //!
 //! 样式值只有一把尺子 [`JianpuStyle`]；这里只剩原版（番茄）量来的那套栅格，按音符字号等比缩放（数字字号 25 时：
 //! 同拍前后都带减时线 25、其余音符之间 37.5、音符与小节线之间 35、每个附点 +12.5）。
@@ -53,7 +53,7 @@ pub struct InkGrid {
     pub stack: StackStyle,
 }
 
-/// 定稿栅格（TS `JianpuGrid`）：栅格 + 尺子（点半径已按字形量好）+ 按数字字体实测的派生量。
+/// 定稿栅格：栅格 + 尺子（点半径已按字形量好）+ 按数字字体实测的派生量。
 #[derive(Clone, Debug, PartialEq)]
 pub struct JianpuGrid {
     pub page: PageGrid,
@@ -116,7 +116,7 @@ pub fn grid_of(src: &JianpuStyle, page: GridPage, mc: &MeasureCtx) -> JianpuGrid
 }
 
 impl JianpuGrid {
-    /// 与 TS `JianpuGrid` 同形的 JSON（对拍用）
+    /// 栅格的 JSON（字段 camelCase；经 wasm `gridJson` 交编辑器 `src/layout/painter.ts::documentMetrics`）
     pub fn to_json(&self) -> Value {
         let mg = |m: &Margin| json!({ "top": m.top, "right": m.right, "bottom": m.bottom, "left": m.left });
         json!({

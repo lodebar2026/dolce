@@ -1,4 +1,4 @@
-//! 纵向排版：谱行块 → 页（照 `jianpu/vertical.ts::paginate`）。分页器不认识谱行里有什么，只认每块的占位盒。
+//! 纵向排版：谱行块 → 页。分页器不认识谱行里有什么，只认每块的占位盒。
 
 /// 一个谱行块的占位盒（相对块原点）
 #[derive(Clone, Copy, Debug, PartialEq)]

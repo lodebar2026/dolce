@@ -1,4 +1,4 @@
-//! 混排的简谱叠层（照 `jianpuoverlay.ts`）：压在五线谱第一子谱表上方的那一行简谱（`1=X`、拍号、数字、临时记号、八度点、
+//! 混排的简谱叠层：压在五线谱第一子谱表上方的那一行简谱（`1=X`、拍号、数字、临时记号、八度点、
 //! 附点/增时线、减时线）。**接口约定**：`render::draw_sys_staff` 调。
 //!
 //! **逐音成柱**：每个音一个组，里面依次是临时记号、数字、八度点、附点或增时线；减时线是跨音的，各柱画完再画。
@@ -46,7 +46,7 @@ pub fn draw_jianpu_overlay(grp: &mut Node, score: &StaffLayout, sys: SysId, st: 
     let mi = &score[m];
     let Some(&md) = score[ps.part].measures.get(mi.index) else { return };
     let jp_off_y = sst.min_y - eng.mix_staff_dist - eng.mix_staff_height;
-    // TS 先把 grpJp 挂进 grp，再在 grp 里画「1=X」：子节点次序是 [grpJp, 调号]
+    // 子节点次序是 [简谱层组, 「1=X」]：简谱层组先挂进 grp，调号后画
     let mut grp_jp = translated(0.0, jp_off_y);
 
     // jianpu key「1=X」at first measure overall or on key change (drawn in main group)

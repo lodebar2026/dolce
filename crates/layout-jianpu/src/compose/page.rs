@@ -1,4 +1,4 @@
-//! 一页：谱组、声部、连谱号的绘制（照 `compose/page.ts`）。内联层（`paint_layer`）与 `paint_voice` 互相调用，同在本文件。
+//! 一页：谱组、声部、连谱号的绘制。内联层（`paint_layer`）与 `paint_voice` 互相调用，同在本文件。
 
 use std::collections::HashSet;
 
@@ -219,7 +219,7 @@ fn same_key(a: f64, b: f64) -> bool {
     a == b || (a.is_nan() && b.is_nan())
 }
 
-/// 画一个声部要的那几样（TS 直接传 `PlacedVoice`；并排块上行借这套画法时另拼一份）
+/// 画一个声部要的那几样（取自 `PlacedVoice`；并排块上行借这套画法时另拼一份）
 pub struct VoiceArgs<'b> {
     pub lyrics: &'b [LyricLine],
     pub passes: Option<&'b [f64]>,
@@ -263,7 +263,7 @@ pub fn paint_voice(c: &mut Ctx, root: &mut Node, voice: &VoiceArgs, page_index: 
     c.band_origin = (left, baseline);
     let mut lyric_right: Vec<f64> = vec![];
     let mut prev: Option<i64> = None;
-    // 画了主数字的音符：(落点 x, 组在 root 里的下标)；减时线按它记两端接哪两个数字（TS `nums`）
+    // 画了主数字的音符：(落点 x, 组在 root 里的下标)；减时线按它记两端接哪两个数字
     let mut nums: Vec<(f64, usize)> = vec![];
 
     for (at, it) in voice.items.iter().enumerate() {

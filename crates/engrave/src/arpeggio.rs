@@ -1,4 +1,4 @@
-//! 琶音（`engrave/arpeggio.ts`）：竖着的波浪线，`wiggleTrillSlow` 一段段横着拼、整串转 90°。
+//! 琶音：竖着的波浪线，`wiggleTrillSlow` 一段段横着拼、整串转 90°。
 
 use dolce_model::base::geom::Matrix33;
 use crate::scene::Node;

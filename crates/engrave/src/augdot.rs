@@ -1,4 +1,4 @@
-//! 附点的落点（`engrave/augdot.ts`）：圆心与数字墨迹中心等高，离墨迹右缘一道 `stack-gap`。
+//! 附点的落点：圆心与数字墨迹中心等高，离墨迹右缘一道 `stack-gap`。
 
 use dolce_model::base::geom::Rect;
 

@@ -1,7 +1,7 @@
 //! 书清单 `book.json`：一本歌本有哪些歌、什么顺序、逐曲 meta 覆盖、引用哪份 `.ss`。
 //! 格式见 docs/格式/ss.md §8。清单是数据，版式在 `.ss` 里。
 //!
-//! TS 只做形状校验、其余字段原样留着；这里没认的键收进 `extra`，写回 JSON 时原样带出。
+//! 认得的键校验形状；没认的键收进 `extra`，写回 JSON 时原样带出。
 
 use dolce_model::doc::{Creator, Identification, Song, SongMeta};
 use dolce_model::metakeys::overlay_meta;

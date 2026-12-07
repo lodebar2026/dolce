@@ -4,11 +4,11 @@
 //! 靠这张表：每项记节点在 [`svg::page_svg`](crate::scene::svg::page_svg) 输出里的**元素先序号**（`<svg>` 之下第一个元素记 0，
 //! 挂载后 `svg.getElementsByTagName("*")` 的下标），与最近一个也在表里的祖先（`up`）。SVG 一个字节不改。
 //!
-//! 哪个节点对哪个元素，照两种方言的出法（同 TS `svgVisitor` 的 `nodeMap` 与 `mixedVisitor` 的 `nodeMap` / `leafMap`）：
+//! 哪个节点对哪个元素，照两种方言的出法（[`crate::scene::svg`]）：
 //! - 简谱：每个可见节点一个 `<g>`（自身图形在 `<g>` 里面，排在子级之前），节点对它的 `<g>`；
 //! - 五线谱 / 混排：组出 `<g>`、叶子自己就是那个元素，只递归组；裸项不出元素。
 //!
-//! 不可见节点（`invisible` 类）连同子树都不出元素，`el` 记 -1（TS 里查不到 DOM 元素）。
+//! 不可见节点（`invisible` 类）连同子树都不出元素，`el` 记 -1（SVG 里没有对应元素）。
 //!
 //! 带量字环境（[`page_hits_geom`]）时每项另给几何，编辑器不再回 DOM 量（`getBBox` / `getScreenCTM`）：
 //! `m` 本地 → 页面（SVG 用户坐标）的仿射，`bound` 子树各图元排版盒的并（文字取字体盒，同 DOM `getBBox` 的口径），
@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::scene::build::{bound, Env};
 use crate::scene::{Dialect, Identity, Node, Page, Role, Shape, TextShape};
 
-/// 简谱页眉项的类名（TS `render.ts::headerPartsOf`）：文字、调号、拍号。
+/// 简谱页眉项的类名：文字、调号、拍号。编辑器（`src/layout/rustlayout.ts`、`painter.ts`）按这三个名认，改名两边同改。
 const HEADER_CLASSES: [&str; 3] = ["hdr", "hdr-keysig", "hdr-time"];
 
 /// 表里一项。
@@ -184,7 +184,7 @@ impl Walk<'_> {
             up_here = self.hits.len() as i32;
             self.hits.push(Hit { el, up, id: n.id.clone(), hdr, text, data: n.data.clone(), m: None, bound: None, ink: None });
         }
-        // 五线谱 / 混排只递归组：叶子的子级不出元素，但身份照收（TS 索引走整棵页面树）
+        // 五线谱 / 混排只递归组：叶子的子级不出元素，但身份照收（身份索引走整棵场景树）
         let kids_shown = shown && !(self.dialect == Dialect::Mixed && !n.is_group());
         let (mut b, mut ink) = match (self.env, shown) {
             (Some(env), true) => {

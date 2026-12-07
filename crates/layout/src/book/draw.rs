@@ -3,11 +3,11 @@
 //! A 路 relayout：`PageSpec` + BookStyle → `relayout::spec_to_draw_page`；B 路 rebuild：场景树 → `scenedraw::page_items_to_draw_page`；
 //! 两路汇合交 PDF 写出端。坐标一律 SVG 系（左上原点、y 向下、单位 pt）。
 //!
-//! JSON 形状与 TS 相同（`t` 作标签、可选字段缺省不写），对拍按 JSON 逐字段比；缺键与 `null` 视同。
+//! JSON 形状：`t` 作标签、可选字段缺省不写；读入时缺键与 `null` 视同。
 
 use serde::{Deserialize, Serialize};
 
-/// 页面上一个图元（TS `DrawItem`，按 `t` 分派）
+/// 页面上一个图元（按 `t` 分派）
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum DrawItem {
@@ -47,7 +47,7 @@ pub struct DrawText {
     pub ink_box: Option<InkSpan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
-    /// TS 里 `songId: null` 与缺键并存；对拍时缺键与 `null` 视同，这里一律缺省不写
+    /// 读入时 `songId: null` 与缺键视同；写出一律缺省不写
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_id: Option<String>,
     /// 语义标记（只给检查脚本用）
@@ -131,7 +131,7 @@ pub struct DrawPage {
     pub h: f64,
     pub meta: PageMeta,
     pub items: Vec<DrawItem>,
-    /// rebuild 装订时挂上的印刷页码（`dp.label`）；TS 里是动态加的属性，写 drawlist.json 时带出
+    /// rebuild 装订时挂上的印刷页码；写 drawlist.json 时带出
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// rebuild 装箱时挂上的分类名（`dp.cat`，页眉用）

@@ -1,10 +1,9 @@
-//! 原书一页的版面规格（照 私有仓库 `pdflayout/spec.ts` 的类型）。由原书 PDF 抽出（`vector.ts` → `inventory.ts` → `buildPageSpec`，
-//! 那条读原书的链这期不搬），Rust 这边只读它的 JSON（dev `page-report.mjs` 出的 `out/pdf-layout.json`）。
+//! 原书一页的版面规格。由原书 PDF 抽出（读原书的那条链不在本仓库），Rust 这边只读它的 JSON（dev `page-report.mjs` 出的 `out/pdf-layout.json`）。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-/// `{x, y, w, h}`（`omr/types.ts::Rect`）
+/// `{x, y, w, h}`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SRect {
     pub x: f64,

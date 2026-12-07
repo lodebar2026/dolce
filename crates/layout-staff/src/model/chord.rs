@@ -279,7 +279,7 @@ impl<'d> ChordLayout<'d> {
             if f_eq(&nt.times_int(8.0), &one) {
                 return gs("rest32nd");
             }
-            // TS console.error("unknown rest type")
+            // 认不得的休止类型：按四分休止兜底
             return gs("restQuarter");
         }
         if self.slash() {
@@ -307,7 +307,7 @@ impl<'d> ChordLayout<'d> {
         if nt.equals_int(4.0) {
             return gs("noteheadWhole");
         }
-        // TS console.error("unknown note type")
+        // 认不得的音符类型：按实心符头兜底
         gs("noteheadBlack")
     }
 
@@ -374,7 +374,7 @@ impl<'d> StaffLayout<'d> {
             nt.src.and_then(|s| s.pitch.as_ref()).map_or(0.0, |p| p.alter)
         }
     }
-    /// 所在谱表（0 基；TS 的 `(chord.src.staff ?? 1) − 1`，负数饱和到 0）
+    /// 所在谱表（0 基：源里的 `staff` 缺省为 1，减 1，负数饱和到 0）
     pub fn note_staff(&self, n: NoteId) -> usize {
         (self[self[n].chord].src.staff - 1.0) as usize
     }
@@ -430,7 +430,7 @@ impl<'d> StaffLayout<'d> {
         res
     }
 
-    // ---- 简谱写法：一律取语义层给的度数（`model/jianpu.ts::assignDegrees`，读 MusicXML 时已算好）----
+    // ---- 简谱写法：一律取语义层给的度数（`dolce_model::jianpu::assign_degrees`，读 MusicXML 时已算好）----
     pub fn note_number(&self, n: NoteId) -> String {
         if self[self[n].chord].rest() {
             return "0".into();

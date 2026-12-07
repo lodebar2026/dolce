@@ -1,4 +1,4 @@
-//! 文本谱的小节线类型 → 谱面那一路的 `BarlineSpec`（照 `layout/jianpu/barspec.ts`）。定位（量宽）与绘制共用。
+//! 文本谱的小节线类型 → 谱面那一路的 `BarlineSpec`。定位（量宽）与绘制共用。
 
 use dolce_engrave::barline::BarlineSpec;
 use dolce_model::doc::BarStyle;

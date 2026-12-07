@@ -1,4 +1,4 @@
-//! 五线谱 / 混排那把尺子（照 `style/staff.ts` 与 `mixed/model.ts::MixedOptions`）：computed [`StyleSheet`] → [`MixedOptions`]（tenths）。
+//! 五线谱 / 混排那把尺子：computed [`StyleSheet`] → [`MixedOptions`]（tenths）。
 //!
 //! `musicpp` 预设就是 [`MixedOptions::default`] 那套 Engraver 常量。MusicXML 自带的 `<scaling>` / `<defaults>` 字体是
 //! **曲内覆盖层**，由五线谱引擎读、优先于主题。
@@ -48,7 +48,7 @@ pub struct StaffPage {
     pub r#override: Option<bool>,
 }
 
-/// 五线谱 / 混排引擎的选项（字段序同原 TS 的声明序）。
+/// 五线谱 / 混排引擎的选项。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MixedOptions {
@@ -229,7 +229,7 @@ fn size_of(sheet: &StyleSheet, role: &str) -> Option<f64> {
     (n.is_finite() && n > 0.0).then_some(n)
 }
 
-/// 逻辑键 → `MixedOptions` 字段（可带一级子路径）。按 JSON 落值，字段名同 TS。值不对的照 TS 忽略。
+/// 逻辑键 → `MixedOptions` 字段（可带一级子路径）。按 JSON 落值（字段名即 serde 的 camelCase 名）；值的种类不对的忽略。
 fn apply_overrides(doc: &mut Value, ov: Option<&Map<String, Value>>, table: &'static [(&'static str, KeyDef)], lc: LengthContext) {
     let Some(ov) = ov else { return };
     for (k, v) in ov {

@@ -1,9 +1,9 @@
-//! `.ss` 歌本样式表：文本 ↔ 规则（照 `style/ss.ts`）。语法规范见 docs/格式/ss.md。
+//! `.ss` 歌本样式表：文本 ↔ 规则（编辑器侧 `src/style/ss.ts` 同口径，改一边要同改另一边）。语法规范见 docs/格式/ss.md。
 //!
-//! 手写解析（词法 → 语句），报错带 `行:列`（列按 UTF-16 码元数，同 TS）。只做「形状」：长度表达式、字段插值、
+//! 手写解析（词法 → 语句），报错带 `行:列`（列按 UTF-16 码元数）。只做「形状」：长度表达式、字段插值、
 //! 组件调用都原样存成 AST（`template.rs` 在排版时按上下文求值）。成书的 `BookStyle` 由解析结果另算（`bookss.rs`）。
 //!
-//! 解析结果是一串 [`StyleRule`]，`set` 是与 TS 解析结果逐字段相同的 JSON 形状（数一律 f64）。
+//! 解析结果是一串 [`StyleRule`]，`set` 的 JSON 形状与 `src/style/ss.ts` 的解析结果逐字段相同（数一律 f64）。
 
 use crate::style::cascade::{StyleContext, StyleRule};
 use crate::style::keys::{keys_of_block, lookup, FLOW_KEYS, TOC_KEYS};
@@ -124,7 +124,7 @@ const MEDIA_DIMS: [&str; 6] = ["mode", "engine", "paged", "page", "verse", "layo
 /// 角色声明里 kebab-case 的属性 → `RoleDecl` 字段。
 const ROLE_PROP_FIELD: [(&str, &str); 2] = [("align-mode", "alignMode"), ("baseline-adjust", "baselineAdjust")];
 
-/// 报错：`行:列 说明`（SsError），或不带位置的说明（TS 里抛的普通 Error）。
+/// 报错：`行:列 说明`（SsError），或不带位置的说明。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SsError {
     pub message: String,
@@ -296,7 +296,7 @@ fn lex(src: &str) -> R<Vec<Tok>> {
             || ((c == '-' || c == '+') && num_next(next) && !prev_is_operand)
         {
             let Some(len) = match_number(&s[i..]) else {
-                // TS 这里是 `regex.exec(...)!` 取 `[0]`：配不上就是运行时错
+                // 数字开头却配不上数字词法：报这句固定的运行时错文字
                 return Err(SsError::plain("Cannot read properties of null (reading '0')"));
             };
             let mut raw: String = s[i..i + len].iter().collect();
@@ -1081,7 +1081,7 @@ fn expr_word(e: &Expr) -> R<String> {
 }
 
 /// 长度：裸数字 → number，带单位 → `"12pt"` 这类 `Length` 串。
-/// TS 的 `exprLength(neg 非数)` ↔ `exprValue` 互相递归到栈溢出；这里照样报那条错。
+/// 负号套着折不成常数的表达式算不出长度：报「Maximum call stack size exceeded」这句固定文字。
 fn expr_length(e: &Expr) -> R<Value> {
     match e {
         Expr::Num { v, unit: Some(u) } => return Ok(Value::String(format!("{}{u}", num_to_string(*v)))),

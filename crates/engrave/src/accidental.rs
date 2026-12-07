@@ -1,4 +1,4 @@
-//! 简谱临时记号（数字左边的 ♭ ♯ ♮，`engrave/accidental.ts`）。两种样子：`csym`（缺省，按**数字墨迹盒**的比例定位，
+//! 简谱临时记号（数字左边的 ♭ ♯ ♮）。两种样子：`csym`（缺省，按**数字墨迹盒**的比例定位，
 //! 换字体字号都跟着走）与 `classic`（原先旧简谱引擎那样，成书照原书用它）。位置一律按墨迹。
 
 use dolce_model::base::geom::Rect;
@@ -93,7 +93,7 @@ pub struct AccidentalStyle {
     /// SMuFL 字体（只取族名，字号按数字定）
     pub music: Font,
     pub color: f64,
-    /// 有元数据就按元数据量墨迹（TS `meta` 给没给）
+    /// 按 SMuFL 元数据量墨迹（有元数据时为真）
     pub meta: bool,
     pub kind: AccidentalStyleKind,
     /// `csym` 样子的大小 × 这个（`accidental-scale`，缺省 1）

@@ -1,7 +1,7 @@
-//! 一首（及一份文档）的定位（照 `place/song.ts`）：逐组排声部、组间让位、分页，长图把各页接成一张。
+//! 一首（及一份文档）的定位：逐组排声部、组间让位、分页，长图把各页接成一张。
 //!
-//! TS 就地改行视图（行末段落词挪到下一行、自动段号）；这里先克隆出本首的谱组再改，`PlacedGroup.group` /
-//! `PlacedVoice.voice` 指的是改过的那份（与 TS compose 读到的一致）。
+//! 定位要改行视图（行末段落词挪到下一行、自动段号），先克隆出本首的谱组再改；`PlacedGroup.group` /
+//! `PlacedVoice.voice` 指的是改过的那份，构图读的也是它。
 
 use std::collections::HashMap;
 use std::rc::Rc;

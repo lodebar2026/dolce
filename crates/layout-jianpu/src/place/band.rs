@@ -1,9 +1,9 @@
 //! 谱行**上方那一带**的定位：弧、连音、奏法记号、和弦、注释、松叶、转调标签、力度/术语/跳转字、
 //! 临时伴奏行、房号。堆叠走公共那一份（`dolce_engrave::upperband::stack_upper_band`）。
 //!
-//! TS 以对象身份当堆叠钥匙（`PlacedText` / `PlacedMark` / `PlacedSplit` / `PlacedLayer`），这里盒子自带 `KeyRef`
-//! 指回各自的表；送进公共堆叠时钥匙就是盒子的下标（各盒钥匙本来互不相同）。`topAt` 闭包换成可求值的 `TopAt`，
-//! 抬升时逐次记下位移、求值时依次加上（与 TS 层层包闭包的浮点次序一致）。
+//! 盒子自带 `KeyRef` 指回各自的表（文字 / 记号 / 并排块 / 伴奏层）；送进公共堆叠时钥匙就是盒子的下标（各盒钥匙本来互不相同）。
+//! 「这一段 x 上多高」用可求值的 `TopAt`，抬升时逐次记下位移、求值时按抬升次序逐次加上（不预先合成一个总位移，
+//! 浮点结果随累加次序，现行口径如此）。
 
 use dolce_engrave::arc::{flat_hx, slur_tie, ArcKind, SlurStyle};
 use dolce_engrave::dynamics::DYNAMIC_SIZE;
@@ -41,7 +41,7 @@ pub struct VoiceBand {
     pub bottom: Option<f64>,
 }
 
-/// 盒子指回谁（TS 的 `key`）
+/// 盒子指回谁
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum KeyRef {
     Text(usize),
@@ -50,7 +50,7 @@ enum KeyRef {
     Cue(usize),
 }
 
-/// 「这一段 x 上多高」（TS `topAt` 闭包）
+/// 「这一段 x 上多高」
 #[derive(Clone, Debug)]
 enum TopAtFn {
     Slur { x0: f64, x1: f64, top: f64, bottom: f64, flat: bool },

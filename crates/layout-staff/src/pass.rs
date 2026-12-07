@@ -1,9 +1,9 @@
-//! 横向 / 分系统 / 纵向（照 `layoutpass.ts`）。**接口约定**（分身各自实现，签名不改）：
+//! 横向 / 分系统 / 纵向。**接口约定**（别的模块调的入口）：
 //! 读入（`read`）用 `bar_glyph_from_style` / `met_note_glyph` / `parse_ending_nums` 与输入类型、末尾调 `finish_mixed_score`；
 //! 装页（`pages`）用 `auto_staff_distances`。
 //!
-//! TS 里按对象作键的两张表（`slotCache: WeakMap<StaffLayout, Slot[][]>`、`squeezeOf: WeakMap<MeasureLayout, Squeeze>`）
-//! 放进 `StaffLayout::pass_cache`（[`PassCache`]，按小节下标）：节奏槽头一回算时会动音符 x（`entryReach`），
+//! 节奏槽缓存（每小节一组 [`Slot`]）与压缩档（每小节一个 [`Squeeze`]）
+//! 放在 `StaffLayout::pass_cache`（[`PassCache`]，按小节下标）：节奏槽头一回算时会动音符 x（`entryReach`），
 //! 之后都走缓存，缓存得跟着这份谱走，`staff_chord_spans` 在排完之后再问也不重算。
 //!
 //! **两种谱两套口径**：
@@ -18,7 +18,7 @@
 //!   ABC 源文（未开按乐句重排）只借这一档的「硬断点 + 过满整行压」（`StaffLayout.hard_breaks`，`written_breaks`），
 //!   压不下的行才在行内再拆；纵向与装页仍自动，`%%newpage` 处换页。
 
-// 照 TS 的写法（按下标走表、先声明后赋值），便于逐行对照
+// 写法是按下标走表、先声明后赋值，与移植来源逐行对得上
 #![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -35,7 +35,7 @@ use crate::model::*;
 /// `<print>` 里的 `<system-layout>`（`PrintInput.systemLayout`）
 #[derive(Clone, Debug, Default)]
 pub struct SystemLayoutInput {
-    /// `margins`：None = TS 的 null；内层 left / right 各自可缺
+    /// `margins`：None = 没写；内层 left / right 各自可缺
     pub margins: Option<(Option<f64>, Option<f64>)>,
     pub top_system_distance: Option<f64>,
     pub system_distance: Option<f64>,
@@ -92,12 +92,12 @@ pub fn bar_glyph_from_style(style: &str) -> Option<BarGlyph> {
 
 /// `<beat-unit>` 音符类型 → 节拍记号字形，对齐 loader.cpp::makeMetronomeStr（仅四分音符）。
 pub fn met_note_glyph(note_type: &str) -> String {
-    // musicpp 只实现了四分音符；其余暂以四分音符字形兜底（TS 另打一句 console.warn）
+    // musicpp 只实现了四分音符；其余暂以四分音符字形兜底
     let _ = note_type;
     gs("metNoteQuarterUp")
 }
 
-/// TS 回 `Set<number>`（插入序）
+/// 逗号分隔的房号：去重、保持出现次序，读不成整数的项跳过
 pub fn parse_ending_nums(s: &str) -> Vec<i64> {
     let mut res: Vec<i64> = Vec::new();
     for part in s.split(',') {
@@ -188,7 +188,7 @@ const AUTO_DIRECTION_Y: f64 = 46.0; // 速度记号默认高度（谱表上方�
 const AUTO_STAFF_GAP: f64 = 12.0; // 上一谱表最低处到下一谱表最高处的净空
 const AUTO_ATTR_GAP: f64 = 16.0; // 行首小节谱号/调号/拍号右缘到首音符的额外净空
 
-/// 节奏槽（TS `Slot`）。`min`：槽宽里压不掉的那截；`hard` / `tight`：第二、三档的底
+/// 节奏槽。`min`：槽宽里压不掉的那截；`hard` / `tight`：第二、三档的底
 #[derive(Clone, Copy, Debug)]
 pub struct Slot {
     pub offset: Fraction,
@@ -207,7 +207,7 @@ pub struct Squeeze {
     pub s: f64,
 }
 
-/// `slotCache` 与 `squeezeOf`（TS 两张 WeakMap）：按小节下标
+/// 节奏槽缓存与压缩档：按小节下标
 #[derive(Clone, Debug, Default)]
 pub struct PassCache {
     slots: Vec<Option<Vec<Slot>>>,
@@ -1858,7 +1858,7 @@ fn skyline_gap(score: &StaffLayout, upper: usize, lower: usize, sys: SysId) -> f
     let uh = score[sys].staves[upper].height();
     let mut need = 0.0;
     for k in 0..a.below.len() {
-        // 两边段数不一样时 TS 读到 undefined，算出 NaN
+        // 两边段数不一样时缺的段取 NaN，`js::max` 遇 NaN 得 NaN，整个距离成 NaN
         need = js::max(need, a.below[k] - uh + b.above.get(k).copied().unwrap_or(f64::NAN));
     }
     need + AUTO_STAFF_GAP
@@ -2247,7 +2247,7 @@ fn build_systems_and_pages(score: &mut StaffLayout, input: &LayoutInput, auto_br
         }
     }
     for &i in &new_system {
-        // TS：越界的小节号读 undefined.implicit 抛错，这里同样 panic
+        // 越界的小节号 panic
         if i > 0 && !score.measures[i].implicit {
             score.measures[i].show_bar_number = true;
         }
@@ -2315,7 +2315,7 @@ fn apply_staff_visibility(score: &mut StaffLayout, input: &LayoutInput) {
     for mid in 0..score.measures.len() {
         if let Some(ch) = changes.get(&mid) {
             for &(g, v) in ch {
-                // 负下标、越界下标在 TS 里落到数组属性上，下面读不到
+                // 负下标、越界下标不落到任何谱表上，忽略
                 if g >= 0 && (g as usize) < total {
                     vis_prev[g as usize] = v;
                 }
@@ -2357,7 +2357,7 @@ fn update_layout_by_print(score: &mut StaffLayout, input: &LayoutInput) {
                     let stf_idx = stf_off + stf_lay.number - 1;
                     if let Some(dist) = stf_lay.staff_distance {
                         if stf_idx < score[sys].staves.len() as i64 {
-                            // TS：负下标读 undefined.distance 抛错，这里同样 panic
+                            // 负下标 panic
                             let k = usize::try_from(stf_idx).expect("谱表号从 1 起");
                             score[sys].staves[k].distance = dist;
                         }

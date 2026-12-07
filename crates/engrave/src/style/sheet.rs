@@ -1,11 +1,11 @@
-//! 样式表（照 `style/sheet.ts`）：一份谱「长什么样」的唯一描述。尺子都由适配器从这里取值。
+//! 样式表（编辑器侧 `src/style/sheet.ts` 同口径，改一边要同改另一边）：一份谱「长什么样」的唯一描述。尺子都由适配器从这里取值。
 //!
 //! 形状对着 CSS：角色（选择器）→ 声明块。样式表是动态形状（`.ss`、内置主题、用户层 JSON 叠出来的），
 //! 这里包一层 `Value`，读法照 JS 的属性访问（缺 = undefined）。
 
 use serde_json::{json, Map, Value};
 
-/// 版面角色（`StyleRole`），顺序同 TS 的 `STYLE_ROLES`。
+/// 版面角色（`StyleRole`），顺序与编辑器侧 `src/style/sheet.ts` 的 `STYLE_ROLES` 一致（改一边要同改另一边）。
 pub const STYLE_ROLES: [&str; 20] = [
     "title", "songNumber", "category", "credit", "keyMeter", "note", "tuplet", "verseNum", "chord", "lyric", "lyric2", "sectionWord", "story",
     "toc", "tocHeading", "tocSub", "frontTitle", "header", "footer", "smufl",

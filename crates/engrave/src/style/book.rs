@@ -1,7 +1,7 @@
-//! 成书那一份尺子（照 `style/book.ts`）：BookStyle（原书实测，字号已由生成脚本从墨迹高换成 font-size）→ [`JianpuStyle`]。
+//! 成书那一份尺子：BookStyle（原书实测，字号已由生成脚本从墨迹高换成 font-size）→ [`JianpuStyle`]。
 //!
-//! BookStyle 是内存里的中间对象、形状不补默认值（[`crate::style::bookss`]），这里照 TS 按字段读、缺了照 `??` 兜底；
-//! 原样缺省（TS 里得 `undefined` / `NaN`）的字段读成 NaN。
+//! BookStyle 是内存里的中间对象、形状不补默认值（[`crate::style::bookss`]），这里按字段读、缺了用出厂值兜底；
+//! 没有出厂值可兜的字段缺了读成 NaN。
 
 use crate::style::jianpudefault::{default_jianpu_style, STACK_GAP_DEFAULT};
 use crate::style::jianpustyle::{FaceSpec, JianpuStyle, Margin};

@@ -1,4 +1,4 @@
-//! 页眉文字（标题、副标题、经文、词曲）的字体（`engrave/header.ts`）。
+//! 页眉文字（标题、副标题、经文、词曲）的字体。
 
 use crate::style::header::HeaderFont;
 use crate::text::Font;

@@ -1,4 +1,4 @@
-//! 落笔小件（`engrave/prims.ts`）：文字、直线、填充矩形、描边路径、SMuFL 字形文字与它的墨迹盒。
+//! 落笔小件：文字、直线、填充矩形、描边路径、SMuFL 字形文字与它的墨迹盒。
 
 use dolce_model::base::geom::{Point, Rect};
 use crate::scene::Node;

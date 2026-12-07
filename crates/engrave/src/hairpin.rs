@@ -1,4 +1,4 @@
-//! 渐强 / 渐弱（松叶，`engrave/hairpin.ts`）：两条直线；简谱两引擎的几何（`JP_HAIRPIN`）同一份。
+//! 渐强 / 渐弱（松叶）：两条直线；简谱两引擎的几何（`JP_HAIRPIN`）同一份。
 
 use crate::scene::Node;
 

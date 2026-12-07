@@ -1,9 +1,9 @@
-//! 书级元数据（照 私有仓库 `pdflayout/bookmeta.ts`）：原书上那些 musicxml 装不下的内容——调号拍号原文、段落词、
+//! 书级元数据：原书上那些 musicxml 装不下的内容——调号拍号原文、段落词、
 //! 花边框 / 线框里的注解、目录、首句索引、扉页与前言、页码标签、花边纹样。
 //!
 //! 输入是原书的版面规格（[`crate::book::spec::PageSpec`]），外加逐字覆盖（校对.db 的 `glyph_fix`，[`CharOverride`]）。
-//! 判据、阈值照搬 TS（每条的反例与病例页号在 TS 原文注释里），JS 的口径（UTF-16 长度、`\s`/`\d` 的字符集、
-//! 稳定排序、`toFixed`）逐处照抄，对拍见 dolce-cli `book-meta-check`。
+//! 长度按 UTF-16 码元、`\s`/`\d` 按 JS 正则的字符集、排序稳定、数按定点位数写（见 `dolce_model::base::js`、`jsre`、`fixed`），
+//! 输出格式依此；对拍工具是 `dolce-dev book-meta-check`。
 
 use crate::book::spec::{FrameSpec, PageSpec, SChar, SRect, SongPlacement, TextRun};
 use dolce_model::base::js;
@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
 
-/// 逐字覆盖：(形状键, 当前字) → 字（`None` 表示还是读不出）。TS `CharOverride`。
+/// 逐字覆盖：(形状键, 当前字) → 字（`None` 表示还是读不出）。
 pub type CharOverride<'a> = Option<&'a dyn Fn(&str, &str) -> Option<String>>;
 
 /// 读不出的字形
@@ -57,7 +57,7 @@ pub(crate) fn max_of(v: impl IntoIterator<Item = f64>) -> f64 {
     v.into_iter().fold(f64::NEG_INFINITY, js::max)
 }
 
-/// 升序排好的副本取 `[floor(n/2)]`，空为 0（TS `median`）
+/// 升序排好的副本取 `[floor(n/2)]`，空为 0
 pub(crate) fn median(v: &[f64]) -> f64 {
     if v.is_empty() {
         return 0.0;
@@ -107,7 +107,7 @@ fn latin_head(s: &str) -> bool {
 
 static COLON: LazyLock<Regex> = LazyLock::new(|| Regex::new("([0-9A-Za-z])：([0-9A-Za-z])").expect("正则"));
 
-/// 一串字形的文本（TS `runText({chars})`）：套覆盖、读不出的留空、西文之间按本行字距补空格、夹在西文数字间的冒号写半角
+/// 一串字形的文本：套覆盖、读不出的留空、西文之间按本行字距补空格、夹在西文数字间的冒号写半角
 pub fn run_text_chars(chars: &[SChar], ov: CharOverride) -> String {
     let mut gaps = vec![];
     for i in 1..chars.len() {
@@ -141,12 +141,12 @@ pub fn run_text_chars(chars: &[SChar], ov: CharOverride) -> String {
     COLON.replace_all(&out, "${1}:${2}").into_owned()
 }
 
-/// TS `runText(run, ov)`
+/// 一行的文本（同 [`run_text_chars`]，没有行为空串）
 pub fn run_text(run: Option<&TextRun>, ov: CharOverride) -> String {
     run.map_or(String::new(), |r| run_text_chars(&r.chars, ov))
 }
 
-/// 逐字展开（字换成覆盖后的；TS `runChars`）
+/// 逐字展开（字换成覆盖后的）
 pub fn run_chars(run: &TextRun, ov: CharOverride) -> Vec<SChar> {
     run.chars.iter().map(|c| SChar { ch: ov_text(ov, &c.key, &c.ch), ..c.clone() }).collect()
 }
@@ -181,7 +181,7 @@ fn strip_accidental_head(s: &str) -> String {
 
 static ALT_TONIC: LazyLock<Regex> = LazyLock::new(|| Regex::new("^([b#♭♯]?[A-G])").expect("正则"));
 
-/// `1=♭B  4/4  (1=A)` 的原文解析（TS `parseKeyMeter`；判据见原文：`=` 读作「二」、拍号上下叠排、括号里是移调建议）
+/// `1=♭B  4/4  (1=A)` 的原文解析：`=` 可能被读作「二」、拍号是上下叠排的两个数、括号里是移调建议
 pub fn parse_key_meter(song: &SongPlacement, page: i64, ov: CharOverride) -> Option<KeyMeter> {
     let run = song.key_meter_run.as_ref()?;
     let id = song.id.as_ref()?;
@@ -334,7 +334,7 @@ pub struct RuleFrame {
     pub gap: f64,
 }
 
-/// 把页面上的直线（`rule-h` / `rule-v`）聚成一圈圈矩形线框（TS `clusterRuleFrames`）
+/// 把页面上的直线（`rule-h` / `rule-v`）聚成一圈圈矩形线框
 pub fn cluster_rule_frames(frames: &[FrameSpec]) -> Vec<RuleFrame> {
     let rules: Vec<&FrameSpec> = frames.iter().filter(|f| f.kind == "rule-h" || f.kind == "rule-v").collect();
     if rules.len() < 4 {
@@ -392,7 +392,7 @@ pub fn cluster_rule_frames(frames: &[FrameSpec]) -> Vec<RuleFrame> {
     out
 }
 
-/// 注解正文里的连接号（矢量层是一条独立细横线）插回所在行（TS `withInlineDashes`）
+/// 注解正文里的连接号（矢量层是一条独立细横线）插回所在行
 fn with_inline_dashes(spec: &PageSpec, lines: &[TextRun]) -> Vec<TextRun> {
     let dashes: Vec<&FrameSpec> = spec.frames.iter().filter(|f| f.kind == "rule-h" && f.bx.h <= 1.2 && f.bx.w <= 30.0).collect();
     if dashes.is_empty() {
@@ -431,7 +431,7 @@ fn with_inline_dashes(spec: &PageSpec, lines: &[TextRun]) -> Vec<TextRun> {
         .collect()
 }
 
-/// 乐谱页上的注解正文行按框分组（TS `scoreAnnotationGroups`）
+/// 乐谱页上的注解正文行按框分组
 #[derive(Clone, Debug)]
 pub struct AnnGroup {
     pub frame: Option<RuleFrame>,
@@ -478,7 +478,7 @@ pub fn score_annotation_groups(spec: &PageSpec, line_boxes: &[RuleFrame], ov: Ch
     out
 }
 
-/// 框内文字重新聚行（TS `groupBoxRows`：按框内行距中位数 0.45 倍聚正文字，矮元素再按中心 y 认领最近一行）
+/// 框内文字重新聚行（按框内行距中位数 0.45 倍聚正文字，矮元素再按中心 y 认领最近一行）
 pub fn group_box_rows(lines: &[TextRun]) -> Vec<Vec<SChar>> {
     let chars: Vec<SChar> = lines.iter().flat_map(|l| l.chars.iter().cloned()).collect();
     if chars.is_empty() {
@@ -543,7 +543,7 @@ pub fn group_box_rows(lines: &[TextRun]) -> Vec<Vec<SChar>> {
         .collect()
 }
 
-/// 注解正文里读不出的扁横条就是「一」（TS `hbarAsYi`）
+/// 注解正文里读不出的扁横条就是「一」
 fn hbar_as_yi(items: Vec<SChar>, ov: CharOverride) -> Vec<SChar> {
     let mut hs: Vec<f64> = items.iter().map(|c| c.h).filter(|h| *h > 2.0).collect();
     js::sort_num(&mut hs);
@@ -569,7 +569,7 @@ fn hbar_as_yi(items: Vec<SChar>, ov: CharOverride) -> Vec<SChar> {
 
 static LATIN_1_2: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z]{1,2}$").expect("正则"));
 
-/// 框内文字重新聚行 → 逐行文本（TS `regroupBoxLines`）
+/// 框内文字重新聚行 → 逐行文本
 pub fn regroup_box_lines(lines: &[TextRun], ov: CharOverride) -> Vec<String> {
     group_box_rows(lines)
         .into_iter()
@@ -610,7 +610,7 @@ static TOC_ENTRY: LazyLock<Regex> = LazyLock::new(|| jsre(r"^(\d+)\s*[.、·]?\s
 static TOC_TAIL: LazyLock<Regex> = LazyLock::new(|| jsre(r"[（(](\d+)[)）]\s*$"));
 static DIGIT_END: LazyLock<Regex> = LazyLock::new(|| jsre(r"\d\s*$"));
 
-/// 这一页是不是目录页（按「多少行长得像目录条目」判；TS `isTocPage`）
+/// 这一页是不是目录页（按「多少行长得像目录条目」判）
 pub fn is_toc_page(spec: &PageSpec, ov: CharOverride) -> bool {
     if !spec.songs.is_empty() {
         return false;
@@ -620,7 +620,7 @@ pub fn is_toc_page(spec: &PageSpec, ov: CharOverride) -> bool {
     lines.len() >= 8 && hit as f64 >= lines.len() as f64 * 0.5
 }
 
-/// 索引页：条目不带圆括号、以数字收尾（TS `isIndexPage`）
+/// 索引页：条目不带圆括号、以数字收尾
 pub fn is_index_page(spec: &PageSpec, ov: CharOverride) -> bool {
     if !spec.songs.is_empty() {
         return false;
@@ -647,7 +647,7 @@ fn pad3(s: &str) -> String {
     format!("{s:0>3}")
 }
 
-/// 索引行 → 条目与分节标题（TS `parseIndexLine`：按「一串非数字 + 一串数字」成对切，数字是曲号）
+/// 索引行 → 条目与分节标题（按「一串非数字 + 一串数字」成对切，数字是曲号）
 pub fn parse_index_line(text: &str) -> Vec<IndexItem> {
     let mut out = vec![];
     let t = js::trim(text);
@@ -705,7 +705,7 @@ pub struct OrnamentTile {
 
 pub use crate::book::parts::translate_path;
 
-/// 短哈希（djb2 + sdbm，与 glyphdict 的 `hash2` 同法；TS `hashHex`）
+/// 短哈希（djb2 + sdbm，与 glyphdict 的 `hash2` 同法）
 fn hash_hex(s: &str) -> String {
     let mut a: i32 = 5381;
     let mut b: i32 = 0;
@@ -733,7 +733,7 @@ fn radix36(mut v: u32) -> String {
     String::from_utf8(s).expect("ASCII")
 }
 
-/// 从一个花边框里取出它的八片母题：四条边 + 四个角，按位置分槽（TS `extractOrnamentTiles`）
+/// 从一个花边框里取出它的八片母题：四条边 + 四个角，按位置分槽
 pub fn extract_ornament_tiles(spec: &PageSpec, bx: &SRect, note_h: f64) -> Vec<OrnamentTile> {
     let orn: Vec<(&SRect, &str)> = spec
         .marks
@@ -845,7 +845,7 @@ pub fn extract_ornament_tiles(spec: &PageSpec, bx: &SRect, note_h: f64) -> Vec<O
     out
 }
 
-/// 哪几条边有纹样，如 `"TBLR"`（TS `edgeMask`）
+/// 哪几条边有纹样，如 `"TBLR"`
 pub fn edge_mask(tiles: &[OrnamentTile]) -> String {
     let has = |s: &str| tiles.iter().any(|t| t.slot == s);
     let mut m = String::new();
@@ -857,7 +857,7 @@ pub fn edge_mask(tiles: &[OrnamentTile]) -> String {
     m
 }
 
-/// 注解归给框上方最近的那一首（TS `ownerAbove`；那首没曲号时退到本页最后一首）
+/// 注解归给框上方最近的那一首（那首没曲号时退到本页最后一首）
 fn owner_above(spec: &PageSpec, y: f64) -> Option<String> {
     let mut above: Vec<&SongPlacement> = spec.songs.iter().filter(|s| s.y_from <= y).collect();
     js::sort_by(&mut above, |a, b| b.y_from - a.y_from);
@@ -892,7 +892,7 @@ pub struct BookMeta {
 static FIRST_DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new("([0-9]+)").expect("正则"));
 static SHOULJU: LazyLock<Regex> = LazyLock::new(|| Regex::new("首句").expect("正则"));
 
-/// 整本的书级元数据（TS `buildBookMeta`；`note_h` 缺省 8.3，即 `noteHeightOf(profile)` 的兜底）
+/// 整本的书级元数据（`note_h` 缺省 8.3，与 [`crate::book::stats::note_height_of`] 的兜底同值）
 pub fn build_book_meta(specs: &[PageSpec], ov: CharOverride, note_h: Option<f64>) -> BookMeta {
     let note_h = note_h.unwrap_or(8.3);
     let mut meta = BookMeta::default();

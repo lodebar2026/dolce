@@ -1,7 +1,7 @@
-//! SMuFL 码位表，照 `src/smufl/smufl.ts::GlyphCodes` 与 `codeToName`（由脚本从 TS 抽出，改 TS 后同步）。
-//! 第三列：在不在 `codeToName` 反查表里——不在的（`csymDiminished` 等四个）`getBBox` 按码位查会报「unknown smufl glyph」，照搬。
+//! SMuFL 码位表，与编辑器侧 `src/smufl/smufl.ts` 的 `GlyphCodes`、`codeToName` 是同一份。
+//! 第三列：在不在 `codeToName` 反查表里——不在的（`csymDiminished` 等四个）按码位取墨迹盒会报「unknown smufl glyph」。
 //!
-//! **新字形两边同步加**：这里的 `GLYPHS` 与 TS 的 `GlyphCodes`、`codeToName` 缺一处，取墨迹盒就报「unknown smufl glyph」。
+//! **新字形两边同步加**：这里的 `GLYPHS` 与 `src/smufl/smufl.ts` 的 `GlyphCodes`、`codeToName` 缺一处，取墨迹盒就报「unknown smufl glyph」。
 
 /// (名, 码位, 能否按码位反查名)
 pub const GLYPHS: &[(&str, u32, bool)] = &[

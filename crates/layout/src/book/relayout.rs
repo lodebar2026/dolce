@@ -42,7 +42,7 @@ pub type FallbackFn<'a> = dyn Fn(&str) -> Option<String> + 'a;
 const UNREAD: &str ="\u{fffd}";
 
 /// 谱行上方那一带既有和弦也有署名，按非 ASCII 占比分开（`chordLineRole`；与 stats 的同名判据一致）。
-/// 照 TS：分子按码点数（`[...t]` 逐码点看首码元），分母是 UTF-16 码元数（`t.length`）。
+/// 分子按码点数（逐码点看首码元），分母是 UTF-16 码元数——两者口径不同是现行判据如此，扩展区字会把比例拉低。
 pub fn chord_line_role(run: &TextRun) -> &'static str {
     let t: String = run.text.chars().filter(|c| !js::is_space(*c)).collect();
     let len = t.encode_utf16().count();

@@ -1,8 +1,8 @@
-//! 歌本模板的排版：`@template` 区域 → 定好位置的文字（和组件产出的原样图元）（照 `style/template.ts`）。
+//! 歌本模板的排版：`@template` 区域 → 定好位置的文字（和组件产出的原样图元）（编辑器侧 `src/style/template.ts` 同口径，改一边要同改另一边）。
 //!
 //! **纯函数**：字段取值、文字测量、组件实现都由调用方经 [`RegionEnv`] 注入。
 //!
-//! 浮点口径：区域基线 = 写死的实测值 + dy，行 = 基线 + 格 dy，多行 = 行 + i × 行距，加法顺序与 TS 一致。
+//! 浮点口径：区域基线 = 写死的实测值 + dy，行 = 基线 + 格 dy，多行 = 行 + i × 行距；加法顺序别改（改了出浮点尾差，版面基线就动）。
 
 use crate::style::ss::{Cell, Content, Expr, Region, SsError, TextPart};
 use crate::style::value::js_json;
@@ -99,7 +99,7 @@ pub trait RegionEnv {
 
 // ───────────────────────── 表达式求值 ─────────────────────────
 
-/// 求值结果（TS 的 `unknown`）。
+/// 求值结果（动态类型的值）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum EvalVal {
     Num(f64),
@@ -189,7 +189,7 @@ const CREDIT_LABEL: [(&str, &str); 7] = [
     ("transcriber", "制谱"),
 ];
 
-/// 过滤器名，顺序同 TS 的 `Object.keys(FILTERS)`。
+/// 过滤器名，顺序与编辑器侧 `src/style/template.ts` 的 `FILTERS` 一致（报错时按此序列出）。
 pub const FILTER_NAMES: [&str; 9] = [
     "strip-zero",
     "cn-semicolon",
@@ -395,7 +395,7 @@ fn is_id(e: Option<&Expr>, v: &str) -> bool {
     matches!(e, Some(Expr::Id { v: x }) if x == v)
 }
 
-/// 排一个区域。`display` 为假时返回空。规则见 TS 的 `layoutRegion`。
+/// 排一个区域。`display` 为假时返回空。规则与编辑器侧 `src/style/template.ts::layoutRegion` 同口径。
 pub fn layout_region(region: Option<&Region>, env: &dyn RegionEnv) -> R<RegionResult> {
     let Some(region) = region else { return Ok(RegionResult { items: vec![], span: 0.0, content: None }) };
     if !eval_bool(region.props.get("display"), env, true)? {

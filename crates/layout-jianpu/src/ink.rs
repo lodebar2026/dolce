@@ -1,4 +1,4 @@
-//! 定位用的墨迹量具（TS `InkMeasurer`，由 `compose/index.ts` 注入的那一组闭包）：排版这一层不直接碰字体，一律经它。
+//! 定位用的墨迹量具（驱动 [`crate::compose::layout_jianpu`] 按量字环境建好传进来）：排版这一层不直接碰字体，一律经它。
 
 use dolce_engrave::chord::{chord_text_segs, harmony_ink, harmony_width};
 use dolce_engrave::sectionword::section_word_run;

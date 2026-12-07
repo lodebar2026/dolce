@@ -1,4 +1,4 @@
-//! 增时线「-」（`engrave/dash.ts`）：矢量横线，尺寸取数字字体「-」的墨迹（线宽 = 墨迹高、半长 = 墨迹半宽），墨心落在 (cx, cy)。
+//! 增时线「-」：矢量横线，尺寸取数字字体「-」的墨迹（线宽 = 墨迹高、半长 = 墨迹半宽），墨心落在 (cx, cy)。
 
 use dolce_model::base::geom::Point;
 use crate::scene::Node;

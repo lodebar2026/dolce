@@ -1,18 +1,17 @@
-//! 构建期：节点的造法与 `update` / `bound` / `childrenBound` 语义，照 `src/pagetree/pageitem.ts` 各类逐条搬
-//! （骨架一字不差的前提——谁在什么时候归一坐标、盒按哪种口径取，都和 TS 一样）。
+//! 构建期：节点的造法与 `update` / `bound` / `childrenBound` 语义（谁在什么时候归一坐标、盒按哪种口径取）。
 //!
-//! TS 的派生类在这里是「形 + 角色」：
+//! 节点 = 「形 + 角色」：
 //!
-//! | TS | 形 | 角色 |
+//! | 形 | 角色 | 画的是 |
 //! |---|---|---|
-//! | `PageItem` | `Item` | — |
-//! | `Group`、`SlurTieBase`（`Slur` / `Tie`） | `Group` | 弧有 `Slur` / `Tie` |
-//! | `GraphicPath`、`JpOctaveDot` | `Path` | 点有 `JpOctaveDot` |
-//! | `GraphicLine`、`BeamLine` | `Line` | 减时线有 `BeamLine` |
-//! | `TextFrame`、`JpNumber`、`Lyric` | `Text` | 数字 `JpNumber`、歌词 `Lyric` |
-//! | `SmuflText` | `Smufl` | — |
+//! | `Item` | — | 只占位的裸项 |
+//! | `Group` | 弧有 `Slur` / `Tie` | 组；圆滑线 / 延音线 |
+//! | `Path` | 点有 `JpOctaveDot` | 路径；八度点 / 附点 |
+//! | `Line` | 减时线有 `BeamLine` | 直线；减时线 |
+//! | `Text` | 数字 `JpNumber`、歌词 `Lyric` | 文字；简谱数字、歌词音节 |
+//! | `Smufl` | — | SMuFL 字形 |
 //!
-//! 盒只有 SMuFL 字会取不到（码位不在元数据里，TS 抛错）：[`bound`] 给 `None`，[`update`] 碰上就报 [`SceneError`]。
+//! 盒只有 SMuFL 字会取不到（码位不在元数据里）：[`bound`] 给 `None`，[`update`] 碰上就报 [`SceneError`]。
 
 use dolce_model::base::geom::{colors, Matrix33, Point, Rect};
 use crate::scene::smufl::MetaData;
@@ -27,7 +26,7 @@ pub struct Env<'a> {
     pub meta: Option<&'a MetaData>,
 }
 
-/// 取盒失败（同 TS 抛的那句）。
+/// 取盒失败。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneError(pub String);
 
@@ -137,7 +136,7 @@ impl Node {
             _ => panic!("不是文字节点"),
         }
     }
-    /// 平移 `x += dx, y += dy`（TS 的 `it.x -= …` 一类）
+    /// 平移 `x += dx, y += dy`
     pub fn shift(&mut self, dx: f64, dy: f64) {
         self.m.mat[2] += dx;
         self.m.mat[5] += dy;
@@ -199,13 +198,12 @@ impl TextShape {
 
 // ───────────────────────── 盒 ─────────────────────────
 
-/// UTF-16 首个码元那个字（TS `text[0]`；非 BMP 字 TS 取到的是孤立高代理，这里取整个字——
-/// 量字键不同，迁移期回放会报未录到，碰上再说）。空串给空串。
+/// 首个字（非 BMP 字取整个字，不切代理对）。空串给空串。
 fn first_unit(s: &str) -> &str {
     s.char_indices().nth(1).map_or(s, |(i, _)| &s[..i])
 }
 
-/// TS `bound` getter。SMuFL 字取不到盒（码位不认识、元数据里没有）时为 `None`。
+/// 节点的排版盒（本地坐标）。SMuFL 字取不到盒（码位不认识、元数据里没有）时为 `None`。
 pub fn bound(n: &Node, env: &Env) -> Option<Rect> {
     match &n.shape {
         Shape::Group | Shape::Item | Shape::Line(_) => Some(Rect::wh(n.w, n.h)),
@@ -244,7 +242,7 @@ fn bound_or_err(n: &Node, env: &Env) -> Result<Rect, SceneError> {
     })
 }
 
-/// TS `childrenBound`：子级是组的取它的 `childrenBound`，否则取 `bound`，各按子级平移后并起来。
+/// 子树的盒：子级是组的取它的 `childrenBound`，否则取 `bound`，各按子级平移后并起来。
 pub fn children_bound(n: &Node, env: &Env) -> Result<Rect, SceneError> {
     let mut r = Rect::default();
     for ch in &n.k {
@@ -256,7 +254,7 @@ pub fn children_bound(n: &Node, env: &Env) -> Result<Rect, SceneError> {
 
 // ───────────────────────── update ─────────────────────────
 
-/// TS `update()`，按形与角色分派。
+/// 重算节点的宽高（`update`），按形与角色分派。
 pub fn update(n: &mut Node, env: &Env) -> Result<(), SceneError> {
     match &n.shape {
         Shape::Item => {
@@ -326,7 +324,7 @@ pub fn update(n: &mut Node, env: &Env) -> Result<(), SceneError> {
                     Some(Role::JpNumber { aug_dot_advance, .. }) => aug_dot_advance,
                     _ => 0.0,
                 };
-                // TS：先 `width = measureText()`，数字再加附点留的宽
+                // 宽 = 量出的字宽，数字再加附点留的宽
                 let (w, h) = (t.measure(env.mc), t.font.size);
                 n.w = w + extra;
                 n.h = h;
@@ -336,7 +334,7 @@ pub fn update(n: &mut Node, env: &Env) -> Result<(), SceneError> {
     Ok(())
 }
 
-/// 冻结：每个节点记下 `bound`（取不到的记 None），同 TS 参考导出的口径。
+/// 冻结：每个节点记下 `bound`（取不到的记 None）。
 pub fn freeze(n: &mut Node, env: &Env) {
     n.b = bound(n, env);
     for c in &mut n.k {

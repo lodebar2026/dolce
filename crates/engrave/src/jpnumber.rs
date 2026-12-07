@@ -1,5 +1,5 @@
-//! 简谱数字与挂在数字上的图元（`engrave/jpnumber.ts`）：数字 `JpNumber`、八度点 / 附点 `JpOctaveDot`、减时线 `BeamLine`。
-//! 在场景里是带角色的叶子；TS 记的「附点挂在哪个数字上」「减时线两端接哪两个数字」只给 PPTX 用，到导出期（L7）再定怎么带。
+//! 简谱数字与挂在数字上的图元：数字 `JpNumber`、八度点 / 附点 `JpOctaveDot`、减时线 `BeamLine`。
+//! 在场景里是带角色的叶子；「附点挂在哪个数字上」「减时线两端接哪两个数字」记在角色里（[`crate::scene::Role`] 的 `aug` / `ends`），只给导出 PPTX 按目标字体重摆用。
 
 use dolce_model::base::geom::{Point, Rect};
 use crate::scene::{Node, Role};
@@ -46,7 +46,7 @@ pub fn beam_line(level: f64, x0: f64, x1: f64, y: f64, width: f64, color: f64) -
     n
 }
 
-/// UTF-16 下标的子串（TS `substring`；落在代理对中间时按整字算）。
+/// 按 UTF-16 下标取子串（落在代理对中间时按整字算）。
 fn substring16(s: &str, beg: usize, end: Option<usize>) -> &str {
     let mut at = 0usize;
     let (mut b, mut e) = (s.len(), s.len());

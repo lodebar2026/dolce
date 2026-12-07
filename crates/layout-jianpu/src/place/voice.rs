@@ -1,4 +1,4 @@
-//! 一行一个声部的符号序列（照 `place/voice.ts`）：占位符号、拍位与拍组、减时线分段、歌词音节挂到跟词的符号上。
+//! 一行一个声部的符号序列：占位符号、拍位与拍组、减时线分段、歌词音节挂到跟词的符号上。
 
 use std::collections::HashSet;
 
@@ -118,7 +118,7 @@ pub struct VoiceLine {
 struct Flat {
     el: MusicElement,
     src: i64,
-    /// 换了样子 / 补出来的（TS `srcMap` 里的新对象，`idOf` 查不到）
+    /// 换了样子 / 补出来的（模型里没有，不带元素 id）
     made: bool,
 }
 

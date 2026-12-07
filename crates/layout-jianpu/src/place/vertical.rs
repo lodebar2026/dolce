@@ -1,4 +1,4 @@
-//! 纵向量（照 `place/vertical.ts`）：头顶让位、倚音落位、音符叠层的顶与底、连谱号伸出量。
+//! 纵向量：头顶让位、倚音落位、音符叠层的顶与底、连谱号伸出量。
 
 use dolce_engrave::accidental::{accidental_lead, accidental_rise};
 use dolce_engrave::arpeggio::JP_ARPEGGIO_LEAD;

@@ -5,11 +5,11 @@
 //!
 //! 其它平台没有实现（[`NativeText::available`] 为 false，量什么都给 0）。
 //!
-//! `native` 特性才编。坐标口径同本 crate：基线 y = 0、向下为正，单位 px。原先是 `native/textmeasure` 的 N-API 模块，
-//! 现在那边只剩 napi 外壳调这里（Node 侧 TS 排版在 H 期前仍用它）。
+//! `native` 特性才编。坐标口径同本 crate：基线 y = 0、向下为正，单位 px。`native/textmeasure` 的 N-API 模块是调这里的外壳，
+//! 给 Node 侧 dolce-wasm 排版当量字回调（`src/cli/textmeasure.node.ts`）；开发用对拍工具也直接用它。
 //!
 //! 浏览器口径（泛称展开、取整、1/64、缺省挤压）不在这层，见 [`crate::text::BrowserCompat`]；
-//! [`node_measure`] 装好两层，等价于 TS 的 `nodeMeasure()`。
+//! [`node_measure`] 装好两层。
 
 use crate::text::{BrowserCompat, Engine, Measured, Platform, RawFontMetrics, SystemText};
 
@@ -91,7 +91,7 @@ impl SystemText for NativeText {
 /// 本仓库按文件给的字体（不在系统里）：族名 → 文件名，在 `public/redist/` 下。
 pub const REPO_FONTS: &[(&str, &str)] = &[("Bravura", "Bravura.otf"), ("Bravura Text", "BravuraText.otf")];
 
-/// TS `nodeMeasure(files)` 的原生那条路：注册仓库字体（`redist` 目录下）与额外的字体文件，套上浏览器口径层（Chromium）。
+/// Node 侧与开发工具的量字：注册仓库字体（`redist` 目录下）与额外的字体文件，套上浏览器口径层（Chromium）。
 pub fn node_measure(redist: Option<&std::path::Path>, files: &[(String, String)]) -> BrowserCompat<NativeText> {
     measure_for(redist, files, Engine::Chromium)
 }

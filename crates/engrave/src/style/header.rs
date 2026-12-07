@@ -1,4 +1,4 @@
-//! 页眉四项（标题、副标题、经文、词曲作者）的字体与字号（照 `style/header.ts`）。三档排版器共用一份。
+//! 页眉四项（标题、副标题、经文、词曲作者）的字体与字号（编辑器侧 `src/style/header.ts` 同口径，改一边要同改另一边）。三档排版器共用一份。
 //!
 //! **没写的项不报**，各排版器保留自己的出厂值。
 
@@ -14,7 +14,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// 一项页眉文字的字体：族、字号（pt）、粗体。字段序同 TS 写入序（family → bold → size）。
+/// 一项页眉文字的字体：族、字号（pt）、粗体。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HeaderFont {
     #[serde(default, skip_serializing_if = "Option::is_none")]

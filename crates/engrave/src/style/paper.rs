@@ -1,4 +1,4 @@
-//! 纸张（照 `style/paper.ts`）：纸名 / 方向 / 边距 → 实际尺寸，以及谱里自带的版面 → 样式规则（曲内层）。
+//! 纸张（编辑器侧 `src/style/paper.ts` 同口径，改一边要同改另一边）：纸名 / 方向 / 边距 → 实际尺寸，以及谱里自带的版面 → 样式规则（曲内层）。
 
 use crate::style::cascade::StyleRule;
 use crate::style::themes::paper_size;

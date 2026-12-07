@@ -1,7 +1,7 @@
-//! 书籍样式（照 `style/bookstyle.ts`）：一本书「长什么样」的完整参数集——页面 / 版心、各角色的字体与字号、各处间距。
+//! 书籍样式（编辑器侧 `src/style/bookstyle.ts` 同口径，改一边要同改另一边）：一本书「长什么样」的完整参数集——页面 / 版心、各角色的字体与字号、各处间距。
 //!
-//! 内存形态是 JS 对象（由歌本 `.ss` 算出，[`crate::style::bookss::book_style_of`]），**不补默认值**：没写的字段就不出现，
-//! 由消费端原来的 `??` 兜底。所以这里也用 `Value` 承载，字段与单位约定见 TS 原文头注释
+//! 内存形态是 JSON 值（由歌本 `.ss` 算出，[`crate::style::bookss::book_style_of`]），**不补默认值**：没写的字段就不出现，
+//! 由消费端（[`crate::style::book`]）兜底。所以用 `Value` 承载，字段与单位约定见 `src/style/bookstyle.ts` 头注释
 //! （`size` 是字号不是墨迹高；`*Em` 随音符字号缩放；线宽、点直径、页面尺寸、页边距存 pt）。
 
 use crate::style::sheet::STYLE_ROLES;

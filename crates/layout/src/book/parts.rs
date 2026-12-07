@@ -1,8 +1,8 @@
 //! 书级内容 → DrawList：调号拍号、花边框、折行、注解块、目录、索引、扉页 / 前言。
 //!
-//! 位置一律来自 BookStyle（原书实测），几处比例照 TS 原文（实测出处的注释留在 TS 那份）。
+//! 位置一律来自 BookStyle（原书实测），另有几处固定比例（也是原书实测）。
 //! 书级量字由调用方注入（[`BookMeasure`]，与 PDF 写出端同一份字体、含标点挤压）。
-//! 浮点口径：加减乘除的结合顺序照 TS 原式（`a += b + c` 是 `a + (b + c)`），对拍要逐位一致。
+//! 浮点口径：加减乘除的结合顺序别随手改（`a += b + c` 是 `a + (b + c)`），改了输出会差最后几位。
 
 use crate::book::draw::{match_number, DrawItem, DrawPage, DrawPath, DrawRect, DrawText, InkSpan, PageMeta};
 use crate::book::measure::BookMeasure;
@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 样式里的一个数（缺了是 NaN，同 TS 的 `undefined` 进算术）
+/// 样式里的一个数（缺了是 NaN，一路算下去仍是 NaN）
 pub(crate) fn sn(style: &Value, path: &[&str]) -> f64 {
     get_path(style, path).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
@@ -53,10 +53,10 @@ pub struct KeyMeterSpec {
     pub alt_tonic: Option<String>,
 }
 
-/// 调号里升降号的字号比（÷ 音名字号）与基线抬升量（× 音名字号），推导见 TS 原文
+/// 调号里升降号的字号比（÷ 音名字号）与基线抬升量（× 音名字号），按原书印样实测
 const KEY_ACC_SIZE: f64 = 0.72;
 const KEY_ACC_RISE: f64 = 0.466;
-/// 「=」两侧各让的空（`engrave/spacing.ts::EQ_PAD_EM`）
+/// 「=」两侧各让的空（与 `dolce_engrave::spacing::EQ_PAD_EM` 同值）
 const EQ_PAD_EM: f64 = 0.2;
 
 /// JS 真值（`x && …`：0 与 NaN 为假）
@@ -146,8 +146,8 @@ pub struct BoxRect {
     pub h: f64,
 }
 
-/// 绝对坐标路径平移（`bookmeta.ts::translatePath`）：只认 M/L/C/Z（不分大小写），数一律 `toFixed(2)`。
-/// 照 TS 的读法：命令字母后读不出数就整段作罢，命令外的字符（含空格）跳过。
+/// 绝对坐标路径平移：只认 M/L/C/Z（不分大小写），数一律保留两位小数。
+/// 读法：命令字母后读不出数就整段作罢，命令外的字符（含空格）跳过。
 pub fn translate_path(d: &str, dx: f64, dy: f64) -> String {
     let b = d.as_bytes();
     let mut i = 0usize;
@@ -269,7 +269,7 @@ pub fn ornament_frame_path(tiles: &[OrnamentTileSpec], bx: BoxRect, edges: &str)
 
 // ─────────────────────────────── 折行
 
-/// 行首禁则：收尾标点（`common/cjkpunct.ts::NO_LINE_START`）
+/// 行首禁则：收尾标点（与编辑器 `src/common/cjkpunct.ts::NO_LINE_START` 同一组字，改一边要同改另一边）
 fn no_line_start(c: char) -> bool {
     "，。、；：！？」』）〉》…·%,.;:!?)]}".contains(c)
 }
@@ -607,7 +607,7 @@ pub struct IndexItem {
 }
 
 /// 索引页（`indexPages`）：两栏，条目是「首句 / 诗题 + 曲号」，曲号贴栏右缘。
-/// 截断照 TS 按字退（TS 是按 UTF-16 码元 `slice(0, -1)`，扩展区字会被切半——见报告）。
+/// 放不下时按字（码点）往回截，扩展区字不会被切半。
 pub fn index_pages(style: &Value, items: &[IndexItem], o: &PageFrameOptions, measure: &dyn BookMeasure) -> Vec<DrawPage> {
     let t = |k: &str| sn(style, &["toc", k]);
     let size = o.size_of(style, "toc");
@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn translate_like_ts() {
         assert_eq!(translate_path("M1 2L3,4C1 2 3 4 5 6Z", 1.0, 10.0), "M2.00 12.00L4.00 14.00C2.00 12.00 4.00 14.00 6.00 16.00Z");
-        // 命令字母后有空格：TS 读不出数就作罢，空格与数一并跳过
+        // 命令字母后有空格：读不出数就作罢，空格与数一并跳过
         assert_eq!(translate_path("M 1 2", 0.0, 0.0), "M");
         assert_eq!(translate_path("m1e2 -.5", 0.0, 0.0), "m100.00 -0.50");
     }
@@ -718,7 +718,7 @@ mod tests {
     fn soft_breaks() {
         assert_eq!(flatten_soft_breaks("Horatius\nBonar"), "Horatius Bonar");
         assert_eq!(flatten_soft_breaks("甲\n乙"), "甲乙");
-        // 一处匹配吃掉两侧的字：隔行的那一处补不上空格（TS 原样）
+        // 一处匹配吃掉两侧的字：隔行的那一处补不上空格（现行口径）
         assert_eq!(flatten_soft_breaks("a\nb\nc"), "a bc");
         assert_eq!(flatten_soft_breaks("a\r\nb\n"), "a b");
     }

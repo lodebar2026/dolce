@@ -1,4 +1,4 @@
-//! 房号括线（volta）的**画法**（`engrave/ending.ts`）：横线 + 可选的两侧竖脚 + 房号。位置各引擎各算。
+//! 房号括线（volta）的**画法**：横线 + 可选的两侧竖脚 + 房号。位置各引擎各算。
 
 use crate::scene::Node;
 use crate::text::Font;
