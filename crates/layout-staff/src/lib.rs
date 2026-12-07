@@ -26,7 +26,6 @@
 //! 画出来的是 `dolce_engrave::scene::Node`（子节点次序是输出的一部分，不随手调；`dolce_engrave` 里已有的画法直接用）。
 //! 浮点运算的次序也别随手调（会让输出逐位变）；取整用 `dolce_model::base::js::round`（半数朝正无穷），数转串用 `dolce_model::base::js::num_to_string`。
 
-pub mod dump;
 pub mod jprow;
 pub mod model;
 pub mod overlay;

@@ -2,7 +2,7 @@
 //! （调号 + 叠排拍号 + 避让首行）。模板排版本身在 `dolce_engrave::style::template`。
 //!
 //! [`BookRegionEnv`] 是成书模板区域的排版环境（字段只查 `fields`、不查曲子模型，字号取本曲回传或样式表、
-//! 书级量字、`key-meter` 组件），整本那一层（`rebuild`）与对拍共用。
+//! 书级量字、`key-meter` 组件），整本那一层（`rebuild`）用。
 
 use crate::book::draw::DrawItem;
 use crate::book::measure::BookMeasure;

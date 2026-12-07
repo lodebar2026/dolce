@@ -1,8 +1,7 @@
-//! 成书 PDF（L7 第三步）的命令：
+//! 成书 PDF 与成书文字的命令：
 //! - `dolce-dev book-pdf --in=<drawlist.json> --out=<x.pdf> [--style=a.ss,b.ss] [--title=] [--base=<目录>]`：DrawList → PDF。
 //!   输入 `{style, pages, title?, outline?: [{title, page}]}`；`style` 是 BookStyle 对象，或只是 id（rebuild 的产物）时
 //!   用 `--style=` 指的样式表现算。相对路径的字体文件相对 `--base`（缺省当前目录）。stdout 出一行 JSON 报账。
-//! - `dolce-dev book-measure-check <book-measure.jsonl> --style=a.ss,b.ss`：书级量字原生实现对一份录制逐条比（录制端已删，现无新录制）。
 //! - `dolce-dev pdf-compare <a.pdf> <b.pdf> [--scale=1] [--worst=N]`：两份 PDF 逐页栅格比（墨迹像素里灰度差过 96 的占比）与文字层比。
 
 use std::path::{Path, PathBuf};
@@ -88,59 +87,6 @@ pub fn book_pdf_cmd(args: &[String]) -> i32 {
             1
         }
     }
-}
-
-pub fn book_measure_check(args: &[String]) -> i32 {
-    let (Some(rec), Some(list)) = (positional(args).first().copied(), flag(args, "style")) else {
-        eprintln!("用法：dolce-dev book-measure-check <book-measure.jsonl> --style=a.ss,b.ss [--base=<目录>] [--show=N]");
-        return 2;
-    };
-    let style = match style_from_files(list) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("✗ {e}");
-            return 1;
-        }
-    };
-    let show: usize = flag(args, "show").and_then(|s| s.parse().ok()).unwrap_or(10);
-    let book = FontBook::system();
-    let fonts = BookFonts::resolve(&style, &book, Path::new(flag(args, "base").unwrap_or(".")));
-    for (id, fam, why) in &fonts.missing {
-        println!("⚠ 字体 {id}（{fam}）：{why}");
-    }
-    let text = std::fs::read_to_string(rec).expect("读录制");
-    let (mut n, mut same, mut max, mut shown) = (0usize, 0usize, 0.0f64, 0usize);
-    let mut buckets = [0usize; 4];
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let r: Value = serde_json::from_str(line).expect("录制行");
-        let role = r["role"].as_str().unwrap_or("");
-        let want = r["v"].as_f64().unwrap_or(f64::NAN);
-        let (got, what) = if r["op"] == "inkRatio" {
-            let s = r["sample"].as_str().unwrap_or("");
-            (fonts.ink_ratio(role, s), format!("inkRatio {role} {s:?}"))
-        } else {
-            let t = r["text"].as_str().unwrap_or("");
-            let size = r["size"].as_f64().unwrap_or(0.0);
-            (fonts.advance(role, t, size), format!("advance {role} {t:?} {size}"))
-        };
-        n += 1;
-        let d = if want.is_nan() && got.is_nan() { 0.0 } else { (got - want).abs() };
-        let d = if d.is_nan() { f64::INFINITY } else { d };
-        if d <= 1e-6 {
-            same += 1;
-        } else {
-            buckets[if d <= 0.01 { 0 } else if d <= 0.1 { 1 } else if d <= 0.5 { 2 } else { 3 }] += 1;
-            if shown < show {
-                shown += 1;
-                println!("  ≈ {what}：录 {want} → 量 {got}（差 {d:.4}）");
-            }
-        }
-        if d.is_finite() {
-            max = max.max(d);
-        }
-    }
-    println!("书级量字 {n} 次：一致 {same}；差 ≤0.01 {}、≤0.1 {}、≤0.5 {}、>0.5 {}；最大差 {max:.4} pt", buckets[0], buckets[1], buckets[2], buckets[3]);
-    i32::from(buckets[3] > 0)
 }
 
 pub fn pdf_compare(args: &[String]) -> i32 {

@@ -381,12 +381,11 @@ pub fn change_color(n: &mut Node, clr: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::ReplayMeasurer;
+    use crate::text::FixedMeasurer;
 
     #[test]
     fn group_update_normalizes() {
-        let r = ReplayMeasurer::from_jsonl(r#"{"op":"pathBounds","d":"M2 3 L7 9","bbox":[2,3,7,9]}"#).unwrap();
-        let mc = MeasureCtx::new(&r);
+        let mc = MeasureCtx::new(&FixedMeasurer);
         let env = Env { mc: &mc, meta: None };
         let mut g = Node::group();
         let mut p = Node::path();
@@ -403,6 +402,5 @@ mod tests {
         assert_eq!((g.k[0].x(), g.k[0].y()), (0.0, 0.0));
         assert_eq!(g.k[0].path_ref().unwrap().segs[1].pts, vec![5.0, 6.0]);
         assert_eq!((g.k[1].x(), g.k[1].y(), g.k[1].w, g.k[1].h), (8.0, 2.0, 10.0, 2.0));
-        assert!(r.misses().is_empty());
     }
 }

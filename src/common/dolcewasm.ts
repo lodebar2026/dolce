@@ -1,6 +1,5 @@
 // dolce-wasm（crates/wasm）与 dolce-jcx-wasm（crates/jcx-wasm）的绑定形状，`scripts/build-wasm.mjs` 编到 public/redist/dolce/。
 // 胶水是 wasm-bindgen `--target web` 出的，网页主线程（`common/dolce.ts::loadDolce`）与 Node（`cli/dolcewasm.node.ts`）载同一份；不入库、不进打包，按运行时路径动态载入。
-// 对拍探针（`xmlDigest`、`editDigest`…）不在这份里：挂在 cargo feature `probe` 下，只编进 out/dolce-probe/ 给 dev 对拍脚本。
 // 数据过边界一律 JSON 字符串；会话调用失败抛 `Error`，`message` 是 `dolce_layout::EngineError` 的 JSON。
 
 export interface DolceSessionWasm {

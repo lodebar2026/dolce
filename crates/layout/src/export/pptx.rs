@@ -556,7 +556,7 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// 各页的幻灯片 XML
-pub fn slides(input: &PptxInput, bravura: &Face) -> Vec<String> {
+fn slides(input: &PptxInput, bravura: &Face) -> Vec<String> {
     let metrics = input.metrics.iter().map(|m| ((m.font.family.clone(), m.font.size.to_bits(), m.font.bold, m.font.italic), (m.ascent, m.descent))).collect();
     let mut w = Walker { bravura, stack_gap: input.stack_gap, metrics, out: Vec::new() };
     input

@@ -1,7 +1,7 @@
 //! 回归：列曲目（仓库外的列曲脚本，与判分脚本同一套找曲规则）→ 各曲并行识别 → 产物落盘 →
 //! 调判分脚本离线读（`--from`）→ 与 `--ref` 指的基线归档逐曲比。
 use crate::recognize::{open_ocr, recognize, RecOutput};
-use crate::sibling;
+use crate::{dev_root, omr_data};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -35,7 +35,7 @@ impl Opts {
             only: val("only"),
             jobs: val("jobs").and_then(|v| v.parse().ok()).unwrap_or(0),
             out: val("out").map(PathBuf::from),
-            reference: val("ref").map(PathBuf::from).unwrap_or_else(|| sibling("dev/data/rust-omr/ref-c7c02820")),
+            reference: val("ref").map(PathBuf::from).unwrap_or_else(|| omr_data("ref-c7c02820")),
             web: val("web").map(PathBuf::from).unwrap_or_else(|| crate::checkout(".")),
             replay: val("replay").map(PathBuf::from),
             area: val("area"),
@@ -59,20 +59,21 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.jobs > 0 {
         let _ = rayon::ThreadPoolBuilder::new().num_threads(o.jobs).build_global();
     }
-    let out = o.out.clone().unwrap_or_else(|| sibling(&format!("dev/data/rust-omr/runs/{}", o.kind)));
+    let out = o.out.clone().unwrap_or_else(|| omr_data(&format!("runs/{}", o.kind)));
     if !o.judge_only {
         let _ = fs::remove_dir_all(&out);
     }
     fs::create_dir_all(&out).map_err(|e| format!("建 {}：{e}", out.display()))?;
 
-    let listed = node(&o.web, &["../dev/scripts/rust-omr/corpus.mjs", &o.kind])?;
+    let script = |rel: &str| dev_root().join("scripts").join(rel).to_string_lossy().into_owned();
+    let listed = node(&o.web, &[&script("rust-omr/corpus.mjs"), &o.kind])?;
     let mut songs: Vec<Song> = serde_json::from_str(&listed).map_err(|e| format!("曲目清单：{e}"))?;
     if let Some(s) = &o.only {
         songs.retain(|x| matches(&x.key, s));
     }
     println!("{}：{} 首，产物 → {}", o.kind, songs.len(), out.display());
 
-    let cache = o.ocr_cache.clone().unwrap_or_else(|| sibling(&format!("dev/data/rust-omr/ocr-cache/{}.json", o.kind)));
+    let cache = o.ocr_cache.clone().unwrap_or_else(|| omr_data(&format!("ocr-cache/{}.json", o.kind)));
     let ocr = open_ocr(Some(&cache), true)?;
     let t0 = Instant::now();
     let fails: Vec<(String, String)> = songs
@@ -101,11 +102,11 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let report = out.join("ops.json");
     let reps = report.to_string_lossy().to_string();
     let log = match o.kind.as_str() {
-        "jianpu" => node(&o.web, &["../dev/scripts/solo-ops.mjs", "--jianpu", &format!("--from={outs}"), &format!("--out={reps}")])?,
-        "solo" => node(&o.web, &["../dev/scripts/solo-ops.mjs", "--staff", &format!("--from={outs}"), &format!("--out={reps}")])?,
-        "xinbian" => node_env(&o.web, &[("STAFFIMG", "testdata/新编赞美诗五线谱")], &["../dev/scripts/solo-ops.mjs", "--staff", &format!("--from={outs}"), &format!("--out={reps}")])?,
-        "vector" => node_env(&o.web, &[("CHORUS", "testdata/矢量谱")], &["../dev/scripts/chorus-ops.mjs", &format!("--from={outs}"), &format!("--out-dir={outs}")])?,
-        _ => node(&o.web, &["../dev/scripts/chorus-ops.mjs", &format!("--from={outs}"), &format!("--out-dir={outs}")])?,
+        "jianpu" => node(&o.web, &[&script("solo-ops.mjs"), "--jianpu", &format!("--from={outs}"), &format!("--out={reps}")])?,
+        "solo" => node(&o.web, &[&script("solo-ops.mjs"), "--staff", &format!("--from={outs}"), &format!("--out={reps}")])?,
+        "xinbian" => node_env(&o.web, &[("STAFFIMG", "testdata/新编赞美诗五线谱")], &[&script("solo-ops.mjs"), "--staff", &format!("--from={outs}"), &format!("--out={reps}")])?,
+        "vector" => node_env(&o.web, &[("CHORUS", "testdata/矢量谱")], &[&script("chorus-ops.mjs"), &format!("--from={outs}"), &format!("--out-dir={outs}")])?,
+        _ => node(&o.web, &[&script("chorus-ops.mjs"), &format!("--from={outs}"), &format!("--out-dir={outs}")])?,
     };
     fs::write(out.join("judge.txt"), &log).ok();
 

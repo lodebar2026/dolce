@@ -2,28 +2,30 @@
 
 use crate::doc::{Key, Song};
 use crate::base::js;
-use crate::play::jppitch::{key_name, key_name_to_fifth};
+use crate::play::jppitch::{key_name, key_name_to_fifth, whole_fifths};
 
 /// 各级（1..7）相对主音的五度数
 const DEGREE_FIFTHS: [f64; 7] = [0.0, 2.0, 4.0, -1.0, 1.0, 3.0, 5.0];
 
+/// 级数 `n` 相对主音的五度数。不是 1..7 的整数（越界、小数、NaN）一律按 1 级（主音本身，0）算：
+/// 各格式读进来的主音唱名都是单个数字 1..7，别的只会来自外部直接给的模型，按「没写主音唱名」处理最稳，不让 NaN 流进调号。
 fn degree_fifths(n: f64) -> f64 {
     if (1.0..=7.0).contains(&n) {
-        // n 是小数（如 `k:1.5`）时对不上任何一级：给 NaN
-        js::index(n - 1.0).map_or(f64::NAN, |i| DEGREE_FIFTHS[i])
+        js::index(n - 1.0).map_or(0.0, |i| DEGREE_FIFTHS[i])
     } else {
         0.0
     }
 }
 
-fn wrap(mut f: f64) -> f64 {
-    while f > 7.0 {
-        f -= 12.0;
+/// 五度数按同音换进 ±7：大于 7 的减 12、小于 -7 的加 12，直到落进区间（一次算出，免得极大值逐次减 12 卡住）。
+fn wrap(f: f64) -> f64 {
+    if f > 7.0 {
+        f - 12.0 * ((f - 7.0) / 12.0).ceil()
+    } else if f < -7.0 {
+        f + 12.0 * ((-7.0 - f) / 12.0).ceil()
+    } else {
+        f
     }
-    while f < -7.0 {
-        f += 12.0;
-    }
-    f
 }
 
 /// `N=X` 的调号：X 大调退回唱名 N 的五度数。拼写认不出返回 None；越过 ±7 的按同音换回。
@@ -58,7 +60,8 @@ fn mode_degree(mode: &str) -> Option<f64> {
     })
 }
 
-/// 主音的音名（前置升降号形，`bB`）：有拼写用拼写；否则按主音唱名（或调式推出的唱名）在调号里取
+/// 主音的音名（前置升降号形，`bB`）：有拼写用拼写；否则按主音唱名（或调式推出的唱名）在调号里取。
+/// 调号 fifths 不是整数（外来 MusicXML `<fifths>1.5`、编辑命令直接给的）先按 `whole_fifths` 取整，总能拼出调名。
 pub fn tonic_spelling(k: &Key) -> String {
     if let Some(s) = &k.spelling {
         if !s.is_empty() {
@@ -69,8 +72,9 @@ pub fn tonic_spelling(k: &Key) -> String {
         Some(t) => js::number(t),
         None => mode_degree(k.mode.as_deref().unwrap_or("")).unwrap_or(1.0),
     };
-    let f = wrap(k.fifths + degree_fifths(n));
-    key_name(f).unwrap_or("undefined").to_owned()
+    let f = wrap(whole_fifths(k.fifths) + degree_fifths(n));
+    // 整数且在 ±7 内，`key_name` 必有；兜底按 C
+    key_name(f).unwrap_or("C").to_owned()
 }
 
 /// 首调号的 fifths
@@ -78,18 +82,19 @@ pub fn song_fifths(song: &Song) -> f64 {
     song.key.as_ref().map_or(0.0, key_fifths)
 }
 
-/// `k:#4` → 新调号（`/^([#b]?)([1-7])$/`）。超出 ±7 的按同音换成 ±7 以内的拼写
+/// `k:#4` → 新调号（`/^([#b]?)([1-7])$/`）。超出 ±7 的按同音换成 ±7 以内的拼写。
+/// `home` 不是整数时先按 `whole_fifths` 取整，新调号总有拼写。
 pub fn key_of_degree(home: f64, degree: &str) -> Option<Key> {
     let (acc, d) = match degree.as_bytes() {
         [a @ (b'#' | b'b'), d @ b'1'..=b'7'] => (Some(*a), *d),
         [d @ b'1'..=b'7'] => (None, *d),
         _ => return None,
     };
-    let f = home + DEGREE_FIFTHS[(d - b'1') as usize] + if acc == Some(b'#') { 7.0 } else if acc == Some(b'b') { -7.0 } else { 0.0 };
+    let f = whole_fifths(home) + DEGREE_FIFTHS[(d - b'1') as usize] + if acc == Some(b'#') { 7.0 } else if acc == Some(b'b') { -7.0 } else { 0.0 };
     let f = wrap(f);
     let mut k = crate::jianpu::c_major();
     k.fifths = f;
-    k.spelling = Some(key_name(f).unwrap_or("undefined").to_owned());
+    k.spelling = key_name(f).map(str::to_owned);
     Some(k)
 }
 
@@ -131,4 +136,27 @@ pub fn is_minor_key(k: &Key) -> bool {
 /// 移调乐器的记谱调号 → 实际发声的调号
 pub fn sounding_fifths(written: f64, chromatic: f64) -> f64 {
     wrap(written + 7.0 * chromatic)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 级数是小数、调号 fifths 是小数或 NaN 时不出 NaN / "undefined"
+    #[test]
+    fn odd_degree_or_fifths_still_spell() {
+        assert_eq!(fifths_of_spelling("D", Some("1.5")), Some(2.0));
+        assert_eq!(fifths_of_spelling("D", Some("6")), Some(-1.0));
+        let mut k = Key { fifths: 1.5, ..Default::default() };
+        assert_eq!(tonic_spelling(&k), "D");
+        k.fifths = f64::NAN;
+        assert_eq!(tonic_spelling(&k), "C");
+        k.fifths = 2.0;
+        k.tonic_degree = Some("2.5".into());
+        assert_eq!(tonic_spelling(&k), "D");
+        let nk = key_of_degree(0.4, "5").unwrap();
+        assert_eq!((nk.fifths, nk.spelling.as_deref()), (1.0, Some("G")));
+        assert_eq!(key_of_degree(f64::INFINITY, "1").unwrap().spelling.as_deref(), Some("C"));
+        assert!(wrap(1e12 + 1.0).abs() <= 7.0);
+    }
 }

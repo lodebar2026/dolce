@@ -6,7 +6,7 @@
 //! 其它平台没有实现（[`NativeText::available`] 为 false，量什么都给 0）。
 //!
 //! `native` 特性才编。坐标口径同本 crate：基线 y = 0、向下为正，单位 px。`native/textmeasure` 的 N-API 模块是调这里的外壳，
-//! 给 Node 侧 dolce-wasm 排版当量字回调（`src/cli/textmeasure.node.ts`）；开发用对拍工具也直接用它。
+//! 给 Node 侧 dolce-wasm 排版当量字回调（`src/cli/textmeasure.node.ts`）；`dolce-dev` 的宿主对账（`layout-wire` / `measure-check`）也直接用它。
 //!
 //! 浏览器口径（泛称展开、取整、1/64、缺省挤压）不在这层，见 [`crate::text::BrowserCompat`]；
 //! [`node_measure`] 装好两层。

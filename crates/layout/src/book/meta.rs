@@ -3,7 +3,7 @@
 //!
 //! 输入是原书的版面规格（[`crate::book::spec::PageSpec`]），外加逐字覆盖（校对.db 的 `glyph_fix`，[`CharOverride`]）。
 //! 长度按 UTF-16 码元、`\s`/`\d` 按 JS 正则的字符集、排序稳定、数按定点位数写（见 `dolce_model::base::js`、`jsre`、`fixed`），
-//! 输出格式依此；对拍工具是 `dolce-dev book-meta-check`。
+//! 输出格式依此。
 
 use crate::book::spec::{FrameSpec, PageSpec, SChar, SRect, SongPlacement, TextRun};
 use dolce_model::base::js;

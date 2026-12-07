@@ -2,8 +2,8 @@
 //!
 //! 分三层，各自可换：
 //! - [`TextMeasurer`]：后端——「这串字在这个字体下多宽、墨在哪」，不缓存。实现有
-//!   [`BrowserCompat`]（套在系统文字引擎上，把结果折成浏览器的口径；桌面 / CLI 用 `native` 模块（`native` 特性）的 CoreText / DirectWrite / Linux 的 fontdb + rustybuzz）、
-//!   [`ReplayMeasurer`]（回放录下的量字，开发用对拍工具拿它把排版逻辑差与量字差分开）；网页版经 dolce-wasm 回调浏览器量字（`crates/wasm` 的 `JsBackend`）；
+//!   [`BrowserCompat`]（套在系统文字引擎上，把结果折成浏览器的口径；桌面 / CLI 用 `native` 模块（`native` 特性）的 CoreText / DirectWrite / Linux 的 fontdb + rustybuzz）；
+//!   网页版经 dolce-wasm 回调浏览器量字（`crates/wasm` 的 `JsBackend`）；录下的后端调用见 [`MeasureRecord`]（`dolce-dev measure-check` 拿它对原生）；
 //! - [`MeasureCtx`]：一次排版贯穿两引擎的量字上下文——按键缓存、`chws` 探测、挤压后的逐字笔位；
 //! - [`Font`]：族串 + 字号 + 粗斜，量法都经 `MeasureCtx`。
 //!
@@ -22,12 +22,12 @@ pub mod fontfile;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod own;
-mod replay;
+mod record;
 pub mod syllable;
 
 pub use cjkpunct::CompressMode;
 pub use compat::{browser_path_bounds, css_families, han_kern_shifts, BrowserCompat, Engine, Measured, Platform, RawFontMetrics, SystemText};
-pub use replay::{MeasureRecord, ReplayMeasurer};
+pub use record::MeasureRecord;
 
 use cjkpunct::{code_points, compress_run, pair_trim_px, trim_left, SlackLR};
 
@@ -391,6 +391,31 @@ impl Font {
     /// 字体全局 ascent / descent。
     pub fn metrics(&self, ctx: &MeasureCtx) -> FontMetrics {
         ctx.font_metrics(&self.family, self.size, self.weight(), self.style())
+    }
+}
+
+/// 测试用的定宽量字：每字宽 0.6 em、墨迹 [0.1, −0.7, 0.5, 0] em（多字按字数排开）、ascent / descent −0.9 / 0.3 em，路径盒按浏览器口径现算。
+#[cfg(test)]
+pub(crate) struct FixedMeasurer;
+
+#[cfg(test)]
+impl TextMeasurer for FixedMeasurer {
+    fn glyph(&self, text: &str, _: &str, size: f64, _: Weight, _: &[String], _: FontStyle) -> TextMetrics {
+        let n = text.chars().count() as f64;
+        if n == 0.0 {
+            return TextMetrics::default();
+        }
+        TextMetrics { width: 0.6 * size * n, bbox: Rect::new(0.1 * size, -0.7 * size, (0.6 * (n - 1.0) + 0.5) * size, 0.0) }
+    }
+    fn positions(&self, text: &str, _: &str, size: f64, _: Weight, _: &[String]) -> Positions {
+        let xs: Vec<f64> = (0..text.chars().count()).map(|i| 0.6 * size * i as f64).collect();
+        Positions { width: 0.6 * size * xs.len() as f64, xs }
+    }
+    fn font_metrics(&self, _: &str, size: f64, _: Weight, _: FontStyle) -> FontMetrics {
+        FontMetrics { ascent: -0.9 * size, descent: 0.3 * size }
+    }
+    fn path_bounds(&self, d: &str) -> Rect {
+        browser_path_bounds(d)
     }
 }
 

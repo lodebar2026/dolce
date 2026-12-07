@@ -1,6 +1,6 @@
 [package]
 name = "dolce-dev"
-description = "悦谱 Dolce 开发用命令行：模型 / 格式 / 排版 / 成书的对拍与回归工具（不进分发包）"
+description = "悦谱 Dolce 开发用命令行：排版宿主对账、成书出书与几样小工具（不进分发包）"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -9,23 +9,14 @@ publish = false
 name = "dolce-dev"
 path = "src/main.rs"
 
-[features]
-# 旧编辑器 PDF 链（usvg + svg2pdf）只给 `scene-pdf --compare` 当参照；H 期删
-oldpdf = ["dep:svg2pdf"]
-
 [dependencies]
 dolce-engrave = { workspace = true, features = ["native"] }
 dolce-model = { workspace = true }
-dolce-layout-jianpu = { workspace = true }
-dolce-layout-staff = { workspace = true }
 dolce-layout = { workspace = true, features = ["export-system"] }
 bincode.workspace = true
-indexmap = "2"
 serde.workspace = true
 serde_json = "1"
-sha2.workspace = true
 dolce-omr-core = { workspace = true, features = ["pdf"] }
-svg2pdf = { version = "0.13", optional = true }
 # onnx-fp16：读写 ONNX 用 tract-onnx 带的 protobuf 定义（prost 与它同一版）
 tract-onnx = "0.23"
 prost = "0.14"

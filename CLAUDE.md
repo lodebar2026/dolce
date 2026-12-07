@@ -3,7 +3,7 @@
 简谱与五线谱的编辑、识谱与排版（123 / JP-Word `.jpwabc` / 文本谱 / ABC / MusicXML）：Tauri 2 + Rust + TypeScript + SVG。
 旧名 jpeditor 已全部改掉：仓库、在线版地址、桌面版标识符 `io.github.lodebar2026.dolce`、Cargo 包名 `dolce`、localStorage 键前缀 `dolce-*`、
 草稿库 IndexedDB 名 `dolce`、MusicXML 写出端署名 `Dolce`。旧名下的设置与草稿不迁移。
-模型、格式、排版、渲染、成书、导出在 Rust（`crates/model`、`engrave`、`layout*`），识别也在 Rust（`crates/omr*`；桌面原生、网页 wasm、命令行 `dolce`，`crates/cli`；开发用对拍工具另在 `crates/dev`）；
+模型、格式、排版、渲染、成书、导出在 Rust（`crates/model`、`engrave`、`layout*`），识别也在 Rust（`crates/omr*`；桌面原生、网页 wasm、命令行 `dolce`，`crates/cli`；开发用工具（宿主对账、出书）另在 `crates/dev`）；
 发布到 crates.io 的 10 个 crate 里对外入口是 `dolce-layout`（排版）与 `dolce-omr`（识别），分层见 [docs/架构.md](docs/架构.md)「目录」的 `crates/` 一行；
 TS 只留编辑器界面、交互与门面（见架构决策 A3/A4）。网页排版走 dolce-wasm（`main.ts` 开机载，量字回调浏览器 canvas），桌面版走 Tauri 原生排版线程（系统量字），
 Node 侧（回归脚本、`out/cli`）由 `cli/dolcewasm.node.ts` 载 wasm、量字回调原生模块 `native/textmeasure`（Rust 浏览器口径层，`npm run build:native`）。

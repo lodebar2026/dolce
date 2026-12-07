@@ -93,11 +93,6 @@ impl Surface {
     pub fn of0(&self, oid: Oid) -> Option<NodeId> {
         self.of(oid, Slot::Default)
     }
-
-    /// 全部绑定（目前没有调用方）
-    pub fn bindings(&self) -> impl Iterator<Item = (Oid, Slot, NodeId)> + '_ {
-        self.table.iter().map(|(&(o, s), &n)| (o, s, n))
-    }
 }
 
 // ───────────────────────── 树读取的小工具─────────────────────────

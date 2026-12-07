@@ -3,7 +3,7 @@ use dolce_omr::{staff_binary, Doc};
 use std::path::PathBuf;
 
 fn testdata(rel: &str) -> Option<Vec<u8>> {
-    std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../dev/testdata").join(rel)).ok()
+    std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(rel)).ok()
 }
 
 #[test]

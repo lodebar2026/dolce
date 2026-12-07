@@ -27,7 +27,7 @@ pub const USAGE: &str = "  dolce split <歌本.pdf | 页图目录> -o <输出目
       --dry-run    只扫描、核对并打印报告，不写图片
       --quality    位图歌本出 JPEG 的质量；--dpi 转曲矢量歌本出 PNG 的分辨率
       --recognize  切完逐首识别（只收转曲矢量歌本，取原书矢量对象），-f 选输出格式（同 dolce omr 识谱，缺省 musicxml）
-      --cache      OCR 结果缓存（缺省 ../dev/data/rust-omr/ocr-cache/book-<书名>.json）";
+      --cache      OCR 结果缓存（缺省：开发检出里落在开发目录的 OCR 缓存，见 regress；分发包里只在内存）";
 
 struct Opts {
     input: Option<String>,
@@ -123,7 +123,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "book".into());
     // 缓存：--cache 给的；开发检出（同级有开发数据目录）落在那里；分发包里只在内存
-    let dev = crate::sibling("dev/data/rust-omr/ocr-cache");
+    let dev = crate::omr_data("ocr-cache");
     let cache = o.cache.map(PathBuf::from).or_else(|| dev.is_dir().then(|| dev.join(format!("book-{stem}.json"))));
     let ocr = open_ocr(cache.as_deref(), false)?;
     let scan_tick = ticker("扫描");

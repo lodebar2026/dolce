@@ -25,7 +25,7 @@
 use crate::doc::*;
 use crate::harmony::harmony_to_text;
 use crate::base::js::{self, NumKey};
-use crate::play::jppitch::{jp_pitch, jp_tonic_octave_shift, key_alter, step_index, tonic_step, STEPS};
+use crate::play::jppitch::{jp_pitch, jp_tonic_octave_shift, key_alter, step_index, tonic_step, whole_fifths, STEPS};
 use std::collections::HashMap;
 
 fn step_of(s: Option<&str>) -> Step {
@@ -181,8 +181,10 @@ pub fn key_spelling(key: &Key, mode_tonic: bool) -> String {
         }
     }
     let minor = mode_tonic && matches!(key.mode.as_deref(), Some("minor" | "aeolian"));
-    let idx = (tonic_step(key.fifths) + if minor { 5.0 } else { 0.0 }) % 7.0;
-    let alter = key_alter(idx, key.fifths);
+    // fifths 不是整数时先取整（`whole_fifths`），音级下标总落在 0..7
+    let fifths = whole_fifths(key.fifths);
+    let idx = (tonic_step(fifths) + if minor { 5.0 } else { 0.0 }) % 7.0;
+    let alter = key_alter(idx, fifths);
     let sign = if alter > 0.0 {
         "#"
     } else if alter < 0.0 {
@@ -190,7 +192,7 @@ pub fn key_spelling(key: &Key, mode_tonic: bool) -> String {
     } else {
         ""
     };
-    format!("{sign}{}", js::index(idx).and_then(|i| STEPS.get(i)).copied().unwrap_or("undefined"))
+    format!("{sign}{}", js::index(idx).and_then(|i| STEPS.get(i)).copied().unwrap_or("C"))
 }
 
 // ───────────────────────── 谱表上下文 ─────────────────────────
@@ -598,5 +600,20 @@ pub fn quarter_tempos(song: &Song) -> Vec<Tempo> {
             })
             .collect(),
         _ => tempos,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// fifths 不是整数或非有限时按取整后的调拼，不出 "undefined"
+    #[test]
+    fn key_spelling_rounds_odd_fifths() {
+        let k = |fifths: f64| Key { fifths, ..Default::default() };
+        assert_eq!(key_spelling(&k(-2.0), false), "bB");
+        assert_eq!(key_spelling(&k(-2.4), false), "bB");
+        assert_eq!(key_spelling(&k(0.6), false), "G");
+        assert_eq!(key_spelling(&k(f64::NAN), false), "C");
     }
 }

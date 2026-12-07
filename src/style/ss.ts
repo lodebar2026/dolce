@@ -371,7 +371,7 @@ class Parser {
         return;
       }
       case "song":
-        this.fail("样式表不做逐曲规则：改谱面内容或逐曲微调位置请改 MusicXML（如 scripts/kl2020-prep.mjs）", at);
+        this.fail("样式表不做逐曲规则：改谱面内容或逐曲微调位置请直接改 MusicXML", at);
         break;
       default:
         this.fail(`认不出的规则 @${at.v}`, at);

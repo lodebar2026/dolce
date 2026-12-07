@@ -4,14 +4,13 @@
 //! 外加可选的 [`Role`]（简谱数字、八度点、减时线、歌词、弧），消费者按 `Role` 分派，
 //! 不再 `instanceof`。[`Identity`] 是「画的是谁」（播放高亮、点选、可视化编辑按它认），不进 SVG。
 //!
-//! 冻结的场景（每个节点带好盒，可存成 `scene.jsonl` 读回）：按两种方言出 SVG（[`svg`]）、规范化 dump 与比对（[`dump`]，开发用对拍工具用）。
+//! 冻结的场景（每个节点带好盒，可序列化成 JSON 读回）：按两种方言出 SVG（[`svg`]）。
 //! 构建期的造法与 `update` / 规范化语义在 [`build`]。
 
 use dolce_model::base::geom::{Matrix33, Point, Rect};
 use serde::{Deserialize, Serialize};
 
 pub mod build;
-pub mod dump;
 pub mod index;
 pub mod smufl;
 pub mod svg;

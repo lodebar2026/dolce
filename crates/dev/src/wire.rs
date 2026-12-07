@@ -17,6 +17,11 @@ use serde::Deserialize;
 use serde_json::json;
 use std::io::Write;
 
+/// panic 负载里的报错文本
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+}
+
 #[derive(Deserialize)]
 struct Wire {
     key: String,
@@ -96,7 +101,7 @@ pub fn layout_wire(args: &[String]) -> i32 {
             }
         };
         n += 1;
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lay(&w, &env))).unwrap_or_else(|p| Err(crate::jianpu::panic_text(&p)));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lay(&w, &env))).unwrap_or_else(|p| Err(panic_text(&p)));
         let row = match r {
             Ok(laid) => {
                 let svgs: Vec<String> = (0..laid.pages.len()).map(|i| laid.svg(i).unwrap_or_default()).collect();

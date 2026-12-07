@@ -2478,16 +2478,17 @@ fn diatonic(s: &Step) -> f64 {
     STEPS.iter().position(|x| x == s).map_or(f64::NAN, |i| i as f64)
 }
 
-fn acc_alter(a: &Accidental) -> f64 {
-    match a {
+/// 印出的临时记号的升降量。认不得的（MusicXML 的四分音、`sharp-sharp` 等别的写法）返回 None：
+/// 调用方保留音高原有的 alter（读入时与记号一起记下的），不改成猜的值。
+fn acc_alter(a: &Accidental) -> Option<f64> {
+    Some(match a {
         Accidental::DoubleFlat => -2.0,
         Accidental::Flat => -1.0,
         Accidental::Natural => 0.0,
         Accidental::Sharp => 1.0,
         Accidental::DoubleSharp => 2.0,
-        // 认不得的记号没有升降量：给 NaN，写进音高的 alter 也是 NaN
-        Accidental::Other(_) => f64::NAN,
-    }
+        Accidental::Other(_) => return None,
+    })
 }
 
 /// 谱号最下面那条线是第几个自然音级（八度 × 7 + 音级）：G 谱号第二线 G4、F 谱号第四线 F3、C 谱号第三线 C4。
@@ -2530,7 +2531,7 @@ fn clef_at(part: &Part, mi: usize, staff: f64) -> Clef {
     cur
 }
 
-/// 重读一小节里（某谱表上、`keep` 放行的）音的升降：印了临时记号的照记号，没印的按本小节前面同音级同八度印过的、
+/// 重读一小节里（某谱表上、`keep` 放行的）音的升降：印了临时记号的照记号（认不得的记号保留原 alter），没印的按本小节前面同音级同八度印过的、
 /// 再按延音线接过来的（`carry`），最后按调号。返回本小节末仍连着的音，给下一小节当 `carry`。
 fn reread_alters(m: &mut Measure, key: &Key, staff: Option<f64>, keep: impl Fn(f64) -> bool, carry: &HashMap<String, f64>) -> HashMap<String, f64> {
     let at = onsets(m);
@@ -2564,7 +2565,8 @@ fn reread_alters(m: &mut Measure, key: &Key, staff: Option<f64>, keep: impl Fn(f
         let k = format!("{}:{}:{}", js::num_to_string(st), p.step.as_str(), js::num_to_string(p.octave));
         if keep(t) {
             let alter = match &n.accidental {
-                Some(a) => acc_alter(a),
+                // 认不得的记号：保留原 alter
+                Some(a) => acc_alter(a).unwrap_or(p.alter),
                 None => {
                     let stop = n.tie.as_ref().is_some_and(|x| x.stop == Some(true));
                     match carry.get(&k) {
@@ -3616,5 +3618,37 @@ pub fn apply(doc: &mut ScoreDoc, cmd: &EditCmd, hooks: &mut dyn EditHooks) -> Mo
         C::MergeInto { si, pi, pj } => flag(parts::merge_into(doc, *si, *pi, *pj)),
         C::CopyLyrics { si, from, to } => ModelEdit::Number(parts::copy_lyrics(doc, *si, *from, *to)),
         C::Transcribe { options } => ModelEdit::Number(transcribe_score(doc, options, hooks)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 改调号重读：认不得的临时记号（四分音升）保留原 alter，不写 NaN；没记号的照新调号
+    #[test]
+    fn reread_keeps_alter_of_unknown_accidental() {
+        let note = |step: &str, alter: &str, acc: &str| {
+            format!("<note><pitch><step>{step}</step>{alter}<octave>4</octave></pitch><duration>1</duration><type>quarter</type>{acc}</note>")
+        };
+        let xml = format!(
+            "<score-partwise><part-list><score-part id=\"P1\"><part-name>P</part-name></score-part></part-list>\
+             <part id=\"P1\"><measure number=\"1\"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>\
+             <time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>{}{}</measure></part></score-partwise>",
+            note("C", "<alter>0.5</alter>", "<accidental>quarter-sharp</accidental>"),
+            note("F", "", "")
+        );
+        let mut doc = crate::fromxml::load_score_doc(&xml).expect("读得进").doc;
+        let alters = |doc: &ScoreDoc| -> Vec<f64> {
+            doc.songs[0].parts[0].measures[0]
+                .elements
+                .iter()
+                .filter_map(|e| e.as_chord())
+                .flat_map(|c| c.notes.iter().filter_map(|n| n.pitch.as_ref().map(|p| p.alter)))
+                .collect()
+        };
+        assert_eq!(alters(&doc), vec![0.5, 0.0]);
+        reread_key_at(&mut doc, 0, 0, 2.0, &mut NoHooks);
+        assert_eq!(alters(&doc), vec![0.5, 1.0]);
     }
 }

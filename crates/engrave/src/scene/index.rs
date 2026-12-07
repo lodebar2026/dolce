@@ -285,13 +285,9 @@ mod tests {
     #[test]
     fn geometry() {
         use crate::scene::build::Env;
-        use crate::text::{MeasureCtx, ReplayMeasurer};
-        let r = ReplayMeasurer::from_jsonl(
-            r#"{"op":"glyph","text":"1","family":"A","size":10,"weight":"normal","features":[],"style":"normal","width":6,"bbox":[1,-7,5,0]}
-{"op":"fontMetrics","family":"A","size":10,"weight":"normal","style":"normal","ascent":-9,"descent":3}"#,
-        )
-        .unwrap();
-        let mc = MeasureCtx::new(&r);
+        use crate::text::{FixedMeasurer, MeasureCtx};
+        // 定宽量字：10 号 "1" 宽 6、墨迹 [1,-7,5,0]、字体盒 ascent −9 / descent 3
+        let mc = MeasureCtx::new(&FixedMeasurer);
         let env = Env { mc: &mc, meta: None };
         let page: Page = serde_json::from_str(r#"{"dialect":"jianpu","cls":"score-page","w":100,"h":100,"root":
           {"t":"g","m":[1,0,10,0,1,20],"k":[

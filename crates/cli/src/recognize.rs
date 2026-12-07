@@ -83,7 +83,7 @@ pub fn open_ocr(cache: Option<&Path>, exact: bool) -> Result<CachedOcr, String> 
 
 /// `dolce recognize staff 文件 [--out=目录]`：识别一个五线谱文件，写出 `<曲>.musicxml`（带识别 id）与 `<曲>.review.json`（核对 JSON，交 web `omrrust/adapter.ts`）。
 fn one_staff(file: &str, out: &str) -> Result<(), String> {
-    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/session.json")), true)?;
+    let ocr = open_ocr(Some(&crate::omr_data("ocr-cache/session.json")), true)?;
     let t0 = std::time::Instant::now();
     let srcs = sources(Path::new(file))?;
     let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(&ocr))).collect();
@@ -112,7 +112,7 @@ pub fn one(args: &[String]) -> Result<(), String> {
     }
     let render = args.iter().any(|a| a == "--render");
     let out = args.iter().find_map(|a| a.strip_prefix("--out="));
-    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/jianpu.json")), true)?;
+    let ocr = open_ocr(Some(&crate::omr_data("ocr-cache/jianpu.json")), true)?;
     let path = Path::new(file);
     let t0 = std::time::Instant::now();
     let score = if render {
@@ -163,7 +163,7 @@ pub fn session(args: &[String]) -> Result<(), String> {
     };
     let out = std::path::PathBuf::from(val("out").unwrap_or_else(|| "session-out".into()));
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let ocr = open_ocr(Some(&crate::sibling("dev/data/rust-omr/ocr-cache/session.json")), true)?;
+    let ocr = open_ocr(Some(&crate::omr_data("ocr-cache/session.json")), true)?;
     let srcs = sources(Path::new(file))?;
     let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(&ocr))).collect();
     ocr.cache.save()?;

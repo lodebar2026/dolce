@@ -16,6 +16,16 @@ pub fn tonic_step(fifths: f64) -> f64 {
     (((4.0 * fifths + 28.0) % 7.0) + 7.0) % 7.0
 }
 
+/// 调号 fifths 取整：模型里本应是整数，外来的小数（MusicXML `<fifths>1.5`、编辑命令直接给的）四舍五入到最近的调，
+/// 非有限值按 C 大调（0）。拼调名的地方先过这一道，免得拼不出。
+pub fn whole_fifths(f: f64) -> f64 {
+    if f.is_finite() {
+        f.round()
+    } else {
+        0.0
+    }
+}
+
 // 调号升降：升序 F C G D A E B、降序 B E A D G C F。
 const SHARP_ORDER: [f64; 7] = [3.0, 0.0, 4.0, 1.0, 5.0, 2.0, 6.0];
 const FLAT_ORDER: [f64; 7] = [6.0, 2.0, 5.0, 1.0, 4.0, 0.0, 3.0];

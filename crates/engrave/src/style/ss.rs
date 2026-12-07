@@ -564,7 +564,7 @@ impl Parser {
                 self.expect_p("}")?;
                 Ok(())
             }
-            "song" => self.fail_at("样式表不做逐曲规则：改谱面内容或逐曲微调位置请改 MusicXML（如 scripts/kl2020-prep.mjs）", &at),
+            "song" => self.fail_at("样式表不做逐曲规则：改谱面内容或逐曲微调位置请直接改 MusicXML", &at),
             other => self.fail_at(format!("认不出的规则 @{other}"), &at),
         }
     }

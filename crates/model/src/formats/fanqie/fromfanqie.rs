@@ -30,10 +30,6 @@ use crate::timeaxis::axis_of_song;
 use crate::tuplets::apply_tuplet_time_mods;
 use crate::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
-
-/// 房号 start/stop 的配对号：进程级计数（同一进程里读几份文档号会接着往上数；号只用来配对，比较模型时要按文档归一）
-static VOLTA_PAIR: AtomicU32 = AtomicU32::new(0);
 
 fn from_fanqie_barline(el: &BarlineElement) -> Barline {
     let mut b = Barline::at(BarLocation::Right);
@@ -234,12 +230,19 @@ struct Conv {
     key_serial: u32,
     /// 临时借给小节线的 `_oid`
     bar_oid: u32,
+    /// 房号 start/stop 的配对号（`Ending.pair`）：每份文档从 1 数起，同一会话里多次读入号也一样。
+    /// 号只在模型里配对用，不写进 123 / ABC / MusicXML。
+    volta_pair: u32,
 }
 
 impl Conv {
     fn next_key(&mut self, k: Option<Key>) -> (u32, Option<Key>) {
         self.key_serial += 1;
         (self.key_serial, k)
+    }
+    fn next_volta_pair(&mut self) -> f64 {
+        self.volta_pair += 1;
+        self.volta_pair as f64
     }
     fn next_bar_oid(&mut self) -> Oid {
         self.bar_oid += 1;
@@ -850,7 +853,7 @@ fn apply_volta(r: &LineResult, m: &FanqieMark, measures: &mut [Measure], base: u
     }
     let Some(k) = nearest_measure(r, m.end as usize, -1) else { return };
     let se = ending_mut(measures, start);
-    let pair = *se.pair.get_or_insert_with(|| (VOLTA_PAIR.fetch_add(1, Ordering::Relaxed) + 1) as f64);
+    let pair = *se.pair.get_or_insert_with(|| conv.next_volta_pair());
     let mut ending = Ending::new(se.numbers.clone(), stop_type, Some(se.text.clone().unwrap_or(caption)));
     ending.pair = Some(pair);
     if let Some(last) = measure_edge(r, k, false) {
@@ -948,7 +951,7 @@ pub fn fanqie_to_score_doc(fanqie: &FanqieDoc) -> ScoreDoc {
     doc.fanqie_dialect = Some(fanqie.dialect.clone());
     doc.source = Some(fanqie.source.clone());
     doc.diagnostics = fanqie.diagnostics.clone();
-    let mut conv = Conv { ids: IdGen::new(), key_serial: 0, bar_oid: 0 };
+    let mut conv = Conv { ids: IdGen::new(), key_serial: 0, bar_oid: 0, volta_pair: 0 };
 
     for ps in &fanqie.songs {
         let mut song = empty_song();
@@ -1134,4 +1137,31 @@ pub fn fanqie_to_score_doc(fanqie: &FanqieDoc) -> ScoreDoc {
         doc.songs.push(song);
     }
     doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::dialect::Dialect;
+    use super::super::parse::{parse_fanqie, ParseOptions};
+    use crate::*;
+
+    fn pairs(doc: &ScoreDoc) -> Vec<(EndingType, f64)> {
+        doc.songs[0].parts[0]
+            .measures
+            .iter()
+            .flat_map(|m| m.barlines.iter().flatten())
+            .filter_map(|b| b.ending.as_ref().map(|e| (e.kind.clone(), e.pair.unwrap_or(0.0))))
+            .collect()
+    }
+
+    /// 房号配对号每份文档从 1 数起：同一进程连读两次，号一样
+    #[test]
+    fn volta_pair_restarts_per_document() {
+        let text = "V:1.0\nB:1\nD:C\nP:4/4\n\nQ:1 2 3 4 | [\"1\" 5 6 7 1 | 2 3 4 5 ] :| [\"2\" 1 1 1 1 ] ||\n";
+        let a = parse_fanqie(text, ParseOptions { dialect: Some(Dialect::Tomato) });
+        let b = parse_fanqie(text, ParseOptions { dialect: Some(Dialect::Tomato) });
+        let expect = vec![(EndingType::Start, 1.0), (EndingType::Stop, 1.0), (EndingType::Start, 2.0), (EndingType::Stop, 2.0)];
+        assert_eq!(pairs(&a), expect);
+        assert_eq!(pairs(&b), expect);
+    }
 }

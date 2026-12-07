@@ -7,13 +7,23 @@ import type { Key, Song } from "./doc";
 /** 各级（1..7）相对主音的五度数 */
 const DEGREE_FIFTHS = [0, 2, 4, -1, 1, 3, 5];
 
+/** 级数的五度数：不是 1..7 的整数（越界、小数、NaN）一律按 1 级（0）算，同 Rust `keyshift::degree_fifths` */
+function degreeFifths(n: number): number {
+  return Number.isInteger(n) && n >= 1 && n <= 7 ? DEGREE_FIFTHS[n - 1]! : 0;
+}
+
+/** 调号 fifths 取整（小数四舍五入、非有限按 0），同 Rust `jppitch::whole_fifths`：总能拼出调名 */
+function wholeFifths(f: number): number {
+  return Number.isFinite(f) ? Math.sign(f) * Math.round(Math.abs(f)) : 0;
+}
+
 /** `N=X`（主音唱名 N 是音名 X）的调号：X 大调退回唱名 N 的五度数。`6=E` 同 `1=G`（1 个升号），
  *  `2=D` 同 `1=C`。拼写认不出返回 `undefined`；越过 ±7 的按同音换回 ±7 以内。 */
 export function fifthsOfSpelling(spelling: string, tonicDegree?: string): number | undefined {
   const base = MusicCommon.keyNameToFifth(spelling);
   if (base < -7 || base > 7) return undefined;
   const n = Number(tonicDegree ?? "1");
-  let f = base - (n >= 1 && n <= 7 ? DEGREE_FIFTHS[n - 1]! : 0);
+  let f = base - degreeFifths(n);
   while (f > 7) f -= 12;
   while (f < -7) f += 12;
   return f;
@@ -34,7 +44,7 @@ const MODE_DEGREE: Readonly<Record<string, number>> = {
 export function tonicSpelling(k: Key): string {
   if (k.spelling) return k.spelling;
   const n = Number(k.tonicDegree ?? MODE_DEGREE[k.mode ?? ""] ?? 1);
-  let f = k.fifths + (n >= 1 && n <= 7 ? DEGREE_FIFTHS[n - 1]! : 0);
+  let f = wholeFifths(k.fifths) + degreeFifths(n);
   while (f > 7) f -= 12;
   while (f < -7) f += 12;
   return MusicCommon.keys[f + 7]!;
@@ -49,7 +59,7 @@ export function songFifths(song: Song): number {
 export function keyOfDegree(home: number, degree: string): Key | undefined {
   const m = /^([#b]?)([1-7])$/.exec(degree);
   if (!m) return undefined;
-  let f = home + DEGREE_FIFTHS[Number(m[2]) - 1]! + (m[1] === "#" ? 7 : m[1] === "b" ? -7 : 0);
+  let f = wholeFifths(home) + DEGREE_FIFTHS[Number(m[2]) - 1]! + (m[1] === "#" ? 7 : m[1] === "b" ? -7 : 0);
   while (f > 7) f -= 12;
   while (f < -7) f += 12;
   return { fifths: f, spelling: MusicCommon.keys[f + 7]! };

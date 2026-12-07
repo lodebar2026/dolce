@@ -13,8 +13,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "  dolce regress <jianpu|solo|chorus|vector|xinbian> [--only=子串] [--jobs=N] [--out=目录] [--ref=目录] [--web=目录] [--replay=目录] [--area=结构] [--judge-only] [--ocr-cache=文件]
-      跑识别（各曲并行）→ 产物落盘到 --out → 调私有仓库判分（solo-ops / chorus-ops 的 --from）→ 与 --ref 的基线逐曲比
-      缺省：--out=../dev/data/rust-omr/runs/<档>，--ref=../dev/data/rust-omr/ref-c7c02820，--web=../web（判分脚本与 out/cli 所在的检出）
+      跑识别（各曲并行）→ 产物落盘到 --out → 调开发目录里的判分脚本离线读产物 → 与 --ref 的基线逐曲比
+      开发目录（列曲 / 判分脚本、基线归档、OCR 缓存所在）取环境变量 DOLCE_DEV_ROOT，缺省与本检出同级的 dev；
+      缺省：--out=<开发目录>/data/rust-omr/runs/<档>，--ref=<开发目录>/data/rust-omr/ref-c7c02820，--web=本检出
       --replay：不识别，拷那个目录里同名的产物来判（拿归档自测回归流程）
       --area：只比这一档的步数（结构 / 音符 / 记号 / 歌词 / 文字 / 页眉）；--judge-only：产物不动，只重新判分对比
   dolce recognize jianpu 文件 [--render] [--out=文件]
@@ -102,7 +103,13 @@ pub fn checkout(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(name)
 }
 
-/// 仓库同级目录：web 检出的父目录下的路径（开发子命令找仓库外的判分脚本与数据用）。
-pub fn sibling(name: &str) -> PathBuf {
-    checkout("..").join(name)
+/// 仓库外的开发目录（回归的列曲与判分脚本、基线归档、OCR 缓存）：环境变量 `DOLCE_DEV_ROOT`，缺省与本检出同级的 `dev`。
+/// 只有开发子命令用；分发包里不存在也不影响识谱。
+pub fn dev_root() -> PathBuf {
+    std::env::var_os("DOLCE_DEV_ROOT").map(PathBuf::from).unwrap_or_else(|| checkout("../dev"))
+}
+
+/// 开发目录里识别回归的数据（`<开发目录>/data/rust-omr/…`）。
+pub fn omr_data(rel: &str) -> PathBuf {
+    dev_root().join("data/rust-omr").join(rel)
 }

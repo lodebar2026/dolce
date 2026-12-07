@@ -1,5 +1,5 @@
 // Node CLI 侧的 123 格式入口：`.123` 文本 ↔ `ScoreDoc` ↔ 其它格式，**不起浏览器**。
-// 由 `npm run build:cli` 打成 out/cli/j123.js，供 scripts/j123-*.mjs import。载入时读 dolce-wasm（`cli/dolcewasm.node.ts`）。
+// 由 `npm run build:cli` 打成 out/cli/j123.js，供 Node 下的回归脚本 import。载入时读 dolce-wasm（`cli/dolcewasm.node.ts`）。
 //
 // 与另两个入口的分工：`cli/index.ts` 是矢量 PDF 版面那一摊、`cli/omrfmt.ts` 是识别结果的写出端，
 // 这个是**格式与语义模型**这一条。
@@ -32,37 +32,29 @@ export { AccidentalCarry } from "../model/jianpu";
 // 文本谱与 `.jpwabc` 读入：迁移工具要拿它们当输入
 export { parseFanqie, parseFanqieAst, sniffDialect } from "../fanqie";
 export { JpwFile, RepeatSection } from "../jpword/jpwfile";
-// `.jpwabc` 迁 Rust 对拍（dev `rs-diff.mjs jpw`）：词法、分节、源文小节、写出端的两种输入形状
-export { VoiceSection, WordsSection, TitleSection, LayoutSection } from "../jpword/jpwfile";
-export { lexVoice } from "../jpword/lex";
-export { readJpwSource } from "../model/fromjpw";
 export { isXmlShaped } from "../model/xmlproject";
 // 按乐句重排（写回原文那一步；断句本身在 crates/model/src/play，经 score/play.ts）
 export { relayoutDocBreaks, relayoutJpwabcText, spliceComments } from "../jianpu/docrelayout";
 export { applyBreaks, breaksOf } from "../model/breaks";
 export { barLines, phraseCuts, fanqiePhraseLines, planLines, fanqieLinesEdited } from "../jianpu/phrase";
 export { relayoutFanqieBreak, relayoutFanqieText } from "../fanqie/relayout";
-// 小节时值自检（私有仓库的对比报告拿它查手工谱各小节满不满）
+// 小节时值自检（回归脚本拿它查手工谱各小节满不满）
 export { checkMeasureDurations, describeBeatIssue } from "../model/beatcheck";
-// 模型编辑动作（可视化编辑的 MusicXML 那一路；`ops-actions-check.mjs` 按识别手动操作的口径逐个验）
+// 模型编辑动作（可视化编辑的 MusicXML 那一路；回归脚本按识别手动操作的口径逐个验）
 export * as modelEdit from "../model/edit";
 export * as modelParts from "../model/parts";
 export * as modelHanconv from "../model/hanconv";
 export { msgText } from "../model/msg";
 export * as modelTranscribe from "../model/transcribe";
-// 试听/MIDI（私有仓库的 `chorus-midi.mjs` 拿识别结果与 GT 各导一份 MIDI 逐音比）
+// 试听/MIDI（回归脚本拿识别结果与 GT 各导一份 MIDI 逐音比）
 export { playSourceOf, buildTimeline, toMidi } from "../score/play";
-// MIDI 导入（迁 Rust 对拍 dev `rs-diff.mjs midiimport`）
-export { midiToScoreDoc } from "../midi/import";
-// 只读写模型的回归脚本（`playorder-check.mjs`、`jianpu-shape-check.mjs`、`phrase-dual-check.mjs` 等）在 Node 下直接跑用
+// 只读写模型的回归脚本在 Node 下直接跑用
 export { playSourceOfDoc } from "../score/play";
 export { jianpuInputOfDoc } from "../jianpu/jianpuinput";
 export { phrasePartOfSong } from "../score/play";
 export { fillDegreesFromPitch } from "../model/jianpu";
-// 表层旁表（dev `rs-diff.mjs xmlsync` / `edit` 用）
-export * as xmlSurface from "../model/xmlsurface";
 // 自有 XML 树：脚本里数 MusicXML 元素用（不靠浏览器 DOM）
-// Rust 识别的核对 JSON → 编辑器核对数据（`rust-omr/adapter-check.mjs` 用），识别 id 按表层读
+// Rust 识别的核对 JSON → 编辑器核对数据，识别 id 按表层读
 export { reviewFromRust, systemOpToRust } from "../omrrust/adapter";
 export { surfaceIds } from "../editor/omrlinks";
 // 双向定位索引（原文偏移 ↔ 谱面元素；条目在 Rust 建）：核对脚本比条目表用

@@ -8,19 +8,24 @@ use dolce_omr_staff::session::Op;
 use dolce_omr_staff::song::Fact;
 use std::path::PathBuf;
 
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+fn checkout() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// 仓库外的开发目录（OCR 缓存所在）：同 `dolce` 命令行，环境变量 `DOLCE_DEV_ROOT`，缺省与本检出同级的 `dev`。
+fn dev_root() -> PathBuf {
+    std::env::var_os("DOLCE_DEV_ROOT").map(PathBuf::from).unwrap_or_else(|| checkout().join("../dev"))
 }
 
 fn ocr() -> CachedOcr {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../public/redist/ocr");
     let dict = std::fs::read_to_string(dir.join("ppocrv6_dict.txt")).unwrap();
-    CachedOcr::new(Some(Ocr::new(Box::new(NativeInfer::new(&dir, 2, 1)), &dict)), OcrCache::open(root().join("dev/data/rust-omr/ocr-cache/session.json")))
+    CachedOcr::new(Some(Ocr::new(Box::new(NativeInfer::new(&dir, 2, 1)), &dict)), OcrCache::open(dev_root().join("data/rust-omr/ocr-cache/session.json")))
 }
 
 /// 破碎（干净版）第 2 页开会话。
 fn open() -> Option<(Doc, dolce_omr_staff::session::Session, Vec<usize>)> {
-    let bytes = std::fs::read(root().join("dev/testdata/合唱谱/破碎/S014320OC.pdf")).ok()?;
+    let bytes = std::fs::read(checkout().join("testdata/合唱谱/破碎/S014320OC.pdf")).ok()?;
     let doc = Doc::open(bytes).unwrap();
     let Recognition::Staff { session, pages } = recognize(&doc, &ocr(), &Opts { pages: vec![1], ..Default::default() }, &Hook::NONE).unwrap() else { panic!("应认成五线谱") };
     Some((doc, session, pages))
