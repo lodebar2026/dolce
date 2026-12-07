@@ -11,7 +11,7 @@
 #![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 
 use crate::model::*;
-use crate::pass::{self, LayoutInput, MeasureLayoutInput, PrintInput, Probe, StaffDetailInput, StaffLayoutInput, SystemLayoutInput};
+use crate::pass::{self, LayoutInput, MeasureLayoutInput, PrintInput, StaffDetailInput, StaffLayoutInput, SystemLayoutInput};
 use dolce_model::base::fraction::Fraction;
 use dolce_model::base::js;
 use dolce_engrave::articulation::artic_glyph;
@@ -2174,7 +2174,6 @@ pub fn layout_staff<'d>(
     options: MixedOptions,
     meta: &'d MetaData,
     mc: &'d MeasureCtx<'d>,
-    probe: Probe,
 ) -> StaffLayout<'d> {
     let mut score = StaffLayout::new(options, song, surface, meta, mc);
 
@@ -2332,10 +2331,9 @@ pub fn layout_staff<'d>(
     }
     auto_verse_numbers(&mut score);
 
-    probe("read", &score);
     let input = layout_input_of(surface, song);
     let groups = part_groups_of(&score, song);
-    pass::finish_mixed_score(&mut score, &input, groups, probe);
+    pass::finish_mixed_score(&mut score, &input, groups);
     score
 }
 

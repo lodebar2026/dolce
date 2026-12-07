@@ -2,17 +2,12 @@
 //!
 //! **没写的项不报**，各排版器保留自己的出厂值。
 
-use crate::style::cascade::StyleRule;
 use crate::style::fonts::{family_of_role, FamilyMap};
 use crate::style::sheet::StyleSheet;
 use crate::style::units::{resolve_length, LengthContext};
-use crate::style::value::num;
-use dolce_model::doc::Song;
-use dolce_model::pagemeta::{song_header_fonts, HEADER_ROLES};
-use dolce_model::xmlsurface::Surface;
+use dolce_model::pagemeta::HEADER_ROLES;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 /// 一项页眉文字的字体：族、字号（pt）、粗体。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -54,31 +49,3 @@ pub fn header_fonts_of(sheet: &StyleSheet) -> HeaderFonts {
     out
 }
 
-/// 曲内层：谱里写的页眉字体。`sizes: false` 只要族与字重；`title_family: false` 标题不跟谱里的字体族。
-pub fn header_layer_of_song(song: Option<&Song>, surface: Option<&Surface>, sizes: bool, title_family: bool) -> Vec<StyleRule> {
-    let Some(song) = song else { return vec![] };
-    let mut roles = Map::new();
-    for (role, f) in song_header_fonts(song, surface) {
-        let mut d = Map::new();
-        if let Some(fam) = f.family.as_deref().filter(|s| !s.is_empty()) {
-            if title_family || role.as_str() != "title" {
-                d.insert("family".into(), Value::String(fam.to_string()));
-            }
-        }
-        if let Some(sz) = f.size.filter(|s| sizes && *s != 0.0 && !s.is_nan()) {
-            d.insert("size".into(), num(sz));
-        }
-        if f.bold {
-            d.insert("weight".into(), Value::String("bold".into()));
-        }
-        if !d.is_empty() {
-            roles.insert(role.as_str().to_string(), Value::Object(d));
-        }
-    }
-    if roles.is_empty() {
-        return vec![];
-    }
-    let mut set = Map::new();
-    set.insert("roles".into(), Value::Object(roles));
-    vec![StyleRule { when: None, set: Value::Object(set) }]
-}

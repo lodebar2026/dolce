@@ -259,7 +259,7 @@ pub fn layout_staff_doc(doc: &ScoreDoc, surface: Option<&Surface>, req: &StaffRe
     let song0 = doc.songs.first().ok_or("这份文档里没有曲子")?;
     let song = read::prepare_song(song0);
     let meta = env.meta.ok_or("没有 SMuFL 元数据")?;
-    let mut score = read::layout_staff(&song, surface, options, meta, env.mc, &mut |_, _| {});
+    let mut score = read::layout_staff(&song, surface, options, meta, env.mc);
     let (roots, _placed) = pages::layout_staff_pages(&mut score, req.view == "mixed", req.jianpu_part);
     let (w, h, scaling) = (score.defaults.page_width, score.defaults.page_height, score.scaling);
     let title = score.title();
@@ -411,7 +411,7 @@ fn engrave_song(
     options.hide_bar_number = false;
     options.page = req.page.clone();
     options.source_breaks = req.source_breaks;
-    let mut score = read::layout_staff(song, surface, options, meta, env.mc, &mut |_, _| {});
+    let mut score = read::layout_staff(song, surface, options, meta, env.mc);
     let (_, placed) = pages::layout_staff_pages(&mut score, false, 0);
     if !score.auto_layout {
         return Ok(None);
@@ -578,6 +578,6 @@ pub fn staff_chord_spans(doc: &ScoreDoc, surface: Option<&Surface>, req: &StaffS
     let song0 = doc.songs.first().ok_or("这份文档里没有曲子")?;
     let song = read::prepare_song(song0);
     let meta = env.meta.ok_or("没有 SMuFL 元数据")?;
-    let mut score = read::layout_staff(&song, surface, options, meta, env.mc, &mut |_, _| {});
+    let mut score = read::layout_staff(&song, surface, options, meta, env.mc);
     Ok(pass::staff_chord_spans(&mut score))
 }

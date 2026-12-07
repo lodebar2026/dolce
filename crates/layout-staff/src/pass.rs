@@ -73,9 +73,6 @@ pub struct MeasureLayoutInput {
 /// 声部 → 小节 → 版面输入
 pub type LayoutInput = Vec<Vec<MeasureLayoutInput>>;
 
-/// 对拍取中间 dump 的探针（`read` / `systems` 两处）
-pub type Probe<'p> = &'p mut dyn FnMut(&str, &StaffLayout);
-
 // ---------------- Barline ----------------
 
 pub fn bar_glyph_from_style(style: &str) -> Option<BarGlyph> {
@@ -2406,7 +2403,7 @@ fn update_layout_by_print(score: &mut StaffLayout, input: &LayoutInput) {
 }
 
 /// 各声部读完之后的收尾：全局 tick、跨小节对象的绝对 tick、简谱符杠、整个版面 pass、声部分组、Sibelius 修正。
-pub fn finish_mixed_score(score: &mut StaffLayout, input: &LayoutInput, part_groups: Vec<PartGroup>, probe: Probe) {
+pub fn finish_mixed_score(score: &mut StaffLayout, input: &LayoutInput, part_groups: Vec<PartGroup>) {
     // Staff order
     let mut ord = 0;
     for part in score.parts.iter_mut() {
@@ -2478,7 +2475,6 @@ pub fn finish_mixed_score(score: &mut StaffLayout, input: &LayoutInput, part_gro
         auto_justify_systems(score);
     }
     layout_attr(score);
-    probe("systems", &*score);
     if auto_layout {
         auto_place_notes(score);
         auto_place_tuplets(score);

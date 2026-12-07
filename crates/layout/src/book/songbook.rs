@@ -263,7 +263,7 @@ fn song_layout<'d>(
     let meta = env.meta.ok_or("没有 SMuFL 元数据")?;
     let song = &inp.doc.songs[0];
     let title = song.work.title.clone().unwrap_or_default();
-    let mut score = read::layout_staff(song_src, Some(&inp.surface), inp.options.clone(), meta, env.mc, &mut |_, _| {});
+    let mut score = read::layout_staff(song_src, Some(&inp.surface), inp.options.clone(), meta, env.mc);
     format_mixed_score(&mut score, 0);
     let page_w = score.defaults.page_width;
     let head = region_of(&inp.sheet, "song-head")?;
