@@ -1,7 +1,7 @@
 //! wasm 绑定。数据过边界一律 JSON 字符串（结构由 ts-rs 生成的类型说明），报错抛 `Error`，`message` 是 JSON：
 //! `{"kind":"stale",…}` / `{"kind":"failure",…}`（同 `dolce_layout::EngineError`）。
 //!
-//! 迁移期另出几样对拍用的纯函数（`xmlDigest` 等），Node 门面 `out/cli/dolce.js` 与 dev `rs-diff.mjs` 用。
+//! 另有几样摘要探针（`xmlDigest` 与 `probes` 模块）只在 `--features probe` 的那份里（`build-wasm.mjs probe` → out/dolce-probe/，不进打包）。
 
 mod formats;
 mod layout;
@@ -67,7 +67,7 @@ impl Session {
 }
 
 #[cfg(feature = "probe")]
-/// XML 树对拍原料（同 `dolce-dev xml-dump` 的口径，哈希由调用方算）：解析成功回
+/// XML 树摘要（同 `dolce-dev xml-dump` 的口径，哈希由调用方算）：解析成功回
 /// `{"ok":true,"xml":序列化文本,"spans":"start-end,…"}`（各元素原文区间，UTF-16、文档序）；读不出回 `{"ok":false,"message":…,"at":…}`。
 #[cfg(feature = "probe")]
 #[wasm_bindgen(js_name = xmlDigest)]
@@ -89,8 +89,8 @@ pub fn xml_digest(text: &str) -> String {
 
 // ───────────────────────── 演唱顺序、断句、时间轴、MIDI（dolce-model::play）─────────────────────────
 //
-// 入参、回值都是 JSON（形状见 dolce-model::play 各输入 / 产物类型；TS 侧编解码在 src/engine/play.ts）。
-// TS 原实现会抛错的输入（没有和弦的小节取时值等）这里抛 `Error`，message 是说明文字。
+// 入参、回值都是 JSON（形状见 dolce-model::play 各输入 / 产物类型；编辑器侧编解码在 `score/play.ts`）。
+// 不成立的输入（没有和弦的小节取时值等）抛 `Error`，message 是说明文字。
 
 fn parse<T: serde::de::DeserializeOwned>(what: &str, json: &str) -> Result<T, JsValue> {
     serde_json::from_str(json).map_err(|e| js_sys_error(&format!("{what}：{e}")))
@@ -190,7 +190,7 @@ pub fn target_meas_for_cells(part: &str, cells: f64) -> Result<f64, JsValue> {
     Ok(phrase::target_meas_for_cells(&part, cells))
 }
 
-/// 断句的逐和弦事实（`applybreaks.ts` 还在 TS，经这里取）：`[主歌词, 标点分, 旋律键]`
+/// 断句的逐和弦事实（`score/play.ts` 逐和弦取、在那边按和弦缓存）：`[主歌词, 标点分, 旋律键]`
 #[wasm_bindgen(js_name = phraseChordFacts)]
 pub fn phrase_chord_facts(chord: &str) -> Result<String, JsValue> {
     let c: phraseinput::PhraseChord = parse("PhraseChord", chord)?;
@@ -217,7 +217,7 @@ struct LayoutOpIn {
     ranges: Vec<(usize, usize)>,
 }
 
-/// 断句之后的那几步（`applybreaks.ts` 门面，判据在 `dolce_model::play::applybreaks`）：`op` 选哪一步，`breaks` 原地改后连同结果一起回
+/// 断句之后的那几步（门面 `score/play.ts::phraseLayoutOp`，判据在 `dolce_model::play::applybreaks`）：`op` 选哪一步，`breaks` 原地改后连同结果一起回
 /// `{breaks, out}`。`op`：`describeLines` / `measureLines` / `applyCapacityCuts` / `tidyLineHeads` / `tidyLineTails` /
 /// `mergePairsUniform` / `mergeSliverLines` / `chooseLineLayout`。
 #[wasm_bindgen(js_name = phraseLayoutOp)]
@@ -228,7 +228,7 @@ pub fn phrase_layout_op(op: &str, part: &str, breaks: &str, opts: &str) -> Resul
     let o: LayoutOpIn = parse("LayoutOp", opts)?;
     let fit = o.fit.as_ref();
     let mid = o.use_mid_breaks.unwrap_or(true);
-    // 回值逐个按结构体序列化（字段次序照声明，与 TS 对象字面量同序）
+    // 回值逐个按结构体序列化（字段次序照声明）
     let out = match op {
         "describeLines" => json(&ab::describe_lines(&part, &b, mid)),
         "measureLines" => {
@@ -249,7 +249,7 @@ pub fn phrase_layout_op(op: &str, part: &str, breaks: &str, opts: &str) -> Resul
     Ok(format!("{{\"breaks\":{},\"out\":{}}}", json(&b), out))
 }
 
-/// 乐句行 → 换页行号（1 基，按插入次序；`applybreaks.ts::pageBreakLines`）
+/// 乐句行 → 换页行号（1 基，按插入次序）
 #[wasm_bindgen(js_name = pageBreakLines)]
 pub fn page_break_lines(lines: usize, section_ends: Vec<u32>, page_lines: usize) -> Vec<u32> {
     let ends: Vec<usize> = section_ends.into_iter().map(|x| x as usize).collect();
@@ -266,7 +266,7 @@ fn walk_items(items: &[f64]) -> Vec<dolce_model::play::walk::WalkItem> {
         .collect()
 }
 
-/// 逐遍走小节（`jianpu/expand.ts::walkPlay`）：回扁平的步骤——放小节 `0, mid, pass, skip, limit, last, glue, 项下标`、换页 `1`、往回跳只换行 `2`
+/// 逐遍走小节（门面 `jianpu/expand.ts::walkPlay`）：回扁平的步骤——放小节 `0, mid, pass, skip, limit, last, glue, 项下标`、换页 `1`、往回跳只换行 `2`
 #[wasm_bindgen(js_name = walkPlay)]
 pub fn walk_play(items: &[f64], jump_back: bool) -> Vec<f64> {
     use dolce_model::play::walk::Step;
@@ -289,7 +289,7 @@ pub fn count_passes(items: &[f64]) -> usize {
     dolce_model::play::walk::count_passes(&walk_items(items))
 }
 
-// ───────────────────────── 模型对拍探针（dolce-model）─────────────────────────
+// ───────────────────────── 模型摘要探针（dolce-model）─────────────────────────
 
 #[cfg(feature = "probe")]
 mod probe;
@@ -305,11 +305,11 @@ mod probe_midi;
 
 #[cfg(feature = "probe")]
 mod probes {
-    //! 对拍探针（dev `rs-diff.mjs` 各档的 Rust 一侧），只在 `--features probe` 的那份里（`build-wasm.mjs probe` → out/dolce-probe/，不进打包）。
+    //! 模型各层的摘要探针，只在 `--features probe` 的那份里（`build-wasm.mjs probe` → out/dolce-probe/，不进打包）。
     use super::{json, parse, probe};
     use wasm_bindgen::prelude::*;
 
-    /// 对拍用：`ScoreDoc` 的 JSON 读进 Rust 类型再写回（核对类型与 `doc.ts` 逐字段对得上）。读不进抛 `Error`。
+    /// 探针：`ScoreDoc` 的 JSON 读进 Rust 类型再写回（核对类型与编辑器 `model/doc.ts` 逐字段对得上）。读不进抛 `Error`。
     #[wasm_bindgen(js_name = docRoundtrip)]
     pub fn doc_roundtrip(doc: &str) -> Result<String, JsValue> {
         let d: dolce_model::ScoreDoc = parse("ScoreDoc", doc)?;
@@ -317,65 +317,65 @@ mod probes {
     }
 
 
-    /// 对拍用：查询层（`model/jianpu.ts` 等）在这份谱上的摘要（口径见 dev `rs-diff.mjs query`）
+    /// 探针：查询层在这份谱上的摘要（`probe::query_digest`）
     #[wasm_bindgen(js_name = queryDigest)]
     pub fn query_digest(doc: &str) -> Result<String, JsValue> {
         let d: dolce_model::ScoreDoc = parse("ScoreDoc", doc)?;
         Ok(json(&probe::query_digest(&d)))
     }
 
-    /// 对拍用：MusicXML 读入的摘要（模型、绑定表、读后的树；口径见 dev `rs-diff.mjs fromxml`）
+    /// 探针：MusicXML 读入的摘要（模型、绑定表、读后的树）
     #[wasm_bindgen(js_name = fromXmlDigest)]
     pub fn from_xml_digest(text: &str) -> String {
         json(&probe::from_xml_digest(text))
     }
 
-    /// 对拍用：MusicXML 写出的摘要（口径见 dev `rs-diff.mjs toxml`）
+    /// 探针：MusicXML 写出的摘要
     #[wasm_bindgen(js_name = toXmlDigest)]
     pub fn to_xml_digest(text: &str) -> String {
         json(&probe::to_xml_digest(text))
     }
 
-    /// 对拍用：MusicXML 上执行一串编辑动作（口径见 dev `rs-diff.mjs edit`）
+    /// 探针：MusicXML 上执行一串编辑动作
     #[wasm_bindgen(js_name = editDigest)]
     pub fn edit_digest(text: &str, script: &str) -> Result<String, JsValue> {
         let s: probe::EditScript = parse("EditScript", script)?;
         Ok(json(&probe::edit_digest(text, &s)))
     }
 
-    /// 对拍用：简繁转换（口径见 dev `rs-diff.mjs hanconv`）。`doc` 是读好的 ScoreDoc JSON，`text` 是原文（空串 = 不做原文写回）；
-    /// `parse(text) → ScoreDoc JSON`、`s2t` / `t2s` 是 TS 那边的读入与词表
+    /// 探针：简繁转换。`doc` 是读好的 ScoreDoc JSON，`text` 是原文（空串 = 不做原文写回）；
+    /// `parse(text) → ScoreDoc JSON`、`s2t` / `t2s` 是调用方给的读入与词表
     #[wasm_bindgen(js_name = hanconvDigest)]
     pub fn hanconv_digest(doc: &str, text: &str, parse: &js_sys::Function, s2t: &js_sys::Function, t2s: &js_sys::Function) -> String {
         json(&probe::hanconv_digest(doc, text, parse, s2t, t2s))
     }
 
-    /// 对拍用：编辑层的纯函数小表
+    /// 探针：编辑层的纯函数小表
     #[wasm_bindgen(js_name = editTables)]
     pub fn edit_tables() -> String {
         json(&probe::edit_tables())
     }
 
-    /// 对拍用：文本来源投成 MusicXML 形状及周边（口径见 dev `rs-diff.mjs project`）
+    /// 探针：文本来源投成 MusicXML 形状及周边
     #[wasm_bindgen(js_name = projectDigest)]
     pub fn project_digest(doc: &str) -> Result<String, JsValue> {
         let d: dolce_model::ScoreDoc = parse("ScoreDoc", doc)?;
         Ok(json(&probe::project_digest(&d)))
     }
 
-    /// 对拍用：ABC 家族音乐体词法（口径见 dev `rs-diff.mjs lex`）：全文按 `\n` 切行、逐行扫，回各行的 token 与报错
+    /// 探针：ABC 家族音乐体词法：全文按 `\n` 切行、逐行扫，回各行的 token 与报错
     #[wasm_bindgen(js_name = lexDigest)]
     pub fn lex_digest(dialect: &str, text: &str) -> String {
         json(&probe::lex_digest(dialect, text))
     }
 
-    /// 对拍用：字段行与各字段值的读法（口径见 dev `rs-diff.mjs fields`）
+    /// 探针：字段行与各字段值的读法
     #[wasm_bindgen(js_name = fieldsDigest)]
     pub fn fields_digest(text: &str) -> String {
         json(&probe::fields_digest(text))
     }
 
-    /// 对拍用：ABC 家族整篇解析成 `ScoreDoc`（口径见 dev `rs-diff.mjs parse`）
+    /// 探针：ABC 家族整篇解析成 `ScoreDoc`
     #[wasm_bindgen(js_name = parseAbcFamily)]
     pub fn parse_abc_family(dialect: &str, text: &str) -> String {
         use dolce_model::formats::abc::{lex::Dialect, parse};
@@ -387,7 +387,7 @@ mod probes {
         json(&parse::parse_abc_family(text, d))
     }
 
-    /// 对拍用：ScoreDoc（JSON）→ 123 / ABC / jcx 文本（口径见 dev `rs-diff.mjs emit`）
+    /// 探针：ScoreDoc（JSON）→ 123 / ABC / jcx 文本
     #[wasm_bindgen(js_name = emitAbcFamily)]
     pub fn emit_abc_family(dialect: &str, doc: &str) -> Result<String, JsValue> {
         use dolce_model::formats::abc::emit;
@@ -399,7 +399,7 @@ mod probes {
         })
     }
 
-    /// 对拍用：文本按 `from` 方言解析、再按 `to` 方言写出（全走 Rust）
+    /// 探针：文本按 `from` 方言解析、再按 `to` 方言写出
     #[wasm_bindgen(js_name = convertAbcFamily)]
     pub fn convert_abc_family(from: &str, to: &str, text: &str) -> String {
         use dolce_model::formats::abc::{emit, lex::Dialect, parse};
@@ -416,7 +416,7 @@ mod probes {
         }
     }
 
-    /// 对拍用：丢失清单。`{"used":[…],"loss":{目标:[…]}}`，各列表按名字排（口径见 dev `rs-diff.mjs capability`）
+    /// 探针：丢失清单。`{"used":[…],"loss":{目标:[…]}}`，各列表按名字排
     fn capability_digest(doc: &dolce_model::ScoreDoc, surface: Option<&dolce_model::xmlsurface::Surface>) -> String {
         use dolce_model::formats::capability::{features_used, plan_save, TargetFormat};
         let names = |v: Vec<dolce_model::formats::capability::Feature>| {
@@ -431,14 +431,14 @@ mod probes {
         json(&serde_json::json!({ "used": names(features_used(doc, surface)), "loss": loss }))
     }
 
-    /// 对拍用：ScoreDoc（JSON，无表层）的丢失清单
+    /// 探针：ScoreDoc（JSON，无表层）的丢失清单
     #[wasm_bindgen(js_name = capabilityDoc)]
     pub fn capability_doc(doc: &str) -> Result<String, JsValue> {
         let doc: dolce_model::ScoreDoc = super::parse("ScoreDoc", doc)?;
         Ok(capability_digest(&doc, None))
     }
 
-    /// 对拍用：MusicXML 原文（Rust 自己读，带表层）的丢失清单
+    /// 探针：MusicXML 原文（Rust 自己读，带表层）的丢失清单
     #[wasm_bindgen(js_name = capabilityXml)]
     pub fn capability_xml(text: &str) -> String {
         match dolce_model::fromxml::load_score_doc(text) {
@@ -447,7 +447,7 @@ mod probes {
         }
     }
 
-    /// 对拍用：方言时值换算等小表
+    /// 探针：方言时值换算等小表
     #[wasm_bindgen(js_name = dialectTables)]
     pub fn dialect_tables() -> String {
         json(&probe::dialect_tables())

@@ -1,5 +1,5 @@
 //! SVG path `d` 的紧包围盒：曲线按极值点算（不含控制点），同浏览器 `getBBox()`。
-//! 支持 M L H V C S Q T Z（含相对写法）；A 只计端点（页面树不产生弧）。算式次序与 TS 相同，结果逐位一致。
+//! 支持 M L H V C S Q T Z（含相对写法）；A 只计端点（页面树不产生弧）。算式次序定下后别随手调，改了末位会变、页面树的盒跟着变。
 
 use super::Rect;
 
@@ -34,7 +34,7 @@ fn is_cmd(c: u8) -> bool {
     matches!(c.to_ascii_uppercase(), b'M' | b'L' | b'H' | b'V' | b'C' | b'S' | b'Q' | b'T' | b'A' | b'Z')
 }
 
-/// 一段参数串里的数（同 TS 的 `/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g`）。
+/// 一段参数串里的数（JS 正则 `/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g`）。
 fn numbers(s: &[u8]) -> Vec<f64> {
     let mut out = Vec::new();
     let mut i = 0;

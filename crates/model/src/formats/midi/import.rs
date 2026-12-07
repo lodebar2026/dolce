@@ -1,4 +1,4 @@
-//! MIDI → `ScoreDoc`（**MusicXML 形状**：绝对音高 + 每小节 divisions）（TS 门面 `src/midi/import.ts`）。
+//! MIDI → `ScoreDoc`（**MusicXML 形状**：绝对音高 + 每小节 divisions）。
 //!
 //! MIDI 只有音高和时间，与 MusicXML 形状同类，所以直接建这一形状的模型：简谱度数、增时线/减时线由
 //! `jianpuproject` 投影（与打开 MusicXML 同一条），要 MusicXML 就走唯一写出端 `toxml`，
@@ -11,8 +11,8 @@
 //! - 音名按调号拼：调内音照调号，调外音在升号调（含 C）记升、降号调记降；临时记号的印法走 `edit::respell_measure`。
 //! - 变速只取首个速度，踏板/控制器/弯音、打击乐通道不转写（导入后在状态栏提示）。
 //!
-//! 位置一律 `f64`（TS `number`；tick × 48/ppq 不一定是整数）。TS 按 `RawNote` 对象身份记的表（上一段的和弦、上一小节的声部）
-//! 改按声部内音符下标记（量化、去重之后不再增删）。提示与报错只给 `Msg` 键。
+//! 位置一律 `f64`（tick × 48/ppq 不一定是整数）。跨处引用音符的表（上一段的和弦、上一小节的声部）
+//! 按声部内音符下标记（量化、去重之后不再增删）。提示与报错只给 `Msg` 键。
 
 use super::smf::{parse_smf, SmfEvent};
 use crate::base::js;
@@ -289,7 +289,7 @@ pub fn midi_to_score_doc(bytes: &[u8], title: &str, options: &MidiImportOptions)
     }
     let end = parts.iter().flat_map(|p| p.notes.iter().map(|n| n.end)).fold(f64::NEG_INFINITY, js::max);
     extend_bars(&mut bars, end, &meters, &keys, step)?;
-    // `splice(findIndex + 1)`：找不到时 TS 是 `splice(0)` 清空（extend_bars 之后总能找到）
+    // 截到第一个盖住曲末的小节为止；找不到时清空（extend_bars 之后总能找到）
     let keep = bars.iter().position(|b| b.end >= end).map_or(0, |i| i + 1);
     bars.truncate(keep);
 
@@ -524,7 +524,7 @@ fn trim_overlaps(notes: &mut Vec<RawNote>, grid_at: &dyn Fn(f64) -> f64) {
 
 /// 一小节的声部：起止相同的并成和弦，按起点排，放进第一个已空出来的声部（上一小节接过来的音优先回原声部）。
 fn voices_of_bar(notes: &[RawNote], bar: &Bar, last_voice: &HashMap<usize, usize>) -> Vec<Vec<Seg>> {
-    let mut groups: Vec<Seg> = vec![]; // 按首次出现的次序（同 TS `Map`）
+    let mut groups: Vec<Seg> = vec![]; // 按首次出现的次序
     for (ni, n) in notes.iter().enumerate() {
         if n.end <= bar.start || n.start >= bar.end {
             continue;

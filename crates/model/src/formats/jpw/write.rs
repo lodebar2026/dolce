@@ -1,7 +1,7 @@
 //! `.jpwabc` 写出端。
 //!
 //! 只经输入形状（`JpwScoreIn`）读谱：形状由 [`super::input`] 拼（MusicXML 形状、简谱形状两条路）。条目是三种对象混排，过边界时打上 `kind`
-//! （认法的先后同 TS：先换行、再和弦、再小节线，都不是的记 `other`，只占位置）；`endingNum` 的 Set 成数组（插入次序）。
+//! （认法的先后：先换行、再和弦、再小节线，都不是的记 `other`，只占位置）；`endingNum` 的 Set 成数组（插入次序）。
 //! JP-Word 的 `.Voice` 只有单声部：只写第一声部。
 
 use crate::base::js;
@@ -62,7 +62,7 @@ pub enum JpwEntryIn {
     LineBreak { new_page: bool, pass: Option<f64> },
     /// 小节线条目：只看位置——不在小节开头的就地写一根
     Barline { style: Option<String>, repeat: Option<String>, position: Fraction },
-    /// 三种都不是（TS 里照样占一个条目位）
+    /// 三种都不是（照样占一个条目位）
     Other,
 }
 
@@ -140,7 +140,7 @@ pub struct JpwScoreIn {
     pub play_data: JpwPlayDataIn,
 }
 
-/// 写不出（TS 抛错：坏 jpAlter、heavy-light 线、多房号、缺第一小节……）
+/// 写不出（坏 jpAlter、heavy-light 线、多房号、缺第一小节……）
 #[derive(Clone, Debug, PartialEq)]
 pub struct JpwWriteError(pub String);
 
@@ -176,7 +176,7 @@ struct Segment {
     note_index: f64,
 }
 
-/// `LyricProcessor`：段按建立先后（TS `Map<Segment, string>` 的插入次序）
+/// `LyricProcessor`：段按建立先后
 struct Lyrics<'a> {
     part: &'a JpwPartIn,
     segs: Vec<(Segment, String)>,
@@ -560,7 +560,7 @@ pub fn write_jpwabc(scr: &JpwScoreIn) -> R<String> {
 mod tests {
     use super::*;
 
-    /// 与 TS `writeJpwabc` 同一份输入的输出（逐字节照抄）
+    /// 固定一小段输入的写出字节（改写出口径要同步改期望值）
     #[test]
     fn small() {
         let ch = |num: &str, lyr: &str, beats: u32| {

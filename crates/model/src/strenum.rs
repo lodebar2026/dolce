@@ -1,8 +1,7 @@
-//! 字符串枚举：取值同 MusicXML token（`doc.ts` 的字符串字面量联合）。
+//! 字符串枚举：取值同 MusicXML token（编辑器侧 `src/model/doc.ts` 的字符串字面量联合）。
 //!
-//! TS 读 XML 时多处直接 `as` 断言、不校验（`sign as Clef["sign"]`、`syl as Lyric["syllabic"]`），
-//! 文件里写了什么就存什么。为了逐字忠实，这里每个枚举都带 `Other(String)` 兜底：认得的进具名变体，
-//! 认不得的原样留着、原样写出。TS 类型（ts-rs）只出认得的那几个，与手写的联合互赋值。
+//! 读 XML 时多处不校验取值（`<clef><sign>`、`<syllabic>` 等），文件里写了什么就存什么。为了逐字忠实，这里每个枚举都带 `Other(String)` 兜底：认得的进具名变体，
+//! 认不得的原样留着、原样写出。ts-rs 生成的 TS 类型只出认得的那几个，与 `doc.ts` 手写的联合互赋值。
 
 /// `str_enum! { /// 文档  pub enum 名 { 变体 = "token", … } }`
 #[macro_export]
@@ -30,7 +29,7 @@ macro_rules! str_enum {
                     _ => $name::Other(s.to_owned()),
                 }
             }
-            /// 是认得的 token（TS 侧做了取值校验的地方用）
+            /// 是认得的 token（读入时要校验取值的地方用：认不得的当没写）
             pub fn known(s: &str) -> Option<$name> {
                 match s {
                     $($s => Some($name::$v),)+

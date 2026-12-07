@@ -1,4 +1,4 @@
-//! 简谱数字 ↔ 五线谱音高拼写（TS 侧同口径的另一份 `src/score/jppitch.ts`）。可动 do：数字 1 = 主音，按调号求该音级的升降。
+//! 简谱数字 ↔ 五线谱音高拼写（编辑器侧同口径的另一份在 `src/score/jppitch.ts`，两边要同步改）。可动 do：数字 1 = 主音，按调号求该音级的升降。
 //! 导出与导入共用这一处（两份漂移就会往返错音）。
 
 use crate::base::js;
@@ -50,7 +50,7 @@ pub fn jp_tonic_octave_shift(fifths: f64) -> f64 {
 }
 
 /// 数字音符 → 拼写（音名字母、调号给的升降、科学记号八度）。digit 1-7，`jp_octave` 为简谱八度点偏移。
-/// 音名取不到（digit / fifths 不是整数）时字母为 None（TS 那边是 `undefined`）。
+/// 音名取不到（digit / fifths 不是整数）时字母为 None（JSON 里不写）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct JpPitch {
     pub step: Option<&'static str>,
@@ -106,7 +106,7 @@ impl JpKeyState {
     }
 }
 
-/// `MusicCommon.stepToPitch`（认不出 TS 抛错）
+/// 音名 / 简谱数字（C=1）→ 自 C 起的半音数；认不出回错
 pub fn step_to_pitch(st: &str) -> Result<f64, &'static str> {
     Ok(match st {
         "C" | "1" => 0.0,
@@ -120,7 +120,7 @@ pub fn step_to_pitch(st: &str) -> Result<f64, &'static str> {
     })
 }
 
-/// `MusicCommon.getBasePitchOfKey`：`getBasePitch(keys[fifths + 7])`（调名取不到 TS 是 TypeError）
+/// 调号的主音半音数：`fifths + 7` 处的调名再求半音；调名取不到（fifths 不在 −7..7 或不是整数）回错
 pub fn base_pitch_of_key(fifths: f64) -> Result<f64, &'static str> {
     let Some(key) = key_name(fifths) else { return Err("getBasePitch(undefined)") };
     let mut res = 0.0;

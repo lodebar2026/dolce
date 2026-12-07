@@ -2,7 +2,7 @@
 //! 每声部一轨（note on/off，力度来自力度记号）。音符时刻取 [`crate::play::timeline::build_timeline`]（与试听同一份），
 //! 所以导出的 MIDI 照展开的演唱顺序（反复 / 房号 / D.C. / D.S.）。
 //!
-//! 字节口径照 TS：事件数据先按 JS number 记，最后 `new Uint8Array(…)` 时逐个 ToUint8（取模 256）。
+//! 字节口径：事件数据先按 JS number 记，最后逐个按 ToUint8 落成字节（取模 256，越界的数回绕而不是饱和）。
 
 use crate::base::js;
 

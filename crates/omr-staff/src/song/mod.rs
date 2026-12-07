@@ -48,7 +48,7 @@ const OPEN_TAIL: f64 = 3.0;
 /// 行首区右缘到第一条小节线不过这么多格、中间又没有音的，这条线是系统的起始线（调号后才印的反复开始线）。
 const LEAD_BAR_GAP: f64 = 4.0;
 
-/// 版面摘要里一行谱（形状见私有仓库 `chorus-opslib.mjs::recLayoutOf`）。
+/// 版面摘要里一行谱（写出见 [`Song::layout_json`]，判分脚本离线读）。
 pub struct RowLayout {
     pub row: usize,
     pub part: usize,

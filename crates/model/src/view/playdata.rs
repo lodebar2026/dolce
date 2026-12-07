@@ -1,4 +1,4 @@
-//! 演唱顺序连同跳转表、速度（TS `score/playtypes.ts::PlayData`）：由 `ScoreDoc` 推出来（[`crate::view::playsong`]、[`crate::view::playdoc`]），
+//! 演唱顺序连同跳转表、速度（编辑器侧认回成 `src/score/playtypes.ts::PlayData`）：由 `ScoreDoc` 推出来（[`crate::view::playsong`]、[`crate::view::playdoc`]），
 //! 交给试听（`PlaySource`）、投影档（[`crate::play::walk::walk_play`]）与 `.jpwabc` 写出端。
 
 use crate::base::Fraction;
@@ -12,16 +12,16 @@ use crate::view::phrasesong::{ChordOut, MeasureOut};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayData {
-    /// 名字不重复（TS 是 `Map`：再设同名的换值、位置不变）
+    /// 名字不重复（再设同名的换值、位置不变）
     pub coda: Vec<(String, TimePosition)>,
     pub segno: Vec<(String, TimePosition)>,
-    /// TS 以 `TimePosition` 对象为键：各处新建的对象各占一条
+    /// 按设的先后各占一条：不同处设的落点即使位置相同也不合并
     pub jump_to: Vec<(TimePosition, JumpSpec)>,
     pub measures: Vec<PlayItem>,
     /// `PlayItem::scope` 指的段落小节表
     pub scopes: Vec<Vec<f64>>,
     pub has_repeat: bool,
-    /// 没有反复、只是多段词逐段一遍（TS 字段名原样 `isSimpple`）
+    /// 没有反复、只是多段词逐段一遍（JSON 字段名 `isSimpple` 拼错了，编辑器侧照这个名字读，别改）
     #[serde(rename = "isSimpple")]
     pub is_simple: bool,
     /// 第一处漏写 `:|` 的房；没有为 -1

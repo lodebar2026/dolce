@@ -1,8 +1,8 @@
-//! `dolce-dev staff-check <cases.jsonl> --measure=<measure.jsonl>`：五线谱 / 混排引擎迁 Rust（L5）的对拍。
-//! 用例由 dev `staff-rs-diff.mjs` 让 TS 整份排出（文档 + MusicXML 原文 + 选项 + 各阶段 dump + 整页场景）；这里在量字回放下用
+//! `dolce-dev staff-check <cases.jsonl> --measure=<measure.jsonl>`：五线谱 / 混排引擎对期望的核对。
+//! 用例一行一份（文档 + MusicXML 原文 + 选项 + 各阶段 dump + 整页场景），原先由 TS 实现现算导出；TS 实现与导出端已删，现在没有新用例可喂，只剩同格式旧用例可复核。这里在量字回放下用
 //! `dolce-layout-staff` 重排，逐档比五段：
 //!
-//! - `read` / `systems` / `layout` / `pages`：版面态 dump（`dolce_layout_staff::dump::staff_dump`，TS `cli/staffref.ts::staffDump`），
+//! - `read` / `systems` / `layout` / `pages`：版面态 dump（`dolce_layout_staff::dump::staff_dump`），
 //!   依次是读入建树后、分系统与 `layoutAttr` 之后、`layoutStaff` 返回、装页之后（另带 `placed`）；
 //! - `scene`：各页场景（`dolce_engrave::scene::dump::diff_pages`）。
 //!

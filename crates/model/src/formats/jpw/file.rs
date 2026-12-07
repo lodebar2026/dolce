@@ -1,6 +1,6 @@
-//! `.jpwabc` 分节文件（TS 门面 `src/jpword/jpwfile.ts`）：按 `.节名` 切节，各节自己解析。
+//! `.jpwabc` 分节文件（门面 `src/jpword/jpwfile.ts`）：按 `.节名` 切节，各节自己解析。
 //!
-//! TS 的「解析不了就 `fromString` 回 null」（含各节 `parse()` 抛异常）这里统一成 `None`。
+//! 解析不了（含某一节解析不了）一律回 `None`。
 //! 行、文字一律按 UTF-16 码元存（原文区间、`alignPos` 都按码元）。
 
 use super::lex::{parse_voice_text, JpwToken};
@@ -73,7 +73,7 @@ pub struct Section {
 }
 
 impl Section {
-    /// `Section.create`：节名不认得就是 `None`（TS 抛错）
+    /// `Section.create`：节名不认得就是 `None`
     fn create(n: &U16) -> Option<Section> {
         let low = u16s::text(n).to_lowercase();
         let nn = js::trim(low.get(low.char_indices().nth(1).map_or(low.len(), |(i, _)| i)..).unwrap_or("")).to_string();
@@ -134,7 +134,7 @@ impl Section {
                     }
                     let Some(idx) = u16s::find(l, '=', 0) else { continue };
                     if idx == 0 {
-                        continue; // TS：console.error("bad line")
+                        continue; // 坏行（`=` 在行首）跳过
                     }
                     let key = u16s::text(u16s::trim(&l[..idx]));
                     let v = u16s::trim(&l[idx + 1..]);
@@ -434,7 +434,7 @@ pub struct Title<'a> {
     pub values: &'a IndexMap<String, String>,
 }
 
-/// TS 那边会抛 TypeError 的取值（`KeyAndMeters` 没有逗号时取拍号）
+/// 取不出值（`KeyAndMeters` 没有逗号时取拍号）
 #[derive(Debug)]
 pub struct TitleError;
 

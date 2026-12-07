@@ -1,4 +1,4 @@
-//! 对应 `src/omrkit/preprocess.ts` 的 `toGray`、`sauvolaMulti` 与 `src/rasteromr/rasterpage.ts` 的 `upsample`。
+//! 预处理：转灰度（`toGray`）、多窗 Sauvola 二值化（`sauvolaMulti`）与放大（`upsample`）。
 //! 浮点算式与取整按 JS 口径（`|0` 截断、`+0.5|0` 舍入、f64 积分图），改了会使阈值边上的像素翻转。
 
 const SAUVOLA_R: f64 = 128.0;
@@ -75,7 +75,7 @@ pub fn upsample(gray: &[u8], w: usize, h: usize, up: usize) -> Vec<u8> {
 }
 
 /// 全局 Otsu：回 (阈值, 类间方差)。阈值以下（含）为一类；类间方差越大两类分得越开（几个通道里挑分得最开的那个）。
-/// 对应 `src/omrkit/preprocess.ts::otsu`。
+/// Otsu 全局阈值。
 pub fn otsu(gray: &[u8]) -> (u8, f64) {
     let mut hist = [0u64; 256];
     for &v in gray {

@@ -1,11 +1,11 @@
-//! `src/common/fraction.ts` 照搬：分子分母是 JS 的 number（f64），约分、比较、四则都照 TS 的浮点算法，
-//! 不改成整数（TS 里分母乘爆 2^53 的地方 Rust 也得到同样的近似值）。
+//! 分数：分子分母是 JS 的 number（f64），约分、比较、四则都按浮点算，不改成整数（分母乘爆 2^53 时得到的是浮点近似值）。
+//! 编辑器侧 `src/common/fraction.ts` 是同一套算法，过边界的分数两边要算得一样，改一边要同步改另一边。
 
 use crate::base::js;
 
 /// 最大公约数（恒非负；gcd(0,0)=0）。`%` 是 JS 的取余（同 Rust f64 的 `%`）。
 ///
-/// 与 TS 唯一的出入：参数里有 NaN 时 TS 的循环永不停（`NaN !== 0`），这里回 NaN。
+/// 参数里有 NaN 时回 NaN（JS 写法 `while (b !== 0)` 在 NaN 上永不停，这里不照它）。
 pub fn gcd(numerator: f64, denominator: f64) -> f64 {
     let mut a = numerator;
     let mut b = denominator;
@@ -118,7 +118,7 @@ impl Fraction {
     }
 }
 
-/// 过边界写成 `[分子, 分母]`（TS 侧 `[f.numerator, f.denominator]`），读回不再约分——原样保留两边的 f64。
+/// 过边界写成 `[分子, 分母]`（编辑器侧按 `[f.numerator, f.denominator]` 读写），读回不再约分——原样保留两边的 f64。
 impl serde::Serialize for Fraction {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         (self.numerator, self.denominator).serialize(s)
@@ -159,8 +159,8 @@ mod tests {
         assert_eq!(Fraction::new(7.0, 2.0).to_int(), 3.0);
         assert_eq!(Fraction::new(-7.0, 2.0).to_int(), -3.0);
         assert!(Fraction::new(2.0, 4.0).equals(&Fraction::new(1.0, 2.0)));
-        assert_eq!(Fraction::new(0.0, 0.0).denominator, 0.0); // 0/0：gcd 为 0，按 1 约（同 TS）
-        assert_eq!(lcm(0.0, 6.0), 0.0); // gcd(0,6)=6，同 TS
+        assert_eq!(Fraction::new(0.0, 0.0).denominator, 0.0); // 0/0：gcd 为 0，按 1 约
+        assert_eq!(lcm(0.0, 6.0), 0.0); // gcd(0,6)=6
         assert_eq!(lcm(0.0, 0.0), 0.0);
         assert_eq!(lcm(4.0, 6.0), 12.0);
         assert!(Fraction::from_string("x/2").numerator.is_nan());

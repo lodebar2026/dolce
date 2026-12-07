@@ -1,9 +1,9 @@
-//! 声部（part）的增删改（TS 门面 `src/model/parts.ts`）：声部面板调它。纯模型。
+//! 声部（part）的增删改（编辑器经门面 `src/model/parts.ts` 调用）：声部面板调它。纯模型。
 //!
 //! 合唱谱常见的是**闭合谱**——一行谱两个声部（S/A 共用高音谱表、T/B 共用低音谱表），写成两个声线或和弦的上下音；
 //! 拆成开放谱（每部一行）、或反过来合成闭合谱，是校谱时最常做的两件事。改的都是传进来的那份模型。
 //!
-//! 缺省声部名要按界面语言出：模型只给 `Msg`，文字由 `EditHooks::text` 给（同 TS `msgText`）。
+//! 缺省声部名要按界面语言出：模型只给 `Msg`，文字由 `EditHooks::text` 给。
 
 use crate::doc::*;
 use crate::edit::EditHooks;
@@ -135,7 +135,7 @@ pub enum ClefName {
     Tenor,
 }
 
-/// 区分「没给」（`undefined`，外层 None）与「给了 null」（`Some(None)`）。
+/// JSON 里区分「没给这个键」（外层 None）与「给了 null」（`Some(None)`）。
 fn double_opt<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
 }
@@ -222,7 +222,7 @@ pub fn with_lyrics_from(doc: &ScoreDoc, from: usize, to: usize) -> Cow<'_, Score
         if s.parts.get(to).is_none() || s.parts.get(from).is_none() {
             continue;
         }
-        // structuredClone：表层绑定全丢
+        // 整份复制成新对象：表层绑定全丢
         let target = &mut s.parts[to];
         clear_part_oids(target);
         for m in &mut target.measures {

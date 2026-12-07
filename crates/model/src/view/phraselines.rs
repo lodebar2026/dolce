@@ -256,7 +256,7 @@ fn segs_of(streams: &[VoiceStream], lead: usize, from: usize, to: usize) -> Vec<
     segs
 }
 
-/// 视图里元素 id → 元素（全文档头一次出现的那个；并排块里的元素先于块本身登记，补拍位的临时负号不登记）。同 `slots.ts` 的 `elementOf`
+/// 视图里元素 id → 元素（全文档头一次出现的那个；并排块里的元素先于块本身登记，补拍位的临时负号不登记）。门面 `src/jianpu/slots.ts` 的 `elementOf` 同口径
 pub(crate) fn element_table(view: &DocView) -> HashMap<i64, ElKey> {
     let mut out: HashMap<i64, ElKey> = HashMap::new();
     for (si, sv) in view.songs.iter().enumerate() {
@@ -485,7 +485,7 @@ fn source_lines(lead: &VoiceStream) -> Vec<NewLine> {
     lines
 }
 
-/// 编辑器「按乐句重排」的断句参数：缺省成书样式那几项（`src/style/bookstyle.ts` 默认值，TS 侧 `jianpu/phrase.ts::contentOptions` 从样式取同一套）。
+/// 编辑器「按乐句重排」的断句参数：缺省成书样式那几项（`src/style/bookstyle.ts` 默认值；编辑器侧 `src/jianpu/phrase.ts::contentOptions` 从样式取同一套，改默认要两边同步）。
 /// 排版引擎拿不到样式表的那几处（`%%sing` 投影逐遍断句）用它。回（参数，是否采用行内断点）。
 pub fn default_content_options() -> (PhraseOptions, bool) {
     let opts = PhraseOptions {

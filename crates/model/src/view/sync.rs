@@ -1,8 +1,8 @@
-//! 双向定位索引的建表：**源文本偏移 ↔ 谱面元素**（同 TS `src/editor/sync.ts::SyncIndex.build`，有原文位置的四种格式共用）。
+//! 双向定位索引的建表：**源文本偏移 ↔ 谱面元素**（有原文位置的四种格式共用；编辑器侧 `src/editor/sync.ts::SyncIndex.build` 取用）。
 //!
 //! 音符与歌词音节走排版行视图（[`crate::view::slots::DocView`]）：音节配给哪个音符视图里已经定好，与排版器同一份；
 //! 增时线、小节线、挂载记号、弧、换行符视图里不带原文区间，直接从模型取。条目形状共用 `crate::xmlsync`，
-//! **按推入次序**给（音符那张反查表「后来的覆盖先来的」、排序都在 TS，与 `.musicxml` 那一路同口径）。
+//! **按推入次序**给（音符那张反查表「后来的覆盖先来的」、排序都在编辑器侧，与 `.musicxml` 那一路同口径）。
 
 use crate::view::ast::MusicElement;
 use crate::view::phraselines::{element_table, sub_element, top_element, ElKey};

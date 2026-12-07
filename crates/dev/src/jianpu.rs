@@ -1,8 +1,8 @@
-//! `dolce-dev jianpu-check <cases.jsonl> --measure=<measure.jsonl>`：简谱引擎迁 Rust（L3 place / L4 compose）的对拍。
-//! 用例由 dev `jianpu-rs-diff.mjs` 让 TS 整份排出（文档 + 外部配置 + 期望）；这里在量字回放下用 `dolce-layout-jianpu` 重排，逐档比四段：
+//! `dolce-dev jianpu-check <cases.jsonl> --measure=<measure.jsonl>`：简谱引擎（place / compose）对期望的核对。
+//! 用例一行一份（文档 + 外部配置 + 期望），原先由 TS 实现现算导出；TS 实现与导出端已删，现在没有新用例可喂，只剩同格式旧用例可复核。这里在量字回放下用 `dolce-layout-jianpu` 重排，逐档比四段：
 //!
-//! - `grid`：定稿栅格（`JianpuGrid::to_json`，TS `plainOf(metrics)`）；
-//! - `placed`：规范化定位结构（`placedjson::placed_json`，TS `layoutref.ts::placedJson`）；
+//! - `grid`：定稿栅格（`JianpuGrid::to_json`）；
+//! - `placed`：规范化定位结构（`placedjson::placed_json`）；
 //! - `scene`：各页场景（`dolce_engrave::scene::dump::diff_pages`，同 `diff-scene`）；
 //! - `size`：页宽高、各行首音 id（`lineStarts`）与量宽档的自然跨度（`spans`：版心宽 + 按插入序的 `[id, {x0, x1, x1b}]`）。
 //!
@@ -43,7 +43,7 @@ fn num(v: &Value) -> f64 {
     }
 }
 
-/// 用例里的外部配置（TS `jianpuCfgOf` 那份）
+/// 用例里的外部配置
 pub struct CaseConfig {
     pub style: JianpuStyle,
     pub page: GridPage,
@@ -281,7 +281,7 @@ pub fn jianpu_check(args: &[String]) -> i32 {
     let show = show_n(args);
     let redist = std::path::PathBuf::from(flag(args, "redist").unwrap_or("public/redist"));
     let meta = MetaData::from_json(&std::fs::read_to_string(redist.join("bravura_metadata.json")).expect("读 SMuFL 元数据")).expect("SMuFL 元数据");
-    // `--native`：验收门——Rust 自己量字（系统文字引擎 + 浏览器口径层），对 TS 输出骨架一致、数差 ≤ 0.5
+    // `--native`：验收门——Rust 自己量字（系统文字引擎 + 浏览器口径层），对用例期望骨架一致、数差 ≤ 0.5
     let replay: Option<ReplayMeasurer> = (!native).then(|| {
         ReplayMeasurer::from_jsonl(&std::fs::read_to_string(mpath.unwrap()).expect("读量字录制")).expect("量字录制").with_path_fallback()
     });

@@ -6,9 +6,9 @@
 //! 写出**默认 `%MUSE2` + GBK**：新旧版 Muse 都能开（用 Muse 的多是长者，手里常是旧版）。
 //! 打开的就是 `%MUSE3` 文件时照原样 UTF-8 存回，不降级。Muse 是 Windows 软件，行尾写 CRLF。
 //!
-//! 解码用 encoding_rs（与浏览器 `TextDecoder` 同一套 WHATWG 编码表）。GBK 写出照 TS 的做法建反查表：
+//! 解码用 encoding_rs（与浏览器 `TextDecoder` 同一套 WHATWG 编码表）。GBK 写出自建反查表：
 //! 逐个双字节码（首字节 0x81–0xFE、尾字节 0x40–0xFE 除 0x7F）解一遍，解成单个字的记下、先到先得——
-//! 不用 encoding_rs 的 GBK 编码器：它把 € 写成单字节 0x80、能写出 18 个解码时并不还原的私用区字，与 TS 写出的字节不同。
+//! 不用 encoding_rs 的 GBK 编码器：它把 € 写成单字节 0x80、能写出 18 个解码时并不还原的私用区字（存了再读回不是原字）。
 //! Node 的 ICU 解码器 GBK / BIG5 不全照 WHATWG（BIG5 HKSCS 段出私用区字、坏尾字节不出替换字符）；这里与浏览器一致，Node 命令行读这类字节的结果也就同浏览器。
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ fn gbk_table() -> &'static HashMap<char, u16> {
                 let (s, _) = GBK.decode_without_bom_handling(&pair);
                 let mut cs = s.chars();
                 if let (Some(ch), None) = (cs.next(), cs.next()) {
-                    // TS 判 `ch.length === 1`（UTF-16 码元）：非 BMP 的字解出来是两个码元，不收
+                    // 只收 BMP 的单字：非 BMP 的字（UTF-16 两个码元）不收
                     if ch != '\u{fffd}' && (ch as u32) < 0x10000 {
                         map.entry(ch).or_insert((hi << 8) | lo);
                     }
@@ -73,7 +73,7 @@ fn decode_with(enc: &'static Encoding, bytes: &[u8]) -> String {
     enc.decode_with_bom_removal(bytes).0.into_owned()
 }
 
-/// 行尾归一成 `\n`（TS `common/lines.ts::normalizeEol`：`/\r\n?/g`）。
+/// 行尾归一成 `\n`（`\r\n`、`\r` 都换；与编辑器侧 `src/common/lines.ts::normalizeEol` 同口径）。
 fn normalize_eol(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -149,7 +149,7 @@ mod tests {
         let (b, missing) = encode_jcx("%MUSE2\n中文€\u{1D11E}");
         assert_eq!(missing, vec!['\u{1D11E}']);
         assert_eq!(&b[..8], b"%MUSE2\r\n");
-        assert_eq!(&b[12..14], &[0xa2, 0xe3]); // € 照 TS 写双字节 A2E3
+        assert_eq!(&b[12..14], &[0xa2, 0xe3]); // € 写双字节 A2E3
         assert_eq!(decode_jcx(&b), "%MUSE2\n中文€?");
         assert_eq!(gbk_table().len(), 23939);
     }

@@ -1,4 +1,4 @@
-//! 交给界面的提示（TS 侧 `src/model/msg.ts::ModelMsg`）：只给键与参数，翻成哪种语言是 TS `t()` 的事。
+//! 交给界面的提示（编辑器侧类型 `src/model/msg.ts::ModelMsg`）：只给键与参数，翻成哪种语言是界面 `t()` 的事。
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,7 @@ pub enum MsgArg {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "base.gen.ts"))]
 pub struct Msg {
     pub key: String,
-    /// 按给出的次序（TS 对象字面的键序）；没有参数时不写
+    /// 按给出的次序（过边界成对象时就是键序）；没有参数时不写
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "ordered_args")]
     #[cfg_attr(feature = "ts", ts(as = "Option<std::collections::HashMap<String, MsgArg>>", optional))]
     pub args: Vec<(String, MsgArg)>,

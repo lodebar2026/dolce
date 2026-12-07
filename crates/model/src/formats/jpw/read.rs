@@ -1,4 +1,4 @@
-//! `.jpwabc` → `ScoreDoc`（TS 门面 `src/model/fromjpw.ts`）。
+//! `.jpwabc` → `ScoreDoc`（门面 `src/model/fromjpw.ts`）。
 //!
 //! 两步：源文 → 源文小节（`SrcMeasure`，歌词按它数小节，照原 JP-Word 口径）；源文小节 → 模型（每根小节线都切小节、
 //! 空小节的线并进下一小节左线、换行记「之后」再翻成「起」、倚音作独立 grace 元素）。
@@ -33,7 +33,7 @@ use crate::play::jppitch::{self, base_pitch_of_key, key_name_to_fifth, JpKeyStat
 use serde::Serialize;
 use std::collections::HashMap;
 
-/// 读不出：`Model` 是带键的提示（TS `ModelError`），`Fail` 是 TS 里别的异常（`Error("")`、TypeError…）
+/// 读不出：`Model` 是带键的提示，`Fail` 是别的坏输入（消息只给开发者看，如取不到调名、拍号）
 #[derive(Clone, Debug, PartialEq)]
 pub enum JpwError {
     Model(Msg),
@@ -267,7 +267,7 @@ struct KeyState {
     slur_depth: f64,
 }
 
-/// `MusicCommon.getBasePitchOfKey`（调名取不到 TS 是 TypeError）
+/// 调号的主音半音数（[`base_pitch_of_key`]）；调名取不到回 `Fail`
 fn base_pitch(fifths: f64) -> Result<f64, JpwError> {
     base_pitch_of_key(fifths).or_else(fail)
 }
@@ -691,7 +691,7 @@ fn new_measure(n: usize) -> Measure {
 
 fn build_part(src: &[SrcMeasure], ids: &mut IdGen, marks: &mut Vec<Mark>) -> Part {
     let mut part = Part { id: "P1".into(), ..Default::default() };
-    // 各小节「之后」的换行（TS 按小节对象记，这里与 `part.measures` 平行；在建的小节另记）
+    // 各小节「之后」的换行（与 `part.measures` 平行；在建的小节另记）
     let mut after: Vec<Option<BreakKind>> = vec![];
     let mut prev_key: Option<f64> = None;
     let mut prev_time = String::new();
@@ -925,7 +925,7 @@ pub fn read_jpw_source(f: &JpwFile) -> Result<JpwSource, JpwError> {
     Ok(JpwSource { measures, fifths, time, passes })
 }
 
-/// `.jpwabc` 原文 → `ScoreDoc`（`JpwFile.fromString` + `jpwToScoreDoc`）。分节解析不了回 `Ok(None)`（TS `fromString` 回 null）。
+/// `.jpwabc` 原文 → `ScoreDoc`。分节解析不了回 `Ok(None)`。
 pub fn parse_jpw(text: &str) -> Result<Option<ScoreDoc>, JpwError> {
     match JpwFile::from_str(text) {
         Some(f) => jpw_to_score_doc(&f).map(Some),

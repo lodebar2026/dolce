@@ -1,13 +1,13 @@
-//! `dolce-dev book-rebuild <目录>`：成书 B 路整本迁 Rust（L6）的对拍。目录由 dev `rebuild.mjs --rs-input=<目录>` 写：
+//! `dolce-dev book-rebuild <目录>`：成书 B 路整本排版，目录里有期望文件时顺带核对。目录里：
 //! `input.json`（样式表原文、曲目与 musicxml、书级元数据行）、`measure.jsonl`（排版引擎量字录制）、`book-measure.jsonl`（书级量字录制）、
-//! `expect-rebuild-drawlist.json` / `expect-rebuild-lines.json`（TS 产物）。
+//! `expect-rebuild-drawlist.json` / `expect-rebuild-lines.json`（期望；原先由 TS 实现排出，TS 实现已删，现在只有旧目录里有）。
 //!
 //! 逐页比 drawlist（`pages[i]`）、逐首比 `songs`（两份），判法同 `jianpu-check`：骨架（键、串、数组长）要一样、数差 ≤ 1e-6；
 //! `--native` 时排版引擎改 Rust 自量，数差放到 0.5；`--book-native` 时书级量字也改原生（`dolce_layout::export::book::BookFonts`）。
 //! 选项：`--show=N`（列几条差异）、`--out=<目录>`（把 Rust 产物写出来）、`--redist=<目录>`、
 //! `--fonts=<族名→文件.json>`（`--native` 时排版量字先注册这些字体文件，同 PDF 嵌入的那份）。
 //!
-//! **出书**（dev `rebuild.mjs`）：目录里只有 `input.json`、带 `--native --book-native --out=` 跑——没有期望文件就不比，只写产物。
+//! **出书**（出书脚本现在只走这一路）：目录里只有 `input.json`、带 `--native --book-native --out=` 跑——没有期望文件就不比，只写产物。
 
 use crate::jianpu::{judge_json, Verdict, TOL};
 use crate::layout::{flag, positional, show_n};

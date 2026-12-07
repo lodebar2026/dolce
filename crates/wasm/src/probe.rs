@@ -1,4 +1,4 @@
-//! 迁移期对拍用的摘要（dev `rs-diff.mjs` 各档的 Rust 一侧；TS 一侧在该脚本里同口径算）。不给编辑器用。
+//! 模型各层的摘要探针（只在 `--features probe` 的那份里）。不给编辑器用。
 
 use dolce_model::deconames::{deco_key, notehead_of, rehearsal_of, tremolo_strokes};
 use dolce_model::harmony::{chord_step_alter, chord_suffix_form};
@@ -184,7 +184,7 @@ pub fn query_digest(doc: &ScoreDoc) -> Value {
 
 // ───────────────────────── fromxml ─────────────────────────
 
-/// 绑定表摘要：按模型 JSON 的路径，`路径|槽位` → `标签@起-止`（同 rs-diff 的 TS 一侧）
+/// 绑定表摘要：按模型 JSON 的路径，`路径|槽位` → `标签@起-止`
 fn bindings_of(v: &Value, s: &dolce_model::xmlsurface::Surface, path: &str, out: &mut serde_json::Map<String, Value>) {
     match v {
         Value::Array(a) => {
@@ -277,7 +277,7 @@ fn probe_line_starts(s: &Song) -> Vec<ElementId> {
     out
 }
 
-/// 第 5 步投影的摘要（口径见 dev `rs-diff.mjs project`）
+/// 第 5 步投影的摘要
 pub fn project_digest(doc: &ScoreDoc) -> Value {
     use dolce_model::breaks::*;
     use dolce_model::toxml::{score_doc_to_music_xml, ToXmlOptions};
@@ -348,15 +348,15 @@ pub struct EditScript {
     /// `text` 是 ScoreDoc 的 JSON（文本来源，没有表层）而不是 MusicXML
     #[serde(default)]
     json: bool,
-    /// 动作后再比声部面板的视图与查询（`parts.ts`）
+    /// 动作后再比声部面板的视图与查询（`dolce_model::parts`）
     #[serde(default)]
     views: bool,
-    /// 提示键 → 文案模板（TS 那边当前语言的；缺省声部名等按它出字）
+    /// 提示键 → 文案模板（调用方当前语言的；缺省声部名等按它出字）
     #[serde(default)]
     texts: std::collections::HashMap<String, String>,
 }
 
-/// 编辑钩子外面套一层翻译（同 TS `modelMsgText`：`{name}` 按参数替换，参数里套的提示也翻）
+/// 编辑钩子外面套一层翻译（`{name}` 按参数替换，参数里套的提示也翻；同编辑器 `i18n/index.ts::modelMsgText`）
 struct TrHooks<'a> {
     inner: &'a mut dyn dolce_model::edit::EditHooks,
     texts: &'a std::collections::HashMap<String, String>,
@@ -407,7 +407,7 @@ impl dolce_model::edit::EditHooks for TrHooks<'_> {
     }
 }
 
-/// 声部视图与查询（口径见 dev `rs-diff.mjs parts`）
+/// 声部视图与查询
 fn parts_views(doc: &dolce_model::doc::ScoreDoc) -> Value {
     use dolce_model::parts::*;
     let plain = |d: &dolce_model::doc::ScoreDoc| {
@@ -423,7 +423,7 @@ fn parts_views(doc: &dolce_model::doc::ScoreDoc) -> Value {
     })
 }
 
-/// 第 6 步编辑的摘要（口径见 dev `rs-diff.mjs edit`）：载入 MusicXML（带表层）→ 逐条执行 → 每步结果 + 最后的模型与写出
+/// 第 6 步编辑的摘要：载入 MusicXML（带表层）→ 逐条执行 → 每步结果 + 最后的模型与写出
 pub fn edit_digest(text: &str, script: &EditScript) -> Value {
     use dolce_model::edit::*;
     let (mut doc, mut surface) = if script.json {

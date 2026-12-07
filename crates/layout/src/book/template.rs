@@ -1,7 +1,7 @@
 //! 成书那一路的模板件：模板排版结果 → DrawList 图元，外加 `key-meter()` 组件
 //! （调号 + 叠排拍号 + 避让首行）。模板排版本身在 `dolce_engrave::style::template`。
 //!
-//! [`BookRegionEnv`] 是 dev `rebuild.mjs::regionEnv` 那份环境（字段经 `songFields(undefined, fields)`、字号取本曲回传或样式表、
+//! [`BookRegionEnv`] 是成书模板区域的排版环境（字段只查 `fields`、不查曲子模型，字号取本曲回传或样式表、
 //! 书级量字、`key-meter` 组件），整本那一层（`rebuild`）与对拍共用。
 
 use crate::book::draw::DrawItem;
@@ -86,11 +86,11 @@ impl KeyMeterComponent<'_> {
     }
 }
 
-/// 成书模板排版的环境（dev `rebuild.mjs::regionEnv`）
+/// 成书模板排版的环境
 pub struct BookRegionEnv<'a> {
     pub style: &'a Value,
     pub measure: &'a dyn BookMeasure,
-    /// `songFields(undefined, fields)` 的 `fields`
+    /// 字段取值表（`song_field(None, …)` 的 `extra`）
     pub fields: IndexMap<String, Option<FieldExtra>>,
     pub page_no: f64,
     /// 版心左右缘

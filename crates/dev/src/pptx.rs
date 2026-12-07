@@ -1,5 +1,5 @@
 //! `dolce-dev pptx --in=<料.json> --out=<x.pptx> [--bravura=public/redist/Bravura.otf]`：场景 → `.pptx`（`dolce_layout::export::pptx`）。
-//! 料是 `PptxInput`（`{pages: [场景页], stackGap, pageWidth, pageHeight, bg, metrics}`，TS `editor/pptxexport.ts::pptxInput` 拼）。
+//! 料是 `PptxInput`（`{pages: [场景页], stackGap, pageWidth, pageHeight, bg, metrics}`，编辑器 `editor/pptxexport.ts::pptxInput` 拼）。
 
 use std::sync::Arc;
 

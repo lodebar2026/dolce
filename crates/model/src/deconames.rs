@@ -1,4 +1,4 @@
-//! 音符记号的别名表（TS 侧同口径的另一份 `src/model/deconames.ts`）。123 的 `!xx!` 几种记法都认：文本谱的拼音短名、ABC 名、
+//! 音符记号的别名表（编辑器侧 `src/model/deconames.ts` 是同口径的另一份，改表两边一起改）。123 的 `!xx!` 几种记法都认：文本谱的拼音短名、ABC 名、
 //! MusicXML 元素名、中文名、Muse `.jcx` 的大写名。模型里原名照存，用的地方先归一到文本谱的 `&xx` 短名。
 
 /// 短名 → 别名。别名里的拉丁字母不分大小写。
@@ -29,7 +29,7 @@ const ALIASES: &[(&str, &[&str])] = &[
 ];
 
 fn lookup(name: &str) -> Option<&'static str> {
-    // 与 TS 建表次序相同：同一个键后写的覆盖先写的（表里没有重名，次序不影响结果）
+    // 顺序扫全表：同一个名字后命中的覆盖先命中的（表里没有重名，次序不影响结果）
     let mut hit = None;
     for (key, names) in ALIASES {
         if *key == name || names.iter().any(|n| n.to_lowercase() == name) {

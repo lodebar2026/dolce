@@ -1,4 +1,4 @@
-//! **简谱语义层**（TS 侧同口径的另一份 `src/model/jianpu.ts`）：从 `ScoreDoc` 取简谱要印的派生量——唱名与八度点、相对调号的临时记号
+//! **简谱语义层**（编辑器侧 `src/model/jianpu.ts` 是同口径的另一份，两边改要一起改）：从 `ScoreDoc` 取简谱要印的派生量——唱名与八度点、相对调号的临时记号
 //! （小节内延续）、减时线/增时线/附点、和弦原文、谱表上下文、旋律取音。
 //!
 //! ## 为什么单独一层
@@ -68,7 +68,7 @@ pub fn acc_by_offset(o: f64) -> Option<Accidental> {
     })
 }
 
-/// `OFFSET_BY_ACC[acc]`：认不得的记号名取不到（undefined）
+/// 记号 → 相对调号的半音偏移；认不得的记号名给 None
 pub fn offset_by_acc(a: &Accidental) -> Option<f64> {
     match a {
         Accidental::DoubleFlat => Some(-2.0),
@@ -83,12 +83,12 @@ pub fn offset_by_acc(a: &Accidental) -> Option<f64> {
 /// 一小节里（一条谱表上）**按唱名延续**的临时记号状态（简谱口径，升降号相对调号）。
 #[derive(Clone, Debug, Default)]
 pub struct AccidentalCarry {
-    /// 唱名 → 相对调号的半音偏移（None = TS 存进去的 `undefined`：认不得的记号名）
+    /// 唱名 → 相对调号的半音偏移（None = 认不得的记号名，取值时按 0 算）
     offsets: HashMap<NumKey, Option<f64>>,
 }
 
 impl AccidentalCarry {
-    /// `this.offsets.get(n) ?? 0`
+    /// 这一唱名延续的偏移；没记过或认不得的按 0
     fn get(&self, n: f64) -> f64 {
         self.offsets.get(&NumKey::new(n)).copied().flatten().unwrap_or(0.0)
     }
@@ -123,7 +123,7 @@ impl AccidentalCarry {
     /// 度数（带面上的记号）→ 音高，并更新延续状态。
     pub fn pitch(&mut self, degree: &Degree, key: &Key) -> Pitch {
         if let Some(acc) = &degree.accidental {
-            // `OFFSET_BY_ACC[acc]` 取不到时 TS 存 undefined
+            // 认不得的记号名取不到偏移：记 None（取值按 0）
             match offset_by_acc(acc) {
                 Some(0.0) => {
                     self.offsets.remove(&NumKey::new(degree.number));

@@ -2,7 +2,7 @@
 //!
 //! 经排版行视图（[`crate::view::slots::doc_view`]）读，和简谱档谱面、简谱输入模型是同一批行。小节序列一份三用：
 //! 断句输入（[`phrase_part_of_song`]）、试听 / 演唱顺序（[`crate::view::playsong`]）、`.jpwabc` 写出端输入（`dolce-model::formats::jpw::input`）。
-//! **口径逐条同 `jianpuinput.ts::rowsPart`**（`forExpanded` 那一份：带歌词的声部当主旋律、同号歌词顺延）。
+//! **口径逐条同编辑器侧简谱输入模型 `src/jianpu/jianpuinput.ts::rowsPart`**（`forExpanded` 那一份：带歌词的声部当主旋律、同号歌词顺延），两边同步改。
 
 use std::collections::{HashMap, HashSet};
 
@@ -198,7 +198,7 @@ pub fn marks_at(marks: &[Mark], index: i64, kind: MarkType) -> impl Iterator<Ite
     marks.iter().filter(move |m| m.kind == kind && (m.start == index || m.end == index))
 }
 
-/// 同 `jianpuinput.ts::marksEdgeAt`：跨行的续接端不是真端点。
+/// 跨行的续接端不是真端点（与 `src/jianpu/jianpuinput.ts::marksEdgeAt` 同口径）。
 pub fn edge_at(marks: &[Mark], index: i64, kind: MarkType) -> (bool, bool) {
     let starts = marks_at(marks, index, kind).any(|m| m.start == index && m.continuation_from_previous != Some(true));
     let ends = marks_at(marks, index, kind).any(|m| m.end == index && m.continuation_to_next != Some(true));
@@ -256,7 +256,7 @@ pub struct PitchCtx {
 }
 
 /// 一个声部的曲行 → 小节序列与跳转记号。`song`：行视图那首曲子在模型里的样子（`refs` 指它）。
-/// `renumber_verses` 同 `jianpuinput.ts::rowsPart`（投影档那一份才顺延同号歌词）。
+/// `renumber_verses`：投影档才顺延同号歌词（与 `src/jianpu/jianpuinput.ts::rowsPart` 同口径）。
 pub fn build_measures(song: &Song, lines: &[&RowView], renumber_verses: bool, mut pitch: Option<PitchCtx>) -> ViewResult<(Vec<MeasureOut>, Vec<JumpOut>)> {
     let mut measures: Vec<MeasureOut> = vec![];
     let mut jumps: Vec<JumpOut> = vec![];

@@ -1,11 +1,11 @@
-//! jianpu-ly 的**词法与装配**（TS 门面 `src/jly/fromjly.ts`）。
+//! jianpu-ly 的**词法与装配**（门面 `src/jly/fromjly.ts`）。
 //!
 //! 目标语法 = 上游 jianpu-ly README（v1.890）。与 123 的关键差异：词内顺序无关（`#1`=`1#`、`s1`=`1s`）、
 //! 时值是字母（`s` `q` `d` `h`，或 `\` `\\`）、连音 `3[ … ]`。本版不收的写法一律进 [`JlyLosses`] → 诊断，不静默丢。
 //!
-//! 位置一律按 UTF-16 码元（行、列、全文偏移），同 TS。行内按码元切词，词本身转成 Rust 字符串判断
+//! 位置一律按 UTF-16 码元（行、列、全文偏移）。行内按码元切词，词本身转成 Rust 字符串判断
 //! （语法字符都在 ASCII；孤立代理经 `from_utf16_lossy` 成 U+FFFD，已知出入）。
-//! TS 靠对象引用串起来的「上一个和弦」「歌词位置」改记位置（声部、小节、元素下标）：小节与元素在读的过程中只往后追加，
+//! 「上一个和弦」「歌词位置」记位置（声部、小节、元素下标）：小节与元素在读的过程中只往后追加，
 //! 下标稳定；小节反复的展开在歌词对位之后才做。
 //!
 //! 读入口径与写出端（`emit.rs` 文件头的四条）同一套：歌词位置 = 发音的和弦（休止、倚音跳过）；`""` 与 `_` / `\skip` 是空位；
@@ -107,7 +107,7 @@ fn acc_of(s: &str) -> Option<Accidental> {
     }
 }
 
-/// 跳转记号裸词（`tojly.ts::BARE_DIRECTION`：`/^(Fine|D\.?C\.?|Segno|ToCoda|D\.?S\.?)$/i`）。写出端迁过来时共用
+/// 跳转记号裸词（`/^(Fine|D\.?C\.?|Segno|ToCoda|D\.?S\.?)$/i`），读入端与写出端共用
 pub fn is_bare_direction(word: &str) -> bool {
     let w = word.to_ascii_lowercase();
     matches!(w.as_str(), "fine" | "segno" | "tocoda") || {
@@ -142,7 +142,7 @@ fn canonical_jump(word: &str) -> String {
     }
 }
 
-/// 规范词 → 小节线记号短名（`Barline.ornaments`）；不在表里的（如 `D.C` 少一个点）TS 落成 `fine`，照搬
+/// 规范词 → 小节线记号短名（`Barline.ornaments`）；不在表里的（如 `D.C` 少一个点）落成 `fine`
 fn jump_short(text: &str) -> &'static str {
     match text {
         "Fine" => "fine",
@@ -169,7 +169,7 @@ impl JlyLosses {
             self.seen.push((what, raw.into(), span));
         }
     }
-    /// 给人看的清单：每条是 `diag.jly.example { what, raw }`（TS `list()` 当场出字，这里只给键，门面按界面语言出字）
+    /// 给人看的清单：每条是 `diag.jly.example { what, raw }`（只给键，门面按界面语言出字）
     pub fn list(&self) -> Vec<Msg> {
         self.seen.iter().map(|(what, raw, _)| Msg::new("diag.jly.example").arg("what", what.clone()).arg("raw", raw.as_str())).collect()
     }
@@ -964,7 +964,7 @@ fn syllables_of(body: &str, han: bool) -> Vec<Option<JlySyllable>> {
 #[derive(Clone, Debug, Serialize)]
 pub struct JlyParse {
     pub doc: ScoreDoc,
-    /// 本版不收的东西，每条 `diag.jly.example { what, raw }`（TS 是当场出好的文字）
+    /// 本版不收的东西，每条 `diag.jly.example { what, raw }`
     pub losses: Vec<Msg>,
     pub unknown: Vec<String>,
 }
@@ -1021,7 +1021,8 @@ fn tuplet_normal(n: f64) -> f64 {
     p
 }
 
-/// `Object.prototype` 上的名字（TS 拿对象字面量当表查 `map[st]`，碰到这些名字算「查到了、什么都不设」）
+/// `Object.prototype` 上的名字（`constructor`、`toString`…）：小节线词查表时碰到这些也算「查到了、什么都不设」，不报丢失
+/// （JS 拿对象字面量当表查留下的口径，保留）
 fn is_proto_key(s: &str) -> bool {
     matches!(
         s,
@@ -1073,7 +1074,7 @@ struct ChordTok {
     whole: Option<f64>,
 }
 
-/// 读的过程中的状态（TS 的闭包变量）
+/// 读的过程中的状态
 struct St {
     loss: JlyLosses,
     unknown: Vec<String>,

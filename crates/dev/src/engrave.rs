@@ -1,8 +1,8 @@
-//! `dolce-dev engrave-check <cases.jsonl> <measure.jsonl>`：图元层迁 Rust（L2）的对拍。
-//! 夹具由 dev `engrave-rs-diff.mjs` 让 TS（`src/engrave/`）逐元素现算；这里在量字回放下用 `dolce-engrave` 重算，
+//! `dolce-dev engrave-check <cases.jsonl> <measure.jsonl>`：图元层对期望的核对。
+//! 夹具逐元素一条，原先由 TS 实现现算导出；TS 实现与导出端已删，现在没有新用例可喂，只剩同格式旧用例可复核。这里在量字回放下用 `dolce-engrave` 重算，
 //! 场景节点先读进 [`Node`] 再写回（两边同一口径），然后逐字段比：结构（键、类型、串、布尔、数组长）要一样，数差 ≤ 1e-6。
 //!
-//! 用例种类（`kind`）与参数（`a`，TS 原字段名）见脚本；非有限数在 JSON 里写成 `"NaN"` / `"Inf"` / `"-Inf"`。
+//! 用例种类（`kind`）与参数（`a`，驼峰字段名）见下面 `run` 的分派；非有限数在 JSON 里写成 `"NaN"` / `"Inf"` / `"-Inf"`。
 
 use crate::layout::{flag, lines, positional, show_n};
 use dolce_engrave as el;
@@ -94,7 +94,7 @@ fn orect(r: Option<Rect>) -> Value {
 fn p2(p: Point) -> Value {
     json!([n(p.x), n(p.y)])
 }
-/// 场景节点：先定盒（TS 的 `bound` 是取时现算），再写成 JSON
+/// 场景节点：先定盒（期望里的盒是现算好的），再写成 JSON
 fn node(mut nd: Node, env: &Env) -> Value {
     freeze(&mut nd, env);
     serde_json::to_value(&nd).expect("节点可序列化")
@@ -705,7 +705,7 @@ pub fn engrave_check(args: &[String]) -> i32 {
         match (&got, case.get("error").and_then(Value::as_str), case.get("expect")) {
             (Ok(v), None, Some(want)) => diff("", &canon(want), v, &mut d),
             (Err(e), Some(want), _) => {
-                // TS 抛的是 JS 运行时报错原文，Rust 报自己的；两边都报错即算一致
+                // 期望里是 JS 运行时报错原文，Rust 报自己的；两边都报错即算一致
                 let _ = (e, want);
             }
             (Ok(v), Some(want), _) => d.skeleton.push(format!("TS 报错「{want}」，Rust 得 {}", short(Some(v)))),

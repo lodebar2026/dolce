@@ -1,5 +1,5 @@
 //! Muse .jcx 字节编解码（`dolce_model::formats::jcxcodec`）的 wasm 绑定。码表占体积，单出一份按需载入：
-//! 网页开机后空闲时预取（`common/jcx.ts::loadJcx`），开 / 存 .jcx 前兜底等它；Node 由 `cli/dolcewasm.node.ts` 同步载。
+//! 网页开机后空闲时预取（`common/jcx.ts::preloadJcx`），开 / 存 .jcx 前兜底等它（`ensureJcx`）；Node 由 `cli/dolcewasm.node.ts` 同步载。
 
 use wasm_bindgen::prelude::*;
 

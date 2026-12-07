@@ -1,5 +1,5 @@
-//! `dolce-dev book-meta-check <cases.jsonl> --measure=<book-measure.jsonl>`：成书（L6）书级元数据与书籍样式统计迁 Rust 的对拍。
-//! 用例由 dev `book-meta-rs-diff.mjs` 让 TS 现算（`src/cli/bookmetaref.ts::bookMetaCases`）；这里用 `dolce-layout::book` 的
+//! `dolce-dev book-meta-check <cases.jsonl> --measure=<book-measure.jsonl>`：成书书级元数据与书籍样式统计对期望的核对。
+//! 用例原先由 TS 实现现算导出；TS 实现与导出端已删，现在没有新用例可喂，只剩同格式旧用例可复核。这里用 `dolce-layout::book` 的
 //! `meta` / `stats` 重算逐字段比（比法同 `jianpu-check`：骨架一致、数差 ≤ 1e-6）。
 //!
 //! 用例种类（`kind`）：
@@ -36,7 +36,7 @@ fn to_json<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_value(v).expect("可序列化")
 }
 
-/// 一页上所有的文字行（同 TS `pageRuns`）
+/// 一页上所有的文字行
 fn page_runs(spec: &PageSpec) -> Vec<&TextRun> {
     let mut out: Vec<&TextRun> = vec![];
     out.extend(spec.header.as_ref());
@@ -106,7 +106,7 @@ fn sample_opt(c: &Value) -> SampleOptions {
     SampleOptions { from_page: c["fromPage"].as_f64(), to_page: c["toPage"].as_f64() }
 }
 
-/// 现算一档；`Err` 是 TS 侧会抛出的那类报错原文
+/// 现算一档；`Err` 是报错原文（与用例的 `error` 比）
 fn run(c: &Value, book: &Book, measure: &ReplayBookMeasure) -> Result<Value, String> {
     let table = &book.table;
     let ov_fn = |key: &str, cur: &str| table.get(key).cloned().or_else(|| (cur != UNREAD).then(|| cur.to_string()));

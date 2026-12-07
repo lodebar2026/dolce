@@ -1,4 +1,4 @@
-//! ABC 家族的写出端（TS 门面 `src/abcfamily/emit.ts`）：`ScoreDoc` → 123 / ABC / Muse `.jcx` 文本。
+//! ABC 家族的写出端（门面 `src/abcfamily/emit.ts`）：`ScoreDoc` → 123 / ABC / Muse `.jcx` 文本。
 //!
 //! 三种方言只有音乐体的写法不同，字段头、声部、歌词对位、小节线与房号、Mark 索引、符杠分组、`I:` 扩展共用；
 //! 方言的回答（一个音怎么写、休止怎么写、时值怎么写、调号怎么写…）按 `Dialect` 分支，见「方言钩子」一节。
@@ -191,7 +191,7 @@ fn muse_join(text: &str) -> String {
         .join("~")
 }
 
-/// 一个系统（第 `from`–`to` 小节）的歌词行（同 `emit.ts::lyricLines`）。**逐个对位格走、空位补跳音符**；
+/// 一个系统（第 `from`–`to` 小节）的歌词行。**逐个对位格走、空位补跳音符**；
 /// 段号由 `w:` 的出现顺序定，中间没词的段写空 `w:` 顶住、尾部没词的不写
 pub fn lyric_lines(
     part: &Part,

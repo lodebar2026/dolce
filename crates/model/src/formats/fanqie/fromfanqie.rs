@@ -13,7 +13,7 @@
 //!
 //! 行结构：一个 `VoiceGroup` 是一个系统。每个声部在该组那一行的**首小节**上挂 `print.newSystem` + `print.system`（组序号）。
 //!
-//! TS 靠对象引用的几处改成：歌词宿主记（行内第几小节, 第几个元素, 第几条增时线）；房号起点那条小节线临时借 `_oid`
+//! 跨处引用一律记位置：歌词宿主记（行内第几小节, 第几个元素, 第几条增时线）；房号起点那条小节线临时借 `_oid`
 //! 认（声部第几小节 + oid），转完清掉；跨行弧线的待合并队列记 `out` 里的下标（起点在上一行行尾的那条未落地，单独放着）。
 
 use super::ast::{
@@ -32,7 +32,7 @@ use crate::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// 房号 start/stop 的配对号：与 TS 一样是进程级计数（对拍时按文档归一）
+/// 房号 start/stop 的配对号：进程级计数（同一进程里读几份文档号会接着往上数；号只用来配对，比较模型时要按文档归一）
 static VOLTA_PAIR: AtomicU32 = AtomicU32::new(0);
 
 fn from_fanqie_barline(el: &BarlineElement) -> Barline {
@@ -210,7 +210,7 @@ struct LineResult {
     length: usize,
 }
 
-/// 承接前音时要看的那几样（TS 存整个和弦对象，只读这几样）
+/// 承接前音时要看的那几样
 #[derive(Clone)]
 struct LastChord {
     notes: Vec<Note>,
@@ -224,13 +224,13 @@ struct Carry {
     last: Option<LastChord>,
     /// 首调号的 fifths（`"k:2"` 按它换算）
     home: f64,
-    /// 小节线上 `"k:…"` 定下的新调号（带序号：TS 比对象身份），落到线后那个小节
+    /// 小节线上 `"k:…"` 定下的新调号（带序号：按序号认是不是同一个调号），落到线后那个小节
     key: Option<(u32, Option<Key>)>,
 }
 
 struct Conv {
     ids: IdGen,
-    /// 调号对象的序号（代 TS 的对象身份）
+    /// 调号的序号（认同一个调号用）
     key_serial: u32,
     /// 临时借给小节线的 `_oid`
     bar_oid: u32,
@@ -869,7 +869,14 @@ fn apply_volta(r: &LineResult, m: &FanqieMark, measures: &mut [Measure], base: u
     }
 }
 
-/// 多声部里的隐藏休止 `8`/`9` 是不是**不占时值的占位**（`Chord.placeholder`）。判据见 TS 同名函数的注释。
+/// 多声部里的隐藏休止 `8`/`9` 是不是**不占时值的占位**（`Chord.placeholder`）。
+///
+/// 四声部本里下面的声部常写 `3 8 -`：女高这里唱两个字，这一声部只有一个长音，`8` 垫一格好挂字，后面的 `-` 延的是 `3`。
+/// 照占一拍读，这一声部就比女高多出几拍，简谱档按拍位对声部（`dolce_layout_jianpu::place::spacing::place_columns` 同拍位归一列）时后面的音全错开。
+/// 判据按整声部的总时值，每个声部有两种读法：照占一拍读、不算占位那一拍。第一声部自己也会垫（别的声部音多的地方），
+/// 所以先定全曲总时值取第一声部的哪种读法——哪种能让更多的声部（任一读法）对上就取哪种，一样多取占一拍的
+/// （各声部都垫着同样几拍的弱起，是真不出声的休止）。定了之后逐声部：照占一拍读对得上的不动；对不上、不算那一拍正好对上的，
+/// 这一声部的隐藏休止全记成占位；两样都对不上的不动。
 fn mark_placeholders(song: &mut Song) {
     if song.parts.len() < 2 {
         return;

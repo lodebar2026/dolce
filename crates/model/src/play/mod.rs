@@ -10,8 +10,8 @@
 //! - [`timeline`]：按演唱顺序展开的发声音符、光标锚点、节拍器、拍号调号变化点
 //! - [`midi`]：标准 MIDI 文件（format 1）
 //!
-//! 与 TS 的口径：`Math.round` / 稳定排序 / `Map` 与 `Set` 的插入次序一律照搬（`crate::base::js`）；
-//! TS 里会抛错的输入（没有和弦的小节取时值、越界取小节）这里回 `Err`，由 TS 侧照样抛出。
+//! 数值与次序口径：`Math.round` / 稳定排序走 `crate::base::js`，表与集合一律按插入次序（同 JS 的 `Map` / `Set`）；
+//! 坏输入（没有和弦的小节取时值、越界取小节）回 `Err`，门面（`src/score/play.ts`）照样抛出。
 
 pub mod applybreaks;
 pub mod jppitch;
@@ -22,7 +22,7 @@ pub mod playorder;
 pub mod timeline;
 pub mod walk;
 
-/// TS 那边会抛错的情形（消息只给开发者看，界面上不显示）。
+/// 推不下去的坏输入（门面抛出；消息只给开发者看，界面上不显示）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayError(pub String);
 

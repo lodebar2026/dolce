@@ -1,8 +1,8 @@
 //! 排版的几何地基。
 //!
-//! 口径与 TS 逐字相同要守的几处：
+//! 要守的几处口径（页面树的盒与 SVG 数字都按它出，改了先回归）：
 //! - [`Rect::union`]：自己是空盒（`left >= right || top >= bottom`）时直接取对方，**不**取并——
-//!   零高的墨迹盒（一道横线）与别的盒合并时会被整个丢掉，TS 就是这样，照搬；
+//!   零高的墨迹盒（一道横线）与别的盒合并时会被整个丢掉；
 //! - [`Matrix33`] 行主序 9 元（`scaleX skewX transX / skewY scaleY transY / 0 0 1`），
 //!   `isIdentity` 只看前 6 元，`toSvg` 按 `a b c d e f` 次序写、数按 JS `String(number)`；
 //! - 颜色是 ARGB 整数，按 `>>>` 取各分量（负数、超 2^32 的都按 ToUint32 回绕）。
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 mod pathbounds;
 pub use pathbounds::path_bounds;
 
-/// `Math.fround`：取到最近的 f32 再回 f64（原生量字的结果都过一道，同 TS `f32`）。
+/// `Math.fround`：取到最近的 f32 再回 f64（原生量字的结果都过一道，与浏览器 canvas 量字回的 f32 精度对齐）。
 #[inline]
 pub fn fround(x: f64) -> f64 {
     x as f32 as f64
@@ -83,7 +83,7 @@ impl Rect {
     pub fn height(&self) -> f64 {
         self.bottom - self.top
     }
-    /// `left >= right || top >= bottom`（NaN 不算空，同 TS）
+    /// `left >= right || top >= bottom`（NaN 不算空）
     pub fn is_empty(&self) -> bool {
         self.left >= self.right || self.top >= self.bottom
     }

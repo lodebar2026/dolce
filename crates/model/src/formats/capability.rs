@@ -1,7 +1,7 @@
-//! **格式能力表**：每种目标格式装得下什么（TS 门面 `src/convert/capability.ts`）。
+//! **格式能力表**：每种目标格式装得下什么（门面 `src/convert/capability.ts`）。
 //!
-//! 另存为别的格式之前，算出「这份文档里用到、但目标格式装不下」的东西列给用户（`editor/dialogs.ts::showConfirmDialog`）。
-//! 名字与排序（按界面语言）留在 TS 门面 `convert/capability.ts`。
+//! 另存为别的格式之前，算出「这份文档里用到、但目标格式装不下」的东西列给用户（`src/editor/dialogs.ts::showConfirmDialog`）。
+//! 名字与排序（按界面语言）在门面。
 //!
 //! 表里的内容不是凭空写的，每一条都来自既有的实测与各模块文档的「已知限制」：
 //!
@@ -28,7 +28,7 @@ use crate::{BeamVal, BreakKind, Element, Key, Mark, MarkType, ScoreDoc, Song, Sp
 
 macro_rules! features {
     ($($v:ident = $s:literal),* $(,)?) => {
-        /// 一项「文档里可能用到、格式可能装不下」的特性（名字同 TS `Feature`）
+        /// 一项「文档里可能用到、格式可能装不下」的特性（名字与门面 `src/convert/capability.ts` 的 `Feature` 一一对应，增删两边同步）
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum Feature { $($v),* }
         impl Feature {
@@ -85,7 +85,7 @@ impl TargetFormat {
 
 use Feature as F;
 
-/// 文本谱两种方言都装不下的。依据见 `fanqie/tofanqie.ts` 开头与 `docs/模块/源格式-文本谱.md` 的已知限制：
+/// 文本谱两种方言都装不下的。依据见写出端 [`crate::formats::fanqie::emit`] 模块头与 `docs/模块/源格式-文本谱.md` 的已知限制：
 /// 样式表引用、演唱顺序、扩展 meta 没有字段可落（文本谱只有按位置的 XL/XR/TL/TR/BL/BC/BR，不往里猜）；
 /// 音符堆（和音）只写简谱印的那个音（同谱表的第二声部写 `{dsb…}` 并排块，写得出）；弧线与多连音共用一个先开先闭的括号队列。
 const FANQIE_GONE: &[Feature] = &[
@@ -145,12 +145,12 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         ],
         // 文本谱：投影档谱面不画和弦 / 力度 / 多声部，但文本谱**原文**装得下和弦、力度（`&f`、`<`…`!`）——
         // 这里算的是「另存为之后还在不在」，所以按解析器的能力写。
-        // 番茄另外没有页眉页脚与版面指令字段（写了会被嗅探成诗歌本，见 `fanqie/dialect.ts::EmitStyle.pageFields`）；
+        // 番茄另外没有页眉页脚与版面指令字段（写了会被嗅探成诗歌本，见 [`crate::formats::fanqie::dialect::EmitStyle::page_fields`]）；
         // 番茄的调号字段 `D:` 只有音名、没有主音唱名（诗歌本的 `6=E4/4` 写得出）；
-        // 只罩一小节的房 `]/` 不生效、照样封口（番茄官方，`fanqie/dialect.ts::openVoltaNeedsTwoMeasures`）
+        // 只罩一小节的房 `]/` 不生效、照样封口（番茄官方，[`crate::formats::fanqie::dialect::DialectSpec::open_volta_needs_two_measures`]）
         TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], XML_ONLY],
         TargetFormat::Shige => &[FANQIE_GONE, XML_ONLY],
-        // jianpu-ly 装不下什么，依据 `docs/格式/jianpu-ly.md` 与 `tojly.ts` 的 `warnings`：
+        // jianpu-ly 装不下什么，依据 `docs/格式/jianpu-ly.md` 与写出端（[`crate::formats::jly::emit`]）的 `warnings`：
         //   · 多声部 / 多曲只写第一路（`NextScore` 本版不写）；扩展 meta、纸、样式表、页面文字没有字段；
         //   · 演唱顺序只认跳转裸词（`Fine`/`DC`/`Segno`/`ToCoda`），`playOrder` 的自定义跳转写不出；
         //   · 演奏法（`articulations` 里不是力度名的那批）、拉丁歌词的连字符（`syllabic`）写不出；
@@ -226,7 +226,7 @@ fn irregular_beams(song: &Song) -> bool {
             }
             let size = beat_group_size(time.beats, time.beat_type);
             let mut end = 0.0;
-            // 各声部：上一个连杠音的拍号（组号 TS 记了但不比）
+            // 各声部：上一个连杠音的拍号（只比拍号，不比组号）
             let mut prev: Vec<(f64, f64)> = vec![];
             for el in &m.elements {
                 let (onset, dur) = match el {
@@ -486,7 +486,7 @@ pub fn features_used(doc: &ScoreDoc, surface: Option<&Surface>) -> Vec<Feature> 
     used
 }
 
-/// 存成 `target` 会丢掉什么 = 用到的 ∖ 目标装得下的（按发现的先后；TS 门面按名字排）
+/// 存成 `target` 会丢掉什么 = 用到的 ∖ 目标装得下的（按发现的先后；门面再按名字排）
 pub fn plan_save(doc: &ScoreDoc, target: TargetFormat, surface: Option<&Surface>) -> Vec<Feature> {
     let gone = gone(target);
     features_used(doc, surface).into_iter().filter(|f| gone.contains(f)).collect()

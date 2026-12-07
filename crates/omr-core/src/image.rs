@@ -1,4 +1,4 @@
-//! 图像与矩形的基本类型（对应 `src/omrkit/types.ts` 的 `Binary` / `Rect`）。
+//! 图像与矩形的基本类型（`Binary` / `Rect`）。
 use serde::{Deserialize, Serialize};
 
 /// 二值图：1 = 墨，0 = 底。行主序，`data.len() == w * h`。

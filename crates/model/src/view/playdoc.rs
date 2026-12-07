@@ -154,7 +154,7 @@ pub(crate) fn cursor_at(m: &Measure, d: &Direction) -> Fraction {
     Fraction::int(end)
 }
 
-/// 同 `parseSound`（速度除外）。TS 以这次新建的落点对象为键：同一处几个跳转只占一条、取最后设的
+/// 读 `<sound>` 上的跳转（速度另由 [`tempo_of_doc`] 取）。同一处几个跳转只占一条、取最后设的
 fn add_sound(pd: &mut PlayData, d: &Direction, tick: TimePosition) {
     let s = d.sound.as_ref().unwrap();
     if let Some(c) = &s.coda {

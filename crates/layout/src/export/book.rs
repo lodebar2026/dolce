@@ -1,5 +1,5 @@
-//! 成书：DrawList（`crate::book::draw`）→ PDF，与书级量字（[`BookMeasure`] 的原生实现）。取代 dev 的
-//! `pdfwrite.mjs` / `textmetrics.mjs` / `fontres.mjs`——**量字与落字读同一份字体、同一个挤压**（`compress_run` 半身档），
+//! 成书：DrawList（`crate::book::draw`）→ PDF，与书级量字（[`BookMeasure`] 的原生实现）。
+//! **量字与落字读同一份字体、同一个挤压**（`compress_run` 半身档），
 //! 折行拿的宽与画出来的宽才一致。
 //!
 //! 字体：BookStyle 的 `fonts`（`{family, file?, face?, mode?}`）逐个解析——给了文件读文件（`.ttc` 按 `face` 取子字体：
@@ -214,7 +214,7 @@ impl BookFonts {
         self.fonts[fi].face.face.has(ch)
     }
 
-    /// 量字口径的选字：链上第一个有这个字的，都没有退主字体（`textmetrics.mjs::fontFor`）
+    /// 量字口径的选字：链上第一个有这个字的，都没有退主字体
     fn measure_font(&self, role: &str, ch: char) -> Option<usize> {
         let chain = self.chain(role);
         chain.iter().copied().find(|&i| self.has(i, ch)).or(chain.first().copied())
@@ -242,7 +242,7 @@ impl BookFonts {
         Some(Ink { left: i.left * size, top: i.top * size, right: i.right * size, bottom: i.bottom * size })
     }
 
-    /// 一段字挤压后的逐字笔位与总宽（`textmetrics.mjs::run`；半身档，挤压量受实际留白封顶）
+    /// 一段字挤压后的逐字笔位与总宽（半身档，挤压量受实际留白封顶）
     fn run(&self, role: &str, chars: &[&str], size: f64) -> (Vec<f64>, f64) {
         let first = |s: &str| s.chars().next().unwrap_or(' ');
         let adv = |s: &str| {

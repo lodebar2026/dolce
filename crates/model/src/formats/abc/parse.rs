@@ -1,4 +1,4 @@
-//! ABC 家族文本 → `ScoreDoc`（TS 门面 `src/abcfamily/parse.ts`）。规范见 `docs/格式/123格式.md`，方言差异总表见 `docs/模块/源格式-abc家族.md`。
+//! ABC 家族文本 → `ScoreDoc`（门面 `src/abcfamily/parse.ts`）。规范见 `docs/格式/123格式.md`，方言差异总表见 `docs/模块/源格式-abc家族.md`。
 //!
 //! 分工：词法在 `lex`，字段与指令在 `fields`，**本文件只做组装**——小节切分、时值累计、符杠分组、Mark 配对、歌词对位。
 //! 认不出的东西一律报诊断继续往下；ABC 读崩或一个音都没读出时由编辑器报「ABC 解析失败」，不回落到别的读法。
@@ -39,7 +39,7 @@
 //!   增时线宿主与符杠分组，开着的弧 / 多连音报诊断后丢掉。小节内起点到投影时才算（`xmlproject`），分支不等长由 `beatcheck` 逐分支报。
 //! - **`%%sing`** 先收着，整首读完、段落标记都落位后才查段名（`fields::parse_sing`），落成 `Song.singOrder`；`%%layout` 读成 `Song.layouts`。
 //!
-//! TS 靠对象身份串起来的几处在这里改成按号找：和弦按元素 id 在声部里倒着找（`find`），
+//! 跨处引用一律按号找：和弦按元素 id 在声部里倒着找（`find`），
 //! 换行记在哪一小节按「小节在声部里的下标」记（当前小节的下标就是它将来被推进去的位置），歌词块放在一张表里按下标引用。
 
 use super::abcpitch::resolve_abc_pitches;
@@ -172,7 +172,7 @@ struct PartBuild {
     arc_next: Option<(ElementId, SourceSpan)>,
     note_ties: Vec<NoteTie>,
     abc_tie: bool,
-    /// 分支号 → 存下的弧状态（按 TS `Map` 的插入次序）
+    /// 分支号 → 存下的弧状态（按插入次序）
     branch_arcs: Vec<(f64, BranchArcs)>,
     open_wedges: Vec<OpenMark>,
     wedge_close_next: Vec<(WedgeType, SourceSpan)>,

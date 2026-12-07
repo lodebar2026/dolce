@@ -11,7 +11,7 @@
 //! - `book-parts-check`：成书部件的对拍（见 `bookparts.rs`）。
 //! - `book-meta-check`：成书书级元数据与书籍样式统计的对拍（见 `bookmeta.rs`）。
 //! - `book-rebuild`：成书 B 路整本的对拍（见 `book.rs`）。
-//! - `book-draw-check`：成书（`browser.ts` / `songbook.ts`）的对拍（见 `bookdraw.rs`）；`songbook`：混排歌本整本排版（同文件）。
+//! - `book-draw-check`：成书（一首成页、混排歌本整本）的对拍（见 `bookdraw.rs`）；`songbook`：混排歌本整本排版（同文件）。
 //! - `book-pdf` / `book-measure-check` / `pdf-compare`：成书 DrawList → PDF、书级量字原生 ↔ 录制、两份 PDF 栅格比（见 `bookpdf.rs`）。
 //! - `pptx`：场景 → `.pptx`（见 `pptx.rs`）。
 //! - `font-probe` / `scene-pdf`：导出的字体样本验证、场景 → PDF 与旧链栅格比对（见 `export.rs`）。
@@ -72,7 +72,7 @@ fn main() {
     }
 }
 
-/// 序列化文本、`\0`、按文档序各元素的 `start-end,`（UTF-16）——与 `rs-diff.mjs` 的 TS 侧同口径。
+/// 序列化文本、`\0`、按文档序各元素的 `start-end,`（UTF-16）——与 wasm `xmlDigest` 同口径。
 fn xml_digest(d: &dolce_model::xml::XmlDoc) -> String {
     let mut h = Sha256::new();
     h.update(d.serialize().as_bytes());

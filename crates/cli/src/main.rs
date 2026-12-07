@@ -1,6 +1,6 @@
 //! `dolce`：悦谱的命令行。给人用的：识谱出各格式（`omr`，[`cli`]；第一个参数是选项或已有的文件 / 目录时也按识谱，兼容旧写法）、
 //! 格式转换与排版/MIDI 导出（`convert`，[`convert`]）、歌本切分（`split`）；
-//! 开发用的：批量识别出 JSON（`run`，私有仓库的自检脚本用）、识别一个文件（`recognize`）、
+//! 开发用的：批量识别出 JSON（`run`，仓库外的回归脚本用）、识别一个文件（`recognize`）、
 //! 五线谱会话（`session`）、回归（`regress`）。
 mod cli;
 mod convert;
@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "  dolce regress <jianpu|solo|chorus|vector|xinbian> [--only=子串] [--jobs=N] [--out=目录] [--ref=目录] [--web=目录] [--replay=目录] [--area=结构] [--judge-only] [--ocr-cache=文件]
-      跑识别（各曲并行）→ 产物落盘到 --out → 调私有仓库判分（solo-ops / chorus-ops 的 --from）→ 与 --ref 的 TS 基线逐曲比
+      跑识别（各曲并行）→ 产物落盘到 --out → 调私有仓库判分（solo-ops / chorus-ops 的 --from）→ 与 --ref 的基线逐曲比
       缺省：--out=../dev/data/rust-omr/runs/<档>，--ref=../dev/data/rust-omr/ref-c7c02820，--web=../web（判分脚本与 out/cli 所在的检出）
-      --replay：不识别，拷那个目录里同名的产物来判（拿 TS 归档自测回归流程）
+      --replay：不识别，拷那个目录里同名的产物来判（拿归档自测回归流程）
       --area：只比这一档的步数（结构 / 音符 / 记号 / 歌词 / 文字 / 页眉）；--judge-only：产物不动，只重新判分对比
   dolce recognize jianpu 文件 [--render] [--out=文件]
       识别一个简谱文件，打出行数、音数、小节数与满拍率；--render：PDF 页先用 PDFium 渲染再走像素路（对照纯矢量页那条路）
@@ -72,7 +72,7 @@ fn main() -> ExitCode {
             }
         },
         None | Some("-h" | "--help" | "help") => {
-            // 开发用的子命令只在仓库检出里列（分发包没有私有仓库，列了也跑不了）
+            // 开发用的子命令只在仓库检出里列（分发包里没有判分脚本与语料，列了也跑不了）
             let dev = if checkout("crates/cli").is_dir() { format!("\n开发用：\n{}{USAGE}", run::USAGE) } else { String::new() };
             eprintln!("用法：\n{}{}{}{dev}", cli::usage(), convert::usage(), split::USAGE);
             ExitCode::from(if args.is_empty() { 2 } else { 0 })
@@ -102,7 +102,7 @@ pub fn checkout(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(name)
 }
 
-/// 仓库同级目录：web 检出的父目录放着私有仓库 `dev/`。
+/// 仓库同级目录：web 检出的父目录下的路径（开发子命令找仓库外的判分脚本与数据用）。
 pub fn sibling(name: &str) -> PathBuf {
     checkout("..").join(name)
 }

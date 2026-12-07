@@ -5,11 +5,11 @@
 //! - 不合法就回 [`XmlError`]：标签不配对、没闭合、多个根、属性没引号或重名、属性值里有 `<`、不认得的实体。
 //! - 换行按 XML 规定归一（`\r\n`、`\r` → `\n`；属性值里的空白字符 → 空格）。
 //! - 每个读进来的元素记下它在原文里的区间 `start`/`end`（开标签的 `<` 到闭标签的 `>` 之后），**按 UTF-16 码元**
-//!   （与 TS 的字符串下标相同，`editor/sync.ts` 按它对原文位置）；新建、克隆的元素没有区间（-1）。
+//!   （与 JS 字符串下标相同，编辑器 `src/editor/sync.ts` 按它对原文位置）；新建、克隆的元素没有区间（-1）。
 //! - 树是 arena：节点按 [`NodeId`] 存在 [`Tree`] 里，摘下来的节点仍在 arena 里（可以再接回去）。
 //!
-//! 与 TS 的出入（JS 字符串能装、Rust `String` 装不了的）：数字实体指向代理区码位（`&#xD800;`）时 TS 得到孤立代理，
-//! 这里换成 U+FFFD；指向负数（`&#x-41;`，`parseInt` 认负号）时 TS 抛 `RangeError`，这里回 `XmlError`。
+//! Rust `String` 装不了的：数字实体指向代理区码位（`&#xD800;`）时换成 U+FFFD；
+//! 指向负数（`&#x-41;`，数字按 `parseInt` 认、认得负号）时回 `XmlError`。
 //!
 //! 序列化 [`Tree::serialize`] / [`XmlDoc::serialize`]：转义口径同浏览器的 `XMLSerializer`（文字转 `& < >`，属性再转 `"`；
 //! 另剔掉 XML 1.0 不许的控制字符），空元素写 `<x/>`；整份文档把根前根后的原文（声明、DOCTYPE、注释）原样带上。
@@ -19,7 +19,7 @@ use crate::base::Utf16Index;
 use std::collections::HashMap;
 use std::fmt;
 
-/// 解析错误：说明与位置（UTF-16 码元）。显示成 `说明 @位置`（同 TS 的 `message`）。
+/// 解析错误：说明与位置（UTF-16 码元）。显示成 `说明 @位置`。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XmlError {
     pub message: String,
@@ -283,7 +283,7 @@ impl Tree {
         self.detach(node);
         self.nodes[node.0 as usize].parent = Some(parent);
         let kids = &mut self.el_mut(parent).child_nodes;
-        // TS `splice(indexOf(ref), 0, …)`：ref 不在里头时 indexOf 为 -1，插到倒数第一个之前
+        // ref 不在子节点里时插到倒数第一个之前（照 JS `splice(-1, 0, …)` 的落点，保留）
         let at = match kids.iter().position(|&k| k == r) {
             Some(i) => i,
             None => kids.len().saturating_sub(1),
@@ -324,7 +324,7 @@ impl Tree {
     }
 
     /// 建一个元素：`t.h("note", &[("id", "n1")], [t.h("pitch", &[], [...]).into(), "文字".into()])`。
-    /// 属性给 None 的不写（同 TS 的 `undefined` / `null` / `false`）。
+    /// 属性给 None 的不写。
     pub fn h<K: Into<Kid>>(&mut self, tag: &str, attrs: &[(&str, Option<&str>)], kids: impl IntoIterator<Item = K>) -> NodeId {
         let el = self.create_element(tag);
         for (k, v) in attrs {
@@ -488,7 +488,7 @@ fn newlines(s: &str) -> std::borrow::Cow<'_, str> {
     s.replace("\r\n", "\n").replace('\r', "\n").into()
 }
 
-/// 一般实体声明 `<!ENTITY 名 "值">`（同 TS 的粘连正则 `/<!ENTITY\s+([^\s%]+)\s+("([^"]*)"|'([^']*)')\s*>/y`）。
+/// 一般实体声明 `<!ENTITY 名 "值">`（JS 粘连正则 `/<!ENTITY\s+([^\s%]+)\s+("([^"]*)"|'([^']*)')\s*>/y`）。
 /// 在 `k` 处认得出就回（名、值、声明之后的位置）。
 fn entity_decl(t: &str, k: usize) -> Option<(&str, &str, usize)> {
     t.get(k..)?.strip_prefix("<!ENTITY")?;
@@ -757,7 +757,7 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
-            // 根闭合后就跳出了，「不止一个根元素」走不到（同 TS）
+            // 根闭合后就跳出了，「不止一个根元素」走不到
             let start = i;
             let tag = self.name_at(i + 1)?;
             let el = tree.create_element(tag);

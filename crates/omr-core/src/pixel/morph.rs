@@ -1,4 +1,4 @@
-//! 对应 `src/omrkit/morph.ts` 的 `ellipseOpen` 与方形结构元的 `boxMorph`（`close` 由它组成）。
+//! 形态学：椭圆结构元开运算（`ellipseOpen`）与方形结构元的 `boxMorph`（`close` 由它组成）。
 
 /// 椭圆结构元开运算，返回新图（不改原图）。
 pub fn ellipse_open(data: &[u8], w: usize, h: usize, rx: i32, ry: i32) -> Vec<u8> {

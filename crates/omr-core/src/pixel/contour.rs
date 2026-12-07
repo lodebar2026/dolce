@@ -1,4 +1,4 @@
-//! 对应 `src/rasteromr/contour.ts` 的逐块特征（`countHoles`、`countPerim`）、整页找孔（`findHoles`）与孔的凸度（`holeSolidity`）。
+//! 逐块特征（`countHoles`、`countPerim`）、整页找孔（`findHoles`）与孔的凸度（`holeSolidity`）。
 
 /// 逐块的孔数、最大孔面积、周长。`boxes` 是 `[id, x, y, w, h] * n`，返回 `[holes, biggest, perim] * n`
 /// （`holeFill = biggest / max(1, w·h)` 由调用方照原式算）。

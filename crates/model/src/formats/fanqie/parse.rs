@@ -1,4 +1,4 @@
-//! 文本谱（番茄 / 有谱）→ `FanqieDoc` → `ScoreDoc`（TS 门面 `src/fanqie/parse.ts`）。
+//! 文本谱（番茄 / 有谱）→ `FanqieDoc` → `ScoreDoc`（门面 `src/fanqie/parse.ts`）。
 //!
 //! 单趟字符扫描，不额外造 token 流。方言差异集中在 `dialect` 的 `DialectSpec` 里。三类行：
 //!   头部    `V:` `B:` `Z:` `D:` `P:` `J:`（番茄）/ `T:` `1=C4/4` `XL:` `BC:` …（有谱）
@@ -6,8 +6,8 @@
 //!   词/文字 `C:` `C1:` / `W:`
 //! 空行分组：相邻的 Q 行（连同其下的 C 行）成为一个 VoiceGroup，上下堆叠横向对齐。
 //!
-//! 按 UTF-16 码元扫（TS 的 `src[i]`、`slice`、源区间都是码元），语法字符都在 ASCII / BMP；正则逐条手译、回溯次序照原式。
-//! TS 靠对象身份做的「到最后没收口的跨行弧线撤掉已落下的半条」改成按 `Mark.uid` 找。
+//! 按 UTF-16 码元扫（下标、源区间都是码元），语法字符都在 ASCII / BMP；各条语法按 JS 正则的口径手写成扫描、回溯次序照原式。
+//! 「到最后没收口的跨行弧线撤掉已落下的半条」按 `Mark.uid` 找。
 
 use super::ast::*;
 use super::dialect::{sniff_dialect, split_lines, Dialect, DialectSpec};
@@ -85,7 +85,7 @@ fn unit_str(u: u16) -> String {
 
 // ---------------- 音符 ----------------
 
-/// 变音/八度/减时线/附点可以任意顺序跟在数字后面。`ch` 是**一个码元**（TS `src[i]`）。
+/// 变音/八度/减时线/附点可以任意顺序跟在数字后面。`ch` 是**一个码元**。
 fn apply_modifier(ctx: &Ctx, note: &mut NoteElement, ch: u16) -> bool {
     let d = ctx.spec;
     let c = u16s::ch(ch);
@@ -181,7 +181,7 @@ fn scan_grace_notes(ctx: &mut Ctx, body: &U16, column_base: usize) -> Vec<NoteEl
     while cursor < body.len() {
         let ch = body[cursor];
         if u16s::digit(ch) || u16s::ch(ch) == Some(ctx.spec.rhythm_token) {
-            // 子上下文：行首偏移挪到 column_base（TS `{ ...ctx, lineOffset }`），列再补回
+            // 子上下文：行首偏移挪到 column_base，列再补回
             ctx.line_offset += column_base as u32;
             let (mut note, next) = scan_note(ctx, body, cursor, 8); // 倚音默认八分
             ctx.line_offset -= column_base as u32;
@@ -964,7 +964,7 @@ fn match_command_word(src: &U16, i: usize) -> Option<usize> {
 
 // ---------------- 歌词 ----------------
 
-/// 能自动附到前一个字后面、不占音符位的标点（`common/cjkpunct.ts::FANQIE_LYRIC_PUNCTUATION`）
+/// 能自动附到前一个字后面、不占音符位的标点（同 [`crate::formats::abc::lyricpunct::FANQIE_LYRIC_PUNCTUATION`]）
 pub const LYRIC_PUNCTUATION: &str = "，。！？、；：,.!?;:…—～~《》()（）";
 /// 引号。左引号领起下一个字，右引号贴前一个字
 pub const LYRIC_QUOTES: &str = "“”‘’\"";
@@ -1536,7 +1536,7 @@ pub fn parse_fanqie_ast(text: &str, options: ParseOptions) -> FanqieDoc {
     let mut group: Option<VoiceGroup> = None;
     let mut pending_texts: Vec<TextLine> = vec![];
     let mut has_last_voice = false;
-    // 跨行未闭合的弧线 / 跳房子**按声部**存放（插入次序 = TS Map 的迭代次序）
+    // 跨行未闭合的弧线 / 跳房子**按声部**存放（按插入次序）
     let mut carried_curves: Vec<(f64, Vec<OpenMark>)> = vec![];
     let mut carried_voltas: Vec<(f64, Vec<OpenMark>)> = vec![];
     let mut auto_verse = 0.0;

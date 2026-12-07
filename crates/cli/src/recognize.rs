@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// 识别产物：判分脚本 `--from` 读的那几样文件的内容。
 pub enum RecOutput {
-    /// 五线谱：MusicXML 与版面摘要（形状见私有仓库 `chorus-opslib.mjs::recLayoutOf`；独唱谱只要 `notes` / `rowSp`）
+    /// 五线谱：MusicXML 与版面摘要（`Song::layout_json`；独唱谱只要 `notes` / `rowSp`）
     /// `parts`：分谱合订拆开的各份（声部名, MusicXML），不是合订为空。
     Staff { musicxml: String, layout: String, parts: Vec<(String, String)> },
     /// 简谱：识别结果（形状同 web `omr/types.ts::RecognizedScore`）与直出模型写成的 123（同编辑器落地：`omr-core::todoc::jianpu` → `emit_123`）
@@ -70,7 +70,7 @@ pub fn model_dir() -> PathBuf {
 
 /// 识别用的 OCR：模型取 [`model_dir`]，给了 `cache` 就把结果按送检画面内容寻址落在那里（第二次起不推理），否则只在内存里。
 /// `exact`：回归与开发对拍用，每会话 1 线程（多线程浮点累加次序不定，末位差会让两可的判断翻转，见 omr-core `ocr::native`）；
-/// 否则（`omr` / `split` 这些用户命令）同桌面版 3 会话 × 3 线程。`run` 给私有仓库的回归脚本用（与回归共用 OCR 缓存），算 exact。
+/// 否则（`omr` / `split` 这些用户命令）同桌面版 3 会话 × 3 线程。`run` 给仓库外的回归脚本用（与回归共用 OCR 缓存），算 exact。
 pub fn open_ocr(cache: Option<&Path>, exact: bool) -> Result<CachedOcr, String> {
     let dir = model_dir();
     let dict = std::fs::read_to_string(dir.join("ppocrv6_dict.txt")).map_err(|e| format!("读 OCR 字典（{}）：{e}", dir.display()))?;

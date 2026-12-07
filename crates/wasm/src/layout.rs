@@ -1,8 +1,8 @@
-//! 排版（H 期）：两条引擎经 `dolce_layout::layout` 排好，结果留在 wasm 里（[`Layout`] 句柄），TS 按页取 SVG、身份表、场景。
+//! 排版（H 期）：两条引擎经 `dolce_layout::layout` 排好，结果留在 wasm 里（[`Layout`] 句柄），编辑器（`layout/rustlayout.ts`）按页取 SVG、身份表、场景。
 //!
 //! 量字由宿主给（[`setLayoutHost`]）：网页是浏览器量字（`common/measure.browser.ts`，含 WebKit 逐像素墨迹），
 //! Node 门面是 `cli/textmeasure.node.ts` 那份（系统文字引擎 + 浏览器口径层）。缓存在 Rust 的 `MeasureCtx` 里，
-//! 键与 TS `measure.ts` 相同；字体载完要清（[`clearMeasureCache`]）。
+//! 键与编辑器 `common/measure.ts` 的缓存同口径；字体载完要清（[`clearMeasureCache`]）。
 //!
 //! 过边界的量字结果一律是数组：`glyph` → `[advance, l, t, r, b]`、`positions` → `[x0, x1, …, 总宽]`、
 //! `fontMetrics` → `[ascent, descent]`、`pathBounds` → `[l, t, r, b]`；特性表用逗号连成一串。
@@ -21,7 +21,7 @@ use crate::model::{parse, to_json, with_surface};
 
 #[wasm_bindgen]
 extern "C" {
-    /// TS 侧的量字适配器（`common/dolce.ts::wasmMeasure`）。
+    /// 编辑器给的量字适配器（`layout/rustlayout.ts::wasmMeasure`）。
     pub type JsMeasure;
     #[wasm_bindgen(method)]
     fn glyph(this: &JsMeasure, text: &str, family: &str, size: f64, bold: bool, features: &str, italic: bool) -> Vec<f64>;
@@ -84,7 +84,7 @@ pub fn set_layout_host(measure: JsMeasure, smufl: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// 清量字缓存（网页字体载完、换了字体时；同 TS `clearMeasureCache`）。
+/// 清量字缓存（网页字体载完、换了字体时；编辑器清自己的缓存时一并调，见 `layout/rustlayout.ts`）。
 #[wasm_bindgen(js_name = clearMeasureCache)]
 pub fn clear_measure_cache() {
     if let Some(h) = HOST.with(|h| *h.borrow()) {
@@ -100,7 +100,7 @@ fn fail(e: String) -> JsValue {
     crate::js_sys_error(&e)
 }
 
-/// 排好的一份（`ScorePainter` 持有；换结果时由 TS `free()`）。
+/// 排好的一份（编辑器 `layout/painter.ts` 的 `ScorePainter` 持有；换结果时由它 `free()`）。
 #[wasm_bindgen]
 pub struct Layout(Laid);
 
@@ -126,7 +126,7 @@ impl Layout {
     pub fn scene(&self, i: u32) -> String {
         self.0.pages.get(i as usize).map(to_json).unwrap_or_default()
     }
-    /// 简谱：定稿栅格（TS `plainOf(metrics)`，样式快照核对用）；五线谱回空串。
+    /// 简谱：定稿栅格（`JianpuGrid::to_json`，样式快照核对用）；五线谱回空串。
     #[wasm_bindgen(js_name = gridJson)]
     pub fn grid_json(&self) -> String {
         self.0.jianpu.as_ref().map(|j| to_json(&j.metrics.to_json())).unwrap_or_default()

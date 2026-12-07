@@ -821,7 +821,7 @@ impl Lexer {
                     i = m.next;
                 }
                 let mut t = tok(TokenKind::Rhythm, start, i);
-                // TS 先写 `text: ch`（只那一个字），位置却到时值末尾
+                // `text` 只记那一个字，位置却到时值末尾
                 t.text = text(&line[start..start + 1]);
                 t.value = value;
                 if let Some(m) = m {

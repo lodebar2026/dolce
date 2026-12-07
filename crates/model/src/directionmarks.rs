@@ -349,7 +349,7 @@ fn text_name(name: &str) -> Option<&'static str> {
     }
 }
 
-/// `staves::split_staves` 拆出的几条谱表，同一小节**共用**原小节的 `barlines`（`{ ...m }` 浅拷贝，`structuredClone` 也保留共用）：
+/// `staves::split_staves` 拆出的几条谱表，同一小节的 `barlines` 当作**共用**的一份看待（拆出来的是副本，但语义上是同一条小节线）：
 /// 往一条谱表的小节线上加跳转记号，别的谱表跟着有。这里照这个行为：同一声部拆出的几条谱表（`staff_of` 连着），
 /// 同一小节的小节线一开始就相同的算共用，改一处同步到其余几处。（声部, 小节）→ 共用的别的声部
 fn shared_barlines(song: &Song) -> std::collections::HashMap<(usize, usize), Vec<usize>> {

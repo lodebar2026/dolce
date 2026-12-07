@@ -1,7 +1,7 @@
-//! 样式层对拍（迁 Rust L1）：`dolce-dev style-check <cases.jsonl> [--redist=<目录>] [--show=N]`。
+//! 样式层对期望的核对：`dolce-dev style-check <cases.jsonl> [--redist=<目录>] [--show=N]`。
 //!
-//! 每行一个用例（dev `style-rs-diff.mjs` 由 TS 现算导出）：`{ key, kind, …输入, expect | error }`，Rust 重算后逐字段比
-//! （对象不看键序；数逐位相等；TS 的 `undefined` 不进 JSON、Rust 的 `None` 同样不写）。`kind`：
+//! 每行一个用例（原先由 TS 实现现算导出；TS 实现与导出端已删，现在没有新用例可喂，只剩同格式旧用例可复核）：`{ key, kind, …输入, expect | error }`，Rust 重算后逐字段比
+//! （对象不看键序；数逐位相等；期望里缺的键 Rust 的 `None` 同样不写）。`kind`：
 //!
 //! - `parse`（`src`）→ 规则数组或报错原文；`print`（`rules`）→ `.ss` 文本
 //! - `compute`（`layers`、`ctx`、`paper`）→ computed 样式表（`paper` 为真走两趟的 `computeStyleForPaper`）
@@ -72,7 +72,7 @@ fn rules_json(r: &[StyleRule]) -> Value {
     serde_json::to_value(r).expect("规则可序列化")
 }
 
-/// `region` 用例的假环境（与 `style-rs-diff.mjs` 的 `synthEnv` 逐条同口径）。
+/// `region` 用例的假环境（与生成用例时的那套假环境逐条同口径）。
 struct SynthEnv {
     page_no: f64,
     left: f64,
@@ -170,7 +170,7 @@ fn run(case: &Value, mc: &MeasureCtx) -> Result<Value, String> {
             Value::String(dolce_engrave::style::bookss::print_book_ss(&s)?)
         }
         "songLayers" => {
-            // MusicXML 来的谱带表层（`<word-font>` 之类的回退在那儿）：自己读原文件；别的格式用 TS 给的曲子
+            // MusicXML 来的谱带表层（`<word-font>` 之类的回退在那儿）：自己读原文件；别的格式用用例给的曲子
             let (song, loaded) = match g("xml").as_str() {
                 Some(path) => {
                     let text = std::fs::read_to_string(path).map_err(|e| format!("读 {path}：{e}"))?;

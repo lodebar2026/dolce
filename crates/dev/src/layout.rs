@@ -1,9 +1,11 @@
-//! 排版迁移的对拍子命令（L0 起）。参照由 dev `layout-ref.mjs` 从 TS 导出（`dev/data/ref-layout/<提交>/`）。
+//! 场景与量字的核对子命令。`scene-svg` / `diff-scene` / `scene-dump` 吃的场景文件（scene.jsonl）原先由 TS 实现导出，
+//! 导出端已删，现在没有新输入，只能复核旧文件。
 //!
-//! - `scene-svg <scene.jsonl> [--show=N]`：读 TS 页面树出 SVG，与 TS 那页的 sha256 比（逐字节相同才算过）；
-//!   行里带 `svg`（导出时加 `--svg`）的，不同处给出头一处差异的上下文。
-//! - `measure-check <measure.jsonl> [--redist=<目录>] [--show=N] [--webview]`：原生量字（系统文字引擎 + 浏览器口径层）把每条录下的调用再量一遍，
-//!   逐键逐位比（等同 TS `nodeMeasure()`；`--webview` 改照本平台桌面版 WebView 的口径）。`--redist` 缺省 `public/redist`（Bravura 字体文件所在）。
+//! - `scene-svg <scene.jsonl> [--show=N]`：读场景页面树出 SVG，与行里记的 sha256 比（逐字节相同才算过）；
+//!   行里带 `svg` 的，不同处给出头一处差异的上下文。
+//! - `measure-check <measure.jsonl> [--redist=<目录>] [--show=N] [--webview]`：原生量字（系统文字引擎 + 浏览器口径层）把宿主（浏览器 / WebView）
+//!   录下的每条调用再量一遍，逐键逐位比（缺省照 Chromium 口径，同 `cli/textmeasure.node.ts::nodeMeasure`；`--webview` 改照本平台桌面版 WebView 的口径）。
+//!   宿主对账脚本查超差档时用。`--redist` 缺省 `public/redist`（Bravura 字体文件所在）。
 //! - `diff-scene <a.jsonl> <b.jsonl> [--show=N]`：两份场景按 (key, cfg, page) 配对，先比骨架、再看数与页面绝对坐标的最大差。
 //! - `scene-dump <scene.jsonl> --key=<子串> [--page=N]`：打印一页的规范化记录（查 diff-scene 报的差在哪）。
 

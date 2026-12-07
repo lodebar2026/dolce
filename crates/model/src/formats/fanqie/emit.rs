@@ -1,4 +1,4 @@
-//! `ScoreDoc` → 文本谱原文（番茄简谱 / 诗歌本文本谱）（TS 门面 `src/fanqie/tofanqie.ts`）。文本谱**唯一**的写出端。
+//! `ScoreDoc` → 文本谱原文（番茄简谱 / 诗歌本文本谱）（门面 `src/fanqie/tofanqie.ts`）。文本谱**唯一**的写出端。
 //!
 //! 映射照 `fromfanqie` 反着写，每一处写法以 `parse` 为准：
 //!   - 文本谱的小节线一律「收」一个小节，没有左线：模型里的左线（123/ABC 的 `|:`）并到前一小节的右线上写；
@@ -9,7 +9,7 @@
 //! 方言差异一律从 `DialectSpec` 取（`header` 管头部、`emit` 管曲行与歌词行），**不要在两套方言之间写 if**。
 //!
 //! 按乐句断行走排版行视图（`crate::view::phraselines::phrase_cuts`，缺省分法：按乐句、不量宽），换行本身由 `apply_breaks` 落。
-//! TS 按对象身份记的「已并进上一小节右线的左线」「只罩一小节的不封口房号」改记 (小节, 小节线) 下标。
+//! 「已并进上一小节右线的左线」「只罩一小节的不封口房号」记 (小节, 小节线) 下标。
 
 use super::ast::BarlineType;
 use super::dialect::{Dialect, DialectSpec, KeyMeter, KeyStyle};

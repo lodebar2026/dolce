@@ -2,11 +2,11 @@
 //! → 演唱顺序、试听输入。`.jpwabc` 写出端的输入在 `dolce-model::formats::jpw::input`，用这里的 [`song_measures`]。
 //!
 //! 与 [`crate::view::playdoc`]（MusicXML 形状）分工同断句那一对；小节序列与断句共用 [`crate::view::phrasesong::build_measures`]。
-//! **口径同简谱输入模型 `jianpuinput.ts::jianpuInputOfDoc`**：
+//! **口径同编辑器侧简谱输入模型 `src/jianpu/jianpuinput.ts::jianpuInputOfDoc`**（两边同步改）：
 //!   - 每个有曲行的声部都算一份（歌词段数取各声部最大值），反复与跳转只看第一份（它在某格没有小节就看那一格的代表小节）；
 //!     各份叠在共用时间轴上（`timeaxis`，文本谱一组不一定含全部声部）；`for_expanded` 时带歌词的声部排第一、同号歌词顺延。
 //!     试听输入推完演唱顺序后把声部排回模型顺序、主旋律记进 `PlaySource.lead`
-//!   - 跳转记号换算同 `applyJumps`；推不出来才退回整曲按段数逐遍
+//!   - 跳转记号换算见 `apply_jumps`；推不出来才退回整曲按段数逐遍
 //!
 //! 另有两条只归 `.jpwabc` 的：文档自带演唱顺序（`.Repeat`）照它排；`.jpwabc` 没有反复记号整曲按段数逐遍。
 

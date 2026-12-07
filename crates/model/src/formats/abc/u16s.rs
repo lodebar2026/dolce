@@ -1,4 +1,4 @@
-//! 按 UTF-16 码元扫文字（TS 的 `line[i]`、`slice`、`indexOf` 都是码元下标，源码区间也按码元记）。
+//! 按 UTF-16 码元扫文字（下标与 JS 字符串的 `line[i]`、`slice`、`indexOf` 一致，源码区间也按码元记）。
 //! 语法字符全在 ASCII，判断落在单个码元上；取出的片段经 `from_utf16_lossy` 回 Rust 字符串（孤立代理成 U+FFFD）。
 
 use crate::base::js::is_space;

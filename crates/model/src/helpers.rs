@@ -1,4 +1,4 @@
-//! `ScoreDoc` 的遍历、查询与构造（TS 侧同口径的另一份 `src/model/helpers.ts`）。
+//! `ScoreDoc` 的遍历、查询与构造（编辑器侧 `src/model/helpers.ts` 留着同口径的一部分，如段落标记、断行，改判据两边一起改）。
 //!
 //! 音高 ↔ 度数、临时记号延续这些简谱语义在 `jianpu`，不在这里。
 
@@ -321,7 +321,7 @@ pub fn section_word_of(text: Option<&str>) -> Option<String> {
 
 /// 这一小节的段落标记（Intro/Verse/Chorus…），没有返回 None。各格式同一个判据。
 ///
-/// `prev`：`None` = 不给（TS 的 `undefined`）；`Some(None)` = 给了但是没有上一小节（TS 的 `null`）。
+/// `prev`：`None` = 调用方没给（不看上一小节）；`Some(None)` = 给了但是没有上一小节。
 /// 给了时，**写在小节所有音之后**的 `<direction>` 标的是下一小节。
 pub fn section_mark_of(m: &Measure, prev: Option<Option<&Measure>>) -> Option<String> {
     let at_end = |x: &Measure, d: &Direction| -> bool {
@@ -595,8 +595,7 @@ pub fn distinct_numbers(lyrics: &[Lyric]) -> Vec<Lyric> {
 
 // ───────────────────────── 对象身份 ─────────────────────────
 
-/// 整首所有对象的 `Oid` 清零：TS 那边 `structuredClone` 出来的副本不再挂表层 / 版面（WeakMap 按对象认）
-/// 小节里各元素的起点：和弦写了 `onset` 照它，否则接在同一声线前一个元素之后（同 TS `onsets`）。
+/// 小节里各元素的起点：和弦写了 `onset` 照它，否则接在同一声线前一个元素之后。
 pub fn voice_onsets(m: &Measure) -> Vec<f64> {
     let mut at: Vec<(f64, f64)> = vec![];
     let mut out = Vec::with_capacity(m.elements.len());
@@ -624,7 +623,7 @@ pub fn voice_length(m: &Measure) -> f64 {
 }
 
 impl MeasureAttrs {
-    /// 一项都没有（TS `Object.keys(attrs).length === 0`）
+    /// 一项都没有（所有字段都是 `None`）
     pub fn is_empty(&self) -> bool {
         self.divisions.is_none()
             && self.key.is_none()
@@ -636,17 +635,18 @@ impl MeasureAttrs {
     }
 }
 
-/// 一个声部的表层身份全清（同 TS 深拷贝后挂不上表层）。
+/// 一个声部的表层身份全清（复制出来的副本不再挂原来的表层）。
 pub fn clear_part_oids(p: &mut Part) {
     p.oid = Oid::NONE;
     each_measure_oid(&mut p.measures, &mut |o| *o = Oid::NONE);
 }
 
+/// 整首所有对象的 `Oid` 清零：复制出来的副本不再挂原来的表层 / 版面。
 pub fn clear_oids(song: &mut Song) {
     each_oid(song, &mut |o| *o = Oid::NONE);
 }
 
-/// 没有身份的对象从 `start` 起逐个发号（导出版面要按身份交给写出端，同 TS `ensureOid`；已有的不动）。
+/// 没有身份的对象从 `start` 起逐个发号（导出版面要按身份交给写出端；已有的不动）。
 pub fn stamp_oids(song: &mut Song, start: u32) {
     let mut next = start;
     each_oid(song, &mut |o| {

@@ -1,5 +1,5 @@
-//! `dolce-dev book-draw-check <cases.jsonl> --measure=<measure.jsonl>`：成书迁 Rust（L6）的 `browser.ts` / `songbook.ts` 对拍。
-//! 用例由 dev `book-draw-rs-diff.mjs` 让 TS 现算（`cli/bookdrawref.ts`）；这里在量字回放下用 `dolce-layout::book` 重算，逐段比：
+//! `dolce-dev book-draw-check <cases.jsonl> --measure=<measure.jsonl>`：成书（一首成页、混排歌本整本）对期望的核对。
+//! 用例原先由 TS 实现现算导出；TS 实现与导出端已删，现在没有新用例可喂，只剩同格式旧用例可复核。这里在量字回放下用 `dolce-layout::book` 重算，逐段比：
 //!
 //! - 成书一首（`kind: "song"`）：`doc`（`book_doc_of`，去掉 `source` 与身份 `_oid`）、`cells`（`book_cells_per_line`）、
 //!   `spans`（`measure_book_spans`）、`draw`（各页高 × 各调法的 DrawPage、谱行数、最长谱行格数，另带 `naturalH`）；
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 const STAGES: [&str; 5] = ["doc", "cells", "spans", "draw", "songbook"];
 
-/// 数：非有限数写成 `"NaN"` / `"Inf"` / `"-Inf"`（同 TS `jn`）
+/// 数：非有限数写成 `"NaN"` / `"Inf"` / `"-Inf"`（同用例 JSON 的写法）
 fn jn(x: f64) -> Value {
     if x.is_finite() {
         json!(x)
@@ -37,7 +37,7 @@ fn jn(x: f64) -> Value {
     }
 }
 
-/// 去掉身份 `_oid`（TS 镜像里没有）
+/// 去掉身份 `_oid`（用例期望里没有）
 fn strip_oid(v: &mut Value) {
     match v {
         Value::Object(o) => {
@@ -132,7 +132,7 @@ fn run_songbook(case: &Value, env: &Env) -> Result<Value, String> {
     Ok(v)
 }
 
-/// `dolce-dev songbook <input.json> --out=<result.json> [--fonts=<族名→文件.json>] [--redist=<目录>]`：混排歌本整本排版（dev `kl2020-book.mjs` 用）。
+/// `dolce-dev songbook <input.json> --out=<result.json> [--fonts=<族名→文件.json>] [--redist=<目录>]`：混排歌本整本排版（出混排歌本的脚本用）。
 /// 输入同 `book-draw-check` 的 `songbook` 用例（`{songs: [{xml, entry}], rules, songStart, families}`，`rules` 是 `.ss` 解析出的规则）；
 /// 出 `SongbookResult` JSON（目录页、谱面页、各曲起始页、用到的族…）。量字是系统文字引擎（Chromium 口径），`--fonts` 给的字体文件先注册。
 pub fn songbook(args: &[String]) -> i32 {

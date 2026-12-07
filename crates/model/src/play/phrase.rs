@@ -3,12 +3,10 @@
 //!
 //! 产物 `measure_breaks`（作为「新行起点」的小节下标，与 `Measure.newSystem` 同义）与 `mid_breaks`
 //! （弱起谱里乐句尾——休止/长音——被并进下一小节时，改在该「行内」和弦后换行）。
-//! 引用和弦一律用**拍平下标**（[`PhrasePart::flat_chords`] 的次序），TS 侧按同样次序认回对象。
+//! 引用和弦一律用**拍平下标**（[`PhrasePart::flat_chords`] 的次序），门面按同样次序认回对象。
 //!
-//! 判据、常数、算式次序都照 TS 逐字搬（零差异对拍是验收标准），注释里的曲目是病例、不是定阈值的依据。
-//! TS 里只在浏览器调试时才开的 `window.__qDebug` / `__phraseDebug` / `__hillDebug` / `__tryPlan` / `__cutsDebug`
-//! 钩子不搬（只读、不影响结果）。
-// `!(x > 0)` 是有意的（照 TS：NaN 也走否定分支）；下标循环照 TS 的写法便于逐行对照。
+//! 判据、常数、算式次序都是拿具体曲子调定的，改了先回归；注释里的曲目是病例、不是定阈值的依据。
+// `!(x > 0)` 是有意的（NaN 也走否定分支）；下标循环保留，判据按下标前后看的地方多。
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
 use crate::play::phraseinput::{PhraseChord, PhrasePart};
@@ -112,7 +110,7 @@ pub struct Span {
 /// **「一行放不放得下」的真实判据**（`dolce_layout::book::scenedraw::measure_book_spans` 量出来的）。
 ///
 /// 用户口径：**「不要算格数，真实坐标排一遍，放不下再补刀」**。格数是近似——同样 30 格，歌词字多的行、
-/// 带八度点与附点的行都更宽；照它判，排版器会在断点之外**又折一刀**，而 `rebuild.mjs` 的容量收敛循环
+/// 带八度点与附点的行都更宽；照它判，排版器会在断点之外**又折一刀**，而成书重排（`dolce_layout::book::rebuild`）的容量收敛循环
 /// 随后把容量越收越小（064《啊！圣善夜》本来 7 行的方案被一路收成 9 行 13 格）。
 /// `spans` 与排版器折行用的是同一把尺子，且**与断点无关**，所以整首量一次，补刀/合并反复试都能用。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -127,7 +125,7 @@ pub struct FitMetric {
 }
 
 impl FitMetric {
-    /// TS `spans.get(flat[i]?.chord)`：越界（`undefined` 作键）或没量到都是 None。
+    /// 拍平下标 `i` 处和弦的区间：越界或没量到都是 None。
     pub(crate) fn span(&self, i: i64) -> Option<Span> {
         if i < 0 {
             return None;
@@ -157,7 +155,7 @@ pub struct CutCandidate {
     pub end: bool,
 }
 
-/// 断句结果。各集合按插入次序（同 TS 的 `Set`）；`capacityCuts` 由补刀层写，这里不产（TS 胶水建空 Set）。
+/// 断句结果。各集合按插入次序（同 JS 的 `Set`）；`capacityCuts` 由补刀层写，这里不产（留空）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
@@ -176,7 +174,7 @@ pub struct PhraseBreaks {
     pub cuts: Vec<CutCandidate>,
     /// **不许删的断点**（小节下标）：跳转记号（Fine / D.C. / D.S. / To Coda）所在的小节末、转调与前奏之后。
     pub forced: Vec<usize>,
-    /// **容量补刀落下的断点**（`applybreaks::apply_capacity_cuts` 写，两种键按插入次序混排，同 TS 的 `Set<number | PhraseChord>`）：
+    /// **容量补刀落下的断点**（`applybreaks::apply_capacity_cuts` 写，两种键按插入次序混排）：
     /// 小节前（`measure`）或和弦后（`chord`）。断句本身不产，`describe_lines` 据此给 `LineInfo.from_cut` 打记号。
     #[serde(default)]
     pub capacity_cuts: Vec<CapKey>,
@@ -190,7 +188,7 @@ pub enum CapKey {
     Chord(usize),
 }
 
-/// 行长参数（TS `PhraseOptions`）。默认值是拿具体曲子调出来的，**别随手改默认**；成书排版按需收紧。
+/// 行长参数。默认值是拿具体曲子调出来的，**别随手改默认**；成书排版按需收紧。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase", default)]
@@ -242,17 +240,17 @@ pub struct PhraseOptions {
 
 // ───────────────────────── 标点与指纹 ─────────────────────────
 
-/// 句末标点（分号并列的是两个完整分句，与句号同级）：TS `PUNCT_END = /[。！？…；]$/`
+/// 句末标点（分号并列的是两个完整分句，与句号同级）：`。！？…；`
 fn is_punct_end(c: char) -> bool {
     matches!(c, '。' | '！' | '？' | '…' | '；')
 }
 
-/// 句中标点：TS `PUNCT_MID = /[，、：]$/`
+/// 句中标点：`，、：`
 fn is_punct_mid(c: char) -> bool {
     matches!(c, '，' | '、' | '：')
 }
 
-/// 收尾的引号/括号（TS `TRAIL_QUOTE`）。判标点前要先剥掉它们——「再相亲，”」是个收了尾的分句（068《天使报信》）。
+/// 收尾的引号/括号。判标点前要先剥掉它们——「再相亲，”」是个收了尾的分句（068《天使报信》）。
 fn is_trail_quote(c: char) -> bool {
     matches!(c, '”' | '’' | '＂' | '"' | '』' | '」' | '）' | ')' | '〉' | '》' | '〕' | '】')
 }
@@ -409,7 +407,7 @@ struct CInfo<'a> {
     chord: &'a PhraseChord,
     mi: usize,
     is_last: bool,
-    /// TS `chord === chordsPer[mi][0]`
+    /// 是小节里的第一个和弦
     is_first: bool,
     pos: f64,
 }
@@ -432,7 +430,7 @@ enum CutKey {
 /// 往候选行数表里加一档（去重、不收 < 1 的）。
 type AddOption = dyn Fn(&mut Vec<Vec<f64>>, Vec<f64>);
 
-/// 一套方案（TS `{ score, nb, rows }`）。
+/// 一套方案：分、断点表、行数。
 #[derive(Clone)]
 struct Plan {
     score: f64,
@@ -484,7 +482,7 @@ const TAIL_TONIC_WEIGHT: f64 = 2.0;
 /// 候选方案那几遍 DP 的行长权重（不是评分，只是「让 DP 真能排出指定的行数」；374《跟随救主》、070《天使歌唱》）。
 const RUN_WITH_LEN_WEIGHT: f64 = 2.0;
 
-/// 断句一次运行的全部中间量（TS 里是 `computePhraseBreaks` 的局部变量与闭包）。
+/// 断句一次运行（[`compute_phrase_breaks`]）的全部中间量。
 struct Ctx<'a> {
     // 选项
     target_meas: f64,
@@ -1245,7 +1243,14 @@ impl<'a> Ctx<'a> {
         n as f64
     }
 
-    /// 一套方案的分：越小越好（contentOnly 下无量纲、与行数无关；见 TS `quality` 的长注释）。
+    /// 一套方案的分：越小越好。
+    ///
+    /// **contentOnly 下这把尺子是无量纲的、与行数无关的**（见 [`PhraseOptions::content_only`]）：
+    /// - 行长不匀按**变异系数**（标准差 ÷ 均值）算，不用方差——方差随格数量纲变化，等于又把版心宽度请了回来。
+    /// - 断点弱度取**均值**而不是总和。这一条是要害：去掉「每多一行 rowCost 分」之后，总和会让「多断几刀」平白变好
+    ///   （每一刀都挑最强的断点，总弱度反而降），于是每首都摊成一堆短行。
+    /// - **平行乐句开头**按行数占比给负分（越多行对得齐越好）。
+    /// - 行数、短行（稀疏）都不算分；超容量仍是硬伤（排版器会照宽度硬折，甩出个两三格的尾巴）。
     fn quality(&self, nb: &[i64]) -> f64 {
         let m = self.m;
         let mut cells: Vec<f64> = Vec::new();
@@ -1704,7 +1709,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// 计算乐句断点（TS `computePhraseBreaks`）。
+/// 计算乐句断点（wasm 导出 `computePhraseBreaks`）。
 pub fn compute_phrase_breaks(part: &PhrasePart, opts: &PhraseOptions) -> PhraseBreaks {
     let target_meas = opts.target_meas.unwrap_or(DEF_TARGET_MEAS);
     let min_meas = opts.min_meas.unwrap_or(DEF_MIN_MEAS);

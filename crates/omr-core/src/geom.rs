@@ -1,4 +1,4 @@
-//! 几何与统计小工具，逐项对应 `src/omrkit/geom.ts`（口径见那边的注释，别合并「看似重复」的几种）。
+//! 几何与统计小工具（几种「看似重复」的口径各有调用方依赖，别合并）。
 use crate::image::{Binary, Rect};
 use crate::js;
 

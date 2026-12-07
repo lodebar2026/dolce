@@ -1,5 +1,5 @@
-//! jianpu-ly（`.jly`）：读入（`fromjly.ts`）与和弦符号工具（`jlychords.ts`）。
-//! 写出端（原 `tojly.ts`）：`input` 从 `ScoreDoc` 投影出简谱输入，`emit` 写成上游 jianpu-ly 文本。
+//! jianpu-ly（`.jly`）：读入（[`fromjly`]）与和弦符号工具（[`chords`]）。
+//! 写出端：`input` 从 `ScoreDoc` 投影出简谱输入，`emit` 写成上游 jianpu-ly 文本。
 
 pub mod chords;
 pub mod emit;

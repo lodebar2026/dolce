@@ -69,7 +69,7 @@ pub fn axis_of(systems: &[Vec<Option<f64>>]) -> TimeAxis {
                 .collect()
         })
         .collect();
-    // 组号按数值排（JS 的数组 sort((a,b)=>a-b)；NaN 组号不会出现）
+    // 组号按数值排（NaN 组号不会出现）
     let mut size: BTreeMap<Sys, usize> = BTreeMap::new();
     for part in &at {
         for &(sys, k) in part {

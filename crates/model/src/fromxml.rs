@@ -1,4 +1,4 @@
-//! MusicXML → `ScoreDoc`（TS 门面 `src/model/fromxml.ts`，**直通**读进唯一的语义模型）。
+//! MusicXML → `ScoreDoc`（编辑器经门面 `src/model/fromxml.ts` 调用；**直通**读进唯一的语义模型）。
 //!
 //! 这里只读**语义**进模型，同时把每个模型对象绑到它的原始节点（[`Surface`]）。版面坐标、符干、对齐、字体、
 //! 读不懂的属性与子节点都留在原节点上。**新读一个语义字段时，记得在 `toxml::OWNS` 里认领它**。
@@ -49,7 +49,7 @@ fn attr<'a>(t: &'a Tree, el: NodeId, name: &str) -> Option<&'a str> {
     t.get_attribute(el, name)
 }
 
-/// 非空属性（TS 的 `if (x)` 判真）
+/// 非空属性（缺省与空串都当没有）
 fn attr_truthy<'a>(t: &'a Tree, el: NodeId, name: &str) -> Option<&'a str> {
     attr(t, el, name).filter(|v| !v.is_empty())
 }
@@ -226,7 +226,7 @@ fn read_part_groups(t: &Tree, part_list: NodeId) -> (Vec<PartGroup>, HashMap<Str
             "score-part" => {
                 let id = attr(t, c, "id").unwrap_or("").to_owned();
                 let sz = js::number(child(t, c, "part-name").and_then(|p| attr(t, p, "font-size")).map_or("", |s| s));
-                // `Number(undefined)` 是 NaN、`Number(null)` 是 0：两者都不 > 0
+                // 没写字号、空串、非数都不 > 0，当没给
                 names.insert(id.clone(), PartName { name: child_text(t, c, "part-name"), abbrev: child_text(t, c, "part-abbreviation"), size: (sz > 0.0).then_some(sz) });
                 for &g in &open {
                     groups[g].parts.push(id.clone());
@@ -584,7 +584,7 @@ impl MarkSink {
     }
 }
 
-/// `<tied>`/`<slur>` 所在那个 `<note>` 的音高键（step + alter + octave，缺的子元素 TS 拼成 "null"）
+/// `<tied>`/`<slur>` 所在那个 `<note>` 的音高键（step + alter + octave；缺 step / octave 的那一段拼成字面 "null"，缺 alter 拼空串）
 fn pitch_key_of(t: &Tree, notation: NodeId) -> Option<String> {
     let mut note = Some(notation);
     while let Some(n) = note {
@@ -848,7 +848,7 @@ fn read_direction_part(t: &Tree, first: NodeId) -> DirectionPart {
             if tag == "octave-shift" {
                 if let Some(dir) = ty.and_then(ShiftDir::known) {
                     let size = js::number(attr(t, first, "size").unwrap_or(""));
-                    // `Number(null)` 是 0：`|| 8`
+                    // 没写、写 0 或非数都按 8（八度）
                     let size = if attr(t, first, "size").is_none() || size == 0.0 || size.is_nan() { 8.0 } else { size };
                     d.shift = Some(OctaveShift { dir, size });
                 }
@@ -891,7 +891,7 @@ fn source_id_of(attr: Option<&str>) -> Option<ElementId> {
     if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    // TS `Number(m[1])`：超出 u32 的大数这里截不下（语料里没有）
+    // 按 u64 读再截成 u32：超出 u32 的大数会截错（语料里没有）
     rest.parse::<u64>().ok().map(|v| v as ElementId)
 }
 

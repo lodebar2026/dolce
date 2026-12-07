@@ -8,7 +8,7 @@ use crate::play::phraseinput::PhrasePart;
 
 use crate::view::phrasesong::{fail, ViewResult};
 
-/// 写断点的选项（TS `ApplyBreakOptions`）。
+/// 写断点的选项。
 #[derive(Debug, Clone, Copy)]
 pub struct ApplyBreakOptions {
     /// 每页几行；0 = 不按行数换页（成书一页装多少行交给排版按页高定）
@@ -34,7 +34,7 @@ fn chord_id_from(m: &Measure, from: usize) -> Option<ElementId> {
 }
 
 /// 断句的断点 → 行首（交 `crate::breaks::apply_breaks`，`mid: inline`、`pages: write`，**替换**原有换行），外加行数、页数。
-/// 小节数对不上、断点和弦在文档里找不到时回错（同 TS 抛错）。
+/// 小节数对不上、断点和弦在文档里找不到时回错。
 pub fn phrase_line_starts(song: &Song, input: &PhrasePart, ids: &[Option<ElementId>], breaks: &PhraseBreaks, opt: ApplyBreakOptions) -> ViewResult<(Vec<LineStart>, f64, f64)> {
     let empty = Vec::new();
     let measures = song.parts.first().map_or(&empty, |p| &p.measures);

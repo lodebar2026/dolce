@@ -1,14 +1,14 @@
 //! 文本写出端**共用**的助手：`ScoreDoc` → 123 / ABC / jcx 与 → 文本谱。
 //!
 //! 与目标语法无关、只与模型结构有关：怎么按换行切系统、哪些弧两端都落在本声部、弧与多连音怎么嵌套。
-//! TS 里按 `Mark` 对象身份记的集合，这里按**下标**记（下标指传进来的那个 `marks` 切片）。
+//! 按 `Mark` 记的集合一律按**下标**记（下标指传进来的那个 `marks` 切片）。
 
 use crate::helpers::{break_after, inline_break_of};
 use crate::{BeamVal, BreakKind, Element, ElementId, Mark, MarkType, Part, Song};
 use std::collections::{HashMap, HashSet};
 
 /// 一个系统：第 `from`–`to` 小节（闭区间）。切在小节中间时，首小节从第 `from_el` 个元素起、末小节到第 `to_el` 个止（不含）。
-/// 开到底的 `to` / `to_el` 记 `usize::MAX`（TS 的 `MAX_SAFE_INTEGER` / `Infinity`）。
+/// 开到底的 `to` / `to_el` 记 `usize::MAX`。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemRange {
     pub from: usize,
@@ -47,7 +47,7 @@ pub fn system_ranges(part: Option<&Part>) -> Vec<SystemRange> {
 }
 
 /// 第一声部切出来的系统套到别的声部上：小节中间的切点按拍位对过去（取拍位不早于切点的第一个元素）。
-/// `same`：`part` 就是 `lead`（TS 按对象身份比）。按组排的 `axis` 那一路留给文本谱写出端迁移时补
+/// `same`：`part` 就是 `lead`（由调用方给，不比内容）。按组排的歌（有声部在某些组里缺席）走 `part_ranges_on_axis`
 pub fn part_ranges(ranges: &[SystemRange], lead: &Part, part: &Part, same: bool) -> Vec<SystemRange> {
     if same {
         return ranges.to_vec();
@@ -87,7 +87,7 @@ pub fn part_ranges(ranges: &[SystemRange], lead: &Part, part: &Part, same: bool)
 }
 
 /// 同 `part_ranges`，按组排的歌（`timeaxis`：某声部在有的组里缺席）：第一声部的小节落在轴上第几格，本声部就取同一格起止的小节；
-/// 这一段里本声部一个小节都没有就给空段（`from > to`，写出端跳过；TS 的 `to = -1` 记成 `from = usize::MAX, to = 0`）。
+/// 这一段里本声部一个小节都没有就给空段（`from > to`，记成 `from = usize::MAX, to = 0`，写出端跳过）。
 /// 小节中间的切点只在两边同一格时照拍位对过去。`lead_slots` / `part_slots` 是两声部各小节在轴上的格号
 pub fn part_ranges_on_axis(ranges: &[SystemRange], lead: &Part, part: &Part, lead_slots: &[usize], part_slots: &[usize]) -> Vec<SystemRange> {
     const INF: usize = usize::MAX;

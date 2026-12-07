@@ -1,9 +1,9 @@
-//! 简谱来源的 `Song` → **MusicXML 形状**的 `Song`：`toxml` 序列化之前的投影（`src/model/xmlproject.ts` 是门面）。
+//! 简谱来源的 `Song` → **MusicXML 形状**的 `Song`：`toxml` 序列化之前的投影（编辑器经门面 `src/model/xmlproject.ts` 调用）。
 //!
 //! 判据：首小节带 `attrs.divisions` 的是 MusicXML 形状，原样返回（`.musicxml` 重写因此逐字节不受投影影响）；其余在副本上投影。
 //! 简谱来源（文本谱 / 123 / `.jpwabc`）一律不写 `attrs.divisions`，时值以一个四分音符 = 48 记名义时值。
 //!
-//! ## 判据（每条都对应一个对拍出来的问题，改前先读）
+//! ## 判据（每条都对应一个实际出过的问题，改前先读）
 //!
 //! - **小节中间换行拆成两个小节**（`split_inline_breaks`）：MusicXML 只能在小节线处换行。前半右线写隐藏线，后半 `implicit`、编号 `X1`…、起新行，
 //!   两半时值合起来仍是整小节。只拆**源文写明的**（`Chord.lineBreakAfter`）：简谱视图排不下自己折的行首只是简谱版面宽度的产物，仍顺延到下一小节，
@@ -30,8 +30,8 @@
 //! 不表达：承接前音的增时线（`Chord.continued`，文本谱 `5 - | - -`）按普通音符写、不补 tie；挂在增时线上的歌词不写（增时线在 MusicXML 里不是独立的音符）；
 //! `.Repeat` 的 skip/limit（`<ending>` 只能整小节）。
 //!
-//! TS 那边按对象身份记的旁表（`continuationOf` / `splitPieces`）这里借 `Measure.oid` 作临时身份：
-//! 副本先清掉全部 `Oid`（同 TS `structuredClone` 后表层 / 版面挂不上），投影期间给小节编临时号，投影完再清掉。
+//! 投影要按小节记的旁表（续接的前一小节 `continuation`、拆出来的半小节 `pieces`）借 `Measure.oid` 作临时身份：
+//! 副本先清掉全部 `Oid`（副本不挂原来的表层 / 版面），投影期间给小节编临时号，投影完再清掉。
 
 use crate::breaks::{apply_breaks, drop_empty_print, ApplyBreaksOptions, LineStart, MidMode, PageMode};
 use crate::deconames::{deco_key, notehead_of, rehearsal_of, tempo_of, tremolo_strokes};

@@ -1,7 +1,7 @@
-//! 改模型的编辑动作（TS 门面 `src/model/edit.ts`）：`.musicxml` 在谱面上改谱走这里，改完经 `toxml` 整份重写。
+//! 改模型的编辑动作（编辑器经门面 `src/model/edit.ts` 调用）：`.musicxml` 在谱面上改谱走这里，改完经 `toxml` 整份重写。
 //!
 //! **纯模型**。每个动作返回改完要选中什么（`ModelEdit`，和弦按 id 给），调用方按「位置」（`ChordPos`）认回新读出的模型。
-//! TS 里按对象身份记的（`Set<Measure>`、`Map<Chord, …>`）这里按 (曲, 声部, 小节, 下标) 记。
+//! 要按对象记的（改过的小节、和弦对应的值）一律按 (曲, 声部, 小节, 下标) 记。
 //!
 //! 语义对齐文本格式那一路：唱名按调号换算、八度点不变；删音符就是删，不补休止；增时线 = 多一拍；
 //! 小节线 = 把这一小节在光标处劈成两节（所有声部一起劈）。
@@ -141,7 +141,7 @@ pub enum ModelEdit {
     CaretAfter(ElementId),
     CaretBefore(ElementId),
     Error(Msg),
-    /// 挪了记号：选中这些，并告诉调用方挪到了哪（同 TS `ModelEdit & { moved }`）
+    /// 挪了记号：选中这些，并告诉调用方挪到了哪
     Moved { select: Vec<ElementId>, moved: MovedMark },
     /// 声部与转记那几样的返回值：新声部下标（-1 = 没做）、成没成（1 / 0）、抄了几个字、转了几个音
     Number(f64),
@@ -157,7 +157,7 @@ pub trait EditHooks {
     fn forget_stem(&mut self, _ch: &Chord) {}
     /// 小节的内容变了：整曲的版面坐标作废
     fn forget_layout(&mut self, _song: &Song) {}
-    /// 提示按界面语言的文字（缺省声部名等）；没给翻译时给键本身（同 TS 没注册翻译时的 `msgText`）
+    /// 提示按界面语言的文字（缺省声部名等）；没给翻译时给键本身
     fn text(&self, m: &Msg) -> String {
         m.key.clone()
     }
@@ -2485,7 +2485,7 @@ fn acc_alter(a: &Accidental) -> f64 {
         Accidental::Natural => 0.0,
         Accidental::Sharp => 1.0,
         Accidental::DoubleSharp => 2.0,
-        // TS 查表落空是 undefined
+        // 认不得的记号没有升降量：给 NaN，写进音高的 alter 也是 NaN
         Accidental::Other(_) => f64::NAN,
     }
 }
@@ -3457,7 +3457,7 @@ pub fn new_duration_of(ch: &Chord) -> NewDuration {
 
 // ───────────────────────── 命令 ─────────────────────────
 
-/// 一个编辑动作（JSON `{"op": "setDegree", …}`，`op` 与字段名同 TS 函数与参数名）。会话与对拍都按它发。
+/// 一个编辑动作（JSON `{"op": "setDegree", …}`，`op` 与字段名同编辑器门面 `src/model/edit.ts` 的函数与参数名，改名两边一起改）。编辑器经 wasm `modelEdit` 按它发。
 ///
 /// 反序列化：派生成外部标记的固有函数（`remote = "Self"`），`Deserialize` 手写成「`op` 标记 + 剩下的键」（`crate::base::tagged`）——
 /// 派生的内部标记要先把对象读进缓冲，各变体里的 `Measure` 等整棵子树会多编一份反序列化代码。

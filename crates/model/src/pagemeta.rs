@@ -1,4 +1,4 @@
-//! 谱里自带的纸：MusicXML 的 `<page-layout>`（tenths）与 123/ABC 的 `I:meta page …`（pt）互转（`src/model/pagemeta.ts` 是门面，纸张表 `STANDARD_PAPERS` 两边各一份）。
+//! 谱里自带的纸：MusicXML 的 `<page-layout>`（tenths）与 123/ABC 的 `I:meta page …`（pt）互转（编辑器经门面 `src/model/pagemeta.ts` 调用；纸张表 `STANDARD_PAPERS` 两边各一份，编辑器载入 wasm 前就要用）。
 //!
 //! meta 键：`page`、`page-orientation`、`page-margin`、`staff-size`、`lyric-size`、`font-title` / `font-subtitle` / `font-scripture` / `font-credit`。
 
@@ -8,7 +8,7 @@ use crate::xmlsurface::Surface;
 use crate::base::js;
 use indexmap::IndexMap;
 
-/// 标准纸（pt，竖放），次序同 TS（`Object.entries`）
+/// 标准纸（pt，竖放），次序与编辑器侧 `src/model/pagemeta.ts::STANDARD_PAPERS` 一致（改表两边同改）
 pub const STANDARD_PAPERS: &[(&str, (f64, f64))] = &[
     ("A4", (595.0, 842.0)),
     ("A5", (420.0, 595.0)),
@@ -128,7 +128,7 @@ pub fn page_meta(page: &PagePt) -> IndexMap<String, Vec<String>> {
 }
 
 fn positive_meta(song: &Song, key: &str) -> Option<f64> {
-    // `Number(getMeta(...)[0])`：没有值是 Number(undefined) = NaN
+    // 没有值记 NaN，与非数、非正数一样当没给
     let v = get_meta(song, key).first().map_or(f64::NAN, |s| js::number(s));
     (v.is_finite() && v > 0.0).then_some(v)
 }

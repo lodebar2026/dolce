@@ -5,8 +5,8 @@
 //! 只经下面这组输入形状读谱，`ScoreDoc` 两侧由 [`crate::view::playdoc`]（MusicXML 形状）、[`crate::view::playsong`]（简谱形状）拼。
 //! 产物的消费者：试听/MIDI（[`crate::play::timeline`]）、投影档（[`crate::play::walk`]）、断句。
 //!
-//! 小节下标、遍号一律用 f64：TS 里跳转落点可能是 `parseInt(名字) - 1`（NaN），NaN 一路传到取小节时才抛错——
-//! 这里同样到取小节时回 `Err`，中间的比较照 JS 的 NaN 口径。
+//! 小节下标、遍号一律用 f64：跳转落点可能是 `parseInt(名字) - 1`（名字不是数时为 NaN），
+//! NaN 一路传到取小节时才回 `Err`，中间的比较照 JS 的 NaN 口径。
 
 use crate::base::{js, Fraction};
 use serde::{Deserialize, Serialize};
@@ -49,18 +49,18 @@ pub struct PlayChord {
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct PlayMeasure {
-    /// 小节里的和弦（TS 只取 `isPlayChord` 的那些，次序不变）
+    /// 小节里的和弦（拼输入时已筛好，次序不变）
     pub chords: Vec<PlayChord>,
-    /// 小节时值（末和弦的位置 + 时值）。None = 没有和弦（TS 取它会抛错）
+    /// 小节时值（末和弦的位置 + 时值）。None = 没有和弦（要用它时回 `Err`）
     #[serde(default)]
     pub duration: Option<Fraction>,
     pub repeat_backward: bool,
     pub repeat_forward: bool,
     pub ending_left: bool,
-    /// 房号；None = TS 的 null
+    /// 房号；None = 没有（JSON 的 null）
     #[serde(default)]
     pub ending_num: Option<Vec<f64>>,
-    /// "start" / "stop" / "discontinue"；None = TS 的 null
+    /// "start" / "stop" / "discontinue"；None = 没有（JSON 的 null）
     #[serde(default)]
     pub ending_right: Option<String>,
     /// 小节右边的小节线样式（MusicXML token；没写 = 普通细线）
@@ -112,7 +112,7 @@ impl TimePosition {
     }
 }
 
-/// TS `PlaySpecKind`（数值同 TS 枚举）。
+/// 跳转记号的种类。过边界按数值，与编辑器侧 `src/score/playtypes.ts::PlaySpecKind` 枚举一一对应，改动两边同步。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(try_from = "u8", into = "u8")]
@@ -147,12 +147,12 @@ impl From<PlaySpecKind> for u8 {
 #[serde(deny_unknown_fields)]
 pub struct JumpSpec {
     pub kind: PlaySpecKind,
-    /// D.S. / To Coda 的落点名（TS `value`）
+    /// D.S. / To Coda 的落点名
     #[serde(default)]
     pub value: Option<String>,
 }
 
-/// 跳转记号与其落点。各表的**插入次序**有意义（同一小节几个记号按它先后判），名字不重复（TS 是 `Map`）。
+/// 跳转记号与其落点。各表的**插入次序**有意义（同一小节几个记号按它先后判），名字不重复（再设同名的换值）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
@@ -177,7 +177,7 @@ pub struct SectionMark {
     pub skip: f64,
 }
 
-/// 逐遍演唱顺序的一遍（`model/doc.ts::SingPass`）：段落名、配第几行词（版面在 `%%layout`，不在这里）
+/// 逐遍演唱顺序的一遍（模型里的 [`crate::doc::SingPass`]）：段落名、配第几行词（版面在 `%%layout`，不在这里）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
@@ -194,7 +194,7 @@ pub struct SingItem {
     pub verse: Option<f64>,
 }
 
-/// `.Repeat` 的一条（TS `RepeatSpecItem`）
+/// `.Repeat` 的一条
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
@@ -298,7 +298,7 @@ fn at_mut<T>(v: &mut [T], i: f64) -> Option<&mut T> {
     }
 }
 
-/// `part.measures[i]!` 后接着读字段：取不到（没有这一格、这一格没有小节）时 TS 抛 TypeError。
+/// `part.measures[i]!` 后接着读字段：取不到（没有这一格、这一格没有小节）时回 `Err`。
 fn measure(part: &PlayPart, i: f64) -> PlayResult<&PlayMeasure> {
     match at(&part.measures, i) {
         Some(Some(m)) => Ok(m),
@@ -317,7 +317,7 @@ fn first_part(parts: &[PlayPart]) -> PlayResult<&PlayPart> {
     }
 }
 
-/// 不重复、按插入次序的数集（TS 的 `Set<number>`）。
+/// 不重复、按插入次序的数集（同 JS 的 `Set<number>`）。
 #[derive(Debug, Clone, Default)]
 struct NumSet(Vec<f64>);
 
@@ -1253,7 +1253,7 @@ fn volta_lead(part: &PlayPart, volta1_beg: usize, volta1_end: usize, tail_beg: u
     Ok(n)
 }
 
-/// 推演唱顺序时走到哪一小节、第几遍（TS 里与 `PlayItem` 同类的 `TimePosition`，只用这两个字段）
+/// 推演唱顺序时走到哪一小节、第几遍（[`TimePosition`] 只用这两个字段）
 struct Pos {
     mid: f64,
     pass: f64,
@@ -1332,7 +1332,7 @@ impl RepeatProcessor {
             if t.compare_to(&tend) > 0.0 {
                 continue;
             }
-            // TS 的 `seg = v.value as string`：值缺省（null）时等于没写 D.S.，且会盖掉前面记下的
+            // D.S. 的落点名缺省（null）时等于没写 D.S.，且会盖掉前面记下的
             if !self.in_jump && v.kind == PlaySpecKind::DalSegno {
                 seg = v.value.clone();
             }
@@ -1588,7 +1588,7 @@ impl RepeatProcessor {
             m.mid += 1.0;
         }
         if m.mid < 0.0 {
-            // TS 打「BAD Repeat Info」后收工
+            // 反复信息坏了（往回跳到负下标）：收工
             return Ok(true);
         }
         Ok(m.mid == len)

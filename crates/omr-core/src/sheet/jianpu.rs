@@ -162,7 +162,7 @@ pub struct JpNum {
     /// 歌词汉字的 OCR 候选（参照歌词互证选字用，`todoc::reflyrics` 读它）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lyric_alts: Vec<LyricAlt>,
-    /// 落选的时值候选（换候选用；TS 的 `JpNum` 没有这一项，读入时忽略）
+    /// 落选的时值候选（换候选用；编辑器 `omr/types.ts` 的 `JpNum` 没有这一项，读入时忽略）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alts: Vec<Alt>,
     /// 各段歌词（下标 = 段，空串 = 这段没字）
@@ -343,7 +343,7 @@ pub struct RecognizedScore {
     pub stanza_regions: Vec<TextRegion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dot_diam: Option<f64>,
-    /// 可疑清单（TS 那份没有；核对视图现读各音的 `doubt`，这份供回归统计）
+    /// 可疑清单（编辑器 `omr/types.ts` 那份没有；核对视图现读各音的 `doubt`，这份供回归统计）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doubts: Vec<Doubt>,
 }

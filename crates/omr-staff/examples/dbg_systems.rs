@@ -12,7 +12,7 @@ fn main() {
     let only = a.get(2).cloned().unwrap_or_default();
     let verbose = a.iter().any(|x| x == "-v");
     let mut hist: BTreeMap<usize, usize> = BTreeMap::new();
-    // 基线归档里 TS 的版面摘要（合唱谱）：逐页各系统的行数
+    // 基线归档里旧实现的版面摘要（合唱谱）：逐页各系统的行数
     let refdir = dev().join("data/rust-omr/ref-c7c02820/chorus");
     let refs: Vec<(String, serde_json::Value)> = std::fs::read_dir(&refdir)
         .map(|d| d.filter_map(|e| {

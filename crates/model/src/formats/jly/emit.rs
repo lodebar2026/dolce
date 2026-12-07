@@ -1,4 +1,4 @@
-//! jianpu-ly 写出端：把当前谱导出成 jianpu-ly 文本，交给上游 `jianpu-ly` 预处理器生成 LilyPond（同原 `jly/tojly.ts`）。
+//! jianpu-ly 写出端：把当前谱导出成 jianpu-ly 文本，交给上游 `jianpu-ly` 预处理器生成 LilyPond（门面 `src/jly/tojly.ts`）。
 //!
 //! **目标语法只有上游那一套**（以它 `--markdown --chinese` 生成的 README 为准，v1.890）：
 //! 音符 `1`–`7`、八度 `'`/`,`、变音 `#1 b2 n3`、时值 `s`=16 分 `q`=8 分 无字母=4 分 `d`=32 分 `h`=64 分、附点 `.`、
@@ -31,7 +31,7 @@ pub struct JlyExport {
     pub warnings: Vec<String>,
 }
 
-/// 按插入次序去重的提示集合（原 TS `Set<string>`）
+/// 按插入次序去重的提示集合
 #[derive(Default)]
 struct Warnings(Vec<String>);
 

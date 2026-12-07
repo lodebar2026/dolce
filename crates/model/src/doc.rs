@@ -1,14 +1,15 @@
-//! `ScoreDoc`——歌谱的**语义模型**（JSON 形状同 TS `src/model/doc.ts`，类型由 ts-rs 生成给 TS 核对）。
+//! `ScoreDoc`——歌谱的**语义模型**（JSON 形状与编辑器侧手写类型 `src/model/doc.ts` 一致；ts-rs 生成的 `src/engine/gen/doc.gen.ts`
+//! 由 `src/engine/gen/check.ts` 让 tsc 两边互相核对，改结构两边一起改）。
 //!
 //! 123 格式（简谱主格式）与 MusicXML（五线谱主格式）共用；各格式的排版、试听、MusicXML 导出、双向定位都直接吃它。
 //! MusicXML 独有的表层（版面坐标、符干、字体、读不懂的节点…）**不进本模型**：读入时绑到原节点（`xmlsurface`），
 //! 写出端通用回填。
 //!
 //! Rust 侧的口径：
-//! - JSON 形状 = `doc.ts`（字段名 camelCase、可缺省的字段缺省不写），TS 侧 `JSON.parse` 出来就是那份类型。
-//! - TS 的 `number` 一律 `f64`（读 XML 用 `Number()`，什么数都可能进来），只有元素 id 是 `u32`。
-//! - 字符串字面量联合是 [`str_enum!`](crate::str_enum)：认不得的原样进 `Other`（TS 读 XML 多处 `as` 断言不校验）。
-//! - TS 的 `Record` 一律 `IndexMap`（迭代次序 = 插入次序）。
+//! - JSON 形状 = `doc.ts`（字段名 camelCase、可缺省的字段缺省不写），编辑器 `JSON.parse` 出来就是那份类型。
+//! - 数值一律 `f64`（编辑器侧是 JS `number`；读 XML 什么数都可能进来），只有元素 id 是 `u32`。
+//! - 字符串字面量联合是 [`str_enum!`](crate::str_enum)：认不得的原样进 `Other`（读 XML 多处不校验取值，写什么存什么）。
+//! - 键值表一律 `IndexMap`（迭代次序 = 插入次序，与编辑器侧 JS 对象的键序一致）。
 
 use crate::str_enum;
 use crate::base::{Msg, SourceSpan};
@@ -36,9 +37,9 @@ pub struct Diagnostic {
 /// 元素 id。解析期分配、全文档唯一、**不随数组增删变化**。
 pub type ElementId = u32;
 
-/// 对象身份（TS 里是对象引用本身）：MusicXML 表层按它把模型对象绑到原节点（`xmlsurface`）。
-/// 0 = 没有身份（文本来源、克隆出来的对象——TS 里克隆出的新对象在 WeakMap 里查不到）。
-/// JSON 里写作 `_oid`、为 0 时不写；TS 的手写类型里没有它。**复制成新对象的地方要换新号或清零**（`Oid::NONE`）。
+/// 对象身份：MusicXML 表层按它把模型对象绑到原节点（`xmlsurface`）。
+/// 0 = 没有身份（文本来源、克隆出来的对象）。
+/// JSON 里写作 `_oid`、为 0 时不写；编辑器侧镜像（`src/model/rustdoc.ts`）把它摘进旁表，手写类型里没有它。**复制成新对象的地方要换新号或清零**（`Oid::NONE`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Oid(pub u32);
@@ -144,7 +145,7 @@ pub struct Credit {
     /// `<credit-words valign>`：`default-y` 是字顶、中线、底还是基线（缺省）
     #[serde(skip_serializing_if = "Option::is_none")] pub valign: Option<VAlign>,
     #[serde(skip_serializing_if = "Option::is_none")] pub page: Option<f64>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -437,7 +438,7 @@ pub struct Harmony {
     pub alt: Option<Box<Harmony>>,
     /// 替代和弦照 ABC `"G(Em)"` 印在同一排的括号里（缺省 = 上下两排）
     #[serde(skip_serializing_if = "Option::is_none")] pub alt_inline: Option<bool>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -480,7 +481,7 @@ pub struct Lyric {
     /// 文本谱同一行曲下同一段号出现多行歌词时，这个字属于 `Print.lyricLines` 的第几行。只在有歧义时写
     #[serde(skip_serializing_if = "Option::is_none")] pub line_index: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -729,7 +730,7 @@ pub struct Chord {
     #[serde(skip_serializing_if = "Option::is_none")] pub onset: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub attached_sources: Option<Vec<AttachedSource>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -773,7 +774,7 @@ pub struct Note {
     #[serde(skip_serializing_if = "Option::is_none")] pub unpitched: Option<Unpitched>,
     /// \[五线谱\] 这个音自己的 `<type size>`
     #[serde(skip_serializing_if = "Option::is_none")] pub type_size: Option<String>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -913,7 +914,7 @@ pub struct Barline {
     /// `location === "middle"` 时：它排在本小节第几个元素之后
     #[serde(skip_serializing_if = "Option::is_none")] pub after_elements: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -935,7 +936,7 @@ pub struct MeasureAttrs {
     #[serde(skip_serializing_if = "Option::is_none")] pub transpose: Option<Transpose>,
     /// 多小节休止：从本小节起 n 个整小节休止合成一个印（`<multiple-rest>`，123 的 `Zn`）
     #[serde(skip_serializing_if = "Option::is_none")] pub multi_rest: Option<f64>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1014,7 +1015,7 @@ pub struct Direction {
     /// \[五线谱\] 见 `Chord.onset`
     #[serde(skip_serializing_if = "Option::is_none")] pub onset: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1033,7 +1034,7 @@ pub struct DirectionPart {
     #[serde(skip_serializing_if = "Option::is_none")] pub wedge_type: Option<WedgeType>,
     #[serde(skip_serializing_if = "Option::is_none")] pub line: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")] pub shift: Option<OctaveShift>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1065,7 +1066,7 @@ pub struct Print {
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
     /// 与 `texts` 平行：各条 `W:` 行的原文区间
     #[serde(skip_serializing_if = "Option::is_none")] pub text_sources: Option<Vec<SourceSpan>>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1122,7 +1123,7 @@ pub struct Measure {
     /// 行末（最后一个符号之后）的 `InlineItem`
     #[serde(skip_serializing_if = "Option::is_none")] pub trailing: Option<Vec<InlineItem>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1149,7 +1150,7 @@ pub struct Part {
     #[serde(skip_serializing_if = "Option::is_none")] pub break_sources: Option<Vec<BreakSource>>,
     /// Muse `.jcx` 的 `V:` 声明里 style 与名字以外的参数原文，只为写回 `.jcx` 时照写
     #[serde(skip_serializing_if = "Option::is_none")] pub muse_attrs: Option<String>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1214,7 +1215,7 @@ pub struct Mark {
     /// 起止符号各自在原文里的位置（`(` 与 `)`）。只给编辑用
     #[serde(skip_serializing_if = "Option::is_none")] pub open_source: Option<SourceSpan>,
     #[serde(skip_serializing_if = "Option::is_none")] pub close_source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
@@ -1429,7 +1430,7 @@ pub struct Song {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<SongMeta>,
     #[serde(skip_serializing_if = "Option::is_none")] pub source: Option<SourceSpan>,
-    /// 身份放最后：JSON 里排在末尾，TS 镜像摘掉它时对象不退化
+    /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,

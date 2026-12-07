@@ -1,4 +1,4 @@
-//! 文本谱曲中转调 `"k:2"`：新调主音在主调里的级数 ↔ 小节调号（TS 侧同口径的另一份 `src/model/keyshift.ts`）。按五度圈算。
+//! 文本谱曲中转调 `"k:2"`：新调主音在主调里的级数 ↔ 小节调号（编辑器侧 `src/model/keyshift.ts` 是同口径的另一份，两边一起改）。按五度圈算。
 
 use crate::doc::{Key, Song};
 use crate::base::js;
@@ -9,7 +9,7 @@ const DEGREE_FIFTHS: [f64; 7] = [0.0, 2.0, 4.0, -1.0, 1.0, 3.0, 5.0];
 
 fn degree_fifths(n: f64) -> f64 {
     if (1.0..=7.0).contains(&n) {
-        // `DEGREE_FIFTHS[n - 1]!`：n 是小数时取不到（undefined），算下来是 NaN
+        // n 是小数（如 `k:1.5`）时对不上任何一级：给 NaN
         js::index(n - 1.0).map_or(f64::NAN, |i| DEGREE_FIFTHS[i])
     } else {
         0.0

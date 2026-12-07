@@ -1,8 +1,8 @@
-//! 文本谱（番茄简谱 / 诗歌本文本谱）的抽象语法树（TS 侧同形状的类型在 `src/jianpu/ast.ts`）。
+//! 文本谱（番茄简谱 / 诗歌本文本谱）的抽象语法树（编辑器侧同形状的类型在 `src/jianpu/ast.ts`，改字段两边同步）。
 //!
 //! 每个节点都带 `source` 源码区间（UTF-16）。时值用 `duration` 表示**分母**（4=四分，8=八分……），`dots` 是附点个数。
 //! 文本谱解析器（`dolce-model::formats::fanqie`，进 `ScoreDoc` 之前的中间产物）与排版行视图（[`crate::view::slots`]）产同一套形状。
-//! JSON 形状照 TS（对拍时与 `parseFanqieAst` / `docView` 逐字段比）。
+//! 门面 `parseFanqieAst` / `docView` 直接按这份 JSON 读。
 //! 行内下标（`Mark.start/end`）用 `i64`：行视图里空房号的终点在起点前一位（行首的为 −1）。
 
 use crate::base::SourceSpan;
@@ -260,7 +260,7 @@ pub struct Mark {
     pub source: SourceSpan,
     #[serde(skip_serializing_if = "Option::is_none")] pub close_source: Option<SourceSpan>,
     #[serde(skip_serializing_if = "Option::is_none")] pub digits: Option<[u32; 2]>,
-    /// 解析期身份（跨行弧线到最后没收口时，按它把已经落下的半条撤掉；TS 按对象身份）
+    /// 解析期身份（跨行弧线到最后没收口时，按它把已经落下的半条撤掉）
     #[serde(skip)]
     pub uid: u32,
 }
@@ -335,7 +335,7 @@ pub struct FanqieDoc {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// 倚音也是完整的音符元素：JSON 里带 `kind: "note"`（同 TS）
+/// 倚音也是完整的音符元素：JSON 里带 `kind: "note"`
 mod tagged_notes {
     use super::{MusicElement, NoteElement};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

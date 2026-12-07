@@ -2,7 +2,7 @@
 //! - `dolce-dev book-pdf --in=<drawlist.json> --out=<x.pdf> [--style=a.ss,b.ss] [--title=] [--base=<目录>]`：DrawList → PDF。
 //!   输入 `{style, pages, title?, outline?: [{title, page}]}`；`style` 是 BookStyle 对象，或只是 id（rebuild 的产物）时
 //!   用 `--style=` 指的样式表现算。相对路径的字体文件相对 `--base`（缺省当前目录）。stdout 出一行 JSON 报账。
-//! - `dolce-dev book-measure-check <book-measure.jsonl> --style=a.ss,b.ss`：书级量字原生实现 ↔ TS 录制（`textmetrics.mjs`）。
+//! - `dolce-dev book-measure-check <book-measure.jsonl> --style=a.ss,b.ss`：书级量字原生实现对一份录制逐条比（录制端已删，现无新录制）。
 //! - `dolce-dev pdf-compare <a.pdf> <b.pdf> [--scale=1] [--worst=N]`：两份 PDF 逐页栅格比（墨迹像素里灰度差过 96 的占比）与文字层比。
 
 use std::path::{Path, PathBuf};
@@ -66,7 +66,7 @@ pub fn book_pdf_cmd(args: &[String]) -> i32 {
             "missing": r.missing.iter().map(|(p, role, ch)| json!({"page": p + 1, "role": role, "ch": ch})).collect::<Vec<_>>(),
             "missingFonts": fonts.missing.iter().map(|(id, fam, why)| json!({"id": id, "family": fam, "why": why})).collect::<Vec<_>>(),
             "fonts": fonts.fonts.iter().map(|f| json!({"id": f.id, "file": f.file, "ps": f.face.face.ps_name, "path": f.path_mode})).collect::<Vec<_>>(),
-            // 换字体的 from 是主字体 id；换等价字的 from 是原字（同 pdfwrite.mjs 的口径）
+            // 换字体的 from 是主字体 id；换等价字的 from 是原字
             "fallbacks": r.fallbacks.iter().map(|(role, ch, to)| {
                 let font_swap = fonts.fonts.iter().any(|f| &f.id == to);
                 let from = if font_swap { fonts.main_font_id(role).unwrap_or("").to_string() } else { ch.clone() };
@@ -199,7 +199,7 @@ pub fn pdf_compare(args: &[String]) -> i32 {
     0
 }
 
-/// `dolce-dev relayout --in=<input.json> --out=<result.json> [--base=<目录>]`：成书 A 路（原位替换）的版面规格 → DrawList（dev `relayout.mjs --mode=text` 用）。
+/// `dolce-dev relayout --in=<input.json> --out=<result.json> [--base=<目录>]`：成书 A 路（原位替换）的版面规格 → DrawList（原位替换出书脚本用）。
 /// 输入 `{style, fallback: {形状键: 字 | null}, specs: [PageSpec…], lyric2Cut?}`（`style` 是校验过的 BookStyle）；
 /// 各角色「墨迹高 ÷ 字号」按样式表指的字体原生量（`BookFonts`，与 `book-pdf` 写出端同一份）。出 `[SpecToDrawResult…]`（逐页同序）。
 pub fn relayout_cmd(args: &[String]) -> i32 {
@@ -229,7 +229,7 @@ pub fn relayout_cmd(args: &[String]) -> i32 {
     }
 }
 
-/// `dolce-dev annotation-blocks --in=<input.json> --out=<result.json> [--base=<目录>]`：成书注解块逐条排（dev `gen-annocheck.mjs` 用）。
+/// `dolce-dev annotation-blocks --in=<input.json> --out=<result.json> [--base=<目录>]`：成书注解块逐条排（注解对比册脚本用）。
 /// 输入 `{style, blocks: [AnnotationOptions…]}`（`style` 是校验过的 BookStyle）；书级量字原生（`BookFonts`）。出 `[AnnotationBlock…]`（同序）。
 pub fn annotation_blocks_cmd(args: &[String]) -> i32 {
     let (Some(inp), Some(out)) = (flag(args, "in"), flag(args, "out")) else {

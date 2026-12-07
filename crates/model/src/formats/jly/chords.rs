@@ -1,9 +1,9 @@
-//! jianpu-ly 的 `chords=` 行：LilyPond 和弦语法 ↔ 谱上印的文字（TS 门面 `src/jly/jlychords.ts`）。
+//! jianpu-ly 的 `chords=` 行：LilyPond 和弦语法 ↔ 谱上印的文字（门面 `src/jly/jlychords.ts`）。
 //!
 //! 两个方向都用同一张表（读写对称），表外的后缀**保留原文**但写出时会报出来。
 //! 上游把这行原样塞进 `\new ChordNames { \chordmode { … } }`，token 就是 LilyPond 和弦语法：
 //! `<音名><时值?><:修饰?>?`（时值按 LilyPond 的「没写就沿用上一个」，第一个默认四分）。
-//! TS 的正则逐条手译（`i` 标志只折 ASCII 大小写，同 JS 非 Unicode 模式）。
+//! 各条语法按 JS 正则口径手写（忽略大小写只折 ASCII，同 JS 非 Unicode 模式的 `i`）。
 
 use crate::base::js;
 use crate::harmony::chord_suffix_form;
@@ -33,7 +33,7 @@ fn is_lower_step(c: char) -> bool {
 }
 
 /// LilyPond 音名（`c` `bes` `fis` `ceses`…）→ 谱上写法（`C` `Bb` `F#`…）。
-/// `s`/`f`/`es` 都是**降**（`ss` 不在映射里，照 TS 落成无升降）。
+/// `s`/`f`/`es` 都是**降**（`ss` 不在映射里，落成无升降）。
 pub fn ly_pitch_to_text(ly: &str) -> Option<String> {
     let t: Vec<char> = js::trim(ly).chars().collect();
     let (&c0, rest) = t.split_first()?;
@@ -96,7 +96,7 @@ pub fn ly_suffix_to_text(suffix: &str) -> String {
 }
 
 /// 谱上印的后缀 → LilyPond 后缀（带前导冒号）。认不出来回 `None`（写出端据此报警）。
-/// ⚠ 纯数字一条 TS 写的是 `":" + "$1"`（字面，不是替换），照搬。
+/// 表外的纯数字（`11`、`13`…）照写成 `:` 加那串数字。
 pub fn text_suffix_to_ly(suffix: &str) -> Option<String> {
     let s = js::trim(suffix);
     if s.is_empty() {
@@ -108,7 +108,7 @@ pub fn text_suffix_to_ly(suffix: &str) -> Option<String> {
         }
     }
     if s.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(":$1".into());
+        return Some(format!(":{s}"));
     }
     None
 }
@@ -343,7 +343,7 @@ pub struct TimelineChord {
 }
 
 /// 一条 `chords=` 行的 **token 序列 + 各自的时间线**（整音符为单位）：读入端、写出端、编辑端共用。
-/// 时值没写就沿用上一个，第一个缺省 `fallback_whole`（TS 缺省 0.25）；认不出的 token 跳过、不占时间
+/// 时值没写就沿用上一个，第一个缺省 `fallback_whole`（读入端给 0.25，即四分）；认不出的 token 跳过、不占时间
 pub fn chord_timeline(tokens: &[String], fallback_whole: f64) -> Vec<TimelineChord> {
     let mut out = vec![];
     let mut at = 0.0;
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(parse_chord_token("ces").unwrap().pitch, "ces");
         assert!(parse_chord_token("c.").is_none());
         assert_eq!(chord_token_to_text("a:m7.5-/g").as_deref(), Some("Am7b5/G"));
-        assert_eq!(text_suffix_to_ly("13").as_deref(), Some(":$1"));
+        assert_eq!(text_suffix_to_ly("13").as_deref(), Some(":13"));
         assert_eq!(text_suffix_to_ly("M7").as_deref(), Some(":maj7"));
     }
 

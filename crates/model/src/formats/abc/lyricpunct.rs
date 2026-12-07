@@ -1,9 +1,9 @@
-//! 123 歌词行的切分口径（TS 侧同口径的另一份在 `src/common/cjkpunct.ts`）：读入（`parse::parse_lyric_line`）与写出共用。
-//! TS 是对单个 UTF-16 码元判的（`body[i]`），这里同样按码元：增补平面的字（代理对）一律不算 CJK、不算字母。
+//! 123 歌词行的切分口径（编辑器侧同口径的另一份在 `src/common/cjkpunct.ts`，两边同步改）：读入（`parse::parse_lyric_line`）与写出共用。
+//! 对单个 UTF-16 码元判（`body[i]`）：增补平面的字（代理对）一律不算 CJK、不算字母。
 
 use unicode_general_category::{get_general_category, GeneralCategory as G};
 
-/// `fanqie/parse.ts` 的歌词标点
+/// 文本谱的歌词标点
 pub const FANQIE_LYRIC_PUNCTUATION: &str = "，。！？、；：,.!?;:…—～~《》()（）";
 /// 左引号领起下一个字，右引号贴前一个字
 pub const FANQIE_LYRIC_QUOTES: &str = "“”‘’\"";

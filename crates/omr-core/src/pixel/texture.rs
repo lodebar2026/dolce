@@ -1,4 +1,4 @@
-//! 对应 `src/rasteromr/descreen.ts` 的 `halftoneRatio`、`pinholeRatio`、`dropSpecks` 与 `src/rasteromr/rasterpage.ts` 的 `mergeHorizontal`。
+//! 纹理与去网：网点占比（`halftoneRatio`）、针孔占比（`pinholeRatio`）、去小斑（`dropSpecks`）与横向并块（`mergeHorizontal`）。
 //! 取图时整页逐像素量网点、针孔、孤点与补淡谱线；判据（门槛、取舍）在调用方，这里只数数、只按给定参数改像素。
 
 /// 孤立墨点数与墨点数：3×3 窗口（越界截掉）里墨不过 3 个（含自己）算孤立。

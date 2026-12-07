@@ -11,7 +11,7 @@ use crate::keyshift::key_fifths;
 use crate::{Accidental, Element, Key, Measure, Pitch, Song};
 use std::collections::HashMap;
 
-/// 一小节里 ABC 记号的延续状态：同音名同八度 → 实际升降（`None` = TS 存进去的 undefined）
+/// 一小节里 ABC 记号的延续状态：同音名同八度 → 实际升降（`None` = 记了这个音名、但升降未知）
 pub struct AbcCarry {
     alters: HashMap<String, Option<f64>>,
     fifths: f64,
@@ -75,7 +75,7 @@ pub fn resolve_abc_pitches(song: &mut Song) {
             for n in c.notes.iter_mut() {
                 let Some(p) = &n.pitch else { continue };
                 let alter = carry.sounding(p, n.accidental.as_ref());
-                // 认不得的记号名：TS 得到 alter = undefined（JSON 里不写）；这里记 NaN 不可序列化，按 0 记（ABC 词法只产生五种记号，到不了）
+                // 认不得的记号名按 0 记（NaN 过不了 JSON；ABC 词法只产生五种记号，到不了）
                 n.pitch.as_mut().unwrap().alter = alter.unwrap_or(0.0);
             }
         }

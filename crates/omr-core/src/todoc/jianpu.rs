@@ -226,7 +226,7 @@ fn chord_symbol(text: &str) -> Harmony {
 }
 
 /// 一个和弦名落在哪：音符本身、第 k 条增时线、写不出的后续和弦第 k 个（`Chord.later_harmonies`）。
-/// 序列化成 TS 的 `"h"` / `"s<k>"` / `"l<k>"`。
+/// 序列化成 `"h"` / `"s<k>"` / `"l<k>"`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChordPlace {
     Head,
@@ -251,7 +251,7 @@ impl ChordPlace {
 ///
 /// 长音里的后续和弦印在增时线上方，必落在**整拍**上：先量化到拍，免得插值出的 1.89 拍哪条增时线都挂不上。
 ///
-/// 返回与 `[chord, ...extra_chords]` 同序的落点。识别核对按它把源图和弦框认回模型（TS `reproject.ts::chordSlots`）：
+/// 返回与 `[chord, ...extra_chords]` 同序的落点。识别核对（编辑器 `src/omr/reproject.ts::chordSlots`）按它把源图和弦框认回模型：
 /// 按「这个音的第几个和弦」数的话，删掉前面一个，后面的就错位一格。
 pub fn chord_places_of(n: &JpNum) -> Vec<ChordPlace> {
     if n.chord.as_deref().is_none_or(str::is_empty) && n.chord_upper.is_none() {

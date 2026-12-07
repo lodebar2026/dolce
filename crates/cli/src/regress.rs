@@ -1,5 +1,5 @@
-//! 回归：列曲目（私有仓库 `rust-omr/corpus.mjs`，与判分脚本同一套找曲规则）→ 各曲并行识别 → 产物落盘 →
-//! 调判分脚本离线读（`--from`）→ 与 TS 基线（`rust-omr/archive-baseline.sh` 归档的那份）逐曲比。
+//! 回归：列曲目（仓库外的列曲脚本，与判分脚本同一套找曲规则）→ 各曲并行识别 → 产物落盘 →
+//! 调判分脚本离线读（`--from`）→ 与 `--ref` 指的基线归档逐曲比。
 use crate::recognize::{open_ocr, recognize, RecOutput};
 use crate::sibling;
 use rayon::prelude::*;
@@ -17,13 +17,13 @@ pub struct Opts {
     out: Option<PathBuf>,
     reference: PathBuf,
     web: PathBuf,
-    /// 不识别，把这个目录里同名的识别产物拷过来判（拿 TS 归档的产物自测回归流程：结果应与基线逐曲相同）
+    /// 不识别，把这个目录里同名的识别产物拷过来判（拿归档的产物自测回归流程：结果应与基线逐曲相同）
     replay: Option<PathBuf>,
     /// 只比这一档（结构 / 音符 / 记号 / 歌词 / 文字 / 页眉）
     area: Option<String>,
     /// 不清产物目录、不识别，只重新判分对比
     judge_only: bool,
-    /// OCR 结果缓存文件（缺省 `dev/data/rust-omr/ocr-cache/<档>.json`）；缓存按送检画面寻址、不认模型，换模型比较时要另指一份
+    /// OCR 结果缓存文件（缺省在同级开发数据目录里按档名取）；缓存按送检画面寻址、不认模型，换模型比较时要另指一份
     ocr_cache: Option<PathBuf>,
 }
 
@@ -130,7 +130,7 @@ fn write(dir: &Path, base: &str, r: RecOutput) -> Result<(), String> {
     match r {
         RecOutput::Staff { musicxml, layout, parts } => {
             w("rec.musicxml", &musicxml)?;
-            // 分谱合订拆开的各份（判分按声部名取同名那份比，见私有仓库 `chorus-ops.mjs::pickPart`）
+            // 分谱合订拆开的各份（判分脚本按声部名取同名那份比）
             let p = dir.join(format!("{base}.rec.parts.json"));
             if parts.is_empty() {
                 let _ = fs::remove_file(&p);

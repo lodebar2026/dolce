@@ -1,5 +1,5 @@
-//! 对拍探针：jianpu-ly 读入与和弦符号工具（dev `rs-diff.mjs jly` 的 Rust 一侧）。
-//! 损失清单回的是 `diag.jly.example { what, raw }` 键，由 dev 那边经 TS `msgText` 出字再比。
+//! 摘要探针：jianpu-ly 读入与和弦符号工具。
+//! 损失清单回的是 `diag.jly.example { what, raw }` 键，由调用方出字。
 
 use dolce_model::base::text::SourceSpan;
 use dolce_model::formats::jly::{chords, fromjly};

@@ -1,7 +1,7 @@
 //! 断句之后、交给排版之前的那几步：容量补刀、两两并行、收拾行首行尾休止、
 //! 并碎行、整首的排版模式阶梯（B 两句一行 → A 一句一行 → C 均匀）、逐行事实与按乐句行分页。
 //!
-//! 断点集合在 [`PhraseBreaks`] 上**原地改**（同 TS：调用方拿到的就是最终断点）；各集合按插入次序（删掉再加排到末尾，同 JS 的 `Set`）。
+//! 断点集合在 [`PhraseBreaks`] 上**原地改**（调用方拿到的就是最终断点）；各集合按插入次序（删掉再加排到末尾，同 JS 的 `Set`）。
 //! 和弦一律用拍平下标（`PhrasePart::flat_chords` 的次序）。判据与常数的来历见各函数注释——那些数是拿具体曲子换来的，别照直觉改。
 
 use crate::play::phrase::{head_fp_of, lyric_punct_score, main_lyric_text, CapKey, CutCandidate, FitMetric, PhraseBreaks};
@@ -316,7 +316,7 @@ pub fn describe_lines(part: &PhrasePart, breaks: &PhraseBreaks, use_mid_breaks: 
     out
 }
 
-/// 逐行的真实宽度（自然坐标，未 justify）与版心宽度（`rebuild.mjs` 的逐行事实用）。
+/// 逐行的真实宽度（自然坐标，未 justify）与版心宽度（成书重排 `dolce_layout::book::rebuild` 的逐行事实用）。
 /// `lines` 是各行在拍平序列里的下标区间（含端点，`LineInfo.from` / `to`）。
 pub fn measure_lines(part: &PhrasePart, lines: &[(usize, usize)], fit: Option<&FitMetric>) -> (f64, Vec<f64>) {
     let f = Fit::new(fit, 0.0, part);
@@ -465,7 +465,7 @@ fn pick_cuts(part: &PhrasePart, line: &LineInfo, k: usize, breaks: &PhraseBreaks
     run(true).or_else(|| if allow_soft { run(false) } else { None }).unwrap_or_default()
 }
 
-/// 容量补刀的选项（TS `applyCapacityCuts` 的 `opt`）。
+/// 容量补刀（[`apply_capacity_cuts`]）的选项。
 pub struct CapacityOptions<'a> {
     /// 行长目标（小节数；0 = 不按小节数设闸）
     pub target_meas: f64,

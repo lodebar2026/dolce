@@ -1,4 +1,4 @@
-//! MusicXML **表层**（TS 门面 `src/model/xmlsurface.ts`）：`ScoreDoc` 之外的旁表，装 MusicXML 独有、别的格式与排版器都不读的东西。
+//! MusicXML **表层**（编辑器经门面 `src/model/xmlsurface.ts` 查询）：`ScoreDoc` 之外的旁表，装 MusicXML 独有、别的格式与排版器都不读的东西。
 //!
 //! 读入时每个模型对象按身份（[`Oid`]）**绑**到原节点；五线谱引擎要的坐标、符干、对齐、字体经下面的查询函数从原节点现读；
 //! 写出端 `toxml` 按「写出端认得的属性/子节点」之外，把原节点其余的属性与子节点通用回填。
@@ -94,7 +94,7 @@ impl Surface {
         self.of(oid, Slot::Default)
     }
 
-    /// 全部绑定（对拍用）
+    /// 全部绑定（目前没有调用方）
     pub fn bindings(&self) -> impl Iterator<Item = (Oid, Slot, NodeId)> + '_ {
         self.table.iter().map(|(&(o, s), &n)| (o, s, n))
     }
@@ -117,7 +117,7 @@ pub fn child_text(t: &Tree, el: NodeId, tag: &str) -> Option<String> {
     child(t, el, tag).map(|c| t.text_content(c))
 }
 
-/// 有限数才算（`Number(x)` 后 `Number.isFinite`）
+/// 有限数才算（NaN、无穷当没有）
 pub fn finite(v: f64) -> Option<f64> {
     v.is_finite().then_some(v)
 }

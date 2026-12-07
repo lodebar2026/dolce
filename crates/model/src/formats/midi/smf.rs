@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-/// 一条事件。`tick` 是自轨首累计的 tick（TS `number`，这里 `f64`）。
+/// 一条事件。`tick` 是自轨首累计的 tick（`f64`）。
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SmfEvent {

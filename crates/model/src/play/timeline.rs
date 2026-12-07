@@ -70,7 +70,7 @@ pub struct TimelineNote {
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct TimelineChord {
-    /// 和弦的身份（TS 侧按对象编的号）：产物里用它指和弦，光标锚点的 `occ` 也按它数
+    /// 和弦的身份（调用方编的号）：产物里用它指和弦，光标锚点的 `occ` 也按它数
     pub ident: usize,
     /// 模型里的元素 id（高亮、起播点按它认；判据不读）
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,7 +115,7 @@ pub struct TimelineKey {
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct TimelineMeasure {
-    /// 小节里的和弦（TS 只取 `isTimelineChord` 的那些，次序不变）
+    /// 小节里的和弦（拼输入时已筛好，次序不变）
     pub chords: Vec<TimelineChord>,
     /// 小节时值（末和弦的位置 + 时值）；None = 没有和弦（按拍号算小节长）
     #[serde(default)]
@@ -137,7 +137,7 @@ pub struct TimelinePart {
     pub name: Option<String>,
 }
 
-/// 演唱顺序里试听要用的那几项（TS `PlayData` 的 `measures` 与 `tempo`）
+/// 演唱顺序里试听要用的那几项（[`crate::view::playdata::PlayData`] 的 `measures` 与 `tempo`）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
@@ -450,7 +450,7 @@ pub fn build_timeline(src: &PlaySource) -> Timeline {
         while mid_f < range.end {
             let start_offset = if mid_f == range.mid { range.offset } else { 0.0 };
             let end_offset = if mid_f == range.end - 1.0 { range.until } else { f64::INFINITY };
-            // 小节下标不是整数或为负：TS 取不到小节，整格空过（时值也是 0）
+            // 小节下标不是整数或为负：取不到小节，整格空过（时值也是 0）
             let mid = if mid_f >= 0.0 && mid_f.fract() == 0.0 { Some(mid_f as usize) } else { None };
             let signature = mid.and_then(|m| lead_measure(src, m));
             if let Some(sig) = signature {

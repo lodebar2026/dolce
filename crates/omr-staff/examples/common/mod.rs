@@ -1,4 +1,4 @@
-//! 排查工具的公共件：逐页取底本二值图。曲目按私有仓库 `data/{五线谱,合唱谱}/snap/` 下的快照列（旧阶段快照，`dbg_tri` 还拿它的符头框叠图）。
+//! 排查工具的公共件：逐页取底本二值图。曲目按仓库外数据目录里五线谱、合唱谱的阶段快照列（旧阶段快照，`dbg_tri` 还拿它的符头框叠图）。
 #![allow(dead_code)]
 use dolce_omr_core::image::Binary;
 use dolce_omr_core::source::raster::{fix_polarity, image_file, page_image, Binarizer, SourceImage};
@@ -26,19 +26,19 @@ pub fn bin_of(src: &SourceImage) -> (Binary, Option<Binary>) {
     (im.bin, im.soft)
 }
 
-/// TS 快照里一页某阶段的文本。
+/// 旧阶段快照里一页某阶段的文本。
 pub fn stage<'a>(snap: &'a serde_json::Value, page: usize, name: &str) -> Option<&'a str> {
     snap.get(format!("p{page}/{name}"))?.as_str()
 }
 
-/// TS 那页的线距（`staves` 阶段的 unit）。
+/// 快照那页的线距（`staves` 阶段的 unit）。
 pub fn ts_space(snap: &serde_json::Value, page: usize) -> Option<f64> {
     let s = stage(snap, page, "staves")?;
     let u = s.lines().find_map(|l| l.trim().strip_prefix("unit: "))?;
     serde_json::from_str::<serde_json::Value>(u).ok()?["space"].as_f64()
 }
 
-/// 两边放大与否不同（细线彩色页放大一倍）：按线距比把 TS 坐标折成 Rust 的。
+/// 两边放大与否不同（细线彩色页放大一倍）：按线距比把快照坐标折成本次识别的。
 pub fn ts_scale(snap: &serde_json::Value, page: usize, rs_space: f64) -> f64 {
     match ts_space(snap, page) {
         Some(t) if t > rs_space * 1.6 => 0.5,
@@ -55,9 +55,9 @@ pub fn for_pages(corpus: &str, only: &str, mut f: impl FnMut(&str, usize, &serde
     });
 }
 
-/// 逐页：(快照键, 页号, 快照, 原图)。只走 TS 快照里有谱表的页。
+/// 逐页：(快照键, 页号, 快照, 原图)。只走快照里有谱表的页。
 pub fn for_sources(corpus: &str, only: &str, mut f: impl FnMut(&str, usize, &serde_json::Value, &SourceImage)) {
-    // 新编赞美诗没有 TS 阶段快照：直接按语料目录走（快照给空）
+    // 新编赞美诗没有阶段快照：直接按语料目录走（快照给空）
     if corpus == "xinbian" {
         let root = dev().join("testdata/新编赞美诗五线谱");
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root).unwrap().filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_dir()).collect();

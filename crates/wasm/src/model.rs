@@ -1,6 +1,6 @@
 //! 模型簇（crates/model）给编辑器的同步门面：MusicXML 读写、表层查询、源码同步索引、编辑动作、声部面板、转记、简繁。
 //!
-//! 模型以 JSON 过边界（形状 = `doc.ts`，可绑对象带 `_oid`）；MusicXML 的表层（原树 + 绑定表）留在这里，按句柄取，
+//! 模型以 JSON 过边界（形状 = 编辑器 `model/doc.ts`，可绑对象带 `_oid`）；MusicXML 的表层（原树 + 绑定表）留在这里，按句柄取，
 //! TS 侧镜像对象经旁表记着自己的句柄与 `_oid`（`src/model/rustdoc.ts`）。句柄由 TS 在镜像回收后释放。
 //! 失败抛 `Error`，`message` 是 `Msg` 的 JSON（`{"key":…}`），门面转成 `ModelError`。
 
@@ -164,7 +164,7 @@ pub fn model_xml_sync(h: u32, text: &str) -> String {
     with_handle(h, |x| to_json(&x.and_then(|x| xmlsync::build_xml_sync(&x.doc, &x.surface, text))))
 }
 
-/// 表层查询（`xmlsurface.ts` 的同名函数）：`what` 选哪一样，回 JSON（没有为 `null`）。
+/// 表层查询（`model/xmlsurface.ts` 的同名函数）：`what` 选哪一样，回 JSON（没有为 `null`）。
 #[wasm_bindgen(js_name = modelSurface)]
 pub fn model_surface(h: u32, what: &str, oid: u32) -> String {
     with_surface(h, |s| {
@@ -247,7 +247,7 @@ pub fn model_surface(h: u32, what: &str, oid: u32) -> String {
     })
 }
 
-/// 把识别 id 写进表层原节点的 `id` 属性（`oids[k]` 的节点写 `ids[k]`），回整份 XML；一个也没写上回 `null`（`omrlinks.ts::stampXmlIds`）。
+/// 把识别 id 写进表层原节点的 `id` 属性（`oids[k]` 的节点写 `ids[k]`），回整份 XML；一个也没写上回 `null`（`editor/omrlinks.ts::stampXmlIds`）。
 #[wasm_bindgen(js_name = modelStampIds)]
 pub fn model_stamp_ids(h: u32, oids: Vec<u32>, ids: Vec<String>) -> Option<String> {
     with_surface_mut(h, |s| {
@@ -384,7 +384,7 @@ pub fn model_hanconv_source(text: &str, parse_fn: &js_sys::Function, conv: &js_s
             }
         }
     };
-    // 头一次读入就抛了（TS 那边直接往外抛）；后面重读抛的由比对那一步当「结构变了」处理，不往外抛
+    // 头一次读入就抛了（调用方的报错原样往外抛）；后面重读抛的由比对那一步当「结构变了」处理，不往外抛
     match hanconv::convert_source_text(text, &read, &JsConv(conv)) {
         Ok(x) => Ok(to_json(&x)),
         Err(m) => Err(thrown.into_inner().unwrap_or_else(|| msg_err(&m))),
@@ -399,7 +399,7 @@ impl hanconv::HanConv for JsConv<'_> {
     }
 }
 
-/// MusicXML 是否多声部（≥2 part、单 part 多谱表、或 ≥2 voice）→ 打开时默认混排（`paintreq.ts::isMultiPartXml`）。读不出为假。
+/// MusicXML 是否多声部（≥2 part、单 part 多谱表、或 ≥2 voice）→ 打开时默认混排（`editor/paintreq.ts::isMultiPartXml`）。读不出为假。
 #[wasm_bindgen(js_name = xmlIsMultiPart)]
 pub fn xml_is_multi_part(xml: &str) -> bool {
     use dolce_model::base::js;

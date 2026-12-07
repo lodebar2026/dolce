@@ -1,8 +1,8 @@
-//! 原文位置：Rust 里按 UTF-8 字节切串，交给 TS（CodeMirror、`SourceSpan`、XML 原文区间）的一律是 **UTF-16 码元**。
+//! 原文位置：Rust 里按 UTF-8 字节切串，交给编辑器（CodeMirror、`SourceSpan`、XML 原文区间）的一律是 **UTF-16 码元**。
 
 use serde::{Deserialize, Serialize};
 
-/// 源码区间（TS 侧 `src/model/doc.ts::SourceSpan`）：0 基行号、行内 0 基列、全文 0 基偏移与长度，都按 UTF-16 码元。
+/// 源码区间（编辑器侧类型 `src/model/doc.ts::SourceSpan`）：0 基行号、行内 0 基列、全文 0 基偏移与长度，都按 UTF-16 码元。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "base.gen.ts"))]
 pub struct SourceSpan {

@@ -1,4 +1,4 @@
-//! 原书一页的版面规格。由原书 PDF 抽出（读原书的那条链不在本仓库），Rust 这边只读它的 JSON（dev `page-report.mjs` 出的 `out/pdf-layout.json`）。
+//! 原书一页的版面规格。由原书 PDF 抽出（读原书的那条链不在本仓库），Rust 这边只读它的 JSON（`pdf-layout.json`）。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

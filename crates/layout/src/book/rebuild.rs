@@ -60,7 +60,7 @@ pub struct MetaIn {
     pub tiles: Vec<Value>,
 }
 
-/// dev `rebuild.mjs --rs-input=` 写的 `input.json`
+/// 整本的输入（出书脚本写的 `input.json`，`dolce-dev book-rebuild <目录>` 读）
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebuildInput {
@@ -122,7 +122,7 @@ fn fixed3(v: f64) -> f64 {
     js::number(&js::to_fixed(v, 3))
 }
 
-/// `node-harness.mjs::songRank`：曲号排序键（附录 J、D 两套在后，`A/B` 变体紧随）
+/// 曲号排序键（附录 J、D 两套在后，`A/B` 变体紧随）
 pub fn song_rank(id: &str) -> f64 {
     let b = id.as_bytes();
     let mut i = 0;
@@ -1048,7 +1048,7 @@ pub fn book_style_files(files: &[StyleFile]) -> Result<(dolce_engrave::style::sh
     Ok((sheet, st))
 }
 
-/// 整本（`rebuild.mjs` 自读样式起、写文件止的那一段）
+/// 整本：读样式表起、出产物止（写文件留给调用方）
 pub fn rebuild(input: &RebuildInput, env: &Env, bm: &dyn BookMeasure) -> Result<RebuildOut, String> {
     let (sheet, st) = book_style_files(&input.style_files)?;
     let style_id = st["id"].clone();

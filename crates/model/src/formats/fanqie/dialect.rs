@@ -1,4 +1,4 @@
-//! 文本谱的两种方言与自动嗅探（TS 门面 `src/fanqie/dialect.ts`）。
+//! 文本谱的两种方言与自动嗅探（门面 `src/fanqie/dialect.ts`）。
 //!
 //! - tomato：番茄简谱脚本 v1.0
 //! - shige ：诗歌本文本谱，番茄的变种
@@ -52,7 +52,7 @@ pub struct DialectSpec {
     pub octave_up: char,
     /// 降低一个八度的字符
     pub octave_down: char,
-    /// 变音记号字符 → 语义（均写在数字**后方**）；TS 是对象表，键是字符串（重升重降是非 BMP 字）
+    /// 变音记号字符 → 语义（均写在数字**后方**）；键是字符串（重升重降是非 BMP 字）
     pub accidentals: &'static [(&'static str, Accidental)],
     /// 节奏音符的写法
     pub rhythm_token: char,

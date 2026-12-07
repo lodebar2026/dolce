@@ -118,7 +118,7 @@ export function buildDolce() {
   }
 }
 
-/** 带对拍探针的那份 dolce-wasm（`--features probe`）：只给 dev `rs-diff.mjs` 用，编到 out/dolce-probe/（不进打包、不入库）。
+/** 带摘要探针的那份 dolce-wasm（`--features probe`，开发核对用），编到 out/dolce-probe/（不进打包、不入库）。
  *  `node scripts/build-wasm.mjs probe`；与开机那份各用自己的 target 目录。 */
 export function buildDolceProbe() {
   checkBindgen();

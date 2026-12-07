@@ -1,4 +1,4 @@
-//! `ScoreDoc` → **排版行视图**（TS 门面 `src/jianpu/slots.ts`）：文本谱排版器、简谱输入模型（投影档）、双向定位共用的那一份铺排。
+//! `ScoreDoc` → **排版行视图**（门面 `src/jianpu/slots.ts`）：文本谱排版器、简谱输入模型（投影档）、双向定位共用的那一份铺排。
 //!
 //! 文本谱「简谱」档不自动断行：一个系统就是一行，行内按符号逐个步进、记号按行内区间画。
 //! 这里把 `ScoreDoc`（声部 → 小节 → 元素，id 配对）线性化成一行一行的符号流，规则只写这一次：
@@ -8,9 +8,9 @@
 //! - 行里每个符号都带一条来源（[`SlotRef`]）：它的元素 id 与在（投影后的）曲子里的位置。
 //! - 跨行记号按行切段（续接标记、续行 level）、房号由 `Barline.ending` 还原成行内区间、歌词按行级版式铺回。
 //!
-//! 与 TS 的出入只在边界形状：TS 的 `refs` 存对象引用，这里存下标（小节在声部里第几个、元素第几个、增时线 / 小节线第几条），
+//! 边界形状：`refs` 存下标（小节在声部里第几个、元素第几个、增时线 / 小节线第几条），
 //! 投影改了曲子（MusicXML 形状、多小节休止）时把投影后的那份一并给出（`SongView.song`），门面据此认回对象；
-//! `idOf` / `elementOf` / `syllableOwner` 三张表由门面按 `refs` 与块的 `ids` 走一遍重建（次序同 TS）。
+//! `idOf` / `elementOf` / `syllableOwner` 三张表由门面按 `refs` 与块的 `ids` 走一遍重建（同一 id 后者覆盖）。
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -78,7 +78,7 @@ pub struct RowView {
     pub line: fq::ScoreLine,
 }
 
-/// 行里一个符号的来源（同 TS `SlotRef`，对象引用换成下标）。
+/// 行里一个符号的来源（下标，门面认回对象）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SlotRef {
     /// 元素 id（音符和弦、承接增时线的和弦、增时线、`Space`）；小节线与夹层没有
@@ -99,7 +99,7 @@ pub struct SlotRef {
 
 // ───────────────────────── 元素换形 ─────────────────────────
 
-/// 补拍位的不可见休止发的临时号（TS 发 −1、−2…）：从 `u32::MAX` 往下数，出视图时换回负数
+/// 补拍位的不可见休止发的临时号（视图里是 −1、−2…）：从 `u32::MAX` 往下数，出视图时换回负数
 const PAD_FLOOR: u32 = u32::MAX - (1 << 24);
 
 fn view_id(id: ElementId) -> i64 {
@@ -359,7 +359,7 @@ struct RowBuild<'a> {
     elements: Vec<fq::MusicElement>,
     /// 与 `elements` 平行
     refs: Vec<Ref<'a>>,
-    /// 元素 id → 行内下标（同一 id 再出现时后者覆盖，同 TS `Map.set`）
+    /// 元素 id → 行内下标（同一 id 再出现时后者覆盖）
     index_of: HashMap<i64, usize>,
     /// 参与对位的元素（按顺序）的歌词
     anchors: Vec<&'a [dm::Lyric]>,
@@ -949,7 +949,7 @@ fn segment_marks(marks: &[dm::Mark], rows: &[RowBuild], row_idx: usize) -> Vec<f
 }
 
 /// 跨小节线的两样东西挂到前一小节的右线上（行视图不出左线）：下一小节左线上的反复起点（只供画线，`repeatForwardAfter`），
-/// 与曲中换拍号 → 前一小节右线上的临时拍号。`flat`：各行的小节键接起来（切开的小节出现两次，同 TS `flatMap`）。
+/// 与曲中换拍号 → 前一小节右线上的临时拍号。`flat`：各行的小节键接起来（切开的小节出现两次）。
 fn carry_to_prev_barline(all: &[Measure], flat: &[usize], rows: &mut [RowBuild], song_time: Option<&dm::Time>) {
     let mut cur: Option<(f64, f64)> = song_time.map(|t| (t.beats, t.beat_type));
     let prev_bar = |rows: &[RowBuild], i: usize| -> Option<(usize, usize)> {
@@ -1529,7 +1529,7 @@ pub fn doc_view(doc: &dm::ScoreDoc, source: Option<&str>) -> DocView {
     }
     for (sv, p) in songs.iter_mut().zip(projected) {
         if let Cow::Owned(mut s) = p {
-            // 投影出来的副本没有身份（同 TS `structuredClone` 后表层挂不上）
+            // 投影出来的副本没有身份（表层旁表挂不上副本）
             dm::helpers::clear_oids(&mut s);
             sv.song = Some(s);
         }

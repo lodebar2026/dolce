@@ -1,5 +1,5 @@
-//! 断句的输入形状（TS `score/phraseinput.ts`）。小节里只收和弦（TS 的 `chordsOf(m)`，次序不变）；
-//! 产物里引用和弦一律用**拍平下标**：各小节和弦按小节次序首尾相接后的序号（TS 侧按同样次序认回对象）。
+//! 断句的输入形状（编辑器侧认回的对象在 `src/score/phraseinput.ts`）。小节里只收和弦（次序不变）；
+//! 产物里引用和弦一律用**拍平下标**：各小节和弦按小节次序首尾相接后的序号（门面按同样次序认回对象）。
 
 use crate::base::Fraction;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ pub struct PhraseChord {
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct PhraseMeasure {
-    /// 小节里的和弦（TS `chordsOf(m)`）
+    /// 小节里的和弦
     pub chords: Vec<PhraseChord>,
     /// 小节右边的小节线样式（MusicXML token，原样；没写为 None）
     #[serde(default)]
@@ -58,7 +58,7 @@ pub struct PhraseMeasure {
     pub repeat_forward: bool,
     pub key_change: bool,
     pub ending_left: bool,
-    /// "start" / "stop" / "discontinue"；None = TS 的 null
+    /// "start" / "stop" / "discontinue"；None = 没有（JSON 的 null）
     #[serde(default)]
     pub ending_right: Option<String>,
     #[serde(default)]

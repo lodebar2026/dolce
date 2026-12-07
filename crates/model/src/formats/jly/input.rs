@@ -1,10 +1,10 @@
-//! `ScoreDoc` → jianpu-ly 写出端的输入（同原 `jianpu/jianpuinput.ts` 的 `jianpuInputOfDoc` 简谱档与 `jianpuInputOfJpw`）。
+//! `ScoreDoc` → jianpu-ly 写出端的输入（与编辑器侧简谱输入模型 `src/jianpu/jianpuinput.ts` 的 `jianpuInputOfDoc` 简谱档、`jianpuInputOfJpw` 同口径）。
 //!
-//! 只留写出端（[`super::emit`]）读的字段；口径逐条照原 TS（简谱档 `decorate`：和弦、段落词、力度 / 术语 / 跳转记号、奏法；
-//! 倚音两档都有）。和 `dolce-model::view::phrasesong::build_measures`（试听 / 断句 / `.jpwabc` 用的那一份投影）的分歧都是原 TS 两份投影本来就有的，
+//! 只留写出端（[`super::emit`]）读的字段；简谱档 `decorate`：和弦、段落词、力度 / 术语 / 跳转记号、奏法；倚音两档都有。
+//! 和 `dolce-model::view::phrasesong::build_measures`（试听 / 断句 / `.jpwabc` 用的那一份投影）有分歧，是两份投影各自的口径，
 //! 不在这里抹平。
 //!
-//! 元素身份：原 TS 按对象引用认（连音组首尾、弧的终点和弦）；这里和弦按建出来的次序编号（[`JChord::ci`]），
+//! 元素身份（连音组首尾、弧的终点和弦）：和弦按建出来的次序编号（[`JChord::ci`]），
 //! 与写出端拍平各小节和弦的次序相同。
 
 use std::collections::{HashMap, HashSet};
@@ -21,7 +21,7 @@ use crate::view::slots::{doc_view, RowView, SongView};
 
 type R<T> = Result<T, String>;
 
-/// 印在音符上方的记号（原 TS `JDirection`；字形记号只记是哪一种，写出端不碰字形）
+/// 印在音符上方的记号（字形记号只记是哪一种，写出端不碰字形）
 #[derive(Clone, Debug, PartialEq)]
 pub enum JDir {
     /// 文字记号（`rit.`、`Fine`、`D.C.`）
@@ -42,7 +42,7 @@ pub struct JGrace {
     pub duration: Option<f64>,
 }
 
-/// 一个和弦（简谱一格一个音：原 TS `JChord` 与它唯一的 `JNote` 并成一个）
+/// 一个和弦（简谱一格一个音：和弦与它唯一的音并成一个）
 #[derive(Clone, Debug)]
 pub struct JChord {
     /// 建出来的次序（= 写出端拍平各小节和弦的次序）
@@ -138,7 +138,7 @@ pub struct JScore {
     pub credit: Vec<JCredit>,
 }
 
-/// 原 TS `emitJly` 的取法：简谱形状走 `jianpuInputOfDoc`，投不出来再按 `.jpwabc` 取。都没有回 None
+/// 取法：简谱形状走 `jianpuInputOfDoc`，投不出来再按 `.jpwabc` 取。都没有回 None
 pub fn jly_input_of_doc(doc: &ScoreDoc) -> R<Option<JScore>> {
     if let Some(s) = jianpu_input_of_doc(doc)? {
         return Ok(Some(s));
@@ -185,7 +185,7 @@ fn new_chord(ci: usize) -> JChord {
 /// 和弦 `ci` → (小节, 条目)
 type At = HashMap<usize, (usize, usize)>;
 
-/// 连音首尾两两配对（起、止、起、止…）；配不上（首是止、尾是起）报错（原 TS 抛空错）
+/// 连音首尾两两配对（起、止、起、止…）；配不上（首是止、尾是起）报错
 fn pair_tuplets(measures: &mut [JMeasure], at: &At, notes: &[usize]) -> R<()> {
     let mut i = 0;
     while i + 1 < notes.len() {
@@ -245,7 +245,7 @@ fn jianpu_input_of_doc(doc: &ScoreDoc) -> R<Option<JScore>> {
     let Some(song) = view.songs.first() else { return Ok(None) };
     let Some(model_song) = view_song(doc, &view, 0) else { return Ok(None) };
     let Some(score) = song_input(song, model_song)? else { return Ok(None) };
-    // 原 TS 这里还拼演唱顺序（写出端不用），推不出来照样报错
+    // 推一遍演唱顺序（写出端不用结果）：推不出来的谱照样报错、不导出
     play_data_of_song(doc, &view, 0, PlaySongOptions::default()).map_err(|e| e.0)?;
     Ok(Some(score))
 }
@@ -307,7 +307,7 @@ fn page_ends(song: &SongView, voice: f64) -> Vec<*const RowView> {
     out
 }
 
-/// 一个声部的所有曲行接成一串小节，行与行之间插换行（原 TS `rowsPart`，`decorate` 档、不顺延段号）
+/// 一个声部的所有曲行接成一串小节，行与行之间插换行（`decorate` 档、不顺延段号）
 fn rows_part(lines: &[&RowView], model: &Song, fifths: f64, beats: f64, beat_type: f64, page_ends: &[*const RowView]) -> R<Vec<JMeasure>> {
     let mut measures: Vec<JMeasure> = vec![];
     let mut measure: Option<usize> = None;
@@ -510,7 +510,7 @@ fn rows_part(lines: &[&RowView], model: &Song, fifths: f64, beats: f64, beat_typ
     Ok(measures)
 }
 
-/// 小节线上的反复 / 导航记号（原 TS `BARLINE_MARKS`）：`Fine` / `D.C.` / `D.S.` 是文字，`ty` / `hs` 是跳跃 / 花 S 字形
+/// 小节线上的反复 / 导航记号（与 `src/jianpu/marks.ts::BARLINE_MARKS` 同一张表）：`Fine` / `D.C.` / `D.S.` 是文字，`ty` / `hs` 是跳跃 / 花 S 字形
 fn barline_dir(name: &str) -> Option<JDir> {
     Some(match name {
         "fine" => JDir::Text("Fine".into()),
@@ -533,7 +533,7 @@ fn artic_of_ornament(name: &str) -> Option<&'static str> {
     })
 }
 
-/// 简谱档才要的那几样：和弦、段落词、奏法、力度 / 术语 / 跳转记号（原 TS `decorateChord`）
+/// 简谱档才要的那几样：和弦、段落词、奏法、力度 / 术语 / 跳转记号
 fn decorate_chord(ch: &mut JChord, el: &NoteElement) {
     if let Some(c) = el.chord.as_ref().filter(|c| !c.is_empty()) {
         // `chords=` 只有一套：同排括号里的替代和弦（`G(Em)`）不写（能力表 HarmonyRows）
@@ -672,7 +672,7 @@ fn jianpu_input_of_jpw(doc: &ScoreDoc) -> R<Option<JScore>> {
                     ch.tuplet_begin = true;
                 }
             }
-            // 原 TS 起、止各推一次（同一个音既起又止就推两次，配对时报错）
+            // 起、止各推一次（同一个音既起又止就推两次，配对时报错）
             if ch.tuplet_begin {
                 tuplet_notes.push(ci);
             }
@@ -703,7 +703,7 @@ fn jianpu_input_of_jpw(doc: &ScoreDoc) -> R<Option<JScore>> {
     }
     pair_tuplets(&mut measures, &at, &tuplet_notes)?;
     layout_times(&mut measures);
-    // 原 TS 这里还拼演唱顺序（写出端不用），推不出来照样报错
+    // 推一遍演唱顺序（写出端不用结果）：推不出来的谱照样报错、不导出
     let view = doc_view(doc, None);
     play_data_of_song(doc, &view, 0, PlaySongOptions::default()).map_err(|e| e.0)?;
     Ok(Some(JScore { parts: vec![measures], title: song.work.title.clone().unwrap_or_default(), credit }))

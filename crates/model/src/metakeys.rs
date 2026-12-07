@@ -1,4 +1,4 @@
-//! 扩展 meta 的键注册表与读写（TS 侧同口径的另一份 `src/model/metakeys.ts`）。扩一个数据项只在这里加一行。
+//! 扩展 meta 的键注册表与读写（编辑器侧 `src/model/metakeys.ts` 是同口径的另一份）。扩一个数据项在这里加一行、那边同加一行。
 
 use crate::doc::{Creator, Song, SongMeta};
 use crate::base::js;
@@ -7,7 +7,7 @@ pub struct MetaKeyDef {
     pub key: &'static str,
     /// 编辑器表单、报表用的名字
     pub label: &'static str,
-    /// 默认排版角色（`style/sheet.ts::StyleRole`）
+    /// 默认排版角色（`dolce-engrave` 的 `style::sheet` 版面角色名；模型层不依赖样式层，这里写字符串）
     pub role: Option<&'static str>,
     /// 录入一整串时按 `;` / `；` 切成多项（标签）
     pub split: bool,

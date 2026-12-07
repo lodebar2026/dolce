@@ -1,4 +1,4 @@
-//! `ScoreDoc` → MusicXML（TS 门面 `src/model/toxml.ts`，**直通**，与 `fromxml` 互逆）。
+//! `ScoreDoc` → MusicXML（编辑器经门面 `src/model/toxml.ts` 调用；**直通**，与 `fromxml` 互逆）。
 //!
 //! 语义从模型写；MusicXML 独有的表层（坐标、符干、对齐、字体、读不懂的属性与子节点）在 `fromxml` 绑定的原节点上，
 //! 写出时**通用回填**：属性——原节点上写出端没写、也不归写出端管（`OWNS[标签].attrs`）的，按原顺序接在后面；
@@ -370,12 +370,12 @@ fn n(v: Option<f64>) -> Option<String> {
     v.map(js::num_to_string)
 }
 
-/// `x || undefined`（数：0 与 NaN 不写）
+/// 数：0 与 NaN 不写
 fn nz(v: Option<f64>) -> Option<String> {
     v.filter(|x| *x != 0.0 && !x.is_nan()).map(js::num_to_string)
 }
 
-/// `s || undefined`（空串不写）
+/// 空串不写
 fn ne(v: Option<&str>) -> Option<String> {
     v.filter(|s| !s.is_empty()).map(str::to_owned)
 }
@@ -896,7 +896,7 @@ fn has_attrs(a: &Attrs) -> bool {
     a.iter().any(|(_, v)| v.is_some())
 }
 
-/// `Direction` 与 `DirectionPart` 共有的那几项（TS 里 `Direction` 直接当 `DirectionPart` 用）
+/// `Direction` 与 `DirectionPart` 共有的那几项（写 `<direction>` 时两者走同一段）
 struct PartView<'a> {
     oid: Oid,
     kind: &'a str,

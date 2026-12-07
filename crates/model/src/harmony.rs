@@ -1,4 +1,4 @@
-//! 结构化和弦符号 → 和弦文本（TS 侧同口径的另一份 `src/score/harmonyparse.ts`）。与本文件后半「和弦文字 → `<harmony>`」互逆。
+//! 结构化和弦符号 → 和弦文本（编辑器侧 `src/score/harmonyparse.ts` 是同口径的另一份，kind 表两边要对得上）。与本文件后半「和弦文字 → `<harmony>`」互逆。
 
 use crate::doc::{DegreeType, Harmony, HarmonyStep};
 use crate::base::js;

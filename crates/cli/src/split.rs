@@ -122,7 +122,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         eprintln!("--dpi 只对转曲矢量 PDF 有效，位图歌本照源图原分辨率出 JPEG，已忽略");
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "book".into());
-    // 缓存：--cache 给的；开发检出（同级有 dev/）落在私有仓库；分发包里只在内存
+    // 缓存：--cache 给的；开发检出（同级有开发数据目录）落在那里；分发包里只在内存
     let dev = crate::sibling("dev/data/rust-omr/ocr-cache");
     let cache = o.cache.map(PathBuf::from).or_else(|| dev.is_dir().then(|| dev.join(format!("book-{stem}.json"))));
     let ocr = open_ocr(cache.as_deref(), false)?;

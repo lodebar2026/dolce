@@ -1,4 +1,4 @@
-//! 段落与演唱顺序（`src/model/sections.ts` 只留 `carryPlayOrder` 的门面）。
+//! 段落与演唱顺序（编辑器经门面 `src/model/sections.ts` 调 `carry_play_order`）。
 
 use crate::doc::*;
 use crate::jianpu::melody_chords;
@@ -39,7 +39,7 @@ pub fn anchor_play_order(song: &Song) -> Vec<PlayPass> {
 const MAX_SEQ: usize = 2000;
 
 /// `P:((AB)3.(CD)3)2` → `A B A B A B C D …`。点与空白只作分隔；写不明白或展开太长返回 `None`。
-/// 按 UTF-16 码元走（同 TS `s[i]`）。
+/// 按 UTF-16 码元走。
 pub fn expand_section_order(text: &str) -> Option<Vec<String>> {
     let s: Vec<u16> = text.encode_utf16().filter(|&u| !(u == b'.' as u16 || char::from_u32(u as u32).is_some_and(crate::base::js::is_space))).collect();
     fn seq(s: &[u16], i: &mut usize, depth: u32) -> Option<Vec<String>> {
@@ -131,7 +131,7 @@ fn chords_by_src(song: &Song) -> (std::collections::HashMap<ElementId, ElementId
     (first, last)
 }
 
-/// 写明的演唱顺序搬到读回的那份模型上（同 TS `carryPlayOrder`）：MusicXML 写不下 `.Repeat`、`P:` 与逐遍演唱顺序，
+/// 写明的演唱顺序搬到读回的那份模型上：MusicXML 写不下 `.Repeat`、`P:` 与逐遍演唱顺序，
 /// 小节会拆、元素 id 也换了，按 `Chord.srcId` 对回去。回读回那份各首要设的字段（与 `to.songs` 平行，多出来的源曲子不管）。
 pub fn carry_play_order(from: &ScoreDoc, to: &ScoreDoc) -> Vec<CarriedOrder> {
     let mut out: Vec<CarriedOrder> = vec![CarriedOrder::default(); to.songs.len()];

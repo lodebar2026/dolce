@@ -193,7 +193,7 @@ fn fifths_123(sp: &str) -> Option<f64> {
     })
 }
 
-/// 调式 → 相对大调的五度偏移（键序同 TS 对象，`find` 按这个次序）
+/// 调式 → 相对大调的五度偏移（`find` 按表的次序）
 const MODE_OFFSET: &[(&str, f64)] = &[
     ("major", 0.0),
     ("ionian", 0.0),

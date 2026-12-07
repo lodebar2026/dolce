@@ -1,4 +1,4 @@
-//! 简繁转换（TS 门面 `src/model/hanconv.ts`）：**以 ScoreDoc 为准**决定哪些是人读的文字、按什么上下文送词表，五种源格式通用。
+//! 简繁转换（编辑器经门面 `src/model/hanconv.ts` 调用）：**以 ScoreDoc 为准**决定哪些是人读的文字、按什么上下文送词表，五种源格式通用。
 //!
 //! - 文字槽按「一起送词表的上下文」分组：头部每个字段一组；歌词同一声部、同一段号（+ 行号）的音节**整首**按元素顺序连成一组，
 //!   词组跨音节、跨行都能按词转。
@@ -6,7 +6,7 @@
 //! - 文本格式**只改原文里文字所在的位置**（`convert_source_text`）：有源区间的按区间，没有的按原字符串在原文里认领；
 //!   改完重新解析，逐片与期望对照，对不上的那处撤回。
 //!
-//! 词表引擎由调用方给（`HanConv`）：网页版是 TS 那边的词表，桌面 / 命令行用 Rust 的实现。
+//! 词表引擎由调用方给（`HanConv`）：网页版回调编辑器的词表（`src/common/hanconv.ts`），桌面 / 命令行用 Rust 的实现。
 //! 区间、长度一律按 UTF-16（同源区间口径）。
 
 use crate::doc::*;
@@ -42,12 +42,12 @@ enum Group {
     Verse(String),
 }
 
-/// 按固定次序走遍所有文字槽（与 TS `textGroups` 同序）；空串、没有的不算。
+/// 按固定次序走遍所有文字槽（各片编号、`text_groups` 的组序都按它；收集与写回走同一遍，次序才对得上）；空串、没有的不算。
 trait Visit {
     fn piece(&mut self, g: Group, s: &mut String, source: Option<SourceSpan>);
     /// 一个声部走完：这一声部的歌词各组排在它的其他组之后
     fn end_part(&mut self);
-    /// 碰到某段的一个字（哪怕三片都空）：TS 这时就建了组，组的先后按第一次碰到
+    /// 碰到某段的一个字（哪怕三片都空）：这时就建组（可能留成空组），组的先后按第一次碰到
     fn touch_verse(&mut self, _key: &str) {}
 }
 
@@ -213,7 +213,7 @@ pub struct TextPiece {
     pub source: Option<SourceSpan>,
 }
 
-/// 收集：各片按走的次序编号，组按 TS 的次序排。
+/// 收集：各片按走的次序编号；独立的片各成一组、按走到的次序排，歌词各组在每个声部走完时按第一次碰到的次序接上。
 #[derive(Default)]
 struct Collect {
     pieces: Vec<TextPiece>,
@@ -266,7 +266,7 @@ fn collect(doc: &ScoreDoc) -> Collect {
     c
 }
 
-/// 所有人读的文字，按「一起送词表」分组（同 TS `textGroups`）。
+/// 所有人读的文字，按「一起送词表」分组。
 pub fn text_groups(doc: &ScoreDoc) -> Vec<Vec<TextPiece>> {
     let c = collect(doc);
     c.groups.iter().map(|g| g.iter().map(|&i| c.pieces[i].clone()).collect()).collect()

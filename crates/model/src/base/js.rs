@@ -1,4 +1,4 @@
-//! 与 TS 实现逐字相同要守的数值口径。移植的判据里凡是 `Math.round`、`| 0`、`Array.prototype.sort`
+//! JS 数值口径。判据里凡是 `Math.round`、`| 0`、`Array.prototype.sort` 语义的取整、截断、排序
 //! 都走这里，不直接用 Rust 的 `f64::round`（半数远离零）与 `as i32`（饱和）——两边在 x.5 的负数、越界值上不同。
 //!
 //! 数与字符串互转也照 ECMAScript：`String(n)`（[`num_to_string`]）、`n.toFixed(f)`（[`to_fixed`]）、
@@ -6,7 +6,7 @@
 //! 正则 `\s` 的字符集（[`is_space`]）。Rust 的 `{}` / `{:.N}` / `str::parse` 在指数写法、x.5 进位、
 //! `inf` / `nan` 这些字面上与 JS 不同，写出端与解析器一律走这里。
 //!
-//! 这些口径是从 TS 移植时为零差异定下的；TS 已删，以后要改可以改，但 SVG、写出端的数字会跟着变，先回归。
+//! 要改这些口径可以改，但 SVG、写出端的数字会跟着变，先回归。
 //! 同理，过边界的 JSON 一律开 `serde_json` 的 `float_roundtrip`（各 crate 的 `Cargo.toml`），否则坐标、尺寸的末位与 JS 读到的不同；
 //! NaN 过 JSON 成 `null`，`f64` 字段读不进，报 `engine.badInput`。
 use std::cmp::Ordering;
@@ -62,7 +62,7 @@ pub fn index(i: f64) -> Option<usize> {
     (i >= 0.0 && i.fract() == 0.0 && i < 9007199254740992.0).then_some(i as usize)
 }
 
-/// `"x".repeat(n)` 的次数（ToIntegerOrInfinity；负数 TS 抛 RangeError，调用方已排除）
+/// `"x".repeat(n)` 的次数（ToIntegerOrInfinity；负数在 JS 里抛 RangeError，调用方已排除）
 #[inline]
 pub fn repeat_count(n: f64) -> usize {
     if n.is_nan() || n <= 0.0 {
@@ -104,7 +104,7 @@ pub fn to_int32(x: f64) -> i32 {
 /// `arr.sort((a, b) => cmp(a, b))`：稳定排序，比较函数回数值（负 / 零 / 正；NaN 当零）。
 ///
 /// 自写归并而不用 `slice::sort_by`：比较函数不成全序时（判据里有按容差比的）标准库可能 panic。
-/// 全序比较函数下结果与 V8 相同（都是稳定排序）；不成全序时结果依赖算法细节，移植到那种调用点要单独核对。
+/// 全序比较函数下结果与 V8 相同（都是稳定排序）；不成全序时结果依赖算法细节，用到那种调用点要单独核对。
 pub fn sort_by<T: Clone>(v: &mut [T], mut cmp: impl FnMut(&T, &T) -> f64) {
     let n = v.len();
     if n < 2 {

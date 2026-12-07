@@ -1,4 +1,4 @@
-//! **断行的读写对**：模型里的换行 ↔ 「新行从哪个元素起」（TS 门面 `src/model/breaks.ts`）。
+//! **断行的读写对**：模型里的换行 ↔ 「新行从哪个元素起」（编辑器经门面 `src/model/breaks.ts` 调用）。
 //!
 //! 小节级的在 `Measure.print.newSystem/newPage`（本小节**起**新系统），小节中间的在前一个和弦（或它的增时线）的
 //! `lineBreakAfter` 上。`breaks_of` 读出现有断行，`apply_breaks` 把一组行首写进模型、**替换**原有断行。
@@ -147,7 +147,7 @@ fn print_empty(p: &Print) -> bool {
         && p.text_sources.is_none()
 }
 
-/// `Object.keys(print).length === 0` 时删掉
+/// `print` 一项都没有时删掉
 pub(crate) fn drop_empty_print(m: &mut Measure) {
     if m.print.as_ref().is_some_and(print_empty) {
         m.print = None;

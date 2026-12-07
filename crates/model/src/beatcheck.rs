@@ -1,6 +1,6 @@
-//! 小节时值自检（同 TS `src/model/beatcheck.ts::checkMeasureDurations`，那边留门面与说法）：逐小节把时值加起来，与拍号对不上的报出来。**不需要 GT**。
+//! 小节时值自检（编辑器经门面 `src/model/beatcheck.ts` 调用，报给人看的说法在那边）：逐小节把时值加起来，与拍号对不上的报出来。**不需要 GT**。
 //!
-//! 消费者：编辑器把拍数不对的小节标红（`editor/visual/`）、简谱识别核对视图（`editor/omrctl.ts`）、私有仓库 `beat-check.mjs`。
+//! 消费者：编辑器把拍数不对的小节标红（`editor/visual/`）、简谱识别核对视图（`editor/omrctl.ts`）、回归脚本（经命令行）。
 //!
 //! 口径：
 //! - MusicXML 形状按起点算声部终点：`<forward>` 空过的前几拍也算这个声部的（钢琴一只手前两拍不出声）。
@@ -119,7 +119,7 @@ pub fn check_measure_durations(doc: &ScoreDoc, opts: &BeatCheckOptions) -> Vec<B
     for (song_index, song) in doc.songs.iter().enumerate() {
         let xml = is_xml_shaped(song);
         for (part_index, part) in song.parts.iter().enumerate() {
-            // `is_song`：当前拍号还是头部那个（TS 按对象身份比 `time !== song.time`）
+            // `is_song`：当前拍号还是头部那个（按出处记、不比内容：小节里重写一个与头部相同的拍号也算曲中拍号）
             let mut time: Option<(&Time, bool)> = song.time.as_ref().map(|t| (t, true));
             let mut divisions = SIMPLE_DIVISIONS;
             // 文本谱的临时拍号记在小节线上（`Barline.time`）：右线上的自下一小节起生效、左线上的管本小节

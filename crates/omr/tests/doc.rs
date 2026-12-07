@@ -1,4 +1,4 @@
-//! 打开图片与 PDF、页数、页尺寸、渲染（语料在私有仓库，没有就跳过）。
+//! 打开图片与 PDF、页数、页尺寸、渲染（语料不在本仓库，没有就跳过）。
 use dolce_omr::{staff_binary, Doc};
 use std::path::PathBuf;
 
