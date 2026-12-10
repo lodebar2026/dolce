@@ -34,3 +34,4 @@ pub mod pass;
 pub mod prims;
 pub mod read;
 pub mod render;
+pub mod render_tab;

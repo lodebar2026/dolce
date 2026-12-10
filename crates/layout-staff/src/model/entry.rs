@@ -344,6 +344,10 @@ impl<'d> StaffLayout<'d> {
         let mut acc = AccidentalLayout::default();
         let notes = self[e].notes.clone();
         for &n in &notes {
+            // 六线谱上的音只印品位：不要加线、附点、临时记号
+            if self.note_on_tab(n) {
+                continue;
+            }
             let line = self.note_line(n);
             let left = self[n].x;
             let ch = &self[self[n].chord];

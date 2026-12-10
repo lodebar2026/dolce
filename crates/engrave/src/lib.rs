@@ -56,6 +56,7 @@ pub mod sectionword;
 pub mod spacing;
 pub mod stack;
 pub mod syllable;
+pub mod tab;
 pub mod timesig;
 pub mod tuplet;
 pub mod upperband;

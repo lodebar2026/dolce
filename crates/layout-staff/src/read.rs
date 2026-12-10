@@ -401,6 +401,7 @@ impl<'a, 'd> Loader<'a, 'd> {
             self.sl[self.part].staves.push(ps);
             i += 1;
         }
+        self.mark_tab_staves(first);
 
         // 绝对 tick 必须在 loadMeasure 之前就设到 mif.offset（对齐 musicpp parser.cpp:1291）
         self.scan_octave_spans();
@@ -715,6 +716,25 @@ impl<'a, 'd> Loader<'a, 'd> {
         div
     }
 
+    /// 首小节谱号是 TAB 的谱表记成六线谱：线数取声部调弦的弦数（没写调弦的 TAB 谱表按六弦）。
+    /// 节奏符干只在纯六线谱（声部只这一条谱表）且声部要求时画
+    fn mark_tab_staves(&mut self, first: Option<&MeasureAttrs>) {
+        let strings = self.src.strings.as_ref();
+        let n = self.sl[self.part].staves.len();
+        for c in first.and_then(|a| a.clefs.as_ref()).into_iter().flatten() {
+            let k = c.staff.unwrap_or(1.0) - 1.0;
+            if c.sign != ClefSign::Tab || k < 0.0 || k >= n as f64 {
+                continue;
+            }
+            let lines = strings.map_or(0, |s| s.tuning.len());
+            self.sl[self.part].staves[k as usize].tab = Some(TabStaff {
+                lines: if lines > 0 { lines as f64 } else { 6.0 },
+                hide_clef: strings.and_then(|s| s.hide_tab_clef) == Some(true),
+                rhythm: n == 1 && strings.and_then(|s| s.tab_rhythm) == Some(true),
+            });
+        }
+    }
+
     /// 小节中间的 <attributes> 要在读到那个位置时就设上
     fn later_attrs_at(&mut self, m: &'d Measure, mif: MeasId, i: usize, end_after: &[f64], div: f64) {
         for la in m.later_attrs.iter().flatten() {
@@ -782,7 +802,10 @@ impl<'a, 'd> Loader<'a, 'd> {
 
         let rest = self.sl[ch].rest();
         let pitch = note.and_then(|n| n.pitch.as_ref());
-        if let (false, Some(p)) = (rest, pitch) {
+        let tab_string = note.and_then(|n| n.tab.as_ref()).map(|t| t.string).filter(|_| self.sl.note_part_staff(nt).tab.is_some());
+        if let (false, Some(s)) = (rest, tab_string) {
+            self.sl[nt].written_pitch = TAB_TOP_PITCH - 2.0 * (s - 1.0);
+        } else if let (false, Some(p)) = (rest, pitch) {
             self.sl[nt].written_pitch = p.octave * 7.0 + step_diatonic(p.step.as_str()) + self.transpose_steps + self.octave_steps;
         } else if let (false, Some(u)) = (rest, note.and_then(|n| n.unpitched.as_ref()).filter(|u| u.step.is_some())) {
             // 打击乐谱的节奏音符照 `<unpitched>` 的显示位置画，不跟移调、不跟八度线（符头形状见 `ChordLayout::cross_head`）
@@ -2106,7 +2129,9 @@ fn part_groups_of(score: &StaffLayout, song: &Song) -> Vec<PartGroup> {
                 let idx = g.parts[0].0;
                 let attrs = song.parts.get(idx).and_then(|p| p.measures.first()).and_then(|m| m.attrs.as_ref());
                 let ps = score.surface.and_then(|s| s.part_symbol_of(attrs.map(|a| a.oid)));
-                let sym = ps.as_ref().map_or("brace", |p| p.0.as_str());
+                // 五线谱 + 六线谱的吉他谱照惯例不加大括号，只有左端系统线
+                let has_tab = score[g.parts[0]].staves.iter().any(|s| s.tab.is_some());
+                let sym = ps.as_ref().map_or(if has_tab { "none" } else { "brace" }, |p| p.0.as_str());
                 g.symbol = if sym == "brace" {
                     GroupSymbol::Brace
                 } else if sym == "bracket" || sym == "square" {
@@ -2130,7 +2155,19 @@ fn part_groups_of(score: &StaffLayout, song: &Song) -> Vec<PartGroup> {
 
 /// 多小节休止在谱面上并成一小节（模型不动，见 `dolce_model::multirest`）。并过时整份是拷贝：新建的
 /// 对象（歌、各声部、改写过的小节与它的 attrs）不按原对象查表层，这里把它们的 oid 清掉；和弦、音、小节线是原对象，号留着。
+///
+/// 带弦乐器（`Part.strings`）的声部先按显示方式展开（`dolce_model::tabproject::expand_tab_staves`）：两者显示多一条 TAB 谱表、
+/// 和弦复制一份到第二谱表（复制件新 id、`src_id` 指回原和弦，点选仍认原和弦），纯六线谱把谱号换成 TAB。展开的那份同样是拷贝。
 pub fn prepare_song(song: &Song) -> Cow<'_, Song> {
+    let Some(expanded) = dolce_model::tabproject::expand_tab_staves(song) else { return compress_song(song) };
+    let out = match compress_song(&expanded) {
+        Cow::Borrowed(_) => expanded,
+        Cow::Owned(o) => o,
+    };
+    Cow::Owned(out)
+}
+
+fn compress_song(song: &Song) -> Cow<'_, Song> {
     match compress_multi_rests(song) {
         Cow::Borrowed(s) => Cow::Borrowed(s),
         Cow::Owned(mut out) => {

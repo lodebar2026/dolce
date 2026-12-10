@@ -64,6 +64,7 @@ export const JIANPU_KEYS: Record<string, KeyDef> = {
   "chord-row-gap": { kind: "len", jianpu: "vertical.chordRowGap", note: "双排和弦上下两排之间的空；混排与成书不读" },
   // 歌词标点挤压：halfwidth（半身式）/ clreq（全身式 + 上下文挤压）/ none
   "lrc-punct-compress": { kind: "word", jianpu: "look.punctCompress", mixed: "punctCompress" },
+  "chord-frame": { kind: "bool", mixed: "chordFrame", note: "和弦名上方画指法图（有指法数据的和弦）" },
   "chord-plain": { kind: "bool", jianpu: "look.chordPlain", mixed: "chordPlain", book: "metrics.chordPlain" },
   // 调号、转调、和弦根音/低音的升降号写在字母前（before）还是后（after）；不写 = 各自原来的写法
   "accidental-side": { kind: "word", jianpu: "look.accidentalSide", mixed: "accidentalSide", book: "metrics.accidentalSide" },

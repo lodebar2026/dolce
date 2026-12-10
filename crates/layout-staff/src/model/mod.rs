@@ -236,7 +236,31 @@ impl Default for ClefSig {
     }
 }
 
+/// 六线谱谱表：读入时把弦号折成「记谱音高」（顶线 = 第 1 弦 = 这个值，往下每根弦少 2），排序、延音线配对照常走；
+/// 纵向位置不走它，走 [`StaffLayout::note_cy`] 的六线谱分支（线距按 [`TAB_SCALE`] 放大）
+pub const TAB_TOP_PITCH: f64 = 38.0;
+/// 六线谱线距相对五线谱线距的倍数。品位数字要落在线上、上下留白，线距照常见吉他谱版式放大到一倍半
+pub const TAB_SCALE: f64 = 1.5;
+
+/// 纯六线谱节奏符干离谱表底线的空、符干长（tenths）
+pub const TAB_STEM_GAP: f64 = 4.0;
+pub const TAB_STEM_LEN: f64 = 25.0;
+
+/// 一条六线谱谱表（声部 `strings` + 这条谱表的谱号是 TAB）
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabStaff {
+    /// 弦数（= 谱线数）
+    pub lines: f64,
+    /// 不画 TAB 谱号（MusicXML `<clef print-object="no">`）
+    pub hide_clef: bool,
+    /// 纯六线谱在谱下画节奏符干（两者显示时节奏看五线谱，不画）
+    pub rhythm: bool,
+}
+
 impl ClefSig {
+    pub fn is_tab(&self) -> bool {
+        is_glyph(&self.sign, "sixStringTabClef")
+    }
     /// 顶线（第五线）的 writtenPitch（octave*7+step 序数）。G 谱号顶线 F5=38。
     pub fn top_pitch(&self) -> f64 {
         let s = self.sign.as_str();
@@ -249,7 +273,7 @@ impl ClefSig {
         } else if is_glyph(s, "cClef") {
             32.0
         } else if is_glyph(s, "sixStringTabClef") {
-            38.0
+            TAB_TOP_PITCH
         } else {
             // 认不得的谱号：兜底，不报错
             38.0
@@ -401,13 +425,15 @@ pub struct PartStaff {
     pub clef: TickMap<ClefSig>,
     pub time: TickMap<TimeSig>,
     pub notation: TickMap<Notation>,
+    /// 六线谱谱表（读入时按声部 `strings` 与首小节谱号定，见 `read`）
+    pub tab: Option<TabStaff>,
 }
 
 impl PartStaff {
     pub fn new(part: PartId, sub_index: usize) -> PartStaff {
         let mut notation = TickMap::default();
         notation.set(Fraction::int(0.0), Notation::Normal);
-        PartStaff { part, sub_index, order: 0, key: TickMap::default(), clef: TickMap::default(), time: TickMap::default(), notation }
+        PartStaff { part, sub_index, order: 0, key: TickMap::default(), clef: TickMap::default(), time: TickMap::default(), notation, tab: None }
     }
     pub fn get_top_pitch(&self, t: &Fraction) -> f64 {
         self.get_clef(t).top_pitch()

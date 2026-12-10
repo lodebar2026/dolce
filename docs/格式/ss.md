@@ -91,6 +91,7 @@
 - `accidental-side`（`before` / `after`）：调号、转调、和弦根音与低音的升降号写在字母前还是后；**不写 = 照原文**（`Eb` 排 `Eb`、`bE` 排 `bE`），
   纯文本和弦（`chord-plain`）也一样。500 首成书照原书写 `before`。
 - `chord-row-gap`：双排和弦（[123格式](123格式.md) §8.1）上下两排之间的空隙，长度口径同 `chord-gap`；不写 = 和弦字号的 0.3。只有印了上排的谱行才用得上，混排与成书不读。
+- `chord-frame`：和弦名上方画指法图（`true` / `false`，缺省 `true`），只画带指法数据的和弦（MusicXML `<frame>`）。目前只有五线谱 / 混排读。
 
 ### 2.2 `@media` 维度
 

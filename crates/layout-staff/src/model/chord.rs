@@ -416,7 +416,33 @@ impl<'d> StaffLayout<'d> {
         self[n].written_pitch - self.note_part_staff(n).get_top_pitch(&t)
     }
     pub fn note_cy(&self, n: NoteId) -> f64 {
+        if let Some(tab) = &self.note_part_staff(n).tab {
+            // 六线谱：有弦号的落在那根弦上；休止（纯六线谱带节奏时才画）居中
+            return match self.note_tab(n) {
+                Some(t) => (t.string - 1.0) * 10.0 * TAB_SCALE,
+                None => (tab.lines - 1.0) * 5.0 * TAB_SCALE,
+            };
+        }
         -self.note_line(n) * 5.0
+    }
+    /// 这个音在六线谱谱表上：它的弦品（不在六线谱上的音回 None）
+    pub fn note_tab(&self, n: NoteId) -> Option<&'d dolce_model::doc::TabNote> {
+        self.note_part_staff(n).tab.as_ref()?;
+        self[n].src.and_then(|s| s.tab.as_ref())
+    }
+    /// 和弦落在六线谱谱表上：那条谱表（按首音的谱表；跨谱表的和弦不会一半在六线谱上）
+    pub fn chord_tab(&self, c: ChordId) -> Option<&TabStaff> {
+        let n = *self[c].notes.first()?;
+        self.note_part_staff(n).tab.as_ref()
+    }
+    /// 六线谱上节奏符干的上下端（cy 口径）：从谱表底线下 [`TAB_STEM_GAP`] 起、长 [`TAB_STEM_LEN`]
+    pub fn tab_stem_span(tab: &TabStaff) -> [f64; 2] {
+        let bottom = (tab.lines - 1.0) * 10.0 * TAB_SCALE;
+        [bottom + TAB_STEM_GAP, bottom + TAB_STEM_GAP + TAB_STEM_LEN]
+    }
+    /// 音落在六线谱谱表上（有没有弦品都算）
+    pub fn note_on_tab(&self, n: NoteId) -> bool {
+        self.note_part_staff(n).tab.is_some()
     }
     pub fn note_cx(&self, n: NoteId) -> f64 {
         self[n].x + self[self[n].chord].notehead_width(self.meta) / 2.0

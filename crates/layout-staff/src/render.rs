@@ -130,7 +130,7 @@ fn draw_tremolo(g: &mut Node, score: &StaffLayout, glyph: &str, cx: f64, cy: f64
     add_smufl(g, glyph, cx - ox, cy - oy, fs, env);
 }
 
-fn f4() -> Fraction {
+pub(crate) fn f4() -> Fraction {
     Fraction::int(4.0)
 }
 
@@ -204,7 +204,8 @@ fn draw_chord_normal(score: &StaffLayout, md: PmId, c: ChordId, sub_staff: usize
     let meta = score.meta;
     let ch = &score[c];
     let code = ch.sym();
-    if code.is_empty() {
+    // 六线谱上的和弦归 `render_tab`；这里不能放过去，否则「跨谱表只画符干」那一段会在别的谱表上给它补一根干
+    if code.is_empty() || score.chord_tab(c).is_some() {
         return None;
     }
     // 懒建的和弦组：头一回要画东西时才建
@@ -386,6 +387,10 @@ pub fn draw_notes_normal(score: &StaffLayout, container: &mut Node, md: PmId, su
     let fs = eng.music_font.size;
     let meta = score.meta;
     let pm = &score[md];
+    if let Some(tab) = &score[pm.part].staves[sub_staff].tab {
+        crate::render_tab::draw_tab_notes(score, container, md, sub_staff, tab, env);
+        return;
+    }
 
     // ---- noteheads, rests, stems, flags ----
     for &c in &pm.chords {
@@ -494,13 +499,13 @@ pub fn draw_notes_normal(score: &StaffLayout, container: &mut Node, md: PmId, su
 // drawBeams（render.cpp BeamLevelData::drawNormal + drawBeam）
 
 /// 一段符杠：起止和弦（None = 短钩）、层
-struct BeamItem {
-    start: Option<ChordId>,
-    end: Option<ChordId>,
-    level: f64,
+pub(crate) struct BeamItem {
+    pub(crate) start: Option<ChordId>,
+    pub(crate) end: Option<ChordId>,
+    pub(crate) level: f64,
 }
 
-fn build_beam_items(score: &StaffLayout, chords: &[ChordId]) -> Vec<BeamItem> {
+pub(crate) fn build_beam_items(score: &StaffLayout, chords: &[ChordId]) -> Vec<BeamItem> {
     let mut items = Vec::new();
     for lev in 0..10usize {
         let mut start: Option<ChordId> = None;
@@ -589,6 +594,10 @@ fn draw_beam_group(score: &StaffLayout, container: &mut Node, chords: &[ChordId]
 }
 
 pub fn draw_beams(score: &StaffLayout, container: &mut Node, md: PmId, sub_staff: usize, grace_size: f64) {
+    // 六线谱的节奏（纯六线谱才有）在 `render_tab` 里画
+    if score[score[md].part].staves[sub_staff].tab.is_some() {
+        return;
+    }
     let stf_y = score.pm_staff_y(md, sub_staff);
     let relevant = |g: &[ChordId]| g.iter().any(|&c| score[c].notes.iter().any(|&n| score.note_staff(n) == sub_staff));
     for &b in &score[md].beams {
@@ -1130,6 +1139,16 @@ pub fn draw_harmony(score: &StaffLayout, container: &mut Node, data: PmId, sub_s
             grp.m = Matrix33::from_affine([1.0, 0.0, 0.0, 1.0, hl.x - width / 2.0 + 6.5 + mixed_offset_for_rest, -y + word_font.metrics(env.mc).descent]);
             container.push(grp);
         }
+        // 指法图摞在和弦名（有上排时是上排）的字顶之上
+        if let Some(f) = hl.src.frame.as_ref().filter(|_| eng.chord_frame) {
+            let m = word_font.metrics(env.mc);
+            let text_y = hl.upper.map_or(hl.y, |u| score[u].y);
+            let bottom = -text_y + m.descent + m.ascent - crate::model::HARMONY_FRAME_GAP;
+            let small = Font::new(eng.word_font.as_str(), fontsz * 0.7);
+            let mut g = Node::group();
+            dolce_engrave::tab::draw_frame(&mut g, f, hl.x + 6.5 + mixed_offset_for_rest, bottom, &small, eng.line_widths.stem, env);
+            container.push(g);
+        }
     }
 }
 
@@ -1328,7 +1347,7 @@ fn draw_line_objs(score: &StaffLayout, container: &mut Node, sys: SysId, p: Part
 // -----------------------------------------------------------------------
 // drawStaff
 
-fn draw_staff(score: &StaffLayout, container: &mut Node, ps: PsRef, staff_lines: f64, ypos: f64, w: f64) {
+fn draw_staff(score: &StaffLayout, container: &mut Node, ps: PsRef, staff_lines: f64, gap: f64, ypos: f64, w: f64) {
     let nota = score.part_staff(ps).get_notation(&Fraction::int(0.0));
     if nota == Notation::JianPu {
         return;
@@ -1336,7 +1355,7 @@ fn draw_staff(score: &StaffLayout, container: &mut Node, ps: PsRef, staff_lines:
     let mut grp = translated(0.0, ypos);
     let mut l = 0.0;
     while l < staff_lines {
-        add_line(&mut grp, 0.0, l * 10.0, w, l * 10.0, score.options.line_widths.staff);
+        add_line(&mut grp, 0.0, l * gap, w, l * gap, score.options.line_widths.staff);
         l += 1.0;
     }
     container.push(grp);
@@ -1430,6 +1449,8 @@ fn draw_key(score: &StaffLayout, container: &mut Node, mif: MeasId, ps: PsRef, x
 
 fn draw_time(score: &StaffLayout, container: &mut Node, mif: MeasId, ps: PsRef, x: f64, env: &Env) {
     let time = score.part_staff(ps).get_time(&score[mif].offset);
+    // 六线谱比五线谱高：拍号竖向居中
+    let dy = score.part_staff(ps).tab.as_ref().map_or(0.0, |t| ((t.lines - 1.0) * 10.0 * crate::model::TAB_SCALE - 40.0) / 2.0);
     let mut grp = Node::group();
     let fs = score.options.music_font.size;
 
@@ -1442,7 +1463,7 @@ fn draw_time(score: &StaffLayout, container: &mut Node, mif: MeasId, ps: PsRef, 
     }
 
     if !grp.k.is_empty() {
-        grp.m = Matrix33::from_affine([1.0, 0.0, 0.0, 1.0, x, 0.0]);
+        grp.m = Matrix33::from_affine([1.0, 0.0, 0.0, 1.0, x, dy]);
         container.push(grp);
     }
 }
@@ -1513,6 +1534,14 @@ fn draw_repeat_dots(score: &StaffLayout, container: &mut Node, sys: SysId, x: f6
             let fs = eng.music_font.size;
             add_smufl_scaled(container, &dot, x, y0 + yoff + 15.0 * sc, fs, sc, sc, env);
             add_smufl_scaled(container, &dot, x, y0 + yoff + 25.0 * sc, fs, sc, sc, env);
+        }
+        if score.part_staff(st.part_staff).tab.is_some() {
+            // 六线谱（偶数根线）：中间那格的上下两格各一点；奇数根线：中线上下半格
+            let (h, gap) = (st.height(), 10.0 * st.staff_scale);
+            let d = if st.staff_lines % 2.0 == 0.0 { gap } else { gap / 2.0 };
+            add_smufl(container, &dot, x, y0 + h / 2.0 - d, eng.music_font.size, env);
+            add_smufl(container, &dot, x, y0 + h / 2.0 + d, eng.music_font.size, env);
+            continue;
         }
         add_smufl(container, &dot, x, y0 + 15.0, eng.music_font.size, env);
         add_smufl(container, &dot, x, y0 + 25.0, eng.music_font.size, env);
@@ -1710,7 +1739,8 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
     let psr = st.part_staff;
     let ps = score.part_staff(psr);
 
-    draw_staff(score, container, psr, st.staff_lines, ypos, score.sys_width(sys));
+    draw_staff(score, container, psr, st.staff_lines, 10.0 * st.staff_scale, ypos, score.sys_width(sys));
+    let tab = ps.tab.as_ref();
 
     let mut xpos = 0.0;
     let last_m = s.measures[s.measures.len() - 1];
@@ -1724,11 +1754,17 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
 
         if nsys && !is_jp {
             if let Some(cp) = m.clef_pos {
-                draw_clef(&ps.get_clef(&m.offset), &mut grp, cp, eng.music_font.size, 1.0, env);
+                match tab {
+                    // TAB 谱号竖向居中在六线谱上（字形本身约六个线距高）
+                    Some(t) if !t.hide_clef => add_smufl(&mut grp, &gs("sixStringTabClef"), cp, st.height() / 2.0, eng.music_font.size, env),
+                    Some(_) => {}
+                    None => draw_clef(&ps.get_clef(&m.offset), &mut grp, cp, eng.music_font.size, 1.0, env),
+                }
             }
         }
         // 行首与行中转调两种情形画法相同
-        if (nsys && !is_jp && m.key_pos.is_some()) || (!nsys && ps.key_change(&m.offset) && m.key_pos.is_some() && !is_jp) {
+        // 六线谱不画调号
+        if tab.is_none() && ((nsys && !is_jp && m.key_pos.is_some()) || (!nsys && ps.key_change(&m.offset) && m.key_pos.is_some() && !is_jp)) {
             draw_key(score, &mut grp, mid, psr, m.key_pos.unwrap_or(0.0) - m.sib_key_offset, env);
         }
         if ps.time_change(&m.offset) && !is_jp {
@@ -1752,7 +1788,7 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
                 // 5 tenths 是小节线与预告属性之间的空隙，不属于调号宽度：已在数据区和小节线位置（draw_barline）里预留，这里不再重复扣
                 end_pos -= s.key_change_width;
                 let next = MeasId(m.index + 1);
-                if !is_jp {
+                if !is_jp && tab.is_none() {
                     draw_key(score, &mut grp, next, psr, end_pos, env);
                 }
             }
@@ -1776,6 +1812,9 @@ fn draw_sys_staff(score: &StaffLayout, container: &mut Node, sys: SysId, k: usiz
 
         container.push(grp);
         xpos += m.width;
+    }
+    if tab.is_some() {
+        crate::render_tab::draw_tab_spans(score, container, sys, k, ypos, env);
     }
 }
 

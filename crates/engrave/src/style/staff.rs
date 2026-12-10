@@ -84,6 +84,8 @@ pub struct MixedOptions {
     pub text_line_height_by_size: bool,
     pub harmony_size: f64,
     pub chord_plain: bool,
+    /// 和弦名上方画指法图（样式键 `chord-frame`；只画带指法数据 `Harmony.frame` 的和弦）
+    pub chord_frame: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accidental_side: Option<String>,
     pub accidental_style: String,
@@ -131,6 +133,7 @@ impl Default for MixedOptions {
             text_line_height_by_size: false,
             harmony_size: 9.0,
             chord_plain: false,
+            chord_frame: true,
             accidental_side: None,
             accidental_style: "csym".into(),
             accidental_scale: 0.75,

@@ -182,6 +182,10 @@ impl<'d> StaffLayout<'d> {
         let begin = self.sys_begin_tick(sys);
         let end = self.sys_end_tick(sys);
         let o = &self[obj];
+        // 六线谱不画延音线弧，后音的品位加括号（`render_tab`）
+        if o.notes.start_note.or(o.notes.end_note).is_some_and(|n| self.note_on_tab(n)) {
+            return None;
+        }
         if f_ge(&o.span.start_tick, &end) {
             return None;
         }

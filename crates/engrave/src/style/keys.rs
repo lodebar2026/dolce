@@ -89,6 +89,7 @@ pub const JIANPU_KEYS: &[(&str, KeyDef)] = &[
     ("chord-gap", def(Len).j("vertical.chordGap").b("metrics.chordToNoteEm")),
     ("chord-row-gap", def(Len).j("vertical.chordRowGap").n("双排和弦上下两排之间的空；混排与成书不读")),
     ("lrc-punct-compress", def(Word).j("look.punctCompress").m("punctCompress")),
+    ("chord-frame", def(Bool).m("chordFrame").n("和弦名上方画指法图（有指法数据的和弦）")),
     ("chord-plain", def(Bool).j("look.chordPlain").m("chordPlain").b("metrics.chordPlain")),
     ("accidental-side", def(Word).j("look.accidentalSide").m("accidentalSide").b("metrics.accidentalSide")),
     ("accidental-style", def(Word).j("look.accidentalStyle").m("accidentalStyle").b("metrics.accidentalStyle")),

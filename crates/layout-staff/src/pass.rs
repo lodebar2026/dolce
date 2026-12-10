@@ -2261,7 +2261,12 @@ fn build_systems_and_pages(score: &mut StaffLayout, input: &LayoutInput, auto_br
             let mut staves = Vec::new();
             for (pi, part) in score.parts.iter().enumerate() {
                 for k in 0..part.staves.len() {
-                    staves.push(SysStaff::new(PsRef { part: PartId(pi), sub: k }));
+                    let mut st = SysStaff::new(PsRef { part: PartId(pi), sub: k });
+                    if let Some(tab) = &part.staves[k].tab {
+                        st.staff_lines = tab.lines;
+                        st.staff_scale = TAB_SCALE;
+                    }
+                    staves.push(st);
                 }
             }
             let sys = score.new_system(Sys { first_measure: i, measures: vec![mif], index: score.systems.len(), staves, ..Sys::default() });

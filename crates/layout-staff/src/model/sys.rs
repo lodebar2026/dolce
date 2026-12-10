@@ -44,6 +44,9 @@ pub fn cubic_max_y(p0: f64, p1: f64, p2: f64, p3: f64) -> f64 {
     -cubic_min_y(-p0, -p1, -p2, -p3)
 }
 
+/// 和弦指法图与和弦名之间的空（tenths）
+pub const HARMONY_FRAME_GAP: f64 = 3.0;
+
 /// 谱表横向轮廓的分段宽（tenths，约一个符头）
 pub const SKYLINE_BIN: f64 = 8.0;
 
@@ -370,7 +373,16 @@ impl<'d> StaffLayout<'d> {
 
     /// 和弦（含上排）这一条往上撑到的高度：有上排的多一个排距
     pub fn harmony_lift(&self, h: HarmId) -> f64 {
-        if self[h].upper.is_some() { self.harmony_row_step() } else { 0.0 }
+        let rows = if self[h].upper.is_some() { self.harmony_row_step() } else { 0.0 };
+        rows + self.harmony_frame_lift(h)
+    }
+
+    /// 和弦名上方的指法图（`chord-frame` 开、和弦带指法数据时）占的高，含与和弦名之间的空
+    pub fn harmony_frame_lift(&self, h: HarmId) -> f64 {
+        match &self[h].src.frame {
+            Some(f) if self.options.chord_frame => dolce_engrave::tab::frame_size(f).1 + HARMONY_FRAME_GAP,
+            _ => 0.0,
+        }
     }
 
     /// 第一个字形（`makeNumber(...)[0] ?? ""`）。
@@ -552,7 +564,7 @@ impl<'d> StaffLayout<'d> {
         let sub = ps.sub;
         let four = Fraction::int(4.0);
         let mut top: f64 = 0.0;
-        let mut bot: f64 = 40.0;
+        let mut bot: f64 = self[s].staves[k].height();
         for &mif in &self[s].measures {
             let Some(&md) = self[pt].measures.get(self[mif].index) else { continue };
             for &c in &self[md].chords {
@@ -566,7 +578,13 @@ impl<'d> StaffLayout<'d> {
                     hi = js::min(hi, self.note_cy(nt) - 6.0);
                     lo = js::max(lo, self.note_cy(nt) + 6.0);
                 }
-                if f_lt(&ch.note_type(), &four) {
+                if let Some(tab) = self.chord_tab(c) {
+                    // 六线谱不画符干；带节奏的纯六线谱在谱下画。技巧记号在谱表上方占排（`render_tab`）
+                    if tab.rhythm {
+                        lo = js::max(lo, Self::tab_stem_span(tab)[1]);
+                    }
+                    hi = js::min(hi, crate::render_tab::tab_above_extent(crate::render_tab::tab_rows_above(self, c)));
+                } else if f_lt(&ch.note_type(), &four) {
                     if ch.stem_up {
                         hi = js::min(hi, self.chord_tail_y(c, true));
                     } else {
@@ -659,7 +677,13 @@ impl<'d> StaffLayout<'d> {
                     hi = js::min(hi, self.note_cy(nt) - 6.0);
                     lo = js::max(lo, self.note_cy(nt) + 6.0);
                 }
-                if f_lt(&ch.note_type(), &four) {
+                if let Some(tab) = self.chord_tab(c) {
+                    // 六线谱不画符干；带节奏的纯六线谱在谱下画。技巧记号在谱表上方占排（`render_tab`）
+                    if tab.rhythm {
+                        lo = js::max(lo, Self::tab_stem_span(tab)[1]);
+                    }
+                    hi = js::min(hi, crate::render_tab::tab_above_extent(crate::render_tab::tab_rows_above(self, c)));
+                } else if f_lt(&ch.note_type(), &four) {
                     if ch.stem_up {
                         hi = js::min(hi, self.chord_tail_y(c, true));
                     } else {
