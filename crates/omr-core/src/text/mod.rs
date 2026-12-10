@@ -5,6 +5,7 @@
 //! - `hanvariant`：繁 → 简单字表，已挪到 `dolce_model::base::hanvariant`（参照歌词互证与按歌词排演唱顺序共用），这里转出
 //! - [`header`]：页眉各行的分类（标题 / 副标题 / 词 / 曲 / 版权 / 书眉）
 //! - [`spaces`]：按空白列补词间空格
+//! - [`strip`]：取条读字的共用环节（投影找截、有墨列段、读出的字折回页内并补空格）
 //! - [`lyrics`]：歌词行切成音节、段号、标点归属、对到音上
 //! - [`words`]：速度与节拍器、跳转、力度的词表与判据
 pub mod chars;
@@ -14,6 +15,7 @@ pub use dolce_model::base::hanvariant;
 pub mod header;
 pub mod lyrics;
 pub mod spaces;
+pub mod strip;
 pub mod words;
 
 /// 一行字里的一个字：字、左右缘（所在坐标系的 x）。

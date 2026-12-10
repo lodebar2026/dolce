@@ -13,6 +13,7 @@ use dolce_omr_core::text::chars::{han_count, is_han};
 use dolce_omr_core::text::header::{credits, ends_with_role, CreditType, WordLine};
 use dolce_omr_core::text::lyrics::{align, align_phrases, phrase_lens, syllables};
 use dolce_omr_core::text::spaces::{box_ink, recover_spaces, spread_all};
+use dolce_omr_core::text::strip::{col_spans, place_line, runs as proj_runs};
 use dolce_omr_core::text::{chords, words, Ch};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -217,19 +218,7 @@ fn cut_lines_at(ink: &Ink, claims: &Claims, slope: f64, ya: i64, yb: i64, xr: (i
             }
         }
     }
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i < n {
-        if proj[i] < 2 {
-            i += 1;
-            continue;
-        }
-        let a = i;
-        while i < n && proj[i] >= 2 {
-            i += 1;
-        }
-        runs.push((a, i - 1));
-    }
+    let mut runs = proj_runs(n, |i| proj[i] >= 2);
     // 上下分开的几笔（「二」「三」两三道横）：空当不过六成行字高、合起来不过一行字高的并成一截
     if let Some(one) = one {
         let mut merged: Vec<(usize, usize)> = Vec::new();
@@ -352,20 +341,7 @@ fn read_segs(ink: &Ink, claims: &Claims, ocr: &CachedOcr, slope: f64, y0: i64, y
     let hh = (y1 - y0 + 1) as f64;
     let shift = |x: i64| (slope * (x - w / 2) as f64).round() as i64;
     let col = |x: i64| (y0..=y1).any(|y| claims.free(ink, x, y + shift(x)));
-    // 有墨的列段
-    let mut spans: Vec<(i64, i64)> = Vec::new();
-    let mut x = xa.max(0);
-    while x < xb.min(w) {
-        if !col(x) {
-            x += 1;
-            continue;
-        }
-        let a = x;
-        while x < xb.min(w) && col(x) {
-            x += 1;
-        }
-        spans.push((a, x - 1));
-    }
+    let spans = col_spans(xa.max(0), xb.min(w), col);
     // 隔着 1.6 行高以上空当的分成两段
     let mut segs: Vec<Vec<(i64, i64)>> = Vec::new();
     let mut cut = false;
@@ -399,18 +375,9 @@ fn read_segs(ink: &Ink, claims: &Claims, ocr: &CachedOcr, slope: f64, y0: i64, y
         let (sx0, sy0) = (rect.x.floor() as i64 - pad, rect.y.floor() as i64 - pad);
         let full: Vec<bool> = (0..strip.w).map(|x| (0..strip.h).all(|y| ink.at(sx0 + x as i64, sy0 + y as i64))).collect();
         let thin = (hh * 0.15).max(2.0) as usize;
-        let mut x = 0;
-        while x < strip.w {
-            if !full[x] {
-                x += 1;
-                continue;
-            }
-            let a = x;
-            while x < strip.w && full[x] {
-                x += 1;
-            }
-            if x - a <= thin {
-                for c in a..x {
+        for (a, z) in proj_runs(strip.w, |x| full[x]) {
+            if z - a < thin {
+                for c in a..=z {
                     for y in 0..strip.h {
                         strip.data[y * strip.w + c] = 255;
                     }
@@ -449,15 +416,14 @@ fn read_segs(ink: &Ink, claims: &Claims, ocr: &CachedOcr, slope: f64, y0: i64, y
                 }
             }
         }
-        let chars = spread_all(got.iter().map(|c| (c.ch.as_str(), c.x0, c.x1)), |r| x_left + r * sw, |c| Some(fold(c)));
+        let chars = place_line(got.iter().map(|c| (c.ch.as_str(), c.x0, c.x1)), |r| x_left + r * sw, |c| Some(fold(c)), &g, (sa as f64, (sb + 1) as f64), hh);
         if chars.is_empty() {
             continue;
         }
-        let blanks: Vec<(f64, f64)> = g.windows(2).map(|p| ((p[0].1 + 1) as f64, (p[1].0 - p[0].1 - 1) as f64)).collect();
         if std::env::var("OMR_SPACE_DEBUG").is_ok() {
-            eprintln!("段 h{hh} 白{:?} 字{}", blanks.iter().map(|b| b.1 as i64).collect::<Vec<_>>(), chars.iter().map(|c| c.ch).collect::<String>());
+            eprintln!("段 h{hh} 白{:?} 字{}", g.windows(2).map(|p| p[1].0 - p[0].1 - 1).collect::<Vec<_>>(), chars.iter().map(|c| c.ch).collect::<String>());
         }
-        out.push(recover_spaces(&chars, &blanks, hh, sa as f64, (sb + 1) as f64));
+        out.push(chars);
     }
     out
 }

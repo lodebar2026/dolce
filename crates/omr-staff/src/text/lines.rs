@@ -10,7 +10,7 @@ use dolce_omr_core::geom::median;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::ocr::surface::Gray;
 use dolce_omr_core::source::raster::SourceImage;
-use dolce_omr_core::text::spaces::{box_ink, recover_spaces, spread_all};
+use dolce_omr_core::text::strip::{col_spans, place_line, runs as proj_runs};
 use dolce_omr_core::text::Ch;
 use std::collections::HashSet;
 
@@ -196,27 +196,20 @@ fn strip(f: &PageFrame, src: &SourceImage, rect: &Rect, drop: &HashSet<i32>) -> 
     (g, x0, y0)
 }
 
-/// 读一段：送 OCR、字位折回页内坐标、补词间空格。读不出字回 None。
+/// 读一段：送 OCR、字位折回页内坐标、补词间空格（与简谱同一份 `place_line`）。读不出字回 None。
 fn read_seg(f: &PageFrame, src: &SourceImage, rect: Rect, drop: &HashSet<i32>, ocr: &dyn DigitReader) -> Option<Seg> {
     let (g, sx0, _) = strip(f, src, &rect, drop);
     g.dump_strip(rect.x, rect.y);
     let got = ocr.read_line(&g)?;
     let up = f.up;
     let w = g.w as f64;
-    let chars = spread_all(got.iter().map(|c| (c.ch.as_str(), c.x0, c.x1)), |r| (sx0 as f64 + r * w) * up, Some);
-    if chars.is_empty() {
-        return None;
-    }
-    // 框里没被抹掉的墨：空白列段与左右缘
+    // 框里没被抹掉的墨：有墨的列段（定空白与左右缘）
     let pw = f.ink.w;
     let (x0, x1) = (rect.x.max(0.0) as usize, (rect.right() as usize).min(pw));
     let (y0, y1) = (rect.y.max(0.0) as usize, (rect.bottom() as usize).min(f.ink.h));
     let col = |x: i64| (y0..y1).any(|y| f.ink.tri[y * pw + x as usize] == INK && !drop.contains(&f.labels[y * pw + x as usize]));
-    let chars = match box_ink(x0 as i64, x1 as i64, 0, 0, col, |_| false) {
-        Some(bi) => recover_spaces(&chars, &bi.blanks, rect.h, bi.left, bi.right),
-        None => recover_spaces(&chars, &[], rect.h, x0 as f64, x1 as f64),
-    };
-    Some(Seg { chars, rect })
+    let chars = place_line(got.iter().map(|c| (c.ch.as_str(), c.x0, c.x1)), |r| (sx0 as f64 + r * w) * up, Some, &col_spans(x0 as i64, x1 as i64, col), (x0 as f64, x1 as f64), rect.h);
+    (!chars.is_empty()).then_some(Seg { chars, rect })
 }
 
 /// 一条带里的行。`ref_si`：拿哪一行谱的弯度拉平；`(y0, y1)`：带的纵向范围（拉平后的坐标）。
@@ -300,20 +293,7 @@ fn profile(f: &PageFrame, cand: &[(&Blob, f64)], off: &dyn Fn(f64) -> f64, y0: f
             prof[r as usize] += cnt as f64;
         }
     }
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i <= n {
-        if prof[i] > 0.0 {
-            let mut j = i;
-            while j < n && prof[j + 1] > 0.0 {
-                j += 1;
-            }
-            runs.push((i, j));
-            i = j + 1;
-        } else {
-            i += 1;
-        }
-    }
+    let runs = proj_runs(n + 1, |i| prof[i] > 0.0);
     (prof, runs)
 }
 
