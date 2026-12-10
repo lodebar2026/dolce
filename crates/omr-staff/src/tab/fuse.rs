@@ -5,6 +5,8 @@
 //! - [`settle`]（整曲拼完）：逐声部由配上的对子推调弦——每根弦取「音 − 品」的众数（Drop D 之类的非标准调弦这样推出来）；
 //!   整体比标准调弦差整八度的是谱号的小「8」没认出，谱号与音一起挪；剩下对不上的按 TAB 改音高（品位数字印得清楚，
 //!   五线谱错在临时记号漏认、加线数错的多）
+//!
+//! 死音（品位印「X」）只有弦没有品：配对时与哪个音都不冲突，不进推调弦、不拿来改音高；调弦推出来后品位按「音 − 空弦音」补算。
 use super::Fret;
 use dolce_omr_core::sheet::music::{ClefSign, Key, Pitch};
 use dolce_omr_core::sheet::score::{Measure, Score, TabFret};
@@ -13,6 +15,8 @@ use dolce_omr_core::sheet::score::{Measure, Score, TabFret};
 const COL_DX: f64 = 1.5;
 /// 同一列里几个音的 x 至多差这么多（相对谱表线距；两个声部同时值的音并排印）。
 const SAME_COL: f64 = 1.0;
+/// 死音补算的品位上限（音高离空弦再远是配错了弦，夹到这里）。
+const MAX_DEAD_FRET: i32 = 24;
 /// 推出的空弦音离标准调弦至多差这么多半音，再多按标准调弦（只有一两个对子、又都配错的弦）。
 const TUNE_DEV: i32 = 5;
 
@@ -76,11 +80,11 @@ pub fn pair_row(frets: &[Fret], anchors: &[(f64, usize, usize)], ms: &mut [Measu
         let mut fs: Vec<&Fret> = fs;
         fs.sort_by(|p, q| q.string.cmp(&p.string).then(p.x.total_cmp(&q.x)));
         fs.dedup_by_key(|f| f.string);
-        let cost = |p: &Pitch, f: &Fret| mod12(p.midi() - f.fret as i32 - std.get(f.string as usize - 1).copied().unwrap_or(40));
+        let cost = |p: &Pitch, f: &Fret| if f.dead { 0 } else { mod12(p.midi() - f.fret as i32 - std.get(f.string as usize - 1).copied().unwrap_or(40)) };
         for (pi, fi) in align(&ps.iter().map(|q| q.2).collect::<Vec<_>>(), &fs, &cost) {
             let (j, e, p) = ps[pi];
             let f = fs[fi];
-            ms[j].events[e].frets.push(TabFret { pitch: p, string: f.string, fret: f.fret });
+            ms[j].events[e].frets.push(TabFret { pitch: p, string: f.string, fret: f.fret, dead: f.dead });
         }
     }
 }
@@ -149,7 +153,7 @@ fn mode(v: &[i32]) -> Option<i32> {
 pub fn settle(score: &mut Score) -> usize {
     let mut changed = 0;
     for part in score.parts.iter_mut() {
-        let pairs: Vec<(i32, u8, u8)> = part.measures.iter().flat_map(|m| m.events.iter()).flat_map(|e| e.frets.iter()).map(|f| (f.pitch.midi(), f.string, f.fret)).collect();
+        let pairs: Vec<(i32, u8, u8)> = part.measures.iter().flat_map(|m| m.events.iter()).flat_map(|e| e.frets.iter()).filter(|f| !f.dead).map(|f| (f.pitch.midi(), f.string, f.fret)).collect();
         if pairs.is_empty() {
             continue;
         }
@@ -176,6 +180,10 @@ pub fn settle(score: &mut Score) -> usize {
             for e in m.events.iter_mut() {
                 for fi in 0..e.frets.len() {
                     let f = e.frets[fi];
+                    if f.dead {
+                        e.frets[fi].fret = (f.pitch.midi() - open[f.string as usize - 1]).clamp(0, MAX_DEAD_FRET) as u8;
+                        continue;
+                    }
                     let want = open[f.string as usize - 1] + f.fret as i32;
                     if f.pitch.midi() != want {
                         let np = Pitch::from_midi(want, key);

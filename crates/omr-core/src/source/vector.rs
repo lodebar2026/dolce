@@ -534,7 +534,8 @@ pub fn contains(o: &VObj, x: f64, y: f64) -> bool {
     false
 }
 
-fn winding(rings: &[Vec<(f64, f64)>], x: f64, y: f64) -> i32 {
+/// 点 (x, y) 对一组环的环绕数（非零即在填充区里）。
+pub fn winding(rings: &[Vec<(f64, f64)>], x: f64, y: f64) -> i32 {
     let mut wn = 0;
     for r in rings {
         let n = r.len();

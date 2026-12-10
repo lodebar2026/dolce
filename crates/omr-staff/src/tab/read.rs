@@ -16,7 +16,10 @@ pub struct Fret {
     pub x: f64,
     /// 第几弦（1 = 最上面那条线，高音弦）。
     pub string: u8,
+    /// 品位（死音为 0）。
     pub fret: u8,
+    /// 死音（品位处印「X」：闷音，有弦无品）。
+    pub dead: bool,
     pub rect: Rect,
 }
 
@@ -111,7 +114,7 @@ pub fn frets(bin: &Binary, tab: &TabStaff, ocr: &dyn DigitReader) -> Vec<Fret> {
         let cell = cell_of(&orig, &data, w, (r.x - x0 as f64) as usize, (r.y - y0 as f64) as usize, r.w as usize, r.h as usize);
         let Some(alts) = ocr.read_digit(&cell) else { continue };
         let Some(fret) = digits_of(&alts, |d| d <= MAX_FRET) else { continue };
-        out.push(Fret { x: r.cx(), string: k as u8 + 1, fret: fret as u8, rect: r });
+        out.push(Fret { x: r.cx(), string: k as u8 + 1, fret: fret as u8, dead: false, rect: r });
     }
     out.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.string.cmp(&b.string)));
     out
@@ -129,22 +132,26 @@ fn slot(tab: &TabStaff, r: &Rect) -> Option<usize> {
 }
 
 /// 矢量页读品位：文字层里骑在弦线上的数字字直接取；这条 TAB 上一个都没有的（转曲页，字都是路径）取路径块逐个画成小图交 OCR。
-/// 同一条线上左右紧挨着的并成多位数（同位图）。
+/// 同一条线上左右紧挨着的并成多位数（同位图）。骑在线上的「X」（文字层的字，或形状是「×」的路径块）是死音，单独成一个、不与旁边的并。
 pub fn vector_frets(vp: &VecPage, tab: &TabStaff, pieces: &[GlyphPiece], ocr: Option<&dyn DigitReader>) -> Vec<Fret> {
     let sp = tab.space;
     let mut items: Vec<(usize, Rect, char)> = vp
         .chars
         .iter()
-        .filter(|c| !c.generated && char::from_u32(c.unicode).is_some_and(|ch| ch.is_ascii_digit()))
+        .filter(|c| !c.generated && char::from_u32(c.unicode).is_some_and(|ch| ch.is_ascii_digit() || ch == 'X' || ch == 'x'))
         .filter_map(|c| {
             let r = vp.rect_of(&c.bbox);
-            slot(tab, &r).map(|k| (k, r, char::from_u32(c.unicode).unwrap()))
+            slot(tab, &r).map(|k| (k, r, char::from_u32(c.unicode).unwrap().to_ascii_uppercase()))
         })
         .collect();
     if items.is_empty() {
         if let Some(o) = ocr {
             for p in pieces.iter().filter(|p| p.rect.cx() >= tab.left && p.rect.cx() <= tab.right) {
                 let Some(k) = slot(tab, &p.rect) else { continue };
+                if p.rings.len() == 1 && crate::vector::glyphs::cross_shape(&p.rings, &p.rect) {
+                    items.push((k, p.rect, 'X'));
+                    continue;
+                }
                 let g = crate::vector::piece_cell(vp, &vp.objs[p.obj as usize], &p.rect);
                 let Some(d) = o.read_digit(&g).and_then(|alts| digits_of(&alts, |d| d <= 9)) else { continue };
                 items.push((k, p.rect, char::from_digit(d, 10).unwrap()));
@@ -155,7 +162,7 @@ pub fn vector_frets(vp: &VecPage, tab: &TabStaff, pieces: &[GlyphPiece], ocr: Op
     let mut groups: Vec<(usize, Rect, String)> = Vec::new();
     for (k, r, ch) in items {
         match groups.last_mut() {
-            Some((gk, g, t)) if *gk == k && r.x - g.right() <= sp * JOIN => {
+            Some((gk, g, t)) if *gk == k && r.x - g.right() <= sp * JOIN && ch != 'X' && !t.contains('X') => {
                 *g = g.union(&r);
                 t.push(ch);
             }
@@ -164,7 +171,12 @@ pub fn vector_frets(vp: &VecPage, tab: &TabStaff, pieces: &[GlyphPiece], ocr: Op
     }
     let mut out: Vec<Fret> = groups
         .into_iter()
-        .filter_map(|(k, r, t)| t.parse::<u32>().ok().filter(|&f| f <= MAX_FRET).map(|f| Fret { x: r.cx(), string: k as u8 + 1, fret: f as u8, rect: r }))
+        .filter_map(|(k, r, t)| {
+            if t == "X" {
+                return Some(Fret { x: r.cx(), string: k as u8 + 1, fret: 0, dead: true, rect: r });
+            }
+            t.parse::<u32>().ok().filter(|&f| f <= MAX_FRET).map(|f| Fret { x: r.cx(), string: k as u8 + 1, fret: f as u8, dead: false, rect: r })
+        })
         .collect();
     out.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.string.cmp(&b.string)));
     out

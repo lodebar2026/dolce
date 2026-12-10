@@ -206,7 +206,11 @@ pub struct HeadSrc {
 pub struct TabFret {
     pub pitch: Pitch,
     pub string: u8,
+    /// 死音的品位印的是「X」，由音高与推出的调弦补算。
     pub fret: u8,
+    /// 死音（闷音）。
+    #[serde(default)]
+    pub dead: bool,
 }
 
 /// 一个事件：和弦（`pitches` 自低到高；单音也是）或休止（`pitches` 为空）。

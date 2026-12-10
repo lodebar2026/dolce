@@ -135,6 +135,34 @@ pub fn curve_glyphs(vp: &VecPage, space: f64, pc: &dolce_omr_core::source::PageC
     path_glyphs(&pieces, space, vp, pc).into_iter().filter(|s| CURVE_SHAPES.contains(&s.name)).collect()
 }
 
+/// 转曲页画成无曲线填充多边形的字形（升号、还原号这类全是直边的：对象库归成 [`VKind::Poly`]，不进字形块）：一个对象当一块认身份，
+/// 只收升降还原号。字典认不出的还原号按结构补：两道环套着（中间一个孔）、竖长（高过宽 `NAT_ASPECT` 倍）、高在 `NAT_H` 线距窗里的
+/// （Guitar Pro 的还原号又窄又小，签名离各家的还原号都远，最近的反是符尾）。
+pub fn poly_glyphs(vp: &VecPage, space: f64, pc: &dolce_omr_core::source::PageContent, skip: &dyn Fn(&Rect) -> bool) -> Vec<VSym> {
+    use dolce_omr_core::source::vector::{ObjSrc, VKind};
+    let pieces: Vec<GlyphPiece> = vp
+        .objs
+        .iter()
+        .filter(|o| o.kind == VKind::Poly && o.fill && matches!(o.src, ObjSrc::Path(_)) && o.twin_of.is_none() && !skip(&o.rect))
+        .map(|o| GlyphPiece { obj: o.id, rings: o.rings.clone(), rect: o.rect, curved: false })
+        .collect();
+    let mut syms = path_glyphs(&pieces, space, vp, pc);
+    for (p, s) in pieces.iter().zip(syms.iter_mut()) {
+        let r = p.rect;
+        if !POLY_SHAPES.contains(&s.name) && p.rings.len() == 2 && nested(&p.rings) && r.h >= r.w * NAT_ASPECT && (NAT_H.0..=NAT_H.1).contains(&(r.h / space)) {
+            s.name = "accidentalNatural";
+            s.dist = 0;
+        }
+    }
+    syms.into_iter().filter(|s| POLY_SHAPES.contains(&s.name)).collect()
+}
+
+/// 多边形对象里只收这几种。
+const POLY_SHAPES: &[&str] = &["accidentalSharp", "accidentalNatural", "accidentalDoubleSharp"];
+/// 按结构认还原号：高宽比下限、高（线距）的窗（各家还原号高 2.5~3.5 格、宽不到一格；Guitar Pro 的 1.9 格）。
+const NAT_ASPECT: f64 = 2.2;
+const NAT_H: (f64, f64) = (1.5, 3.6);
+
 /// 曲线对象里只收这几种（弧、延长记号的拱另有一路）。四分休止一笔细长的折线，Guitar Pro 的转曲 PDF 里也归成曲线对象。
 const CURVE_SHAPES: &[&str] = &["restQuarter", "rest8th", "rest16th", "rest32nd", "flag8thUp", "flag8thDown", "flag16thUp", "flag16thDown", "flag32ndUp", "flag32ndDown"];
 
@@ -175,6 +203,55 @@ pub fn hollow_heads(pieces: &[GlyphPiece], syms: &mut [VSym], zone: &dyn Fn(&Rec
         s.dist = 0;
     }
 }
+
+/// 按笔画认叉形头（转曲页）：各家的「×」粗细、端头差得多（Guitar Pro 的叉粗、端头方，离字典的细叉签名很远），字典认不出。
+/// 本页已认出至少 `HEAD_MIN` 个实心符头时，认不出的块里整个对象就这一块、单环、高与实心头中位相当、宽不过实心头的，
+/// 形状是「×」（[`cross_shape`]）的是叉形头。右边紧挨着同高一个符头的不收（重升号「𝄪」也是个叉，在符头左边）。
+/// 叉形头只有一种画法、不分实心空心：同一列上下挨着空心头的（二分和弦里的死音）记二分的叉形头，否则记实心的。
+pub fn cross_heads(pieces: &[GlyphPiece], syms: &mut [VSym], zone: &dyn Fn(&Rect) -> bool) {
+    let solid: Vec<Rect> = syms.iter().filter(|s| s.name == "noteheadBlack").map(|s| s.rect).collect();
+    let hollow: Vec<Rect> = syms.iter().filter(|s| s.name == "noteheadHalf").map(|s| s.rect).collect();
+    if solid.len() < HEAD_MIN {
+        return;
+    }
+    let mw = dolce_omr_core::geom::median(&solid.iter().map(|r| r.w).collect::<Vec<_>>(), 0.0);
+    let mh = dolce_omr_core::geom::median(&solid.iter().map(|r| r.h).collect::<Vec<_>>(), 0.0);
+    if mw <= 0.0 || mh <= 0.0 {
+        return;
+    }
+    let mut per_obj: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+    for p in pieces {
+        *per_obj.entry(p.obj).or_default() += 1;
+    }
+    for (p, s) in pieces.iter().zip(syms.iter_mut()) {
+        let r = p.rect;
+        if !s.name.is_empty() || per_obj[&p.obj] != 1 || p.rings.len() != 1 || !zone(&r) {
+            continue;
+        }
+        if (r.h / mh - 1.0).abs() > HEAD_TOL || r.w > mw * (1.0 + HEAD_TOL) || r.w < mw * CROSS_MIN_W {
+            continue;
+        }
+        let sharp_of = solid.iter().any(|h| h.x >= r.right() - 0.1 * mw && h.x - r.right() <= mw && (h.cy() - r.cy()).abs() <= 0.5 * mh);
+        if cross_shape(&p.rings, &r) && !sharp_of {
+            s.name = if hollow.iter().any(|h| h.x < r.right() && r.x < h.right() && (h.cy() - r.cy()).abs() <= CHORD_REACH * mh) { "noteheadXHalf" } else { "noteheadXBlack" };
+            s.dist = 0;
+        }
+    }
+}
+
+/// 一块轮廓是不是「×」：外框里两条对角线上有墨、四边中点没墨（六线谱上转曲的死音 X 也用它认）。
+pub fn cross_shape(rings: &[Vec<(f64, f64)>], r: &Rect) -> bool {
+    use dolce_omr_core::source::vector::winding;
+    let ink = |u: f64, v: f64| winding(rings, r.x + u * r.w, r.y + v * r.h) != 0;
+    CROSS_ARMS.iter().all(|&(u, v)| ink(u, v)) && CROSS_GAPS.iter().all(|&(u, v)| !ink(u, v))
+}
+
+/// 叉形头至少有实心头这么宽；「×」外框里（归一坐标）必须有墨的点（中心与四条臂）、必须没墨的点（四边中点）。
+const CROSS_MIN_W: f64 = 0.5;
+/// 同一列的空心头离叉形头至多这么多个符头高（和弦里挨着的几个音）。
+const CHORD_REACH: f64 = 2.5;
+const CROSS_ARMS: [(f64, f64); 5] = [(0.5, 0.5), (0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)];
+const CROSS_GAPS: [(f64, f64); 4] = [(0.5, 0.1), (0.5, 0.9), (0.1, 0.5), (0.9, 0.5)];
 
 /// 按位置认方块休止（转曲页）：全休止与二分休止是一个实心横方块，没有曲线、归成 [`VKind::Poly`]，不进字形块，
 /// 签名也同一切实心矩形分不开（Guitar Pro 导出的 PDF 不嵌音乐字体，休止全是轮廓）。单环、填满外框（矩形）、宽高在方块窗里、

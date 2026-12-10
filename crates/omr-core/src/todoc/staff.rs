@@ -391,7 +391,8 @@ impl Builder {
                     n.notehead = Some("x".to_owned());
                 }
                 if let Some(f) = e.frets.iter().find(|f| f.pitch == *p) {
-                    n.tab = Some(TabNote { string: f.string as f64, fret: f.fret as f64, explicit: Some(true), techniques: None });
+                    let techniques = f.dead.then(|| vec![dolce_model::doc::Technique::of(dolce_model::doc::TechKind::Dead)]);
+                    n.tab = Some(TabNote { string: f.string as f64, fret: f.fret as f64, explicit: Some(true), techniques });
                 }
                 if let Some(&(_, a)) = e.shown.iter().find(|(q, _)| q == p) {
                     n.accidental = Some(Accidental::parse(match a {

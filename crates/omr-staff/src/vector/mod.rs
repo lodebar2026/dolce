@@ -310,8 +310,10 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         })
     };
     glyphs::hollow_heads(&pieces, &mut path_syms, &staff_zone);
+    glyphs::cross_heads(&pieces, &mut path_syms, &staff_zone);
     syms.extend(path_syms.iter().filter(|s| !s.name.is_empty()).cloned());
     syms.extend(glyphs::curve_glyphs(&vp, f.layout.unit.space, pc, &in_band));
+    syms.extend(glyphs::poly_glyphs(&vp, f.layout.unit.space, pc, &in_band));
     syms.extend(glyphs::block_rests(&vp, &f.layout.staves, &in_band));
     let by_strokes = glyphs::stroke_accidentals(&vp, f.layout.unit.space, &syms, &in_band);
     syms.extend(by_strokes);
