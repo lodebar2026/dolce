@@ -60,7 +60,7 @@ pub fn part_transpose(part: &Part) -> f64 {
 type Best = Option<(f64, Vec<Option<(f64, f64)>>)>;
 
 /// 一个和弦的弦分配。`fixed`：已定的（显式）弦；`want`：要挑的音（下标、实际音高）。回 (下标, 弦, 品)
-fn assign_chord(inst: &StringedInstrument, fixed: &[(f64, f64)], want: &[(usize, f64)], prev_pos: Option<f64>) -> Vec<(usize, f64, f64)> {
+pub fn assign_chord(inst: &StringedInstrument, fixed: &[(f64, f64)], want: &[(usize, f64)], prev_pos: Option<f64>) -> Vec<(usize, f64, f64)> {
     let n_strings = inst.tuning.len();
     // 每个音可用的 (弦, 品)
     let cands: Vec<Vec<(f64, f64)>> = want
@@ -121,11 +121,16 @@ fn assign_chord(inst: &StringedInstrument, fixed: &[(f64, f64)], want: &[(usize,
     want.iter().zip(pick).filter_map(|(&(i, _), p)| p.map(|(s, f)| (i, s, f))).collect()
 }
 
-/// 给声部里的音补齐 / 校正弦品（声部没有 `strings` 时什么也不做）
-pub fn assign_part(part: &mut Part) {
-    let Some(inst) = part.strings.clone() else { return };
+/// 给声部里的音补齐 / 校正弦品（声部没有 `strings` 时什么也不做）。
+///
+/// 显式弦号而品位未定（`fret` 不是有限数，123 的 `!string=n!` 读进来就是这样）的按音高推出品位；
+/// 这根弦上够不着的去掉显式标记、交给自动指法，回这些音的（和弦 id，音下标）供调用方报诊断。
+/// 只有唱名没有音高的音（123）在这里跳过，整首走 [`assign_song`]
+pub fn assign_part(part: &mut Part) -> Vec<(ElementId, usize)> {
+    let mut unreachable = vec![];
+    let Some(inst) = part.strings.clone() else { return unreachable };
     if inst.tuning.is_empty() {
-        return;
+        return unreachable;
     }
     let tr = part_transpose(part);
     let mut prev_pos: Option<f64> = None;
@@ -140,8 +145,19 @@ pub fn assign_part(part: &mut Part) {
             for (i, n) in ch.notes.iter_mut().enumerate() {
                 let Some(p) = &n.pitch else { continue };
                 let midi = midi_of_pitch(p) + tr;
-                match &n.tab {
-                    Some(t) if t.explicit == Some(true) => fixed.push((t.string, t.fret)),
+                match &mut n.tab {
+                    Some(t) if t.explicit == Some(true) && t.fret.is_finite() => fixed.push((t.string, t.fret)),
+                    Some(t) if t.explicit == Some(true) => match fret_of(&inst, t.string, midi) {
+                        Some(f) if !fixed.iter().any(|(s, _)| *s == t.string) => {
+                            t.fret = f;
+                            fixed.push((t.string, f));
+                        }
+                        _ => {
+                            unreachable.push((ch.id, i));
+                            t.explicit = None;
+                            want.push((i, midi));
+                        }
+                    },
                     _ => want.push((i, midi)),
                 }
             }
@@ -156,22 +172,111 @@ pub fn assign_part(part: &mut Part) {
                             n.tab = Some(TabNote { string: s, fret: f, explicit: None, techniques });
                         }
                         None => {
-                            // 够不着：留着技巧，不给弦品
-                            if let Some(t) = &n.tab {
-                                if t.techniques.is_none() {
-                                    n.tab = None;
-                                }
+                            // 够不着：留着技巧，不给弦品（品位未定的占位直接去掉）
+                            if n.tab.as_ref().is_some_and(|t| t.techniques.is_none() || !t.fret.is_finite() || t.string < 1.0) {
+                                n.tab = None;
                             }
                         }
                     }
                 }
             }
-            let fretted: Vec<f64> = ch.notes.iter().filter_map(|n| n.tab.as_ref()).map(|t| t.fret).filter(|f| *f > 0.0).collect();
-            if !fretted.is_empty() {
-                prev_pos = Some(fretted.iter().sum::<f64>() / fretted.len() as f64);
+            prev_pos = chord_position(ch);
+        }
+    }
+    unreachable
+}
+
+/// 和弦里按弦的平均品位（空弦不算）；全是空弦或没有弦品时 None。下一和弦的自动指法据此留在同一把位
+fn chord_position(ch: &Chord) -> Option<f64> {
+    let fretted: Vec<f64> = ch.notes.iter().filter_map(|n| n.tab.as_ref()).map(|t| t.fret).filter(|f| *f > 0.0).collect();
+    (!fretted.is_empty()).then(|| fretted.iter().sum::<f64>() / fretted.len() as f64)
+}
+
+/// 有弦乐器声部里有只记唱名、没记音高的音（123 来源）
+fn needs_pitches(song: &Song) -> bool {
+    song.parts.iter().filter(|p| p.strings.is_some()).any(|p| {
+        p.measures.iter().any(|m| m.elements.iter().any(|el| el.as_chord().is_some_and(|c| c.notes.iter().any(|n| n.pitch.is_none() && n.degree.is_some()))))
+    })
+}
+
+/// 各弦乐器声部的音都带上音高的一份（123 按调号、临时记号与谱号八度补；本来就有的不动）
+fn pitched(song: &Song) -> std::borrow::Cow<'_, Song> {
+    if !needs_pitches(song) {
+        return std::borrow::Cow::Borrowed(song);
+    }
+    let mut s = song.clone();
+    crate::transcribe::fill_pitches(&mut s);
+    std::borrow::Cow::Owned(s)
+}
+
+/// 整首的 [`assign_part`]：只记唱名的音（123）先按调号补出音高再算，弦品写回原来的音上（原音的 `pitch` 不动）
+pub fn assign_song(song: &mut Song) -> Vec<(ElementId, usize)> {
+    if !needs_pitches(song) {
+        return song.parts.iter_mut().flat_map(assign_part).collect();
+    }
+    let mut filled = song.clone();
+    crate::transcribe::fill_pitches(&mut filled);
+    let mut bad = vec![];
+    for (part, fp) in song.parts.iter_mut().zip(filled.parts.iter_mut()) {
+        if part.strings.is_none() {
+            continue;
+        }
+        bad.extend(assign_part(fp));
+        for (m, fm) in part.measures.iter_mut().zip(&fp.measures) {
+            for (el, fel) in m.elements.iter_mut().zip(&fm.elements) {
+                let (Element::Chord(c), Element::Chord(fc)) = (el, fel) else { continue };
+                for (n, fnote) in c.notes.iter_mut().zip(&fc.notes) {
+                    n.tab = fnote.tab.clone();
+                }
             }
         }
     }
+    bad
+}
+
+/// 写出端要显式写弦号的音（和弦 id，音下标）：读回时按 [`assign_part`] 自动算出的弦与现有的不同的那些。
+/// 逐和弦先全交给自动指法比，不同的从前往后一个个改成显式（固定后其余的会跟着变），直到全对上；
+/// 前一和弦的把位取它现有的弦品，与读回时一致，所以读回能还原每一根弦
+pub fn strings_to_write(song: &Song) -> std::collections::HashSet<(ElementId, usize)> {
+    let mut out = std::collections::HashSet::new();
+    let song = pitched(song);
+    for part in &song.parts {
+        let Some(inst) = part.strings.as_ref().filter(|i| !i.tuning.is_empty()) else { continue };
+        let tr = part_transpose(part);
+        let mut prev_pos: Option<f64> = None;
+        for m in &part.measures {
+            for el in &m.elements {
+                let Element::Chord(ch) = el else { continue };
+                if ch.rest.is_some() || ch.rhythm == Some(true) {
+                    continue;
+                }
+                let notes: Vec<(usize, f64, f64, f64)> = ch
+                    .notes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, n)| {
+                        let t = n.tab.as_ref().filter(|t| t.string >= 1.0)?;
+                        let midi = midi_of_pitch(n.pitch.as_ref()?) + tr;
+                        Some((i, midi, t.string, t.fret))
+                    })
+                    .collect();
+                let mut fixed_idx: Vec<usize> = vec![];
+                loop {
+                    let fixed: Vec<(f64, f64)> = notes.iter().filter(|x| fixed_idx.contains(&x.0)).map(|x| (x.2, x.3)).collect();
+                    let want: Vec<(usize, f64)> = notes.iter().filter(|x| !fixed_idx.contains(&x.0)).map(|x| (x.0, x.1)).collect();
+                    let got = if want.is_empty() { vec![] } else { assign_chord(inst, &fixed, &want, prev_pos) };
+                    let miss = notes.iter().find(|x| !fixed_idx.contains(&x.0) && got.iter().find(|g| g.0 == x.0).is_none_or(|g| g.1 != x.2));
+                    match miss {
+                        Some(x) => fixed_idx.push(x.0),
+                        None => break,
+                    }
+                }
+                out.extend(fixed_idx.into_iter().map(|i| (ch.id, i)));
+                prev_pos = chord_position(ch);
+            }
+        }
+    }
+    out
 }
 
 /// 改了音高之后让弦品跟上：显式弦品先在同一根弦上改品，够不着就去掉显式标记交给 [`assign_part`] 重挑；

@@ -189,4 +189,22 @@ export const EXAMPLES_123_TEXT_EN: { title: string; body: string[] }[] = [
       "To give a pitched note an x or circle-x notehead write `!head-x!` `!head-circle-x!`; jianpu prints it as `X`.",
     ],
   },
+  {
+    title: "Guitar tablature",
+    body: [
+      "Write `tab=guitar` on the voice line (also `bass` `bass5` `ukulele` `mandolin` `violin`) and a tablature staff is added below that voice's jianpu or staff. Write the notes as usual — **no strings or frets needed**: they are worked out from the tuning and capo (each note of a chord on its own string, a small stretch, close to the previous position).",
+      "Parameters: `tuning=\"D, A, D G B e\"` (ABC note names from the lowest string, at written pitch), `capo=2`, `label=\"…\"` printed under the tablature, `highest=` the highest note on the fingerboard, `tabsym=no` hides the \"TAB\" clef, `clef=tab` shows only the tablature (no staff in staff view), `tabrhythm=yes` draws rhythm on tablature-only staves. A single-voice file without `V:` uses the header directive `%%tablature guitar capo=2`.",
+      "Guitar is **written an octave higher** than it sounds: without an octave clef, notes are written at written pitch and sound an octave lower; with `clef=treble-8` frets are worked out from the sounding pitch just the same.",
+      "When the automatic string is not the one you want, put `!string=n!` before the note (string 1 is the thinnest); inside a chord write it before each note: `[!string=6!1!string=4!3]`.",
+      "Techniques are decorations before the note: `!hammer-on!` `!pull-off!` `!slide-to!` (on the first note, joined to the next), `!slide!` (slide in from below), `!bend=full!` `!bend=1/2!` `!prebend=full!` `!release!`, `!harmonic!` `!ghost!` `!palm-mute!` `!let-ring!` `!vibrato!` `!tap!` `!stroke-down!` `!stroke-up!`; dead notes use `!head-x!`.",
+      "Chord diagrams: the header line `%%chordframe G 3 2 0 0 0 3` (fret of each string from the lowest, `x` = not played, optional `first=n` `barre=n`) draws the diagram above every chord symbol of that name.",
+    ],
+  },
+  {
+    title: "Classical guitar in two voices",
+    body: [
+      "Classical guitar music is often a melody plus a bass line, with a `treble-8` clef and tablature without rhythm: write the bass as a second voice of the same part with `&`; frets of both voices go on the same tablature staff.",
+      "`tabsym=no` hides the \"TAB\" at the start of the tablature. Staff view draws a staff plus a tablature staff, with barlines running through both.",
+    ],
+  },
 ];

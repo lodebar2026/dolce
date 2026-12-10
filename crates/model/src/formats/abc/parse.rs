@@ -912,6 +912,14 @@ fn build_music_line(ctx: &mut Ctx, pb: &mut PartBuild, tokens: &[Token], marks: 
                 let id = ctx.ids.next();
                 let mut ch = new_chord(id, pb.voice, ctx.d.duration(&dt, ctx.len, 0), t.source);
                 ch.notes = t.notes.iter().flatten().map(|g| ctx.d.note(g)).collect();
+                // 和音括号里逐音写的装饰：吉他谱的进音的弦品占位（`guitar::apply` 归拢），其余当整个和音的
+                for (n, g) in ch.notes.iter_mut().zip(t.notes.iter().flatten()) {
+                    if let Some(ds) = &g.decos {
+                        for rest in super::guitar::note_level_decos(n, ds) {
+                            pb.pending.decos.push(rest);
+                        }
+                    }
+                }
                 ch.beams = continue_beams(t.beams.unwrap_or(0));
                 if ctx.d.space_beams() {
                     ch.beam_group = Some(cur.beam_group);
@@ -2106,6 +2114,9 @@ impl Parser {
                     muse_voice_attrs(&mut self.ctx, b, f);
                     return;
                 }
+                if let Some(s) = super::guitar::voice_strings(&f.value) {
+                    b.part.strings = Some(s);
+                }
                 if let Some(nm) = quoted_param(&f.value, "name") {
                     if b.part.name.is_none() {
                         b.part.name = Some(nm);
@@ -2340,6 +2351,11 @@ impl Parser {
             });
             if !groups.is_empty() {
                 song.part_groups = Some(groups);
+            }
+        }
+        if ctx.d != Dialect::Jcx {
+            for (code, msg, src) in super::guitar::apply(&mut song) {
+                ctx.report(code, msg, src);
             }
         }
         self.doc.songs.push(song);

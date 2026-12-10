@@ -453,6 +453,7 @@ impl Lexer {
                 let mut notes = vec![];
                 let mut k = i + 1;
                 while k < line.len() && !is(line, k, ']') {
+                    k = skip_decos(line, k)?;
                     let n = self.scan_note(line, k)?;
                     if n.degree == Some(0) || n.dur.beams > 0 || n.dur.dots > 0 {
                         return None;
@@ -477,6 +478,7 @@ impl Lexer {
                 let mut notes = vec![];
                 let mut k = 0;
                 while k < body.len() {
+                    k = skip_decos(body, k)?;
                     let n = self.scan_note(body, k)?;
                     k = n.dur.next;
                     notes.push(n);
@@ -863,12 +865,20 @@ impl Lexer {
                 } else {
                     t = tok(TokenKind::ChordGroup, start, i);
                     let mut notes = vec![];
+                    let mut decos: Vec<String> = vec![];
                     for (k, x) in inner.tokens.iter().enumerate() {
+                        if x.kind == TokenKind::Deco {
+                            decos.extend(x.value.clone());
+                            continue;
+                        }
                         if x.kind != TokenKind::Note {
                             continue;
                         }
                         let nx = inner.tokens.get(k + 1).map(|y| y.kind);
                         let mut x = x.clone();
+                        if !decos.is_empty() {
+                            x.decos = Some(std::mem::take(&mut decos));
+                        }
                         if matches!(nx, Some(TokenKind::ArcNext | TokenKind::Tie)) {
                             x.tie_next = Some(true);
                         }
@@ -936,4 +946,16 @@ impl Lexer {
         }
         LexResult { tokens, errors }
     }
+}
+
+/// 和音括号里写在音前的装饰 `!…!`（吉他谱逐音弦号与技巧）：跳过，回音的起点；`!` 不成对或装饰里有空白回 None
+fn skip_decos(line: &U16, mut k: usize) -> Option<usize> {
+    while is(line, k, '!') {
+        let close = find(line, '!', k + 1)?;
+        if (k + 1..close).any(|j| is(line, j, ' ') || is(line, j, '\t')) {
+            return None;
+        }
+        k = close + 1;
+    }
+    Some(k)
 }

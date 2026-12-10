@@ -583,6 +583,8 @@ struct Emitter {
     cur_time: (f64, f64),
     /// 正在写的歌是 MusicXML 来源（ABC 的 `emit_song` 设）
     xml_source: bool,
+    /// 要写 `!string=n!` 的音（和弦 id，音下标）：自动指法读回会挑错弦的那些（`fingering::strings_to_write`）
+    tab_strings: HashSet<(ElementId, usize)>,
 }
 
 const GRACE_TYPES_123: [&str; 4] = ["eighth", "16th", "32nd", "64th"];
@@ -680,7 +682,7 @@ fn real_len(el: &Element) -> f64 {
 
 impl Emitter {
     fn new(d: Dialect) -> Emitter {
-        Emitter { d, sections_before: HashMap::new(), note_tie_after: HashSet::new(), last_mid_clef: None, cur_time: (4.0, 4.0), xml_source: false }
+        Emitter { d, sections_before: HashMap::new(), note_tie_after: HashSet::new(), last_mid_clef: None, cur_time: (4.0, 4.0), xml_source: false, tab_strings: HashSet::new() }
     }
 
     // ────────── 方言钩子 ──────────
@@ -847,6 +849,36 @@ impl Emitter {
         Some(parts.join(" ") + &song.time_note.as_ref().map_or(String::new(), |n| format!(" {n}")))
     }
 
+    /// 吉他谱的逐音装饰：（写在音 / 和音括号前的，和音括号里各音前的〔按音下标〕）。
+    /// 弦号只写 `tab_strings` 里的；和音里每个音都有的技巧写在括号前（读回时括号前的对每个音都算），其余各写各的
+    fn guitar_decos(&self, ch: &Chord) -> (String, Vec<String>) {
+        if self.d == Dialect::Jcx || ch.rest.is_some() || ch.rhythm == Some(true) || ch.notes.iter().all(|n| n.tab.is_none()) {
+            return (String::new(), vec![]);
+        }
+        let mut per: Vec<Vec<String>> = ch
+            .notes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let mut v = vec![];
+                if let Some(t) = n.tab.as_ref().filter(|_| self.tab_strings.contains(&(ch.id, i))) {
+                    v.push(format!("string={}", ns(t.string)));
+                }
+                v.extend(super::guitar::note_decos(n));
+                v
+            })
+            .collect();
+        let bang = |v: &[String]| v.iter().map(|d| format!("!{d}!")).collect::<String>();
+        if per.len() == 1 {
+            return (bang(&per[0]), vec![String::new()]);
+        }
+        let common: Vec<String> = per[0].iter().filter(|d| !d.starts_with("string=") && per[1..].iter().all(|o| o.contains(d))).cloned().collect();
+        for v in per.iter_mut() {
+            v.retain(|d| !common.contains(d));
+        }
+        (bang(&common), per.iter().map(|v| bang(v)).collect())
+    }
+
     fn voice_attrs(&self, part: &Part, multi: bool) -> String {
         let base = if !multi {
             String::new()
@@ -872,12 +904,16 @@ impl Emitter {
             (_, f) => f,
         };
         let treble = c.as_ref().is_none_or(|c| c.sign == crate::ClefSign::G && c.line.unwrap_or(2.0) == 2.0);
+        // 纯六线谱写 `clef=tab`（在吉他谱参数里），不再写五线谱谱号
+        let tab_only = part.strings.as_ref().is_some_and(|s| s.display == crate::TabDisplay::Tab);
         let name = c
             .as_ref()
+            .filter(|_| !tab_only)
             .filter(|c| c.octave_change.is_some_and(|o| o != 0.0 && !o.is_nan()) || !treble)
             .and_then(clef_name)
             .filter(|n| !n.is_empty());
-        [base, name.map_or(String::new(), |n| format!("clef={n}"))].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+        let guitar = part.strings.as_ref().map_or(String::new(), |s| super::guitar::voice_params(s).join(" "));
+        [base, name.map_or(String::new(), |n| format!("clef={n}")), guitar].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
     }
 
     fn ties_as_slurs(&self) -> bool {
@@ -1190,7 +1226,9 @@ impl Emitter {
             self.rest_text(ch).to_string()
         } else {
             let notes = self.chord_notes(ch);
-            let inner: String = notes.iter().map(|&i| self.note_text(&ch.notes[i]) + self.note_tie_text(ch, i, &notes)).collect();
+            let (_, per) = self.guitar_decos(ch);
+            let inner: String =
+                notes.iter().map(|&i| per.get(i).cloned().unwrap_or_default() + &self.note_text(&ch.notes[i]) + self.note_tie_text(ch, i, &notes)).collect();
             self.chord_group_text(inner, notes.len())
         };
         s.push_str(&self.duration_text(el));
@@ -1869,6 +1907,9 @@ impl Emitter {
                     }
                 }
             }
+            if let Some(c) = ch {
+                s.push_str(&self.guitar_decos(c).0);
+            }
             let id = el.id();
             let tp = mi.tuplet_start.get(&id);
             let opens = mi.slur_start.get(&id).copied().unwrap_or(0);
@@ -2014,6 +2055,11 @@ impl Emitter {
         for r in raw.into_iter().flatten() {
             l.push(format!("I:{} {}", r.key.to_lowercase(), split_lines(&r.value).join(" ")));
         }
+        if self.d != Dialect::Jcx {
+            for (name, f) in super::guitar::song_frames(song) {
+                l.push(format!("%%chordframe {}", super::guitar::frame_line(&name, &f)));
+            }
+        }
         if !raw.is_some_and(|raw| raw.iter().any(|r| r.key.to_lowercase() == "score")) {
             if let Some(sc) = score_directive(song) {
                 l.push(format!("I:score {sc}"));
@@ -2147,6 +2193,7 @@ impl Emitter {
     // ────────── 方言入口 ──────────
 
     fn emit_song(&mut self, song: &Song, fallback_number: Option<usize>) -> String {
+        self.tab_strings = if self.d == Dialect::Jcx { HashSet::new() } else { crate::fingering::strings_to_write(song) };
         match self.d {
             Dialect::J123 => {
                 let s = chain(song, &[&fill_absent_groups, &fill_empty_measures, &split_staves]);

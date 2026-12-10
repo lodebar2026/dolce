@@ -30,7 +30,7 @@ pub struct TranscriptionOptions {
 }
 
 /// 简谱来源通常只有 degree：先按原调号把绝对音高补齐，后面换调号时才不会改变实际音高。返回各声部各小节的原调号。
-fn fill_pitches(song: &mut Song) -> Vec<Vec<f64>> {
+pub(crate) fn fill_pitches(song: &mut Song) -> Vec<Vec<f64>> {
     let initial = Key { fifths: song_fifths(song), ..song.key.clone().unwrap_or_default() };
     let mut keys = vec![];
     for part in &mut song.parts {

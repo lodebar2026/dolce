@@ -110,8 +110,9 @@ const EXT_123: &[Feature] = &[F::Tremolo, F::Bowing, F::Rehearsal, F::MultiRest,
 /// 123 照存原名不画（规范 §8.3），简谱各格式都没有写法
 const XML_ONLY: &[Feature] = &[F::TremoloPair];
 
-/// 弦乐器（吉他谱）那几样：调弦与弦品、演奏技巧、和弦指法图。MusicXML 写得下（`tabxml.rs`）；
-/// 123 / ABC 的吉他谱语法（计划中的 `V: tab=`、`!string=n!`）做出来之前，文本格式一律写不下
+/// 弦乐器（吉他谱）那几样：调弦与弦品、演奏技巧、和弦指法图。MusicXML 写得下（`tabxml.rs`），
+/// 123 / ABC 写 `V: tab=`、`!string=n!`、技巧装饰与 `%%chordframe`（规范 §7.1，`formats/abc/guitar.rs`）；
+/// 其余文本格式不扩（用户定 2026-12-10）
 const GUITAR: &[Feature] = &[F::Tablature, F::GuitarTechnique, F::ChordFrame];
 
 /// 目标格式装不下的特性（能力表「除了这几样，其余都装得下」）。**装不下的写在这里，并在注释里写清依据。**
@@ -127,7 +128,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         // 符杠一律按拍自动连（§11「语料高频但刻意不做」），写明的跨拍连杠写不出
         // `w:` 只跟 `&` 的第一支（§7.4），第二支自己的歌词写不出
         // `.Repeat` 的演唱顺序写不出（`I:playorder` 用户定 2026-10-31 去掉）；分段跳着唱写 `P:`，投影逐页逐行定死写 `%%sing`（用户定 2026-11-03）
-        TargetFormat::J123 => &[&[F::PlayOrder, F::HarmonyOffset, F::CrossStaff, F::InnerVoiceLyrics, F::SlurCrossTuplet, F::LyricOnRest, F::OctaveShift, F::BeamGroup], XML_ONLY, GUITAR],
+        TargetFormat::J123 => &[&[F::PlayOrder, F::HarmonyOffset, F::CrossStaff, F::InnerVoiceLyrics, F::SlurCrossTuplet, F::LyricOnRest, F::OctaveShift, F::BeamGroup], XML_ONLY],
         // 标准 ABC：样式被规范标为 VOLATILE（§11，「not standardised」），所以 123 才把样式另走样式表；`.Repeat` 的演唱顺序同 123 写不出。
         // 休止不跟词（ABC §5.1「syllables are not aligned on … rests」）；
         // 换页写 `%%newpage`（§11.4.7 排版指令）；换行本身含小节中间的都装得下（`break-roundtrip-check` 实测）
@@ -136,7 +137,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         TargetFormat::Abc => &[&[
             F::Style, F::PlayOrder, F::SingOrder, F::InnerVoiceLyrics, F::RhythmNote, F::RhythmStack, F::RhythmPosition, F::CrossStaff,
             F::OctaveShift, F::HarmonyOffset, F::LyricOnRest, F::Rehearsal, F::MultiRest,
-        ], XML_ONLY, GUITAR],
+        ], XML_ONLY],
         // `.jpwabc` 的语法**刻意不扩**：和弦、力度、多声部都写不进去。音符堆：写出端只留最高音、删 voice > 1。
         // `P:` 不展开进 `.Repeat`（用户定 2026-10-31：`.Repeat` 是旧私有扩展，只读不写新东西）
         TargetFormat::Jpwabc => &[

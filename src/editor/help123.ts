@@ -266,4 +266,26 @@ export const EXAMPLES_123: NotationExample[] = [
     ],
     code: "X_ X_ X X_ X_ X | [X@E5X@F5] X@C5 [X@E5X@F5] 0 |]",
   },
+  {
+    title: "吉他谱（六线谱）",
+    level: "进阶",
+    body: [
+      "声部行写 `tab=guitar`（也有 `bass` `bass5` `ukulele` `mandolin` `violin`），这个声部的简谱或五线谱下面就多一条六线谱。音照常写，**弦与品不用写**：按调弦与变调夹自动算（和音里各音不同弦、品位跨度小、与前一拍把位近）。",
+      "参数：`tuning=\"D, A, D G B e\"` 调弦（ABC 音名、从低音弦起，按记谱音高写）、`capo=2` 变调夹、`label=\"…\"` 六线谱下的说明、`highest=` 指板最高音、`tabsym=no` 不印「TAB」、`clef=tab` 只要六线谱（五线谱档不画五线谱）、`tabrhythm=yes` 纯六线谱画节奏。没有 `V:` 的单声部文件写头部指令 `%%tablature guitar capo=2`。",
+      "吉他照惯例**高八度记谱**：谱号不带八度时按记谱音高写、自动低八度发声；写了 `clef=treble-8` 的同样按实际音高算品位。",
+      "自动算的不是想要的那根弦时在音前写 `!string=n!`（第 1 弦最细）；和音里逐音写在括号里：`[!string=6!1!string=4!3]`。",
+      "技巧写成音前的装饰：`!hammer-on!` `!pull-off!` `!slide-to!`（写在前一个音上，连到下一个音）、`!slide!` 从下滑进、`!bend=full!` `!bend=1/2!` `!prebend=full!` `!release!`、`!harmonic!` `!ghost!` `!palm-mute!` `!let-ring!` `!vibrato!` `!tap!` `!stroke-down!` `!stroke-up!`；闷音用 `!head-x!`。",
+      "和弦指法图：头部写 `%%chordframe G 3 2 0 0 0 3`（从低音弦起的各弦品位，`x` 不弹，可加 `first=n` `barre=n`），谱里同名的和弦上方就画这张图。",
+    ],
+    code: "%%chordframe C x 3 2 0 1 0\n%%chordframe G 3 2 0 0 0 3\nV:1 tab=guitar\nC !stroke-down![135] 3 !hammer-on!4 5 | G !slide-to!5 6 !bend=1/2!!release!7 - |]",
+  },
+  {
+    title: "古典吉他两声部",
+    level: "进阶",
+    body: [
+      "古典吉他谱常是旋律加低音两路、`treble-8` 谱号、六线谱不带节奏：低音用 `&` 写成同一声部的第二路，两路的品位都落在同一条六线谱上。",
+      "`tabsym=no` 不印六线谱开头的「TAB」。五线谱档画成五线谱 + 六线谱两条谱表，小节线贯通。",
+    ],
+    code: "V:1 tab=guitar clef=treble-8 tabsym=no\n5 1' 3' 1' & 1 - - - | 5 7 2' 7 & 5, - - - | 1' - - - & 1 - - - |]",
+  },
 ];

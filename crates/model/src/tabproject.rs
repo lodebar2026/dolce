@@ -10,13 +10,13 @@
 //! - 写出与五线谱排版前 [`expand_tab_staves`]：反过来把音复制一份到第 2 条谱表；复制件的 `src_id` 指回原和弦，
 //!   点选、播放高亮按原 id 走。纯六线谱（`display = tab`）只把谱号换成 TAB。
 //!
-//! 展开前先跑自动指法（`fingering::assign_part`），没有弦品的音补上。
+//! 展开前先跑自动指法（`fingering::assign_song`），没有弦品的音补上。
 //!
 //! 并回后原 TAB 谱表那些 `<note>` 的表层（坐标等）不再有主，重写时按模型重新生成——带 TAB 谱表的 MusicXML 不保证逐字节稳定。
 
 use crate::doc::*;
 use crate::edit::midi_of_pitch;
-use crate::fingering::{assign_part, part_transpose};
+use crate::fingering::{assign_song, part_transpose};
 use crate::innervoice::max_id;
 
 /// TAB 谱表上的音（复制件）的声部号 = 原声部号 + 这个数（外部软件的惯例：第 2 条谱表用 5–8 声部）
@@ -170,9 +170,9 @@ pub fn expand_tab_staves(song: &Song) -> Option<Song> {
     }
     let mut out = song.clone();
     let mut next = max_id(song) + 1;
+    assign_song(&mut out);
     for part in &mut out.parts {
         let Some(display) = part.strings.as_ref().filter(|s| !s.tuning.is_empty()).map(|s| s.display.clone()) else { continue };
-        assign_part(part);
         match display {
             TabDisplay::Standard => {}
             TabDisplay::Tab => {

@@ -101,11 +101,7 @@ pub fn fingered(doc: &dm::ScoreDoc) -> Option<dm::ScoreDoc> {
     }
     let mut out = doc.clone();
     for song in &mut out.songs {
-        for part in &mut song.parts {
-            if part.strings.as_ref().is_some_and(|s| s.display != dm::TabDisplay::Standard) {
-                dm::fingering::assign_part(part);
-            }
-        }
+        dm::fingering::assign_song(song);
     }
     Some(out)
 }

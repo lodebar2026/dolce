@@ -76,6 +76,9 @@ pub struct Token {
     pub acciaccatura: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grace_after: Option<bool>,
+    /// 和音括号里写在这个音前的装饰（`[!string=5!C!string=4!E]`，吉他谱逐音弦号与技巧）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decos: Option<Vec<String>>,
 }
 
 impl Token {
@@ -102,6 +105,7 @@ impl Token {
             notes: None,
             acciaccatura: None,
             grace_after: None,
+            decos: None,
         }
     }
 }
