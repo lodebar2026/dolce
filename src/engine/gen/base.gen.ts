@@ -2,7 +2,7 @@
 
 export type Msg = { key: string, 
 /**
- * 按给出的次序（TS 对象字面的键序）；没有参数时不写
+ * 按给出的次序（过边界成对象时就是键序）；没有参数时不写
  */
 args?: { [key in string]: MsgArg }, };
 
@@ -12,6 +12,6 @@ args?: { [key in string]: MsgArg }, };
 export type MsgArg = string | number | Msg;
 
 /**
- * 源码区间（同 `model/doc.ts::SourceSpan`）：0 基行号、行内 0 基列、全文 0 基偏移与长度，都按 UTF-16 码元。
+ * 源码区间（编辑器侧类型 `src/model/doc.ts::SourceSpan`）：0 基行号、行内 0 基列、全文 0 基偏移与长度，都按 UTF-16 码元。
  */
 export type SourceSpan = { line: number, column: number, offset: number, length: number, };

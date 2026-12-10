@@ -382,7 +382,7 @@ export type Harmony = { root: HarmonyStep,
  */
 kind: string, 
 /**
- * 面上要印的原文（`<kind text=>`），如 "m7"、"Δ"
+ * 面上要印的原文（`<kind text=>`），如 "m7"、"Δ"。**空串要留**：`<kind text="">` 是「不印后缀」，与缺省（`None`）不同，混排按两者分。
  */
 kindText?: string, bass?: HarmonyStep, degrees?: Array<HarmonyDegree>, 
 /**
