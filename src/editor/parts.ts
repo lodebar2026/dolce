@@ -7,9 +7,10 @@
 import type { App } from "./app";
 import type { ScoreDoc } from "../model/doc";
 import {
-  addPart, CLEF_LABEL, clefNameOf, type ClefName, copyLyrics, deletePart, duplicatePart, mergeInto, movePart, setPartProps,
-  splitByChord, splitByVoice, stavesOf, TRANSPOSE_PRESETS, transposeKeyOf, type PartProps,
+  addPart, CLEF_LABEL, clefNameOf, type ClefName, copyLyrics, deletePart, duplicatePart, mergeInto, movePart, parsePitchName, pitchName,
+  setPartProps, splitByChord, splitByVoice, stavesOf, tabPresetOf, tabPresets, TRANSPOSE_PRESETS, transposeKeyOf, type PartProps,
 } from "../model/parts";
+import type { Part, Pitch } from "../model/doc";
 import { openModal, showConfirmDialog } from "./dialogs";
 import { type MsgKey, t } from "../i18n";
 
@@ -105,6 +106,81 @@ export function patchVoiceLine(text: string, pi: number, props: { name?: string;
   return null;
 }
 
+/**
+ * 弦乐器声部的第二行：逐弦调弦（从高音弦起，`E2` 这样的实际音高）、变调夹、显示（五线 / 六线 / 两者）、纯六线谱节奏。
+ * 每项改完立刻生效（`commit` 交给声部面板的 `props`，走改模型）。
+ */
+function stringsRow(part: Part, enabled: boolean, cols: number, commit: (p: PartProps) => void): HTMLTableRowElement {
+  const s = part.strings!;
+  const tr = el("tr", "parts-strings");
+  const td = el("td");
+  td.colSpan = cols;
+  const box = el("div", "parts-tools");
+  box.append(el("span", "parts-label", t("parts.tab.tuning")));
+  const ins = s.tuning.map((p, i) => {
+    const inp = el("input", "parts-input parts-pitch");
+    inp.value = pitchName(p);
+    inp.size = 4;
+    inp.title = t("parts.tab.tuningTitle", { n: i + 1 });
+    inp.disabled = !enabled;
+    inp.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") inp.blur();
+    });
+    inp.addEventListener("change", () => {
+      const tuning = ins.map((x) => parsePitchName(x.value));
+      const bad = tuning.findIndex((x) => x === null);
+      if (bad >= 0) {
+        inp.setCustomValidity(t("parts.tab.badPitch", { v: ins[bad]!.value }));
+        inp.reportValidity();
+        return;
+      }
+      inp.setCustomValidity("");
+      commit({ tuning: tuning as Pitch[] });
+    });
+    return inp;
+  });
+  box.append(...ins);
+  const capo = el("input", "parts-input parts-capo");
+  capo.type = "number";
+  capo.min = "0";
+  capo.max = "12";
+  capo.value = String(s.capo ?? 0);
+  capo.title = t("parts.tab.capoTitle");
+  capo.disabled = !enabled;
+  capo.addEventListener("keydown", (ev) => ev.stopPropagation());
+  capo.addEventListener("change", () => {
+    const v = Math.max(0, Math.round(Number(capo.value) || 0));
+    if (v !== (s.capo ?? 0)) commit({ capo: v });
+  });
+  const disp = el("select", "parts-select");
+  for (const k of ["standard", "tab", "both"] as const) {
+    const o = el("option", "", t(`parts.tab.disp.${k}`));
+    o.value = k;
+    disp.append(o);
+  }
+  disp.value = s.display;
+  disp.disabled = !enabled;
+  disp.addEventListener("change", () => commit({ tabDisplay: disp.value as typeof s.display }));
+  const rhythm = el("input");
+  rhythm.type = "checkbox";
+  rhythm.checked = !!s.tabRhythm;
+  rhythm.title = t("parts.tab.rhythmTitle");
+  rhythm.disabled = !enabled || s.display !== "tab";
+  rhythm.addEventListener("change", () => commit({ tabRhythm: rhythm.checked }));
+  const rhythmLabel = el("label", "parts-label");
+  rhythmLabel.append(rhythm, document.createTextNode(t("parts.tab.rhythm")));
+  rhythmLabel.title = rhythm.title;
+  box.append(
+    el("span", "parts-sep"), el("span", "parts-label", t("parts.tab.capo")), capo,
+    el("span", "parts-sep"), el("span", "parts-label", t("parts.tab.display")), disp,
+    el("span", "parts-sep"), rhythmLabel,
+  );
+  td.append(box);
+  tr.append(td);
+  return tr;
+}
+
 /** 开着的声部面板的关闭函数（重画时先关旧的，连它的 Esc 监听一起撤）。 */
 let openPanel: (() => void) | null = null;
 
@@ -165,7 +241,7 @@ export function showPartsPanel(app: App): void {
     }
     const table = el("table", "parts-table");
     const head = el("tr");
-    for (const h of ["", t("parts.col.name"), t("parts.col.abbr"), t("parts.col.clef"), t("parts.col.transpose"), t("parts.col.staves"), t("parts.col.visible"), t("parts.col.mute"), t("parts.col.solo"), t("parts.col.volume"), t("parts.col.jianpu"), t("parts.col.lyrics"), ""]) head.append(el("th", "", h));
+    for (const h of ["", t("parts.col.name"), t("parts.col.abbr"), t("parts.col.clef"), t("parts.col.transpose"), t("parts.col.tab"), t("parts.col.staves"), t("parts.col.visible"), t("parts.col.mute"), t("parts.col.solo"), t("parts.col.volume"), t("parts.col.jianpu"), t("parts.col.lyrics"), ""]) head.append(el("th", "", h));
     table.append(head);
     parts.forEach((part, pi) => {
       const tr = el("tr");
@@ -209,7 +285,9 @@ export function showPartsPanel(app: App): void {
       clefSel.addEventListener("change", () => props(t("parts.op.clef"), { clef: clefSel.value as ClefName }));
       /** 改名、简称、谱号：123 / ABC 直接改 `V:` 行（不整份重出），MusicXML 改模型 */
       function props(what: string, p: PartProps): void {
-        if (app.docFormat === "123" || app.docFormat === "abc") {
+        // 弦乐器几项 `V:` 行补丁管不了（`tab=` 的调弦按记谱八度写，由写出端出），走改模型整份重出
+        const strings = p.tabPreset !== undefined || p.tuning !== undefined || p.capo !== undefined || p.tabDisplay !== undefined || p.tabRhythm !== undefined;
+        if (!strings && (app.docFormat === "123" || app.docFormat === "abc")) {
           const next = patchVoiceLine(app.getText(), pi, p);
           if (next !== null && app.replaceText(next, "input.parts")) {
             app.setStatus(t("parts.doneStatus", { what }));
@@ -245,6 +323,26 @@ export function showPartsPanel(app: App): void {
       });
       const tdTr = el("td");
       tdTr.append(trSel);
+      // 弦乐器：MusicXML、123、ABC 能记（其余格式存出时进丢失清单）
+      const tabOk = can && (app.docFormat === "musicxml" || app.docFormat === "123" || app.docFormat === "abc");
+      const tabSel = el("select", "parts-select");
+      for (const key of ["none", ...tabPresets().map((x) => x.key)]) {
+        const o = el("option", "", t(`parts.tab.${key}` as MsgKey));
+        o.value = key;
+        tabSel.append(o);
+      }
+      const tabKey = tabPresetOf(part);
+      if (tabKey === "other") {
+        const o = el("option", "", t("parts.tab.other"));
+        o.value = "other";
+        tabSel.append(o);
+      }
+      tabSel.value = tabKey;
+      tabSel.disabled = !tabOk;
+      tabSel.title = t("parts.tab.title");
+      tabSel.addEventListener("change", () => props(t("parts.op.tab"), { tabPreset: tabSel.value }));
+      const tdTab = el("td");
+      tdTab.append(tabSel);
       // 谱表数（钢琴等大谱表为 2）：只显示
       const tdStaves = el("td", "parts-idx", String(stavesOf(part)));
       tdStaves.title = t("parts.staves.title");
@@ -256,7 +354,7 @@ export function showPartsPanel(app: App): void {
       vis.addEventListener("change", () => app.setPartVisible(pi, vis.checked));
       const tdVis = el("td");
       tdVis.append(vis);
-      tr.append(tdTr, tdStaves, tdVis);
+      tr.append(tdTr, tdTab, tdStaves, tdVis);
       // 试听：静音 / 独奏 / 音量
       const mute = el("input");
       mute.type = "checkbox";
@@ -328,6 +426,7 @@ export function showPartsPanel(app: App): void {
       );
       tr.append(ops);
       table.append(tr);
+      if (part.strings) table.append(stringsRow(part, tabOk, head.children.length, (p) => props(t("parts.op.tab"), p)));
     });
     body.append(table);
 

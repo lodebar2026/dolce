@@ -431,6 +431,14 @@ pub fn model_with_lyrics_from(doc: &str, from: usize, to: usize) -> Result<Strin
     })
 }
 
+/// 声部面板的弦乐器预设：`[{"key": …, "strings": StringedInstrument}]`（调弦只在 Rust 记一份）
+#[wasm_bindgen(js_name = modelTabPresets)]
+pub fn model_tab_presets() -> String {
+    let list: Vec<serde_json::Value> =
+        parts::tab_presets().into_iter().map(|(k, s)| serde_json::json!({ "key": k, "strings": s })).collect();
+    serde_json::Value::Array(list).to_string()
+}
+
 // ───────────────────────── 断行（`model/breaks.ts` 的门面） ─────────────────────────
 
 #[derive(Deserialize)]

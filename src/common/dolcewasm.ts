@@ -107,6 +107,8 @@ export interface DolceWasm {
   modelHanconvSource(text: string, parse: (text: string) => string, conv: (s: string) => string): string;
   /** 歌词视图（`withLyricsFrom`），同一声部回 `"null"` */
   modelWithLyricsFrom(doc: string, from: number, to: number): string;
+  /** 声部面板的弦乐器预设 `[{key, strings}]` */
+  modelTabPresets(): string;
   /** MusicXML 是否多声部（打开时默认混排） */
   xmlIsMultiPart(xml: string): boolean;
   /** 断行（`model/breaks.ts`）：改模型的回补丁 JSON（`applyBreaks` 没落下换行回 `"null"`） */

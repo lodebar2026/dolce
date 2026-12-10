@@ -22,7 +22,7 @@ import {
   addSustain, clearBeams, deleteEntries, double, dropInlineSustain, type EditCtx, type EditOutcome, groupEnd, halve, insertNote, insertToken,
   attachedTextOf, chordEntryOf, DYNAMICS, chordNameOf, insertLetter, isError, noteCtx, retargetToken, setAttachedText, setChordName, shiftSemitones, toggleTupletText, spacedInsert, noteSpans, notesIn, setAccidental, setDegree, setLetter, shiftOctave, stepDegree, stepSemitone, toggleDeco, toggleDot, toggleSlur, toggleTie,
 } from "./ops";
-import { keyHit, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
+import { keyHit, TAB_TECHNIQUES, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
 import { type Clip, clipFor, itemsToText, setClip } from "./clipboard";
 import { beamGroupOf, clipOfChords, directionTextOf, locate, measureCtx } from "../../model/edit";
 import { pitchAt } from "../omrlinks";
@@ -137,12 +137,22 @@ const NAVIGABLE = new Set<SyncEntry["kind"]>(["note", "sustain", "barline", "bre
  *  八度线两种格式都没有写法，只给 `.musicxml` */
 const XML_ONLY = new Set(["meas.clef", "meas.clefReread", "wedge.cresc", "wedge.dim", "ottava.up", "ottava.down", "grace.toggle",
   "deco.staccato", "deco.tenuto", "deco.marcato", "deco.staccatissimo", "deco.fermataInv", "deco.trill", "deco.mordent", "deco.turn"]);
-const BRIDGED = new Set([...XML_ONLY, "chord.add", "voice.set"].filter((id) => !id.startsWith("ottava.")));
+/** 六线谱上的改法（弦乐器声部才有）：`.musicxml` 直接改模型，ABC / 123 借道 */
+const TAB_EDITS = new Set(["tab.fret", "tab.stringUp", "tab.stringDown", ...TAB_TECHNIQUES.map((k) => `tech.${k}`)]);
+const BRIDGED = new Set([...XML_ONLY, ...TAB_EDITS, "chord.add", "voice.set"].filter((id) => !id.startsWith("ottava.")));
+/** 六线谱输入里连按两个数字拼成两位品位的时限（毫秒）：1 秒内接着按算同一个数，再慢就当新的一位数（打谱软件输品的通行手感） */
+const FRET_JOIN_MS = 1000;
+/** 拼两位品位的上限（缺省品数）；超过就按新的一位数算 */
+const FRET_JOIN_MAX = 24;
 /** 123 / ABC 的大谱表（`V:2 part=1`，两条谱表各写一个 `V:`）：小节的增删、拆并、换调号拍号要两条谱表一起改，也借道
  *  （文本那一路只改选区所在的那个 `V:`，`measureops.ts`） */
 const STAFF_BRIDGED = new Set(["meas.append", "meas.insert", "meas.delete", "meas.key", "meas.keyReread", "meas.time", "bar.insert"]);
 
 export class VisualEditController {
+  /** 六线谱输入：数字键输品位、Alt+↑/↓ 换弦（`tabRemap`）。点五线谱引擎六线谱上的品位自动打开、点五线谱上的音关掉，Shift+T 手动切换 */
+  private tabFocus = false;
+  /** 上一次输的品位（连按两个数字拼两位数用）；别的动作一做就作废 */
+  private lastFret: { v: number; at: number } | null = null;
   /** 谱面上显示换行/换页符号。持久化。 */
   showFormatMarks = true;
   /** 插入或改音后响一下（按键即发声）。持久化。 */
@@ -728,6 +738,15 @@ export class VisualEditController {
       this.swallowClick = false;
       return true;
     }
+    // 五线谱引擎：点六线谱上的品位进六线谱输入，点五线谱上的音退出（简谱档的六线谱行不挂点选，用 Shift+T）
+    if (entry?.kind === "note" && this.host.surfaceKind() === "staff") {
+      const onTab = ev.target instanceof Element && !!ev.target.closest(".tab-chord");
+      if (onTab !== this.tabFocus && (!onTab || this.stringedId(entry.id))) {
+        this.tabFocus = onTab;
+        this.lastFret = null;
+        this.host.setStatus(tr(onTab ? "ve.tabFocusOn" : "ve.tabFocusOff"));
+      }
+    }
     // Alt+点击和弦里的某个符头（五线谱）：单独选中这一个音（Delete 只删它）
     if (ev.altKey && entry?.kind === "note" && this.host.surfaceKind() === "staff" && this.pickChordNote(entry, ev.clientY)) return true;
     // Alt+点原图上没有东西的地方（识别核对）：在那儿补一个漏识的音 / 小节线（PhotoScore 的 Alt+点复制选中的那一样）
@@ -888,7 +907,55 @@ export class VisualEditController {
     const model = this.host.modelEditing();
     if (a.id === "chord.add" || a.id === "voice.set" || XML_ONLY.has(a.id)) return model || (BRIDGED.has(a.id) && !!this.host.bridgeModel);
     if (a.group === "meas") return model || !!this.host.editDialect()?.measure;
+    if (a.group === "tab") return (model || !!this.host.bridgeModel) && this.selectionStringed();
     return true;
+  }
+
+  /** 这个和弦在弦乐器声部里 */
+  private stringedId(id: ElementId): boolean {
+    const doc = this.host.syncDoc();
+    return !!(doc && locate(doc, id)?.part.strings);
+  }
+
+  /** 选中的（或光标前的）音在弦乐器声部里 */
+  private selectionStringed(): boolean {
+    const e = this.selectedEntries().find((x) => x.kind === "note") ??
+      [...this.navigable()].reverse().find((x) => x.kind === "note" && x.to <= this.host.view.state.selection.main.head);
+    return !!e && this.stringedId(e.id);
+  }
+
+  /** 开关六线谱输入（状态栏说一声）。 */
+  private setTabFocus(on: boolean): boolean {
+    if (on && !this.selectionStringed()) {
+      this.host.setStatus(tr("ve.tabOnlyStringed"));
+      return true;
+    }
+    this.tabFocus = on;
+    this.lastFret = null;
+    this.host.setStatus(tr(on ? "ve.tabFocusOn" : "ve.tabFocusOff"));
+    return true;
+  }
+
+  /**
+   * 六线谱输入里改键义：数字键 → 输品位（1 秒内连按两个拼成两位数，不超过 24），Alt+↑/↓ → 换弦（往高音弦 / 低音弦）。
+   * 只在编辑模式（选中了音）下改；插入模式数字照旧是插音。
+   */
+  private tabRemap(a: VisualAction, key: string): { a: VisualAction; key: string } | null {
+    if (!this.tabFocus || this.mode !== "edit") return null;
+    const to = (id: string, k = key): { a: VisualAction; key: string } | null => {
+      const x = VISUAL_ACTIONS.find((v) => v.id === id);
+      return x ? { a: x, key: k } : null;
+    };
+    if (a.id === "semi.up") return to("tab.stringUp");
+    if (a.id === "semi.down") return to("tab.stringDown");
+    if (a.id !== "note.digit" && a.id !== "tab.fret") return null;
+    const d = Number(key);
+    if (!Number.isInteger(d)) return null;
+    const now = Date.now();
+    const prev = this.lastFret;
+    const joined = prev && now - prev.at < FRET_JOIN_MS && prev.v > 0 && prev.v * 10 + d <= FRET_JOIN_MAX ? prev.v * 10 + d : d;
+    this.lastFret = { v: joined, at: now };
+    return to("tab.fret", String(joined));
   }
 
   /** 文本格式的小节操作（`measureops.ts`）。 */
@@ -1612,6 +1679,19 @@ export class VisualEditController {
 
   /** 执行一个动作（键盘、菜单、面板共用）。做了返回 true。`key` 是按下的键（唱名动作要知道是几）。 */
   run(a: VisualAction, key = ""): boolean {
+    const remap = this.tabRemap(a, key);
+    if (remap) ({ a, key } = remap);
+    if (a.id !== "tab.fret") this.lastFret = null;
+    if (a.id === "tab.focus") return this.setTabFocus(!this.tabFocus);
+    // 8、9 两个键只在六线谱输入里有用（1–7、0 平时是唱名）
+    if (a.id === "tab.fret" && !remap) {
+      this.host.setStatus(tr("ve.tabFocusHint"));
+      return true;
+    }
+    if (TAB_EDITS.has(a.id) && !this.selectionStringed()) {
+      this.host.setStatus(tr("ve.tabOnlyStringed"));
+      return true;
+    }
     if (this.host.modelEditing()) {
       const r = runModelAction(this.modelCtx, a, key);
       if (r !== null) return r;

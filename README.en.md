@@ -54,6 +54,7 @@ The interface is available in **English and Chinese**: it follows your browser l
 - **Selection readout.** Shows the part, measure and beat, pitch name and scale degree, and duration of the
   selected element.
 - **Parts panel (choral scores).** Add, remove, reorder and rename parts, set clefs and transposing instruments,
+  set up stringed instruments (tuning, capo, staff / tab / both),
   split a closed score into separate parts (by voice or by chord) or merge them back, copy lyrics between parts,
   hide parts in the staff and mixed views; mute, solo (for part practice) and per-part volume for playback; choose
   which part supplies the jianpu melody and lyrics.

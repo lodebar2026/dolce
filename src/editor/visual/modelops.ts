@@ -12,7 +12,7 @@ import {
   isEditError, type JumpKind, locate, mergeMeasures, midiOf, type ChordPos, type InsertAnchor, type ModelEdit, posOf,
   removeChordNote, scaleDuration, setBarKind, setBreakBefore, setDegree, setKeyAt, setTempoAt, setTimeAt, shiftOctave, splitMeasure,
   pasteClip, type ClipItem, setDirectionText, toggleTuplet, setHarmony, setLyric, shiftSemitones, transposeScore, stepDegree, stepSemitone, setStep, degreeOfStep, anchorFifths, toggleAccidental, toggleDeco, toggleDot, toggleEnding, toggleJump, toggleSlur, toggleTie,
-  type DecoKind, deleteDirection, removeNotation, insertPitch, staffOfVoice, staffVoice, newDurationOf, dirPartner, moveDirection, moveHarmony, moveMarkEnd, type MovedMark, rereadKeyAt, setClefAt, shiftLyrics, toggleGrace, toggleOctaveShift, toggleWedge,
+  type DecoKind, deleteDirection, setFret, shiftString, toggleTechnique, removeNotation, insertPitch, staffOfVoice, staffVoice, newDurationOf, dirPartner, moveDirection, moveHarmony, moveMarkEnd, type MovedMark, rereadKeyAt, setClefAt, shiftLyrics, toggleGrace, toggleOctaveShift, toggleWedge,
 } from "../../model/edit";
 import { parseClefInput, parseKeyInput, parseTempoInput, parseTimeInput } from "./measureinput";
 import { EDIT_HOOKS } from "../modelbridge";
@@ -431,7 +431,16 @@ export function runModelAction(ctx: ModelActionCtx, a: VisualAction, key: string
       return "select" in r && r.select[0] ? { caretAfter: r.select[0] } : r;
     }, true);
   };
+  /** 和弦里点选的那个音（只对选中的这个和弦算） */
+  const picked = (list: ElementId[]): number | null => {
+    const p = ctx.pickedChordNote;
+    return p && list.length === 1 && list[0] === p.id ? p.index : null;
+  };
+  if (a.id.startsWith("tech.")) return need((doc, l) => toggleTechnique(doc, l, a.id.slice(5), picked(l)));
   switch (a.id) {
+    case "tab.fret": return need((doc, l) => setFret(doc, l, Number(key), picked(l), EDIT_HOOKS), true);
+    case "tab.stringUp": return need((doc, l) => shiftString(doc, l, -1, picked(l)));
+    case "tab.stringDown": return need((doc, l) => shiftString(doc, l, 1, picked(l)));
     case "note.digit": {
       const d = Number(key);
       if (edit) return need((doc, l) => setDegree(doc, l, d, EDIT_HOOKS), true);

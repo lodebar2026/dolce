@@ -24,7 +24,7 @@ export interface KeyBinding {
   alt?: boolean;
 }
 
-export type ActionGroup = "mode" | "nav" | "note" | "dur" | "mark" | "brk" | "edit" | "meas" | "voice";
+export type ActionGroup = "mode" | "nav" | "note" | "dur" | "mark" | "brk" | "edit" | "meas" | "voice" | "tab";
 
 /** 分组显示名（界面语言）。 */
 export const groupLabel = (g: ActionGroup): string => t(`va.group.${g}`);
@@ -65,6 +65,9 @@ function act(a: Omit<VisualAction, "label" | "help">): VisualAction {
     get help() { return t(`va.${a.id}.help` as MsgKey); },
   };
 }
+
+/** 右键菜单「六线谱」里开关的技巧（同 Rust `tabedit::MENU_TECHNIQUES`；动作 id 是 `tech.<名字>`） */
+export const TAB_TECHNIQUES = ["hammer-on", "pull-off", "slide", "bend", "vibrato", "palm-mute", "let-ring", "harmonic", "dead", "ghost", "tap"] as const;
 
 const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "mode.insert", group: "mode", keys: [{ key: "Insert" }, { key: "i" }], keyText: "Insert / i",
@@ -178,6 +181,12 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "jump.dc", group: "meas", keys: [], keyText: "" },
   { id: "jump.ds", group: "meas", keys: [], keyText: "" },
   { id: "jump.fine", group: "meas", keys: [], keyText: "" },
+  // 六线谱（弦乐器声部）：Shift+T 或点六线谱上的品位进「六线谱输入」，这时数字键输品位、Alt+↑/↓ 换弦（`controller.ts::tabRemap`）
+  { id: "tab.focus", group: "tab", keys: [{ key: "t", shift: true }], keyText: "Shift+T" },
+  { id: "tab.fret", group: "tab", keys: ["8", "9"].map((key) => ({ key })), keyText: "0–9", modes: ["edit"] },
+  { id: "tab.stringUp", group: "tab", keys: [], keyText: "Alt+↑", modes: ["edit"] },
+  { id: "tab.stringDown", group: "tab", keys: [], keyText: "Alt+↓", modes: ["edit"] },
+  ...TAB_TECHNIQUES.map((k) => ({ id: `tech.${k}`, group: "tab" as const, keys: [], keyText: "", modes: ["edit" as const] })),
   { id: "view.formatMarks", group: "edit", keys: [{ key: "m", mod: true, shift: true }], keyText: "Ctrl/⌘+Shift+M" },
   { id: "edit.copy", group: "edit", keys: [{ key: "c", mod: true }], keyText: "Ctrl/⌘+C" },
   { id: "edit.cut", group: "edit", keys: [{ key: "x", mod: true }], keyText: "Ctrl/⌘+X" },

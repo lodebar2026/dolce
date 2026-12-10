@@ -9,6 +9,7 @@ use crate::doc::*;
 use crate::edit::EditHooks;
 use crate::helpers::{clear_part_oids, voice_length, voice_onsets};
 use crate::base::{js, Msg};
+use crate::fingering::{assign_part, part_transpose, refret, standard_tuning};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -153,6 +154,83 @@ pub struct PartProps {
     /// 移调乐器（`<transpose>`）；`Some(None)` = 去掉
     #[serde(default, deserialize_with = "double_opt", skip_serializing_if = "Option::is_none")]
     pub transpose: Option<Option<Transpose>>,
+    /// 弦乐器预设（[`tab_presets`] 的键；`none` = 不再是弦乐器声部）。先于下面几项生效
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_preset: Option<String>,
+    /// 逐弦调弦（从高音弦起，实际音高）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning: Option<Vec<Pitch>>,
+    /// 变调夹（0 = 不夹）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capo: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_display: Option<TabDisplay>,
+    /// 纯六线谱画不画节奏
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_rhythm: Option<bool>,
+}
+
+/// 声部面板「六线谱」一栏的乐器预设（键 → 弦乐器；文字在界面层）。调弦从 `fingering::standard_tuning` 来，
+/// Drop D 是标准吉他把 6 弦降一个全音。缺省两者都显示（五线谱下挂六线谱）
+pub fn tab_presets() -> Vec<(&'static str, StringedInstrument)> {
+    let inst = |name: &str, tuning: Vec<Pitch>| StringedInstrument {
+        tuning,
+        capo: None,
+        frets: None,
+        display: TabDisplay::Both,
+        instrument: Some(name.into()),
+        label: None,
+        tab_rhythm: None,
+        hide_tab_clef: None,
+    };
+    let std = |name: &str| standard_tuning(name).expect("认得的乐器");
+    let mut drop_d = std("guitar");
+    if let Some(low) = drop_d.last_mut() {
+        low.step = Step::D;
+    }
+    vec![
+        ("guitar", inst("guitar", std("guitar"))),
+        ("dropD", inst("guitar", drop_d)),
+        ("bass", inst("bass", std("bass"))),
+        ("bass5", inst("bass5", std("bass5"))),
+        ("ukulele", inst("ukulele", std("ukulele"))),
+    ]
+}
+
+/// 声部现在的弦乐器对应哪个预设：不是弦乐器 `none`，调弦对不上任何一个 `other`
+pub fn tab_preset_of(part: &Part) -> &'static str {
+    let Some(s) = &part.strings else { return "none" };
+    tab_presets().into_iter().find(|(_, p)| p.tuning == s.tuning).map_or("other", |x| x.0)
+}
+
+/// 改了弦乐器之后各音的弦品跟上：显式的同弦改品（够不着放开），再整声部跑自动指法
+fn refinger(part: &mut Part) {
+    let Some(inst) = part.strings.clone() else {
+        for m in &mut part.measures {
+            for e in &mut m.elements {
+                if let Element::Chord(c) = e {
+                    for n in &mut c.notes {
+                        n.tab = None;
+                    }
+                }
+            }
+        }
+        return;
+    };
+    let tr = part_transpose(part);
+    for m in &mut part.measures {
+        for e in &mut m.elements {
+            if let Element::Chord(c) = e {
+                for n in &mut c.notes {
+                    if n.tab.as_ref().is_some_and(|t| t.string as usize > inst.tuning.len()) {
+                        n.tab.as_mut().expect("上一行查过").explicit = None;
+                    }
+                    refret(&inst, n, tr);
+                }
+            }
+        }
+    }
+    assign_part(part);
 }
 
 /// 声部面板「移调」一栏的选项（键 → `<transpose>`；文字在界面层）。
@@ -288,6 +366,7 @@ pub fn set_part_props(song: &mut Song, pi: usize, p: &PartProps) {
             m0.attrs = Some(a);
         }
     }
+    set_strings(part, p);
     if let Some(c) = p.clef {
         if c != clef_name_of(part) {
             if let Some(m0) = part.measures.first_mut() {
@@ -299,6 +378,40 @@ pub fn set_part_props(song: &mut Song, pi: usize, p: &PartProps) {
                 m0.attrs = Some(a);
             }
         }
+    }
+}
+
+/// 声部面板的弦乐器几项（预设、调弦、变调夹、显示、节奏）。声部的谱号与移调不动：
+/// 吉他「高八度记谱」靠 treble-8 谱号或 `<transpose>`，原来怎么记的照旧，弦品按实际音高算（`fingering.rs`）
+fn set_strings(part: &mut Part, p: &PartProps) {
+    let before = part.strings.clone();
+    if let Some(k) = &p.tab_preset {
+        part.strings = tab_presets().into_iter().find(|(key, _)| key == k).map(|(_, mut s)| {
+            // 换预设留着原来的显示与节奏设置
+            if let Some(old) = &before {
+                s.display = old.display.clone();
+                s.tab_rhythm = old.tab_rhythm;
+                s.capo = old.capo;
+            }
+            s
+        });
+    }
+    if let Some(s) = part.strings.as_mut() {
+        if let Some(t) = p.tuning.as_ref().filter(|t| !t.is_empty()) {
+            s.tuning = t.clone();
+        }
+        if let Some(c) = p.capo {
+            s.capo = (c > 0.0).then_some(c);
+        }
+        if let Some(d) = &p.tab_display {
+            s.display = d.clone();
+        }
+        if let Some(r) = p.tab_rhythm {
+            s.tab_rhythm = r.then_some(true);
+        }
+    }
+    if part.strings != before {
+        refinger(part);
     }
 }
 

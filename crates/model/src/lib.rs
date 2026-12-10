@@ -78,6 +78,7 @@ pub mod pagemeta;
 pub mod parts;
 pub mod sections;
 pub mod staves;
+pub mod tabedit;
 pub mod tabproject;
 pub mod tabxml;
 pub mod timeaxis;

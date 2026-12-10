@@ -7,7 +7,7 @@
 // 改的都是传进来的那份模型（调用方先读一份新的，`.musicxml` 改完整份重写，123/ABC 改完整份重出）。
 // 增删拆合这几样在 Rust（crates/model/src/parts.rs，经 `EditCmd`）；视图与几个只读查询留在这里给 TS 排版用（随排版迁 Rust 再删）。
 
-import type { Clef, Part, ScoreDoc, Transpose } from "./doc";
+import type { Clef, Part, Pitch, ScoreDoc, StringedInstrument, Transpose } from "./doc";
 import { applyEditCmd } from "./edit";
 import { dolce } from "../common/dolce";
 import { adopt, call, docJson } from "./rustdoc";
@@ -27,6 +27,45 @@ export interface PartProps {
   clef?: ClefName;
   /** 移调乐器（`<transpose>`，记谱比实际高多少）；null = 去掉。只 MusicXML 写得出 */
   transpose?: Transpose | null;
+  /** 弦乐器预设（`tabPresets()` 的键；`none` = 不再是弦乐器声部），先于下面几项生效 */
+  tabPreset?: string;
+  /** 逐弦调弦（从高音弦起，实际音高） */
+  tuning?: Pitch[];
+  /** 变调夹（0 = 不夹） */
+  capo?: number;
+  tabDisplay?: StringedInstrument["display"];
+  /** 纯六线谱画不画节奏 */
+  tabRhythm?: boolean;
+}
+
+/** 声部面板「六线谱」一栏的预设（调弦只在 Rust `parts::tab_presets` 记一份） */
+let presets: { key: string; strings: StringedInstrument }[] | null = null;
+export function tabPresets(): readonly { key: string; strings: StringedInstrument }[] {
+  presets ??= JSON.parse(call(() => dolce().modelTabPresets())) as { key: string; strings: StringedInstrument }[];
+  return presets;
+}
+
+/** 声部现在的弦乐器对应哪个预设：不是弦乐器 `none`，调弦对不上任何一个 `other`（同 Rust `tab_preset_of`） */
+export function tabPresetOf(part: Part): string {
+  const s = part.strings;
+  if (!s) return "none";
+  const same = (a: Pitch[], b: Pitch[]): boolean =>
+    a.length === b.length && a.every((p, i) => p.step === b[i]!.step && p.alter === b[i]!.alter && p.octave === b[i]!.octave);
+  return tabPresets().find((p) => same(p.strings.tuning, s.tuning))?.key ?? "other";
+}
+
+/** 音名写法（调弦输入框）：`E2`、`F#3`、`Bb1` */
+export function pitchName(p: Pitch): string {
+  return `${p.step}${p.alter > 0 ? "#".repeat(p.alter) : "b".repeat(-p.alter)}${p.octave}`;
+}
+
+/** 读 `pitchName` 的写法（也认 ♯ ♭）；认不得回 null */
+export function parsePitchName(s: string): Pitch | null {
+  const m = /^\s*([A-Ga-g])([#♯]{0,2}|[b♭]{0,2})(-?\d)\s*$/.exec(s);
+  if (!m) return null;
+  const acc = m[2]!;
+  const alter = /[#♯]/.test(acc) ? acc.length : -acc.length;
+  return { step: m[1]!.toUpperCase() as Pitch["step"], alter, octave: Number(m[3]) };
 }
 
 /** 声部面板「移调」一栏的选项：记谱 → 实际发声（MusicXML `<transpose>` 的 diatonic / chromatic / octave-change）。 */

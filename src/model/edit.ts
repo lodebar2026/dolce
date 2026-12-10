@@ -782,6 +782,24 @@ export function dirPartner(doc: ScoreDoc, r: DirRef): DirRef | null {
   return null;
 }
 
+// ───────────────────────── 六线谱 ─────────────────────────
+// 弦乐器声部（`Part.strings`）的音：输品位、换弦、开关技巧（Rust `tabedit.rs`）。`index` 是和弦里点选的那个音（从低到高第几个）
+
+/** 输品位：弦不变，音高照新品位改；和弦要先点选一个音。 */
+export function setFret(doc: ScoreDoc, ids: readonly ElementId[], fret: number, index: number | null, hooks: EditHooks = {}): ModelEdit {
+  return run(doc, { op: "setFret", ids, fret, index }, hooks);
+}
+
+/** 换弦：`delta` −1 往高音弦、+1 往低音弦，音高不变。 */
+export function shiftString(doc: ScoreDoc, ids: readonly ElementId[], delta: 1 | -1, index: number | null): ModelEdit {
+  return run(doc, { op: "shiftString", ids, delta, index });
+}
+
+/** 开关一种演奏技巧（击勾弦、滑音连下一音一起改）。 */
+export function toggleTechnique(doc: ScoreDoc, ids: readonly ElementId[], kind: string, index: number | null): ModelEdit {
+  return run(doc, { op: "toggleTechnique", ids, kind, index });
+}
+
 /** 删音符上的一个记号（`<notations>` 里按名字：奏法、装饰、延长号都行，不限 `DecoKind` 那几种）。 */
 export function removeNotation(doc: ScoreDoc, id: ElementId, name: string): ModelEdit {
   return run(doc, { op: "removeNotation", id, name });

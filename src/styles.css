@@ -736,6 +736,9 @@ button:focus-visible, select:focus-visible {
 .parts-idx { opacity: 0.6; }
 .parts-input { width: 9em; }
 .parts-abbr { width: 4em; }
+.parts-pitch { width: 3.2em; }
+.parts-capo { width: 3.5em; }
+.parts-strings td { padding-top: 0; }
 .parts-vol { width: 80px; }
 .parts-ops { white-space: nowrap; }
 .parts-btn { font-size: 12px; padding: 2px 6px; margin-right: 2px; }

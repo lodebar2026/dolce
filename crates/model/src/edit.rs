@@ -104,7 +104,7 @@ pub fn measure_ctx(song: &Song, part: &Part, mi: usize) -> MeasureCtx {
     MeasureCtx { key, time, dpq }
 }
 
-fn ctx_of(doc: &ScoreDoc, l: &ChordLoc) -> MeasureCtx {
+pub(crate) fn ctx_of(doc: &ScoreDoc, l: &ChordLoc) -> MeasureCtx {
     measure_ctx(l.song(doc), l.part(doc), l.mi)
 }
 
@@ -147,7 +147,7 @@ pub enum ModelEdit {
     Number(f64),
 }
 
-fn err(key: &str) -> ModelEdit {
+pub(crate) fn err(key: &str) -> ModelEdit {
     ModelEdit::Error(Msg::new(key))
 }
 
@@ -522,16 +522,16 @@ pub fn rebeam(measure: &mut Measure, voice: f64, time: Option<&Time>, dpq: f64) 
 
 // ───────────────────────── 动作 ─────────────────────────
 
-fn chords_of(doc: &ScoreDoc, ids: &[ElementId]) -> Vec<ChordLoc> {
+pub(crate) fn chords_of(doc: &ScoreDoc, ids: &[ElementId]) -> Vec<ChordLoc> {
     ids.iter().filter_map(|&id| locate(doc, id)).collect()
 }
 
-fn ids_of(doc: &ScoreDoc, locs: &[ChordLoc]) -> Vec<ElementId> {
+pub(crate) fn ids_of(doc: &ScoreDoc, locs: &[ChordLoc]) -> Vec<ElementId> {
     locs.iter().map(|l| l.chord(doc).id).collect()
 }
 
 /// 改完音高的小节：临时记号重算印法，原文的符干方向作废。
-fn touched(doc: &mut ScoreDoc, locs: &[ChordLoc], hooks: &mut dyn EditHooks) {
+pub(crate) fn touched(doc: &mut ScoreDoc, locs: &[ChordLoc], hooks: &mut dyn EditHooks) {
     let mut seen: HashSet<(usize, usize, usize)> = HashSet::new();
     for l in locs {
         hooks.forget_stem(l.chord(doc));
@@ -978,7 +978,7 @@ fn renote_marks(song: &mut Song, chord_id: ElementId, new_from_old: &[Option<usi
     });
 }
 
-fn note_midi_or0(n: &Note) -> f64 {
+pub(crate) fn note_midi_or0(n: &Note) -> f64 {
     n.pitch.as_ref().map_or(0.0, midi_of_pitch)
 }
 
@@ -1257,7 +1257,7 @@ pub fn transpose_score(doc: &mut ScoreDoc, n: f64, hooks: &mut dyn EditHooks) ->
 }
 
 /// MIDI 音高拼成音名：调内音优先，其次本位，再按 `sign` 取升或降。
-fn spell_midi(midi: f64, fifths: f64, sign: f64) -> Pitch {
+pub(crate) fn spell_midi(midi: f64, fifths: f64, sign: f64) -> Pitch {
     let mut best: Option<Pitch> = None;
     let mut rank = f64::INFINITY;
     let pcm = ((midi % 12.0) + 12.0) % 12.0;
@@ -3529,6 +3529,9 @@ pub enum EditCmd {
     SplitByChord { si: usize, pi: usize, #[serde(default)] props: PartProps },
     MergeInto { si: usize, pi: usize, pj: usize },
     CopyLyrics { si: usize, from: usize, to: usize },
+    SetFret { ids: Vec<ElementId>, fret: f64, index: Option<usize> },
+    ShiftString { ids: Vec<ElementId>, delta: f64, index: Option<usize> },
+    ToggleTechnique { ids: Vec<ElementId>, kind: String, index: Option<usize> },
     Transcribe { options: TranscriptionOptions },
 }
 
@@ -3625,6 +3628,9 @@ pub fn apply(doc: &mut ScoreDoc, cmd: &EditCmd, hooks: &mut dyn EditHooks) -> Mo
         C::MergeInto { si, pi, pj } => flag(parts::merge_into(doc, *si, *pi, *pj)),
         C::CopyLyrics { si, from, to } => ModelEdit::Number(parts::copy_lyrics(doc, *si, *from, *to)),
         C::Transcribe { options } => ModelEdit::Number(transcribe_score(doc, options, hooks)),
+        C::SetFret { ids, fret, index } => crate::tabedit::set_fret(doc, ids, *fret, *index, hooks),
+        C::ShiftString { ids, delta, index } => crate::tabedit::shift_string(doc, ids, *delta, *index),
+        C::ToggleTechnique { ids, kind, index } => crate::tabedit::toggle_technique(doc, ids, kind, *index),
     }
 }
 

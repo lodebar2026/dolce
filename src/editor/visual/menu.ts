@@ -8,7 +8,9 @@ import { t } from "../../i18n";
 
 /** 面板与菜单里不列的：移动、轮换这类纯键盘操作，和面板自己的开关 */
 const KEYBOARD_ONLY = new Set(["nav.prev", "nav.next", "nav.extendPrev", "nav.extendNext", "nav.home", "nav.end", "mark.next", "mark.prev",
-  "nav.measPrev", "nav.measNext", "nav.extendMeasPrev", "nav.extendMeasNext"]);
+  "nav.measPrev", "nav.measNext", "nav.extendMeasPrev", "nav.extendMeasNext",
+  // 输品位要先进六线谱输入、按数字键（菜单上点不出要输的那个数）
+  "tab.fret"]);
 
 /** 唱名那个动作展开成一排：1–7、0；音名 C–B；加和弦音 1–7；声部 1–4 */
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "0"];
@@ -20,6 +22,11 @@ const ROWS: Record<string, { keys: string[]; label: (d: string) => string; title
 };
 /** 右键菜单里收进「小节」子菜单的那组 */
 const SUBMENU_GROUP = "meas";
+/** 右键菜单里收进子菜单的各组（小节；六线谱）与子菜单按钮的提示键 */
+const SUBMENUS: readonly { group: VisualAction["group"]; title: "vis.measSubmenu" | "vis.tabSubmenu" }[] = [
+  { group: SUBMENU_GROUP, title: "vis.measSubmenu" },
+  { group: "tab", title: "vis.tabSubmenu" },
+];
 
 export interface MenuRunner {
   readonly mode: VisualMode;
@@ -98,6 +105,11 @@ const SHORT: Record<string, string> = {
   "edit.transcribe": "1=?",
   "edit.undo": "\u21B6", // ↶
   "edit.redo": "\u21B7", // ↷
+  "tab.focus": "TAB",
+  "tab.stringUp": "\u2191\u2550", "tab.stringDown": "\u2193\u2550", // ↑═ ↓═ 换弦
+  "tech.hammer-on": "H", "tech.pull-off": "P", "tech.slide": "sl.", "tech.bend": "\u2934", // ⤴
+  "tech.vibrato": "\u223F\u223F", "tech.palm-mute": "P.M.", "tech.let-ring": "l.r.", "tech.harmonic": "\u25C7", // ◇
+  "tech.dead": "\u00D7", "tech.ghost": "( )", "tech.tap": "T",
 };
 
 /** 五线谱 / 混排档换成音符的那几个（简谱那套「1̲」「1·」在五线谱上对不上号）。 */
@@ -202,8 +214,9 @@ export function showMenu(x: number, y: number, target: MenuTarget, r: MenuRunner
     return it;
   };
   const actions = actionsFor(target, r.mode).filter((a) => r.available?.(a) !== false);
+  const subGroups = new Set(SUBMENUS.map((x) => x.group));
   for (const a of actions) {
-    if (a.group === SUBMENU_GROUP) continue;
+    if (subGroups.has(a.group)) continue;
     const row = ROWS[a.id];
     if (row) {
       const el = document.createElement("div");
@@ -215,21 +228,22 @@ export function showMenu(x: number, y: number, target: MenuTarget, r: MenuRunner
     }
     menu.appendChild(item(a));
   }
-  // 小节操作收成一个可展开的子菜单（一共十几项，平铺会把菜单撑得比屏幕还高）
-  const sub = actions.filter((a) => a.group === SUBMENU_GROUP);
-  if (sub.length) {
-    const head = button("", t("vis.measSubmenu"), () => {
+  // 小节操作、六线谱各收成一个可展开的子菜单（一共十几项，平铺会把菜单撑得比屏幕还高）
+  for (const { group, title } of SUBMENUS) {
+    const sub = actions.filter((a) => a.group === group);
+    if (!sub.length) continue;
+    const box = document.createElement("div");
+    const head = button("", t(title), () => {
       box.hidden = !box.hidden;
       head.classList.toggle("open", !box.hidden);
       place(); // 展开后变高了，重新贴回视口里
       if (!box.hidden) box.scrollIntoView({ block: "nearest" });
     }, "visual-menu-item visual-menu-sub");
     const label = document.createElement("span");
-    label.textContent = groupLabel(SUBMENU_GROUP);
+    label.textContent = groupLabel(group);
     const arrow = document.createElement("kbd");
     arrow.textContent = "▸";
     head.append(label, arrow);
-    const box = document.createElement("div");
     box.className = "visual-menu-subbox";
     box.hidden = true;
     for (const a of sub) box.appendChild(item(a));

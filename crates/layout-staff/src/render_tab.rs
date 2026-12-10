@@ -6,7 +6,7 @@
 //! 跨音的击勾弦与滑音在一行谱里找同声部、同一根弦的下一个音配对（[`draw_tab_spans`]）；这一行找不到（跨行）就画到行尾。
 
 use crate::model::*;
-use crate::prims::{add_line, add_smufl, chord_group, translated};
+use crate::prims::{add_line, add_smufl, chord_group, translated, TAB_CHORD};
 use crate::render::{build_beam_items, f4};
 use dolce_engrave::scene::build::Env;
 use dolce_engrave::scene::Node;
@@ -43,6 +43,7 @@ pub fn draw_tab_notes(score: &StaffLayout, container: &mut Node, md: PmId, sub_s
             continue;
         }
         let mut g = chord_group(ch.src.src_id.unwrap_or(ch.src.id));
+        g.add_class(TAB_CHORD);
         if ch.rest() {
             if tab.rhythm && !ch.measure_rest {
                 let n = ch.notes[0];

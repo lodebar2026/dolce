@@ -8,6 +8,8 @@ use dolce_engrave::text::Font;
 
 /// 一个和弦画出来的那一组的类名（`.selected` 描蓝挂在它上面）。身份走标签（`note` + 元素 id）。
 pub const STAFF_CHORD: &str = "staff-chord";
+/// 六线谱谱表上的和弦组另加的类名：编辑器据此认出点的是六线谱（进「六线谱输入」，`controller.ts::handleClick`）
+pub const TAB_CHORD: &str = "tab-chord";
 /// 一行系统的组的类名。身份标签 `system`；`data` 是谱表带（混排连同简谱层）的上下沿 `top/bottom`，系统坐标（tenths）。
 pub const STAFF_SYSTEM: &str = "staff-system";
 
