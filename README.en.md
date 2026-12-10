@@ -1,9 +1,9 @@
-# Dolce: Jianpu & Staff Notation Editor, Sheet Music Recognition (OMR) & Typesetting
+# Dolce: Jianpu, Staff Notation & Guitar Tab Editor, Sheet Music Recognition (OMR) & Typesetting
 
 [中文](README.md) | **English**
 
 > **Dolce** (悦谱) is an open-source editor and typesetter for **jianpu** (Chinese numbered musical notation) and
-> staff notation: write, recognize, typeset, play back and export scores — in the browser with nothing to install, or as a Windows / macOS desktop app.
+> staff notation, with guitar tablature and Guitar Pro import / export: write, recognize, typeset, play back and export scores — in the browser with nothing to install, or as a Windows / macOS desktop app.
 
 [![Release](https://img.shields.io/github/v/release/lodebar2026/dolce?display_name=tag)](https://github.com/lodebar2026/dolce/releases)
 [![Live demo](https://img.shields.io/badge/%F0%9F%8C%90%20Live%20demo-online-2b6cb0)](https://lodebar2026.github.io/dolce/en/)

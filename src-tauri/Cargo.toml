@@ -1,7 +1,7 @@
 [package]
 name = "dolce"
 version = "0.9.0"
-description = "悦谱 Dolce：简谱与五线谱的编辑、识谱与排版"
+description = "悦谱 Dolce：简谱、五线谱与吉他谱的编辑、识谱与排版"
 authors = []
 edition = "2021"
 
