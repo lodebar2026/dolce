@@ -45,7 +45,7 @@ fn main() {
             println!("块 {}：x {:.0} y {:.0} 宽 {:.2} 高 {:.2}（格） 面积 {} 记号 {:?} 指 {:.1}", b.id, b.rect.x, b.rect.y, b.rect.w / sp, b.rect.h / sp, b.area, acc, u.mid());
         }
         for si in 0..f.staves.len() {
-            for r in dolce_omr_staff::notes::rests::rests(f, si, 0.0).iter().filter(|r| r.x >= bx0 && r.x <= bx1 && r.y >= by0 && r.y <= by1) {
+            for r in dolce_omr_staff::notes::rests::page_rests(f, |_| 0.0)[si].iter().filter(|r| r.x >= bx0 && r.x <= bx1 && r.y >= by0 && r.y <= by1) {
                 println!("休止 行 {si}：{:?} x {:.0} y {:.0} 音级 {:.1}", r.ntype, r.x, r.y, f.staves[si].pos(r.x, r.y));
             }
             for c in page.notes[si].chords.iter().filter(|c| c.x >= bx0 && c.x <= bx1 && c.heads.iter().any(|h| h.y >= by0 && h.y <= by1)) {

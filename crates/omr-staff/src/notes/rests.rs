@@ -15,6 +15,18 @@ use serde::{Deserialize, Serialize};
 
 /// 块状休止的宽、高范围（相对线距；高里含贴着的那条线）与占包围盒的比例。
 const BLOCK_W: (f64, f64) = (0.9, 2.4);
+/// 比 [`BLOCK_W`] 下限窄、宽到这么多（相对线距）的块状休止待定，本页有同大的块状休止作证才收（[`page_rests`]）。
+/// Guitar Pro 导出的全 / 二分休止只有九成格宽（Bravura 一格多），位图上量宽又有一像素上下的出入：
+/// 3 倍渲的 GP 页同一字形量成 0.89 / 0.96 格，下限 0.9 时半数全休止漏、整小节补成隐形休止。
+/// 直接把下限压到 0.75 或 0.85 都不行：扫描合唱谱里贴线的短符杠碎块也有 0.75~0.87 格宽、满墨，
+/// 收进来成假全休止（当预备耶和华的路、紫袍荆冠等），光凭宽分不开，所以要本页作证。
+const BLOCK_W_LOOSE: f64 = 0.75;
+/// 待定块与作证块宽、高各差不过这么多（相对线距；约一像素的量化出入）。全休止与二分休止同形同大，两种互相作证。
+const BLOCK_PEER: f64 = 0.1;
+/// 待定块不贴线那一沿的两个角：各取块宽、块高这么多比例的角框，墨至少占这么多。
+/// 休止是直角方块，角是满的；被谱线截成半边的实心符头（紫袍荆冠里收成假全休止）是半个椭圆，离线那侧两角空。
+const CORNER: (f64, f64) = (0.25, 0.35);
+const CORNER_FILL: f64 = 0.6;
 const BLOCK_H: (f64, f64) = (0.35, 0.8);
 const BLOCK_FILL: f64 = 0.8;
 /// 块状休止贴线的那一沿离线心最远多少、另一沿离最近的线至少多少（半格为 1）。
@@ -240,15 +252,37 @@ impl Mask {
     }
 }
 
-/// 一行谱的休止候选（`x_from` 之右），按 x 排。
-pub fn rests(f: &PageFrame, si: usize, x_from: f64) -> Vec<Rest> {
+/// 整页各行的休止候选（`x_from(行号)` 之右），各行按 x 排。
+/// 偏窄的块状休止（[`BLOCK_W_LOOSE`]）要本页有照常认出、宽高都相近的块状休止作证才收。
+pub fn page_rests(f: &PageFrame, x_from: impl Fn(usize) -> f64) -> Vec<Vec<Rest>> {
+    let (mut rows, pending): (Vec<Vec<Rest>>, Vec<Vec<Rest>>) = (0..f.staves.len()).map(|si| rests(f, si, x_from(si))).unzip();
+    let size = |r: &Rest| {
+        let sp = f.staves[r.staff].space();
+        (r.rect.2 / sp, r.rect.3 / sp)
+    };
+    let peers: Vec<(f64, f64)> = rows.iter().flatten().filter(|r| matches!(r.ntype, NoteType::Whole | NoteType::Half)).map(size).collect();
+    for (row, extra) in rows.iter_mut().zip(pending) {
+        let before = row.len();
+        row.extend(extra.into_iter().filter(|r| {
+            let (w, h) = size(r);
+            peers.iter().any(|&(pw, ph)| (pw - w).abs() <= BLOCK_PEER && (ph - h).abs() <= BLOCK_PEER)
+        }));
+        if row.len() > before {
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+        }
+    }
+    rows
+}
+
+/// 一行谱的休止候选（`x_from` 之右），按 x 排；另返回偏窄待定的块状休止（见 [`page_rests`]）。
+fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
     let s = &f.staves[si];
     if s.one_line {
-        return vec![];
+        return (vec![], vec![]);
     }
     let sp = s.space();
     let (lo, hi) = band(f, si);
-    let mut out = Vec::new();
+    let (mut out, mut narrow) = (Vec::new(), Vec::new());
     let slit = ((sp * SLIT).round() as usize).max(2);
     for b in &f.blobs {
         if b.cx < x_from || b.cx > s.right || b.cy < lo || b.cy >= hi || b.rect.w > BLOCK_W.1 * sp || b.rect.h > H_32ND * sp {
@@ -274,18 +308,28 @@ pub fn rests(f: &PageFrame, si: usize, x_from: f64) -> Vec<Rest> {
         let m = Mask::of(f, &ids, r, slit);
         let ntype = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx) } else { curvy(&m, sp, bw, bh) };
         if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd)) {
-            out.push(Rest { staff: si, x: cx, y: cy, ntype, rect: (r.x, r.y, r.w, r.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false });
+            let dst = if bh <= BLOCK_H.1 && bw < BLOCK_W.0 {
+                if !square_corners(&m, ntype == NoteType::Whole) {
+                    continue;
+                }
+                &mut narrow
+            } else {
+                &mut out
+            };
+            dst.push(Rest { staff: si, x: cx, y: cy, ntype, rect: (r.x, r.y, r.w, r.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false });
         }
     }
-    out.sort_by(|a, b| a.x.total_cmp(&b.x));
     // 两块并成的，从两头各认出一次
-    out.dedup_by(|a, b| a.rect == b.rect);
-    out
+    for v in [&mut out, &mut narrow] {
+        v.sort_by(|a, b| a.x.total_cmp(&b.x));
+        v.dedup_by(|a, b| a.rect == b.rect);
+    }
+    (out, narrow)
 }
 
 /// 全 / 二分休止：实心扁方块，一沿贴线、另一沿在间里。
 fn block(s: &dolce_omr_core::sheet::Staff, m: &Mask, y: f64, bw: f64, cx: f64) -> Option<NoteType> {
-    if bw < BLOCK_W.0 || m.fill(0, 0, m.w, m.h) < BLOCK_FILL {
+    if bw < BLOCK_W_LOOSE || m.fill(0, 0, m.w, m.h) < BLOCK_FILL {
         return None;
     }
     // 两沿各离最近的谱线多远（只看谱表里的五条线）
@@ -302,6 +346,13 @@ fn block(s: &dolce_omr_core::sheet::Staff, m: &Mask, y: f64, bw: f64, cx: f64) -
     } else {
         None
     }
+}
+
+/// 块不贴线那一沿（全休止吊着、是下沿；二分休止坐着、是上沿）的两个角都满墨（见 [`CORNER`]）。
+fn square_corners(m: &Mask, hanging: bool) -> bool {
+    let (cw, ch) = (((m.w as f64 * CORNER.0).round() as usize).max(1), ((m.h as f64 * CORNER.1).round() as usize).max(1));
+    let (y0, y1) = if hanging { (m.h - ch, m.h) } else { (0, ch) };
+    m.fill(0, y0, cw, y1) >= CORNER_FILL && m.fill(m.w - cw, y0, m.w, y1) >= CORNER_FILL
 }
 
 /// 四分及更短的休止：弯折笔画，没有孔、没有长竖笔。

@@ -154,7 +154,7 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
     let thicks: Vec<f64> = staves.iter().flat_map(|s| s.thick).collect();
     let spaces: Vec<f64> = staves.iter().map(Staff::space).collect();
     let unit = Unit { space: median(&spaces, 0.0), thick: median(&thicks, 1.0) };
-    let ones = single_line_staves(bin, &staves, &unit);
+    let ones = single_line_staves(bin, &staves, &tabs, &unit);
     if !ones.is_empty() {
         staves.extend(ones);
         staves.sort_by(|a, b| a.ys[0].total_cmp(&b.ys[0]));
@@ -177,7 +177,9 @@ const ONE_LINE_SIBLING: f64 = 0.4;
 /// 两根以上上下各伸 `ONE_LINE_BAR`~`ONE_LINE_BAR_MAX` 格的竖笔穿过（小节线；符干只往一边伸，页框、标题下划线没有；
 /// 钢琴两行之间的长渐强线也有贯穿小节线穿过，但伸得更远）。
 /// 建成五线谱表：实线当第三线，上下四条按本页线距补出（`one_line`）——这种谱的小节线、谱号照五线谱表的高度印，判据照五线走。
-fn single_line_staves(bin: &Binary, staves: &[Staff], unit: &Unit) -> Vec<Staff> {
+/// 已认出的 TAB 带里不找：TAB 的弦线也是细实线、有小节线上下对称穿过，密排处上下邻弦被品位数字遮断，
+/// 「上下有平行线」挡不住（GP 页一串和弦品位压满六根弦的小节，弦线收成单线谱、整行多出一个全是隐形休止的声部）。
+fn single_line_staves(bin: &Binary, staves: &[Staff], tabs: &[crate::tab::TabStaff], unit: &Unit) -> Vec<Staff> {
     let (w, h) = (bin.w, bin.h);
     let space = unit.space;
     if staves.is_empty() || space <= 0.0 {
@@ -187,7 +189,10 @@ fn single_line_staves(bin: &Binary, staves: &[Staff], unit: &Unit) -> Vec<Staff>
     let col_of = |x: f64| ((x / COL_STEP as f64).round().max(0.0) as usize).min(cols - 1);
     let max_thick = 2.0f64.max(unit.thick * 2.0).max((space * 0.25).round()) as usize;
     let iso = 2.max((space * 0.4).round() as usize);
-    let in_staff = |x: f64, y: f64| staves.iter().any(|s| y > s.top(x) - space * 1.5 && y < s.bottom(x) + space * 1.5);
+    let in_staff = |x: f64, y: f64| {
+        staves.iter().any(|s| y > s.top(x) - space * 1.5 && y < s.bottom(x) + space * 1.5)
+            || tabs.iter().any(|t| x >= t.left - t.space && x <= t.right + t.space && y > t.top(x) - t.space && y < t.bottom(x) + t.space)
+    };
     // 逐列：细游程、上下各 iso 内空
     let mut hits: Vec<(usize, f64)> = Vec::new();
     for x in (0..w).step_by(COL_STEP) {

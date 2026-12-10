@@ -228,8 +228,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         .collect();
     all.extend(twins);
     let mut rows = build_rows(&f.layout, &f.ink, all);
-    for (si, row) in rows.iter_mut().enumerate() {
-        row.rests = rests::rests(f, si, from_of(si));
+    for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of)) {
+        row.rests = rs;
     }
     beams::tails(&f.ink, &mut rows, &f.staves, f.unit.thick);
     for row in rows.iter_mut() {
