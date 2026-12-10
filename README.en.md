@@ -58,6 +58,10 @@ The interface is available in **English and Chinese**: it follows your browser l
   split a closed score into separate parts (by voice or by chord) or merge them back, copy lyrics between parts,
   hide parts in the staff and mixed views; mute, solo (for part practice) and per-part volume for playback; choose
   which part supplies the jianpu melody and lyrics.
+- **Guitar tablature.** Staff + tab, tab only, or jianpu + tab, with chord diagrams; strings and frets are worked out
+  from the tuning and capo, with the common techniques (hammer-on / pull-off, slides, bends, harmonics, strums…).
+  Type frets with the digit keys and change strings with Alt+↑/↓ on the score, toggle techniques from the context
+  menu; in 123 / ABC write `tab=guitar` on a voice, and MusicXML guitar scores are read and written.
 - **Two-way navigation.** Clicking a note or lyric jumps to its place in the source, and the reverse. Measures
   whose beats don't add up to the time signature are outlined in red.
 - **Simplified ↔ Traditional Chinese conversion** covers lyrics, titles and credits and leaves the music code
