@@ -11,7 +11,9 @@
 //! 「从零」步数是 GT 的音数 × 3 加 GT 的休止段数（各档都从零做起）。
 use std::path::Path;
 
-use dolce_model::doc::{Element, Part, ScoreDoc};
+use std::collections::HashSet;
+
+use dolce_model::doc::{Element, ElementId, MarkType, Part, ScoreDoc};
 use dolce_model::edit::midi_of_pitch;
 use dolce_model::fingering::{assign_song, part_transpose};
 
@@ -55,9 +57,14 @@ fn tokens(doc: &mut ScoreDoc) -> (Vec<Tok>, Vec<Vec<(f64, f64)>>) {
     let Some(song) = doc.songs.first_mut() else { return (vec![], vec![]) };
     // 123 的音只记唱名：先按调号补出音高
     dolce_model::transcribe::fill_pitches(song);
+    // 123 的同音弧读进来还是圆滑线，写出时才按「相邻同音」定成延音线：照同一口径先落成延音线，后半才不算新音（识别产物的 `<tied>` 已是延音线）
+    if let std::borrow::Cow::Owned(s) = dolce_model::xmlproject::slurs_as_ties(song) {
+        *song = s;
+    }
     assign_song(song);
+    let tied: HashSet<(ElementId, usize)> = song.marks.iter().filter(|m| m.kind == MarkType::Tied).map(|m| (m.end, m.end_note.unwrap_or(0.0) as usize)).collect();
     let Some(part) = song.parts.iter().find(|p| p.strings.is_some()).or(song.parts.first()) else { return (vec![], vec![]) };
-    (part_tokens(part), rest_spans(part))
+    (part_tokens(part, &tied), rest_spans(part))
 }
 
 /// 每小节的每四分音符 divisions（小节属性里没写的沿用前一小节；简谱来源缺省 [`SIMPLE_DIVISIONS`](dolce_model::doc::SIMPLE_DIVISIONS)）。
@@ -127,9 +134,9 @@ fn rest_steps(rec: &[Vec<(f64, f64)>], gt: &[Vec<(f64, f64)>]) -> usize {
         .sum()
 }
 
-/// 一个声部展开成音串。符号时值按实际时长（divisions ÷ 每四分音符 divisions）折算：123 的增时线不改 `kind`（`5-` 记四分、
+/// 一个声部展开成音串（`tied`：延音线止端的（和弦, 第几个音），连同音上 `<tied>` 只有止端的，都不算新音）。符号时值按实际时长（divisions ÷ 每四分音符 divisions）折算：123 的增时线不改 `kind`（`5-` 记四分、
 /// 时长两拍），直接比 `kind` 会把每个二分、全音符都判成时值错；连音（`time_mod`）的时长不是整类型，照记的 `kind` / 附点。
-fn part_tokens(part: &Part) -> Vec<Tok> {
+fn part_tokens(part: &Part, tied: &HashSet<(ElementId, usize)>) -> Vec<Tok> {
     let tr = part_transpose(part);
     let mut out = Vec::new();
     for (m, dpq) in part.measures.iter().zip(measure_dpq(part)) {
@@ -149,10 +156,11 @@ fn part_tokens(part: &Part) -> Vec<Tok> {
                 let mut ns: Vec<Tok> = c
                     .notes
                     .iter()
-                    .filter_map(|n| {
+                    .enumerate()
+                    .filter_map(|(k, n)| {
                         let p = n.pitch.as_ref()?;
                         // 延音线的后半不算新音
-                        if n.tie.as_ref().is_some_and(|t| t.stop == Some(true) && t.start != Some(true)) {
+                        if tied.contains(&(c.id, k)) || n.tie.as_ref().is_some_and(|t| t.stop == Some(true) && t.start != Some(true)) {
                             return None;
                         }
                         Some(Tok { midi: (midi_of_pitch(p) + tr).round() as i32, dur: dur.clone(), tab: n.tab.as_ref().map(|t| (t.string as i32, t.fret as i32)) })
@@ -166,40 +174,42 @@ fn part_tokens(part: &Part) -> Vec<Tok> {
     out
 }
 
-/// 按音高对齐（编辑距离），回（不对的音数，对上的音对）。
+/// 按音高对齐（编辑距离），回（不对的音数，对上的音对）。音数相同的走法里取对上的音时值不同最少的：
+/// 一长串同音高的音（反复弹同一个音的八分、十六分）只按音高对齐时怎么错开代价都一样，前面多一个、少一个音
+/// （或延音线后半两边记法不同）就让整串错开一位，时值档凭空多出一串错。
 fn align(rec: &[Tok], gt: &[Tok]) -> (usize, Vec<(usize, usize)>) {
     let (n, m) = (rec.len(), gt.len());
-    let mut d = vec![vec![0usize; m + 1]; n + 1];
+    let add = |a: (usize, usize), b: (usize, usize)| (a.0 + b.0, a.1 + b.1);
+    let sub = |i: usize, j: usize| if rec[i].midi != gt[j].midi { (1, 0) } else { (0, usize::from(rec[i].dur != gt[j].dur)) };
+    let mut d = vec![vec![(0usize, 0usize); m + 1]; n + 1];
     for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
+        row[0] = (i, 0);
     }
     for (j, c) in d[0].iter_mut().enumerate() {
-        *c = j;
+        *c = (j, 0);
     }
     for i in 1..=n {
         for j in 1..=m {
-            let sub = d[i - 1][j - 1] + usize::from(rec[i - 1].midi != gt[j - 1].midi);
-            d[i][j] = sub.min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
+            d[i][j] = add(d[i - 1][j - 1], sub(i - 1, j - 1)).min(add(d[i - 1][j], (1, 0))).min(add(d[i][j - 1], (1, 0)));
         }
     }
     let mut pairs = Vec::new();
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
-        if rec[i - 1].midi == gt[j - 1].midi && d[i][j] == d[i - 1][j - 1] {
-            pairs.push((i - 1, j - 1));
+        if d[i][j] == add(d[i - 1][j - 1], sub(i - 1, j - 1)) {
+            if rec[i - 1].midi == gt[j - 1].midi {
+                pairs.push((i - 1, j - 1));
+            }
             i -= 1;
             j -= 1;
-        } else if d[i][j] == d[i - 1][j - 1] + 1 {
-            i -= 1;
-            j -= 1;
-        } else if d[i][j] == d[i - 1][j] + 1 {
+        } else if d[i][j] == add(d[i - 1][j], (1, 0)) {
             i -= 1;
         } else {
             j -= 1;
         }
     }
     pairs.reverse();
-    (d[n][m], pairs)
+    (d[n][m].0, pairs)
 }
 
 /// 判一首：读识别产物 `<rec>.rec.musicxml` 与 `gt.123`，回报告行（形状同判分脚本的独唱谱行：`total` / `scratch` / `areas`）。
@@ -240,6 +250,17 @@ mod tests {
         let (n, pairs) = align(&rec, &gt);
         assert_eq!(n, 2);
         assert_eq!(pairs, vec![(0, 0), (1, 2), (2, 3)]);
+    }
+
+    #[test]
+    fn align_prefers_same_duration() {
+        let q = |d: &str| Tok { midi: 67, dur: (d.into(), 0), tab: None };
+        // GT 八 十六 十六 八；识别漏了开头的八分：只按音高对齐会把后三个对到前三个上（时值全错），应对到后三个
+        let gt = [q("Eighth"), q("N16th"), q("N16th"), q("Eighth")];
+        let rec = [q("N16th"), q("N16th"), q("Eighth")];
+        let (n, pairs) = align(&rec, &gt);
+        assert_eq!(n, 1);
+        assert_eq!(pairs, vec![(0, 1), (1, 2), (2, 3)]);
     }
 
     #[test]

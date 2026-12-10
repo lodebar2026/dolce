@@ -5,6 +5,8 @@ use crate::notes::{Chord, RowNotes};
 use crate::page::Layout;
 
 /// 弧的宽度下限、拱高下限（相对线距）；拱高还不得低于宽的这么多、不得高过宽的这么多（延长记号的拱又短又高）。
+/// 「不低于宽的这么多」防的是微斜的直线（歌词延长线、松叶的臂）；矢量曲线对象（[`Piece::curve`]）本身画成曲线，不受它限：
+/// Guitar Pro 转曲 PDF 跨两小节的全音符延音线宽三十多格、拱高只半格（宽的 1.5%）。
 const MIN_W: f64 = 1.1;
 const MIN_ARCH: f64 = 0.15;
 const ARCH_PER_W: f64 = 0.03;
@@ -90,6 +92,30 @@ fn anchor(chords: &[Chord], sp: f64, p: (f64, f64), start: bool, wide: bool, abo
         .or_else(|| wide.then(|| anchor_with(chords, sp, p, start, END_OUT, END_DY_WIDE, Some(above))).flatten())
 }
 
+/// 挤窄的延音线：两个紧挨着的符头之间放不下正常的弧，排版软件画成一个窄而深的 U / ∩（宽不到 [`MIN_W`]、拱高过宽的
+/// [`ARCH_MAX_PER_W`]，过不了 [`arch_like`]）。形状由调用方认（矢量页：单环曲线对象，开口一侧两端到顶、中间只剩底上一层墨），
+/// 这里只挂两端：`(x0, x1)` 左右缘、`y` 开口那一侧的边（两端所在高度）、`above` 朝上拱（∩）。
+/// 两端挂的必须是本行左右紧邻的两个和弦（中间没有别的拍点），且对象在两者之间——它只在这种挤着的地方出现。
+pub fn squeezed_tie(f: &Layout, notes: &[RowNotes], (x0, x1): (f64, f64), y: f64, above: bool) -> Option<Arc> {
+    let (a, b) = ((x0, y), (x1, y));
+    let cx = (x0 + x1) / 2.0;
+    let mut best: Option<(Arc, f64)> = None;
+    for (si, st) in f.staves.iter().enumerate() {
+        let sp = st.space();
+        if y < st.top(cx) - 7.0 * sp || y > st.bottom(cx) + 7.0 * sp {
+            continue;
+        }
+        let chords = &notes[si].chords;
+        let (Some((i, ci)), Some((j, cj))) = (anchor(chords, sp, a, true, false, above), anchor(chords, sp, b, false, false, above)) else { continue };
+        let (xi, xj) = (chords[i].x, chords[j].x);
+        let between = chords.iter().any(|c| c.x > xi + 0.3 * sp && c.x < xj - 0.3 * sp);
+        if xi < cx && cx < xj && !between && best.as_ref().is_none_or(|o| ci + cj < o.1) {
+            best = Some((Arc { staff: si, end_staff: si, a, b, above, start: Some(ChordRef::of(&chords[i])), end: Some(ChordRef::of(&chords[j])) }, ci + cj));
+        }
+    }
+    best.map(|(arc, _)| arc)
+}
+
 /// 像不像弧。
 fn arch_like(p: &Piece, sp: f64, slope_max: f64, perp: bool) -> bool {
     let (arch, _) = p.shape.arch();
@@ -97,7 +123,7 @@ fn arch_like(p: &Piece, sp: f64, slope_max: f64, perp: bool) -> bool {
     let slope = p.shape.slope();
     let thick = if perp { p.shape.thick / (1.0 + slope * slope).sqrt() } else { p.shape.thick };
     w >= MIN_W * sp
-        && arch >= (MIN_ARCH * sp).max(ARCH_PER_W * w)
+        && arch >= (MIN_ARCH * sp).max(if p.curve { 0.0 } else { ARCH_PER_W * w })
         && arch <= ARCH_MAX_PER_W * w
         && p.shape.back() <= (BACK_MAX * sp).max(BACK_PER_ARCH * arch)
         && thick <= THICK_MAX * sp

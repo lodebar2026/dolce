@@ -3,7 +3,10 @@
 //!
 //! 矢量对象本来分开画：弧压着歌词、贴着符头都不粘，不用细墨掩膜、不用跨谱线拼接。
 //! 同一条弧画两遍（填充的月牙 + 描边加粗）的，对象库已并成一组（`twin_of`），这里按组取外沿：只出一条笔画。
+//! 曲线对象来的笔画标 [`Piece::curve`]（本身就是曲线，判弧不靠拱高与宽之比）；两个紧挨着的符头之间挤窄画的 U / ∩ 形延音线
+//! 过不了普通弧判据，按对象形状另认（[`squeezed`]）。
 use crate::spans::Piece;
+use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::curves::Stroke;
 use dolce_omr_core::source::vector::{VKind, VLine, VObj, VecPage};
 
@@ -127,7 +130,7 @@ fn curve_groups(vp: &VecPage, sp: f64) -> Vec<Vec<&VObj>> {
 
 /// 一页的细笔画。`staff_lines`：谱线段（`vp.lines` 的下标）；`sp`：线距。
 pub fn pieces(vp: &VecPage, staff_lines: &[usize], sp: f64) -> Vec<Piece> {
-    let mut out: Vec<Stroke> = Vec::new();
+    let mut out: Vec<(Stroke, bool)> = Vec::new();
     // 曲线对象：画两遍的（填充 + 描边）、一条弧的上下两条边、一段接一段拼起来的，并成一组按组取外沿
     for g in curve_groups(vp, sp) {
         let (x0, x1) = (g.iter().map(|o| o.rect.x).fold(f64::MAX, f64::min), g.iter().map(|o| o.rect.right()).fold(f64::MIN, f64::max));
@@ -135,16 +138,53 @@ pub fn pieces(vp: &VecPage, staff_lines: &[usize], sp: f64) -> Vec<Piece> {
             continue;
         }
         let ext = |x: f64| g.iter().filter_map(|t| obj_extent(t, x)).reduce(|p, q| (p.0.min(q.0), p.1.max(q.1)));
-        out.extend(sample(x0, x1, &ext));
+        out.extend(sample(x0, x1, &ext).map(|s| (s, true)));
     }
     // 直线段：谱线、竖的、厚的、短的不要
     for (i, l) in vp.lines.iter().enumerate() {
         if staff_lines.contains(&i) || l.is_v() || l.w > THIN * sp || (l.b.0 - l.a.0).abs() < MIN_PIECE * sp {
             continue;
         }
-        out.extend(sample(l.a.0.min(l.b.0), l.a.0.max(l.b.0), &|x| line_extent(l, x)));
+        out.extend(sample(l.a.0.min(l.b.0), l.a.0.max(l.b.0), &|x| line_extent(l, x)).map(|s| (s, false)));
     }
-    out.into_iter().map(|stroke| Piece { shape: stroke.shape(), stroke }).collect()
+    out.into_iter().map(|(stroke, curve)| Piece { shape: stroke.shape(), stroke, curve }).collect()
+}
+
+/// 挤窄延音线的外框（相对线距）：宽在这之间、高不过这么多（符尾也是窄的单环曲线，但有两三格高）。
+/// 宽上限不取普通弧的宽下限：一格多宽的也有拱高过宽一半、普通弧判据不收的（在你呼召之地第 20 小节，宽 1.2 格高 1 格）；
+/// 与普通弧两边都认的按两端去重。
+const SQUEEZE_W: (f64, f64) = (0.25, 2.0);
+const SQUEEZE_H: (f64, f64) = (0.4, 1.5);
+/// U 形：中线上的墨只在拱底这一侧的这么多高以内（开口那一半是空的）；左右最外这么宽以内，墨都伸到开口那一侧的这么多高以内（臂尖）。
+const SQUEEZE_MID: f64 = 0.45;
+const SQUEEZE_SIDE_AT: f64 = 0.3;
+const SQUEEZE_SIDE: f64 = 0.25;
+
+/// U / ∩ 形的单环曲线对象：两个紧挨着的符头之间挤窄画的延音线（Guitar Pro 转曲 PDF 的同音短延音线就是这样，宽半格、高一格）。
+/// 判形状：中线上的墨只在拱底一侧薄薄一层，左右两边的墨都伸到开口那一侧的边。回 `(外框, 朝上拱)`；挂不挂得上和弦由
+/// [`crate::spans::arcs::squeezed_tie`] 定。
+pub fn squeezed(objs: &[VObj], sp: f64) -> Vec<(Rect, bool)> {
+    let mut out = Vec::new();
+    for o in objs.iter().filter(|o| o.kind == VKind::Curve && o.subpaths == 1 && o.twin_of.is_none()) {
+        let r = o.rect;
+        if r.w < SQUEEZE_W.0 * sp || r.w >= SQUEEZE_W.1 * sp || r.h < SQUEEZE_H.0 * sp || r.h > SQUEEZE_H.1 * sp {
+            continue;
+        }
+        let at = |f: f64| obj_extent(o, r.x + f * r.w);
+        let Some(mid) = at(0.5) else { continue };
+        // 左 / 右最外一截里墨的最上沿与最下沿（臂尖）
+        let side = |from: f64| {
+            (0..=6).filter_map(|k| at(from + SQUEEZE_SIDE_AT * k as f64 / 6.0)).fold((f64::MAX, f64::MIN), |a, e| (a.0.min(e.0), a.1.max(e.1)))
+        };
+        let (l, rt) = (side(0.0), side(1.0 - SQUEEZE_SIDE_AT));
+        // U：拱底在下（弧画在音下方、朝下拱）；∩ 反之
+        let u = mid.0 >= r.y + (1.0 - SQUEEZE_MID) * r.h && l.0 <= r.y + SQUEEZE_SIDE * r.h && rt.0 <= r.y + SQUEEZE_SIDE * r.h;
+        let n = mid.1 <= r.y + SQUEEZE_MID * r.h && l.1 >= r.bottom() - SQUEEZE_SIDE * r.h && rt.1 >= r.bottom() - SQUEEZE_SIDE * r.h;
+        if u != n {
+            out.push((r, n));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -159,5 +199,33 @@ mod tests {
         // 列心 10.5 处中线 20.25，上下各一：19.25 ~ 21.25
         assert_eq!(s.cols[0], (19, 21));
         assert!(s.cols.iter().all(|c| c.1 >= c.0));
+    }
+
+    fn curve(ring: Vec<(f64, f64)>) -> VObj {
+        let (x0, x1) = ring.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (y0, y1) = ring.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        VObj {
+            id: 0,
+            kind: VKind::Curve,
+            src: dolce_omr_core::source::vector::ObjSrc::Path(0),
+            rect: Rect::new(x0, y0, x1 - x0, y1 - y0),
+            rings: vec![ring],
+            fill: true,
+            stroke: 0.0,
+            curved: true,
+            subpaths: 1,
+            twin_of: None,
+        }
+    }
+
+    #[test]
+    fn squeezed_u_and_cap() {
+        // 宽 9、高 18 的 U（线距 18）：外沿 0,0 → 4.5,18 → 9,0，内沿收回 1 个单位
+        let u = vec![(0.0, 0.0), (2.0, 14.0), (4.5, 18.0), (7.0, 14.0), (9.0, 0.0), (8.0, 0.0), (6.0, 13.0), (4.5, 16.0), (3.0, 13.0), (1.0, 0.0)];
+        let cap: Vec<(f64, f64)> = u.iter().map(|&(x, y)| (x, 18.0 - y)).collect();
+        let got: Vec<bool> = squeezed(&[curve(u), curve(cap)], 18.0).into_iter().map(|(_, above)| above).collect();
+        assert_eq!(got, vec![false, true]);
+        // 实心的一团（符尾、符头）两边与中线都满，不算
+        assert!(squeezed(&[curve(vec![(0.0, 0.0), (9.0, 0.0), (9.0, 18.0), (0.0, 18.0)])], 18.0).is_empty());
     }
 }

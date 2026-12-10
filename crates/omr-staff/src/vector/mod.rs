@@ -431,7 +431,16 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
             eprintln!("直笔画 x{}-{} a{:.0?} b{:.0?} 厚{:.1} 斜{:.2} sp{sp:.1}", p.stroke.x0, p.stroke.x1(), p.shape.a, p.shape.b, p.shape.thick, p.shape.slope());
         }
     }
-    let spans = crate::spans::judge(&f.layout, &ink, &attrs, &notes, ps);
+    let mut spans = crate::spans::judge(&f.layout, &ink, &attrs, &notes, ps);
+    // 两个紧挨着的符头之间挤窄画的延音线（窄而深的 U / ∩）过不了普通弧判据，按对象形状另认；两端与已有的弧重了不再记
+    for (r, above) in spans::squeezed(&vp.objs, f.layout.unit.space) {
+        let y = if above { r.bottom() } else { r.y };
+        if let Some(arc) = crate::spans::arcs::squeezed_tie(&f.layout, &notes, (r.x, r.right()), y, above) {
+            if !spans.arcs.iter().any(|o| o.staff == arc.staff && o.start == arc.start && o.end == arc.end) {
+                spans.arcs.push(arc);
+            }
+        }
+    }
     if std::env::var("OMR_VEC_DEBUG").is_ok() {
         eprintln!("矢量线性符号 弧{} 松叶{} 房子{}", spans.arcs.len(), spans.wedges.len(), spans.voltas.len());
     }

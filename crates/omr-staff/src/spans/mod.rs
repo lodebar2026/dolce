@@ -41,6 +41,8 @@ pub struct PageSpans {
 pub struct Piece {
     pub stroke: Stroke,
     pub shape: Shape,
+    /// 矢量页带曲线段的对象取样来的（本身就画成曲线）：判弧时不必再靠拱高与宽之比排除直线（[`arcs`]）。
+    pub curve: bool,
 }
 
 impl Piece {
@@ -105,7 +107,7 @@ pub fn pieces(f: &PageFrame, text: &PageText) -> Vec<Piece> {
         }
         ink as f64 <= GAP_INK * sp && blank as f64 <= GAP_BLANK * sp
     };
-    join_all(raw, tol, &passable).into_iter().map(|stroke| Piece { shape: stroke.shape(), stroke }).collect()
+    join_all(raw, tol, &passable).into_iter().map(|stroke| Piece { shape: stroke.shape(), stroke, curve: false }).collect()
 }
 
 /// 一页的线性符号。

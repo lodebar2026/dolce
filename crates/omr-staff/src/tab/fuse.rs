@@ -199,7 +199,8 @@ pub fn settle(score: &mut Score) -> usize {
     changed
 }
 
-/// 一个事件里的音 `old` 改成 `new`：音、出处、明印的临时记号、叉形头都跟着改；新音不在调内的补印临时记号。
+/// 一个事件里的音 `old` 改成 `new`：音、出处、明印的临时记号、叉形头、延音线所连的音都跟着改；新音不在调内的补印临时记号。
+/// 延音线不跟着改的话写出端按音高找不到它连的头，整条丢掉（两端一起改，仍是同音）。
 fn repitch(e: &mut dolce_omr_core::sheet::score::Event, old: Pitch, new: Pitch, key: Key) {
     for p in e.pitches.iter_mut().filter(|p| **p == old) {
         *p = new;
@@ -212,13 +213,16 @@ fn repitch(e: &mut dolce_omr_core::sheet::score::Event, old: Pitch, new: Pitch, 
     for c in e.cross.iter_mut().filter(|c| **c == old) {
         *c = new;
     }
+    for p in e.spans.iter_mut().filter_map(|s| s.pitch.as_mut()).filter(|p| **p == old) {
+        *p = new;
+    }
     e.shown.retain(|s| s.0 != old);
     if new.alter != key.alter_of(new.step) {
         e.shown.push((new, new.alter));
     }
 }
 
-/// 整个声部的音挪 `oct` 个八度，G / F / C 谱号的八度标记一起挪（看着的谱面不变，只是记音高低）。
+/// 整个声部的音挪 `oct` 个八度，G / F / C 谱号的八度标记一起挪（看着的谱面不变，只是记音高低）；延音线所连的音同挪。
 fn shift_octave(ms: &mut [Measure], oct: i32) {
     let mv = |p: &mut Pitch| p.octave = (p.octave as i32 + oct) as i8;
     for m in ms.iter_mut() {
@@ -234,6 +238,7 @@ fn shift_octave(ms: &mut [Measure], oct: i32) {
             e.shown.iter_mut().for_each(|s| mv(&mut s.0));
             e.src.iter_mut().filter_map(|h| h.pitch.as_mut()).for_each(mv);
             e.frets.iter_mut().for_each(|f| mv(&mut f.pitch));
+            e.spans.iter_mut().filter_map(|s| s.pitch.as_mut()).for_each(mv);
         }
     }
 }
