@@ -206,6 +206,207 @@ pub fn draw_stroke(g: &mut Node, x: f64, y0: f64, y1: f64, up: bool, lw: f64) {
     }
 }
 
+// ───────────────────────── 一个和弦、一行谱的落笔 ─────────────────────────
+//
+// 下面的尺寸都按五线谱的 tenths 口径（弦距 [`TAB_GAP`]）；简谱引擎的 TAB 行把整组按自己的弦距缩放后同用这一套。
+
+/// 弦距（tenths）：比五线谱线距宽一半，品位数字放得下
+pub const TAB_GAP: f64 = 15.0;
+/// 品位数字字号（tenths）：数字身高约为弦距的三分之二
+pub const FRET_SIZE: f64 = 14.0;
+/// 技巧文字字号
+pub const LABEL_SIZE: f64 = 11.0;
+/// 谱表上方第一排（推弦量、揉弦、击勾弦字母）的底，离顶线的距离
+pub const ROW0: f64 = 4.0;
+/// 谱表上方第二排（文字类技巧）比第一排再高出的量
+pub const ROW_STEP: f64 = 11.0;
+/// 推弦箭头横向伸出的量
+const BEND_DX: f64 = 8.0;
+
+/// 品位数字与技巧文字两种字
+#[derive(Clone, Debug)]
+pub struct TabFonts {
+    pub fret: Font,
+    pub label: Font,
+    /// SMuFL 字（颤音拨弦的斜杠）的字号
+    pub smufl: f64,
+}
+
+impl TabFonts {
+    pub fn new(family: &str, smufl: f64) -> TabFonts {
+        TabFonts { fret: Font::new(family, FRET_SIZE), label: Font { italic: true, ..Font::new(family, LABEL_SIZE) }, smufl }
+    }
+}
+
+/// 一组弦品在谱表上方要占几排（0 / 1 / 2）：调用方据此留空，与 [`draw_tab_chord`] 画的同一套
+pub fn rows_above<'a>(tabs: impl IntoIterator<Item = &'a TabNote>) -> f64 {
+    let mut rows: f64 = 0.0;
+    for t in tabs {
+        for x in techniques(t) {
+            if above_text(&x.kind).is_some() {
+                rows = rows.max(2.0);
+            } else if matches!(x.kind, TechKind::Bend | TechKind::Vibrato | TechKind::WideVibrato | TechKind::HammerOn | TechKind::PullOff) {
+                rows = rows.max(1.0);
+            }
+        }
+    }
+    rows
+}
+
+/// 谱表上方占的高（y 口径，负数朝上）
+pub fn above_extent(rows: f64) -> f64 {
+    if rows <= 0.0 {
+        0.0
+    } else {
+        -(ROW0 + rows * ROW_STEP)
+    }
+}
+
+/// 和弦里一个要画品位的音：`cx` 是品位中心，`cy` 是它那根弦线
+pub struct TabHead<'a> {
+    pub cx: f64,
+    pub cy: f64,
+    pub tab: &'a TabNote,
+    /// 延音线的后音（品位加括号）
+    pub tie_stop: bool,
+}
+
+/// 一个和弦的品位与只挂在本音上的技巧（推弦、揉弦、进出滑音、扫弦、颤音拨弦、文字类技巧）。
+/// 跨音的击勾弦与起止配对的滑音另由 [`draw_tab_spans`] 画
+pub fn draw_tab_chord(g: &mut Node, heads: &[TabHead], fonts: &TabFonts, lw: f64, env: &Env) {
+    use dolce_model::doc::SlideKind;
+    let Some(first) = heads.first() else { return };
+    let mut text_row: Vec<&'static str> = Vec::new();
+    let mut stroke: Option<bool> = None;
+    for h in heads {
+        let (cx, cy) = (h.cx, h.cy);
+        let w = draw_fret(g, &fret_label(h.tab, h.tie_stop), cx, cy, &fonts.fret, env);
+        let right = cx + w / 2.0 + 1.0;
+        for x in techniques(h.tab) {
+            if let Some(s) = above_text(&x.kind) {
+                if !text_row.contains(&s) {
+                    text_row.push(s);
+                }
+                continue;
+            }
+            match x.kind {
+                TechKind::Bend => {
+                    let label = if x.pre == Some(true) { String::new() } else { bend_label(x.value.unwrap_or(2.0)) };
+                    draw_bend(g, right, cy, BEND_DX, -ROW0 - 2.0, &label, x.release == Some(true), &fonts.label, lw, env);
+                }
+                TechKind::Vibrato | TechKind::WideVibrato => {
+                    draw_vibrato(g, cx - 4.0, cx + 14.0, -ROW0 - 3.0, x.kind == TechKind::WideVibrato, lw);
+                }
+                TechKind::Slide => match x.slide {
+                    Some(SlideKind::InFromBelow) => draw_slide(g, cx - w / 2.0 - 9.0, cy + 4.0, cx - w / 2.0 - 2.0, cy - 1.0, lw),
+                    Some(SlideKind::InFromAbove) => draw_slide(g, cx - w / 2.0 - 9.0, cy - 4.0, cx - w / 2.0 - 2.0, cy + 1.0, lw),
+                    Some(SlideKind::OutDown) => draw_slide(g, right + 1.0, cy - 1.0, right + 8.0, cy + 4.0, lw),
+                    Some(SlideKind::OutUp) => draw_slide(g, right + 1.0, cy + 1.0, right + 8.0, cy - 4.0, lw),
+                    _ => {}
+                },
+                TechKind::StrokeDown => stroke = Some(true),
+                TechKind::StrokeUp => stroke = Some(false),
+                TechKind::TremoloPicking => {
+                    g.push(text_item(&crate::glyph("tremolo3"), Font::new("Bravura", fonts.smufl), BLACK, cx - 4.0, -ROW0 - 4.0, false, env));
+                }
+                _ => {}
+            }
+        }
+    }
+    if !text_row.is_empty() {
+        draw_text_centered(g, &text_row.join(" "), first.cx, -ROW0 - ROW_STEP, &fonts.label, env);
+    }
+    if let Some(up) = stroke {
+        use dolce_model::base::js::{max, min};
+        let x = heads.iter().fold(f64::INFINITY, |a, h| min(a, h.cx)) - 9.0;
+        let y0 = heads.iter().fold(f64::INFINITY, |a, h| min(a, h.cy)) - 5.0;
+        let y1 = heads.iter().fold(f64::NEG_INFINITY, |a, h| max(a, h.cy)) + 5.0;
+        draw_stroke(g, x, y0, y1, up, lw);
+    }
+}
+
+/// 一行谱里一个画了品位的音（跨音技巧配对用）
+#[derive(Clone)]
+pub struct SpanHead<'a> {
+    /// 时间先后（同一时刻的音相等即可，单位随调用方）
+    pub at: f64,
+    pub voice: f64,
+    pub string: f64,
+    pub fret: f64,
+    /// 品位中心
+    pub x: f64,
+    /// 品位标签宽
+    pub w: f64,
+    pub cy: f64,
+    pub tab: &'a TabNote,
+}
+
+/// 一行谱里跨音的技巧：击弦 / 勾弦的弧与字母、起止配对的滑音线。`notes` 已按 `at` 排好；配不上（跨行）就画到 `end_x`
+pub fn draw_tab_spans(g: &mut Node, notes: &[SpanHead], end_x: f64, fonts: &TabFonts, lw: f64, env: &Env) {
+    use dolce_model::doc::SlideKind;
+    for (i, a) in notes.iter().enumerate() {
+        for x in techniques(a.tab) {
+            let hp = matches!(x.kind, TechKind::HammerOn | TechKind::PullOff);
+            let paired_slide = x.kind == TechKind::Slide && matches!(x.slide, None | Some(SlideKind::Shift) | Some(SlideKind::Legato));
+            if !(hp || paired_slide) || x.span == Some(SpanType::Stop) {
+                continue;
+            }
+            // 配同声部紧接的那个和弦：同一根弦上有音取它，没有取那个和弦的第一个音（谱上弦号记错时弧也不跨出去）
+            let after = notes[i + 1..].iter().filter(|b| b.voice == a.voice && b.at > a.at);
+            let next_at = after.clone().map(|b| b.at).next();
+            let next = next_at.and_then(|t| {
+                let mut same = after.filter(|b| b.at == t);
+                let first = same.clone().next();
+                same.find(|b| b.string == a.string).or(first)
+            });
+            let (x1, cy1, f1) = match next {
+                Some(b) => (b.x - b.w / 2.0 - 1.0, b.cy, b.fret),
+                None => (end_x - 2.0, a.cy, a.fret),
+            };
+            let x0 = a.x + a.w / 2.0 + 1.0;
+            if hp {
+                let letter = x.text.clone().unwrap_or_else(|| if x.kind == TechKind::HammerOn { "H".into() } else { "P".into() });
+                let top = dolce_model::base::js::min(a.cy, cy1) - FRET_SIZE * 0.4;
+                draw_hp_arc(g, a.x, next.map_or(x1, |b| b.x), dolce_model::base::js::min(top, -ROW0 + 2.0), &letter, &fonts.label, lw, env);
+            } else {
+                // 往高品滑：线从左下到右上
+                let d = if f1 > a.fret { 3.0 } else if f1 < a.fret { -3.0 } else { 0.0 };
+                draw_slide(g, x0, a.cy + d, x1, cy1 - d, lw);
+            }
+        }
+    }
+}
+
+/// 把按 tenths 画好、还没 `update` 的一组图元整体缩放 `s` 倍：缩放直接乘进坐标、线宽与字号，不留缩放矩阵。
+/// 场景树的包围盒（`scene::build::bound` / `update`）只认平移，组上挂缩放矩阵时归一化会把子级挪错位，
+/// 所以要换尺寸的调用方（简谱的六线谱行）画完先过这一遍再挂进页面
+pub fn bake_scale(n: &mut Node, s: f64) {
+    use crate::scene::Shape;
+    n.m.mat[2] *= s;
+    n.m.mat[5] *= s;
+    match &mut n.shape {
+        Shape::Group | Shape::Item => {}
+        Shape::Path(p) => {
+            p.stroke_width *= s;
+            for seg in &mut p.segs {
+                for v in &mut seg.pts {
+                    *v *= s;
+                }
+            }
+        }
+        Shape::Line(l) => {
+            l.p0 = dolce_model::base::geom::Point::new(l.p0.x * s, l.p0.y * s);
+            l.p1 = dolce_model::base::geom::Point::new(l.p1.x * s, l.p1.y * s);
+            l.stroke_width *= s;
+        }
+        Shape::Text(t) => t.font.size *= s,
+        Shape::Smufl(sm) => sm.text.font.size *= s,
+    }
+    for ch in &mut n.k {
+        bake_scale(ch, s);
+    }
+}
+
 /// 指法图的弦距、品距（tenths）
 pub const FRAME_STRING_GAP: f64 = 7.0;
 pub const FRAME_FRET_GAP: f64 = 8.5;

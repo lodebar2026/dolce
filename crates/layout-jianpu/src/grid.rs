@@ -321,6 +321,7 @@ pub fn apply_doc_options(base: &JianpuStyle, font_sizes: &[String], margins: &[S
         st.stroke.beam *= note_k;
         st.vertical.barline_height *= note_k;
         st.vertical.slur_gap *= note_k;
+        st.vertical.tab_gap *= note_k;
         st.arc.max_height *= note_k;
         st.arc.min_height *= note_k;
         if st.arc.flat_span > 0.0 {

@@ -11,3 +11,4 @@ pub mod layers;
 pub mod band;
 pub mod reflow;
 pub mod song;
+pub mod tab;

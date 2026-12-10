@@ -171,6 +171,10 @@ pub fn paint_page(c: &mut Ctx, page: &PlacedPage, page_index: usize) -> Node {
         let span_barlines = group.voices.len() > 1;
         for voice in &group.voices {
             paint_voice(c, &mut sys, &VoiceArgs::of(voice), page_index, span_barlines);
+            if let Some(t) = &voice.tab {
+                super::tab::paint_tab(c, &mut sys, t);
+            }
+            super::tab::paint_frames(c, &mut sys, &voice.frames, voice.y);
         }
         if span_barlines {
             let sung = sung_voices(c, group.song);

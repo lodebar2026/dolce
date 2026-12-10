@@ -15,6 +15,7 @@ use crate::paginate::{paginate, PaginateSpec, SystemBlock};
 use crate::place::band::place_band;
 use crate::place::layers::{below_layer_lines, place_layers};
 use crate::place::marks::{below_arcs_bottom, place_marks};
+use crate::place::tab::{chord_frames, frame_boxes, place_frames, place_tab_row, tab_extent, tab_gap};
 use crate::place::spacing::{apply_placement, place_columns, SpacedLine};
 use crate::place::vertical::{brace_reach, group_headroom, line_ink_bottom, split_rise, voice_headroom, words_lead, GROUP_CLEAR};
 use crate::place::voice::{assign_lyrics, compute_underlines, layout_voice_line, line_end_meter, line_ends_with_forward_repeat, BeatCtx, VoiceLine};
@@ -70,6 +71,9 @@ fn hide_empty_barlines(voices: &mut [PlacedVoice], brace_from_x: f64) {
         }
     }
 }
+
+/// 六线谱行顶（技巧记号之上）离上面歌词 / 数字墨迹的空，按弦距计
+const TAB_LEAD: f64 = 1.0;
 
 struct Pre {
     pv: PlacedVoice,
@@ -196,7 +200,11 @@ pub fn layout_song(song: &LSong, m: &JianpuGrid, song_index: usize, header_botto
                     m.style.vertical.lyric_baseline,
                     digit_bottom + m.style.size.note + max(m.style.size.note * 0.4, ink_bottom - digit_bottom),
                 );
-                let band = place_band(&items, &mut marks, &mut layers, m, ink, width, instrumental);
+                let frames = if expanded { HashMap::new() } else { chord_frames(&song.song, row, &items, m) };
+                let band = place_band(&items, &mut marks, &mut layers, m, ink, width, instrumental, &frame_boxes(&frames, m));
+                let frames = place_frames(frames, &band.texts, m);
+                // 投影档不画六线谱（底色不是白的，品位白底会露出来；投影本是给唱的人看）
+                let tab = if expanded { None } else { place_tab_row(&song.song, row, &items, m, width) };
                 let pv = PlacedVoice {
                     voice: row.clone(),
                     y: 0.0,
@@ -209,6 +217,8 @@ pub fn layout_song(song: &LSong, m: &JianpuGrid, song_index: usize, header_botto
                     top: band.top,
                     text_top: band.text_top,
                     bottom: band.bottom,
+                    tab,
+                    frames,
                 };
                 pre.push(Pre { pv, ink_bottom: max(ink_bottom, band.bottom.unwrap_or(f64::NEG_INFINITY)), digit_bottom, lyric_y0, split_drop });
             }
@@ -250,6 +260,16 @@ pub fn layout_song(song: &LSong, m: &JianpuGrid, song_index: usize, header_botto
                     p.split_drop
                         + max(0.0, p.ink_bottom - p.digit_bottom)
                         + if is_last { p.digit_bottom } else { NO_LYRIC_VOICE_GAP_EM * m.style.size.note }
+                };
+                let consumed = match &mut p.pv.tab {
+                    Some(t) => {
+                        let (up, down) = tab_extent(t);
+                        // 歌词字身的下半截之下再空一点弦距
+                        let lead = if has_lyrics { m.style.size.lyric * 0.3 } else { 0.0 } + tab_gap(m) * TAB_LEAD;
+                        t.y = y + consumed + lead + up;
+                        consumed + lead + up + down
+                    }
+                    None => consumed,
                 };
                 let mut after = if is_last { m.style.vertical.system_gap } else { m.style.vertical.voice_gap };
                 if let Some(hr) = next_headroom {
@@ -445,6 +465,9 @@ fn lowest_of(page: &PlacedPage) -> f64 {
                 bottom = max(bottom, ly);
             }
             bottom = max(bottom, v.bottom.map_or(0.0, |b| v.y + b));
+            if let Some(t) = &v.tab {
+                bottom = max(bottom, t.y + tab_extent(t).1);
+            }
             for l in &v.layers {
                 if let Some(sp) = &l.split {
                     bottom = max(bottom, v.y + sp.dy.abs());
@@ -463,6 +486,9 @@ fn shift_group(g: &mut PlacedGroup, dy: f64) {
         v.y += dy;
         for ly in &mut v.lyric_y {
             *ly += dy;
+        }
+        if let Some(t) = &mut v.tab {
+            t.y += dy;
         }
     }
 }

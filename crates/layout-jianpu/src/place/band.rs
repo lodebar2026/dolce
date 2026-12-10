@@ -5,6 +5,8 @@
 //! 「这一段 x 上多高」用可求值的 `TopAt`，抬升时逐次记下位移、求值时按抬升次序逐次加上（不预先合成一个总位移，
 //! 浮点结果随累加次序，现行口径如此）。
 
+use std::collections::HashMap;
+
 use dolce_engrave::arc::{flat_hx, slur_tie, ArcKind, SlurStyle};
 use dolce_engrave::dynamics::DYNAMIC_SIZE;
 use dolce_engrave::ending::{ending_drop, ending_label_dx, label_baseline_of};
@@ -28,6 +30,7 @@ use crate::place::marks::below_arcs_bottom;
 use crate::place::sectionword::{section_word_lines, section_word_of, section_word_slot, widest_line, ChordSpan};
 use crate::place::spacing::barline_box;
 use crate::place::vertical::{artic_stack, entry_top, note_beams, note_ink_bottom, stack_top};
+use crate::place::tab::frame_gap;
 use crate::util::{max, max_of, min, min_of};
 
 /// 一个声部（或并排块上行）的上方带排完的结果
@@ -214,9 +217,11 @@ fn run_stack(boxes: &[BBox], gap: f64) -> Vec<f64> {
     (0..boxes.len()).map(|i| lift.get(&i).copied().unwrap_or(0.0)).collect()
 }
 
-/// 上方带：收集 → 堆叠 → 力度/跳转字 → 临时伴奏行 → 房号。`width` 是版心宽（字不出版心）；`below` = 器乐谱
+/// 上方带：收集 → 堆叠 → 力度/跳转字 → 临时伴奏行 → 房号。`width` 是版心宽（字不出版心）；`below` = 器乐谱。
+/// `frames`：挂在第几个符号上的和弦带指法图时，图的宽高（本引擎长度）。和弦名的避让盒往上加高一张图，
+/// 堆叠时别的记号照样让开；图本身按和弦名排定后的位置放（`place/tab.rs::place_frames`）
 #[allow(clippy::too_many_arguments)]
-pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [PlacedLayer], m: &JianpuGrid, ink: &Ink, width: f64, below: bool) -> VoiceBand {
+pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [PlacedLayer], m: &JianpuGrid, ink: &Ink, width: f64, below: bool, frames: &HashMap<usize, (f64, f64)>) -> VoiceBand {
     let nh = m.ink.note_height;
     let gap = m.style.vertical.slur_gap;
     let mut texts: Vec<PlacedText> = vec![];
@@ -228,7 +233,7 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
             continue;
         }
         let Some(sp) = lay.split.as_mut() else { continue };
-        let inner = place_band(&lay.items, &mut sp.marks, &mut [], m, ink, width, false);
+        let inner = place_band(&lay.items, &mut sp.marks, &mut [], m, ink, width, false, &HashMap::new());
         sp.band = Some(inner.texts);
         let xs = lay.items.iter().map(|it| it.x);
         let x0 = min_of(xs.clone()) - nh / 2.0;
@@ -290,6 +295,12 @@ pub fn place_band(items: &[PlacedItem], marks: &mut [PlacedMark], layers: &mut [
         let t = PlacedText { kind, at, text: chord.to_string(), face: Face::Text, size: m.style.size.chord, x, y: base, ink: r.offset(x, base), xs: None, boxed: false, bold: false };
         let (layer, bk) = if upper { (UPPER_CHORD_LAYER, "chord-upper") } else { (1.0, "chord") };
         let mut bx = BBox::new(KeyRef::Text(texts.len()), t.ink.left, t.ink.right, t.ink.top, t.ink.bottom, layer, Some(0.0), bk);
+        if let Some(&(w, h)) = frames.get(&at).filter(|_| !upper) {
+            let cx = (t.ink.left + t.ink.right) / 2.0;
+            bx.x0 = min(bx.x0, cx - w / 2.0);
+            bx.x1 = max(bx.x1, cx + w / 2.0);
+            bx.top -= h + frame_gap(m);
+        }
         bx.spread = Some(bk);
         if dy != 0.0 {
             bx.skip_kinds = LOWER_ROW.to_vec();

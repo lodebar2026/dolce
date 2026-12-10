@@ -112,6 +112,45 @@ pub struct PlacedVoice {
     pub top: f64,
     pub text_top: Option<f64>,
     pub bottom: Option<f64>,
+    /// 吉他谱声部下方的六线谱行（`place/tab.rs`）
+    pub tab: Option<PlacedTab>,
+    /// 和弦名上方的指法图
+    pub frames: Vec<PlacedFrame>,
+}
+
+/// 一张和弦指法图：横向中心与图底（最下一道品线），相对声部基线、行坐标系
+#[derive(Clone, Debug)]
+pub struct PlacedFrame {
+    pub cx: f64,
+    pub bottom: f64,
+    pub frame: dolce_model::ChordFrame,
+}
+
+/// 一行六线谱。横向是行坐标系（同 `PlacedItem.x`），纵向 `y` 是第 1 弦（顶线）的页坐标；
+/// 品位与技巧按 tenths 口径画好后整体乘 `scale`
+#[derive(Clone, Debug)]
+pub struct PlacedTab {
+    pub y: f64,
+    pub lines: usize,
+    /// 本引擎长度 ÷ tenths
+    pub scale: f64,
+    /// 弦线右端（弦线从版心左缘起）
+    pub x1: f64,
+    /// 小节线的 x
+    pub bars: Vec<f64>,
+    pub chords: Vec<TabChordAt>,
+    /// 顶线之上技巧记号占的高（本引擎长度，正数）
+    pub above: f64,
+}
+
+/// 六线谱行上的一个和弦：落在简谱数字正下方
+#[derive(Clone, Debug)]
+pub struct TabChordAt {
+    pub x: f64,
+    pub id: Option<i64>,
+    pub voice: f64,
+    /// 各音的弦品与是否延音线后音
+    pub notes: Vec<(dolce_model::TabNote, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

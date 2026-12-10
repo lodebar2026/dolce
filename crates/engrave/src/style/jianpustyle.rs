@@ -148,6 +148,9 @@ pub struct JpVertical {
     pub staff_bottom: f64,
     /// 小节线高（原样文档）
     pub barline_height: f64,
+    /// 吉他谱声部下方六线谱行的弦距。0 = 按音符字号推
+    #[serde(default)]
+    pub tab_gap: f64,
 }
 
 /// 弧高的口径是贝塞尔控制点高（弧顶 ≈ 0.75 × 它 × heightScale）。
@@ -183,6 +186,9 @@ pub struct JpLook {
     pub even_justify: Option<bool>,
     pub no_intro: bool,
     pub chord_plain: bool,
+    /// 和弦名上方画指法图（和弦带指法数据时）
+    #[serde(default = "yes")]
+    pub chord_frame: bool,
     /// `before` / `after`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accidental_side: Option<String>,
@@ -227,4 +233,8 @@ pub struct JianpuStyle {
     pub spacing: JpSpacing,
     pub look: JpLook,
     pub page: JpPage,
+}
+
+fn yes() -> bool {
+    true
 }

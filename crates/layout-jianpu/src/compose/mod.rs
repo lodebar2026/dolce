@@ -15,6 +15,7 @@ pub mod lyric;
 pub mod marks;
 pub mod note;
 pub mod page;
+pub mod tab;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -102,6 +103,8 @@ enum PassOut {
 
 /// 排一份文档并生成全部页面
 pub fn layout_jianpu<'e>(source: &ScoreDoc, cfg: &JianpuConfig, env: &'e Env<'e>) -> JianpuLayout {
+    let fingered = crate::place::tab::fingered(source);
+    let source = fingered.as_ref().unwrap_or(source);
     let mut cur: Cow<ScoreDoc> = Cow::Borrowed(source);
     // 重断行之前的那份（左缘让位时退回它重断）
     let mut reflow_source: Option<Cow<ScoreDoc>> = None;
