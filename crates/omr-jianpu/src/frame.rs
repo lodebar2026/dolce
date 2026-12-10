@@ -354,6 +354,9 @@ fn find_rows_at(ink: &Ink, num_h: f64, ocr: &CachedOcr, known: bool) -> Vec<RowF
             row.cells.retain(|c| c.x0 as f64 >= lo && c.x1 as f64 <= hi);
         }
         drop_aside(&mut row);
+        // 页框竖边切出的格先拿掉，再论这排收不收：整页带边框时，页眉里「C 4/4 ♩=86」这种排读得出几个数字，
+        // 行首又贴着页框左边——那一截当了「小节线」，整排就被收成谱行（祝愿歌：多出一行「0 4 1' 4 1」、速度与词曲也读丢）
+        drop_frame_cells(ink, std::slice::from_mut(&mut row));
         let nd = row.digits().count();
         // 与已收的行带叠着的是同一行：扫描糊的小字一行数字的纵向中心散开、聚成上下错开的两排，先收的那排可能只有几个数（青年诗歌 198
         // 第 2 行先收下 4 格、同排 12 格的被丢）。数字格多出一半以上的才顶替，否则照旧丢
@@ -425,7 +428,6 @@ fn find_rows_at(ink: &Ink, num_h: f64, ocr: &CachedOcr, known: bool) -> Vec<RowF
     rows.sort_by(|a, b| a.band.top0.total_cmp(&b.band.top0));
     settle_high_dashes(&mut rows);
     settle_dots(&mut rows);
-    drop_frame_cells(ink, &mut rows);
     settle_bars(ink, &mut rows);
     drop_bracket_cells(ink, &mut rows);
     rows
