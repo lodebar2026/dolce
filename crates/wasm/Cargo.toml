@@ -8,6 +8,11 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["gp"]
+# Guitar Pro 读入（含 zip 解压），见 scripts/build-wasm.mjs 里量过的体积
+gp = ["dolce-model/gp"]
+
 [dependencies]
 dolce-engrave = { workspace = true }
 dolce-layout = { workspace = true }

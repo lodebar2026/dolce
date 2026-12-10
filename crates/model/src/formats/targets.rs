@@ -40,6 +40,9 @@ pub fn message_zh(key: &str) -> Cow<'_, str> {
         "noLines" | "err.noLines" => "没有可写出的曲行",
         "err.noSong" => "这份文档里没有曲子",
         "err.xmlParse" => "MusicXML 无法解析",
+        "gp.invalid" => "不是能读的 Guitar Pro 文件",
+        "gp.limit" => "Guitar Pro 文件太大",
+        "gp.empty" => "Guitar Pro 文件里没有能转的音轨",
         _ => return Cow::Borrowed(key),
     })
 }

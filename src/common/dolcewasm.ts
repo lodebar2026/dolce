@@ -221,6 +221,8 @@ export interface DolceWasm {
   jlyWholeToDuration(whole: number): string;
   /** `{ doc, warnings: Msg[] }` / `{ error: Msg }` */
   midiImport(bytes: Uint8Array, title: string, opts: string): string;
+  /** Guitar Pro → `{ doc, warnings: Msg[] }` / `{ error: Msg }` */
+  gpImport(bytes: Uint8Array, title: string): string;
 
   // 识别结果建模（crates/omr-core/src/todoc）：入参是 `RecognizedScore` 的 JSON
   /** `{ doc, numOf: [元素 id, 拍平后的音符下标][] }` */

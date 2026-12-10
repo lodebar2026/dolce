@@ -10,6 +10,8 @@ pub mod jcxcodec;
 pub mod abc;
 pub mod capability;
 pub mod fanqie;
+#[cfg(feature = "gp")]
+pub mod gp;
 pub mod jpw;
 pub mod jly;
 pub mod midi;

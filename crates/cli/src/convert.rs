@@ -4,7 +4,7 @@
 //! 复用编辑器同一套 Rust crate（模型、格式、播放、排版、导出），自包含、不依赖 Node。
 
 use std::collections::HashSet;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -23,6 +23,7 @@ use dolce_model::formats::jcxcodec::decode_jcx;
 use dolce_model::formats::jly::fromjly::parse_jly;
 use dolce_model::formats::jpw::file::JpwFile;
 use dolce_model::formats::jpw::read::jpw_to_score_doc;
+use dolce_model::formats::gp::{gp_to_score_doc, zip::read_zip_entries};
 use dolce_model::formats::midi::import::{midi_to_score_doc, MidiGrid, MidiImportOptions};
 use dolce_model::formats::targets::{message_zh, OUT_FORMATS};
 use dolce_model::doc::ScoreDoc;
@@ -61,7 +62,7 @@ pub fn usage() -> String {
         .join("、");
     format!(
         "  dolce convert <输入…|目录…> [-f 格式] [-o 输出] [选项…]
-      格式转换、MIDI 导出与排版导出（支持 .123 / .abc / .jcx / .jpwabc / .jps / .jly / .musicxml / .mxl / .mid）
+      格式转换、MIDI 导出与排版导出（支持 .123 / .abc / .jcx / .jpwabc / .jps / .jly / .musicxml / .mxl / .mid / .gp .gpx .gp5 .gp4 .gp3）
       格式（-f / --format，未指定时可从 -o 扩展名推断）：
         谱面：{text_list}
         音频：midi / mid（标准 MIDI，按演唱顺序展开、默认带声部名与逐遍歌词）
@@ -92,6 +93,8 @@ pub enum InFormat {
     MusicXml,
     Mxl,
     Midi,
+    /// Guitar Pro（GP3/4/5 二进制、GP6 .gpx、GP7/8 .gp，按文件头认）
+    Gp,
 }
 
 impl InFormat {
@@ -108,6 +111,7 @@ impl InFormat {
             "musicxml" | "xml" => Some(Self::MusicXml),
             "mxl" => Some(Self::Mxl),
             "mid" | "midi" => Some(Self::Midi),
+            "gp" | "gpx" | "gp5" | "gp4" | "gp3" | "guitarpro" => Some(Self::Gp),
             _ => None,
         }
     }
@@ -119,7 +123,7 @@ impl InFormat {
 
     /// 是不是五线谱 / 绝对音高形状的源（决定 `--view=auto` 与 MIDI 展开口径）
     fn is_staff_source(self) -> bool {
-        matches!(self, Self::MusicXml | Self::Mxl | Self::Midi)
+        matches!(self, Self::MusicXml | Self::Mxl | Self::Midi | Self::Gp)
     }
 }
 
@@ -445,69 +449,6 @@ fn parse_mxl_rootfile(container_xml: &str) -> Option<String> {
     None
 }
 
-/// 轻量 ZIP 读取（支持 Stored=0 与 Deflate=8，只用于 .mxl）
-fn read_zip_entries(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let u16le = |off: usize| -> Result<u16, String> {
-        let b: [u8; 2] = data.get(off..off + 2).ok_or("ZIP 文件截断")?.try_into().unwrap();
-        Ok(u16::from_le_bytes(b))
-    };
-    let u32le = |off: usize| -> Result<u32, String> {
-        let b: [u8; 4] = data.get(off..off + 4).ok_or("ZIP 文件截断")?.try_into().unwrap();
-        Ok(u32::from_le_bytes(b))
-    };
-
-    if data.len() < 22 {
-        return Err("不是有效的 .mxl（ZIP 文件过短）".into());
-    }
-    let min_eocd = data.len().saturating_sub(22 + 65535);
-    let eocd = (min_eocd..=data.len() - 22)
-        .rev()
-        .find(|&i| data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
-        .ok_or("不是有效的 .mxl（找不到 ZIP 目录尾）")?;
-    let total = u16le(eocd + 10)? as usize;
-    let cd_off = u32le(eocd + 16)? as usize;
-
-    let mut pos = cd_off;
-    let mut out = Vec::with_capacity(total);
-    for _ in 0..total {
-        if data.get(pos..pos + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
-            return Err("ZIP 中央目录损坏".into());
-        }
-        let method = u16le(pos + 10)?;
-        let comp_size = u32le(pos + 20)? as usize;
-        let name_len = u16le(pos + 28)? as usize;
-        let extra_len = u16le(pos + 30)? as usize;
-        let comment_len = u16le(pos + 32)? as usize;
-        let local_off = u32le(pos + 42)? as usize;
-        let name_bytes = data.get(pos + 46..pos + 46 + name_len).ok_or("ZIP 文件名越界")?;
-        let name = String::from_utf8_lossy(name_bytes).into_owned();
-        pos += 46 + name_len + extra_len + comment_len;
-
-        if name.ends_with('/') {
-            continue;
-        }
-        if data.get(local_off..local_off + 4) != Some(&[0x50, 0x4b, 0x03, 0x04]) {
-            return Err(format!("ZIP 本地文件头损坏（{name}）"));
-        }
-        let l_name_len = u16le(local_off + 26)? as usize;
-        let l_extra_len = u16le(local_off + 28)? as usize;
-        let start = local_off + 30 + l_name_len + l_extra_len;
-        let comp = data.get(start..start + comp_size).ok_or("ZIP 数据段越界")?;
-        let raw = match method {
-            0 => comp.to_vec(),
-            8 => {
-                let mut dec = flate2::read::DeflateDecoder::new(comp);
-                let mut buf = Vec::new();
-                dec.read_to_end(&mut buf).map_err(|e| format!("解压 .mxl 里的 {name} 失败：{e}"))?;
-                buf
-            }
-            m => return Err(format!(".mxl 里的 {name} 使用了不支持的压缩方式 {m}")),
-        };
-        out.push((name, raw));
-    }
-    Ok(out)
-}
-
 fn load_input(path: &Path, forced: Option<InFormat>, midi_grid: MidiGrid) -> Result<LoadedDoc, String> {
     let format = forced
         .or_else(|| InFormat::from_path(path))
@@ -570,6 +511,10 @@ fn load_bytes(bytes: &[u8], format: InFormat, title_hint: &str, midi_grid: MidiG
         InFormat::Midi => {
             let opts = MidiImportOptions { grid: midi_grid, fifths: None, beats: None, beat_type: None };
             let res = midi_to_score_doc(bytes, title_hint, &opts).map_err(|m| format!("导入 MIDI 失败：{}", message_zh(&m.key)))?;
+            Ok(LoadedDoc { format, doc: res.doc, surface: None, raw_xml: None })
+        }
+        InFormat::Gp => {
+            let res = gp_to_score_doc(bytes, title_hint).map_err(|m| format!("导入 Guitar Pro 失败：{}", message_zh(&m.key)))?;
             Ok(LoadedDoc { format, doc: res.doc, surface: None, raw_xml: None })
         }
     }

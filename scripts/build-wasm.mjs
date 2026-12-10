@@ -96,6 +96,8 @@ function buildOmr() {
 
 /** 模型 / 格式 / 排版的 wasm：dolce_wasm 与按需载入的 dolce_jcx_wasm、dolce_export_wasm 三份（不用 SIMD 特性），共用自己的 target 目录；
  *  只看非识别 crate（除命令行与开发工具）、它引的那几个识别 crate（识别共用底层 omr-core，含识别结果建模 todoc）与锁文件、本脚本的修改时间。`--target web` 的胶水在 Node 里也能用（门面调 `initSync` 读文件）。 */
+/* Guitar Pro 读入（dolce-wasm 的 `gp` 特性，含 zip 解压）并在 dolce_wasm 里、不像 .jcx 单出一份：2026-12-10 量过
+ * 只多 179 KB（gzip +67 KB、brotli +49 KB，约 2%）；它建模要调整套模型（拼写、声部、简谱度数），单出一份得再带一套模型，反而更大。 */
 /** dolce-wasm 依赖的识别 crate（目录名）；不进 wasm 的非识别 crate */
 const DOLCE_OMR_DEPS = ["omr-core"];
 const DOLCE_SKIP = ["dolce-cli", "dolce-dev", "cli", "dev"];

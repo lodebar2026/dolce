@@ -4,7 +4,7 @@ import { recordMeasure, setMeasureBackend } from "./common/measure";
 import { browserMeasure, ensureFontsReady } from "./common/measure.browser";
 import { asset } from "./common/asset";
 import { App, type ViewMode } from "./editor/app";
-import { IMAGE_EXT, IMAGE_ACCEPT, byFileName, isDocFile, isImageFile, isMidiFile } from "./common/filetypes";
+import { IMAGE_EXT, IMAGE_ACCEPT, byFileName, isDocFile, isImageFile, isConvertedFile } from "./common/filetypes";
 import { showOptionsDialog, showHanConvDialog, showSingDialog } from "./editor/dialogs";
 import { showPartsPanel } from "./editor/parts";
 import { showExportDialog, showSaveAsDialog } from "./editor/export";
@@ -508,8 +508,8 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
         }
         if (!isDocFile(path)) return;
         const bytes = await readFile(path);
-        if (isMidiFile(path)) {
-          if (await app.openMidi(bytes, path)) hooks.onOpened();
+        if (isConvertedFile(path)) {
+          if (await app.openConverted(bytes, path)) hooks.onOpened();
           return;
         }
         app.importBytes(bytes, path);
@@ -557,8 +557,8 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
       }
       // 与 Tauri 分支同一套白名单：以前这里不判，拖进任意文件都会试着导入。
       if (!isDocFile(file.name)) return;
-      if (isMidiFile(file.name)) {
-        if (await app.openMidi(buf, file.name)) hooks.onOpened();
+      if (isConvertedFile(file.name)) {
+        if (await app.openConverted(buf, file.name)) hooks.onOpened();
         return;
       }
       app.importBytes(buf, file.name);

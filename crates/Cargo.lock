@@ -643,6 +643,7 @@ version = "0.9.0"
 dependencies = [
  "encoding_rs",
  "indexmap",
+ "miniz_oxide 0.8.9",
  "regex",
  "serde",
  "serde_json",

@@ -232,6 +232,18 @@ pub fn midi_import(bytes: &[u8], title: &str, opts: &str) -> Result<String, JsVa
     })
 }
 
+// ───────────────────────── Guitar Pro 导入 ─────────────────────────
+
+/// Guitar Pro（GP3/4/5、.gpx、.gp）→ `ScoreDoc`：`{ doc, warnings: Msg[] }`，读不出 / 太大回 `{ error: Msg }`
+#[cfg(feature = "gp")]
+#[wasm_bindgen(js_name = gpImport)]
+pub fn gp_import(bytes: &[u8], title: &str) -> String {
+    match dolce_model::formats::gp::gp_to_score_doc(bytes, title) {
+        Ok(r) => to_json(&r),
+        Err(m) => to_json(&json!({ "error": m })),
+    }
+}
+
 // ───────────────────────── 重排写回原文 ─────────────────────────
 
 /// 文本谱按乐句 / 每行 n 小节重排（`relayoutFanqieText`）：`plans` 是逐首的新行（`planLines` 的结果，`null` = 这首不动）

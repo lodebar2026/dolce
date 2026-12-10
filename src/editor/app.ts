@@ -27,7 +27,7 @@ import type { JpwMeta, JpwRange } from "../omr/types";
 import { loadConverter, type HanDirection } from "../common/hanconv";
 import { convertScoreDoc, convertSourceText, detectHanDirection } from "../model/hanconv";
 import { isTauriRuntime } from "./fileio";
-import { isProjectFile } from "../common/filetypes";
+import { isMidiFile, isProjectFile } from "../common/filetypes";
 import { ensureJcx, jcxReady } from "../common/jcx";
 import { diffRegion } from "../common/lines";
 import type { Draft } from "./autosave";
@@ -82,6 +82,7 @@ export type { OmrFormat } from "../omr";
 export type { PaperEngine, PaperChoice } from "./stylestate";
 import type { PaperChoice } from "./stylestate";
 import { openMidi } from "./midi-import";
+import { openGp } from "./gp-import";
 
 /** 谱面区的四档排版模式。见 `App.setViewModeButtons` 的注释：这是两组正交状态的组合。 */
 export type ViewMode = JianpuLayoutMode | "staff" | "mixed";
@@ -188,9 +189,9 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     await this.promptMusicXmlImport(notes);
   }
 
-  /** 打开 MIDI（FileHost / 拖入）：量化成谱后按打开 MusicXML 落地（`midi-import.ts`）。 */
-  openMidi(bytes: Uint8Array, path: string): Promise<boolean> {
-    return openMidi(this, bytes, path);
+  /** 打开 MIDI / Guitar Pro（FileHost / 拖入）：转成谱后按打开 MusicXML 落地（`midi-import.ts` / `gp-import.ts`）。 */
+  openConverted(bytes: Uint8Array, path: string): Promise<boolean> {
+    return isMidiFile(path) ? openMidi(this, bytes, path) : openGp(this, bytes, path);
   }
 
   /** 简谱档换纸（「长图」也是其中一档）。 */
