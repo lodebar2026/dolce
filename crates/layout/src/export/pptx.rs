@@ -1,5 +1,5 @@
 //! 场景 → `.pptx`（编辑器 `src/editor/pptxexport.ts` 经 dolce-export-wasm 调）：页面树的叶子逐个变成 DrawingML 形状——文字成文本框、线与路径成 `custGeom` 自由曲线、
-//! SMuFL 字按 Bravura 轮廓**转曲**（PPT 里不能指望装了 Bravura）；OOXML 手写、zip 自己打。
+//! SMuFL 字按 Bravura 轮廓**转曲**（PPT 里不能指望装了 Bravura）；OOXML 手写、zip 用模型层的 `write_zip`（与 .gp 写出共用）。
 //!
 //! 坐标不走矩阵累积：叶子的绝对位置是自己与各级祖先的平移之和（缩放只取叶子自己的 `scaleY` 乘字号）。
 //!
@@ -12,10 +12,10 @@
 //! 文本框高 = 字体的 descent − ascent（排版那份度量，宿主按 [`FontMetric`] 表给；只定框顶，框底不随它）。
 
 use std::collections::HashMap;
-use std::io::Write;
 
 use dolce_engrave::scene::{Node, Page, PathOp, PathSeg, Role, Shape};
 use dolce_engrave::text::Font;
+use dolce_model::formats::gp::zip::write_zip as zip;
 use serde::Deserialize;
 
 use crate::export::fonts::Face;
@@ -503,56 +503,6 @@ fn deck(slides: Vec<String>, w: i64, h: i64) -> Vec<(String, String)> {
         files.push((format!("ppt/slides/_rels/slide{}.xml.rels", i + 1), rels(&[("rId1".into(), "slideLayout", "../slideLayouts/slideLayout1.xml".into())])));
     }
     files
-}
-
-/// 最简 zip：每项 deflate、无 zip64（一份片子远不到 4 GB）；时间戳固定 1980-01-01，同样的料出同样的字节
-pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for (name, data) in files {
-        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-        enc.write_all(data).expect("写内存");
-        let comp = enc.finish().expect("写内存");
-        let crc = crc32fast::hash(data);
-        let off = out.len() as u32;
-        let head = |sig: u32, central: bool| {
-            let mut h = Vec::new();
-            h.extend_from_slice(&sig.to_le_bytes());
-            if central {
-                h.extend_from_slice(&20u16.to_le_bytes()); // 写出版本
-            }
-            h.extend_from_slice(&20u16.to_le_bytes()); // 需要版本
-            h.extend_from_slice(&0x0800u16.to_le_bytes()); // 名字是 UTF-8
-            h.extend_from_slice(&8u16.to_le_bytes()); // deflate
-            h.extend_from_slice(&0u16.to_le_bytes()); // 时间
-            h.extend_from_slice(&0x21u16.to_le_bytes()); // 日期 1980-01-01
-            h.extend_from_slice(&crc.to_le_bytes());
-            h.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-            h.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            h.extend_from_slice(&0u16.to_le_bytes()); // 扩展长
-            if central {
-                h.extend_from_slice(&[0; 6]); // 注释长、盘号、内部属性
-                h.extend_from_slice(&0u32.to_le_bytes()); // 外部属性
-                h.extend_from_slice(&off.to_le_bytes());
-            }
-            h.extend_from_slice(name.as_bytes());
-            h
-        };
-        out.extend(head(0x04034b50, false));
-        out.extend_from_slice(&comp);
-        central.extend(head(0x02014b50, true));
-    }
-    let cd_off = out.len() as u32;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
-    out.extend_from_slice(&[0; 4]); // 盘号
-    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
-    out.extend_from_slice(&cd_off.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
 }
 
 /// 各页的幻灯片 XML

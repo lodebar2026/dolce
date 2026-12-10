@@ -186,6 +186,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             Some(decode_lyrics_bytes(&b))
         }
     };
+    if o.format.is_binary() && o.out.is_none() {
+        return Err(format!("写 {} 需要用 -o 指定输出", o.format.id()));
+    }
     // -o 是目录（多个输入、给了目录，或路径本身就是已存在的目录）时逐个写文件，否则当单个输出文件
     let out_is_dir = o.out.as_ref().is_some_and(|out| o.inputs.len() > 1 || any_dir || out.is_dir());
     // 输出目录（或单个输出文件的上级目录）不存在就建

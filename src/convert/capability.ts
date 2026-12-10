@@ -121,7 +121,7 @@ export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
 };
 
 /** 目标格式。文本谱两种方言各算一种（装得下的不一样：番茄没有页眉页脚与版面指令字段）。 */
-export type TargetFormat = "123" | "abc" | "jpwabc" | "tomato" | "shige" | "jly" | "jcx" | "musicxml";
+export type TargetFormat = "123" | "abc" | "jpwabc" | "tomato" | "shige" | "jly" | "jcx" | "musicxml" | "gp5" | "gp";
 
 /** 丢失清单里给人看的格式名。 */
 export const TARGET_LABEL: Readonly<Record<TargetFormat, string>> = {
@@ -133,6 +133,8 @@ export const TARGET_LABEL: Readonly<Record<TargetFormat, string>> = {
   jly: "jianpu-ly",
   jcx: "Muse 简谱",
   musicxml: "MusicXML",
+  gp5: "Guitar Pro 5",
+  gp: "Guitar Pro 7",
 };
 
 const TARGETS = Object.keys(TARGET_LABEL) as TargetFormat[];

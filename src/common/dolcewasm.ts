@@ -223,6 +223,8 @@ export interface DolceWasm {
   midiImport(bytes: Uint8Array, title: string, opts: string): string;
   /** Guitar Pro → `{ doc, warnings: Msg[] }` / `{ error: Msg }` */
   gpImport(bytes: Uint8Array, title: string): string;
+  /** `ScoreDoc` JSON → Guitar Pro（`target`：`gp5` / `gp`）：`[字节, 提示 Msg[] 的 JSON]`；写不出抛 `Msg` 的 JSON */
+  gpExport(doc: string, target: string): [Uint8Array, string];
 
   // 识别结果建模（crates/omr-core/src/todoc）：入参是 `RecognizedScore` 的 JSON
   /** `{ doc, numOf: [元素 id, 拍平后的音符下标][] }` */

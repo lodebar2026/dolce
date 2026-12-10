@@ -8,7 +8,8 @@ import { isTauriRuntime, saveBytes } from "./fileio";
 import { DOC_EXT, acceptAttr, isConvertedFile, isProjectFile } from "../common/filetypes";
 import { clearDraft, loadDraft, saveDraft, type Draft } from "./autosave";
 import { formatOf, type DocFormatId, type FormatAdapter } from "./formats";
-import { describeLosses, planSave } from "../convert/capability";
+import { describeLosses, planSave, TARGET_LABEL } from "../convert/capability";
+import { scoreDocToGp, type GpTarget } from "./gp-import";
 import { packProject, PROJECT_EXT, type ProjectSnapshot } from "./omrproject";
 import { clearLastFile, loadLastFile, saveLastFile } from "./settings";
 import { targetSpec, type ConvertTarget } from "../convert/targets";
@@ -178,6 +179,25 @@ export class FileSession {
     if (!dest) return;
     const warn = adapter.encodeWarning?.(text);
     this.host.setStatus(t("status.savedAs", { format: targetLabel(target), ext: adapter.defaultExt }) + (warn ? `；${warn}` : ""));
+  }
+
+  /** 另存为 Guitar Pro（二进制，编辑器里仍是原文档）：先列装不下的、确认后写；写时略去的（多余声部、连音…）报在状态栏。 */
+  async saveAsGp(target: GpTarget): Promise<void> {
+    const doc = this.host.scoreDoc();
+    if (!doc) {
+      this.host.setStatus(t("status.saveAsUnsupported", { target: TARGET_LABEL[target] }));
+      return;
+    }
+    const losses = planSave(doc, target);
+    if (losses.length) {
+      const ok = await showConfirmDialog(t("saveAs.lossTitle"), describeLosses(target, losses));
+      if (!ok) return;
+    }
+    const ext = target === "gp5" ? ".gp5" : ".gp";
+    const { bytes, warnings } = scoreDocToGp(doc, target);
+    const dest = await saveBytes(bytes, (this.host.documentTitle() || t("file.untitled")) + ext);
+    if (!dest) return;
+    this.host.setStatus([t("status.savedAs", { format: TARGET_LABEL[target], ext }), ...warnings].join("；"));
   }
 
   // ---------------- 自动保存与崩溃恢复（`autosave.ts`） ----------------

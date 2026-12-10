@@ -1,7 +1,9 @@
-//! 轻量 zip 读取：.gp（GP7/8）与 .mxl（压缩 MusicXML）共用。
+//! 轻量 zip 读写：读 .gp（GP7/8）与 .mxl（压缩 MusicXML）；写 .gp 与 PPTX（`dolce-layout` 的导出）。
 //!
-//! 只认「不压缩」（0）与 deflate（8）两种方式，按文件尾的中央目录找各条目（本地头里的长度可能是 0，不可信）。
+//! 读：只认「不压缩」（0）与 deflate（8）两种方式，按文件尾的中央目录找各条目（本地头里的长度可能是 0，不可信）。
 //! 解 deflate 用纯 Rust 的 `miniz_oxide`（能编 wasm），每条解开后限 [`MAX_ENTRY`] 字节，防压缩炸弹。
+//!
+//! 写：见 [`write_zip`]。
 
 /// 单个条目解开后的上限
 pub const MAX_ENTRY: usize = 64 * 1024 * 1024;
@@ -70,6 +72,55 @@ pub fn read_zip_entries(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(out)
 }
 
+/// 最简 zip：每项 deflate（压缩级别 6）、无 zip64（几份乐谱、一份片子远不到 4 GB）；
+/// 时间戳固定 1980-01-01，同样的料出同样的字节
+pub fn write_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in files {
+        let comp = miniz_oxide::deflate::compress_to_vec(data, 6);
+        let crc = crc32fast::hash(data);
+        let off = out.len() as u32;
+        let head = |sig: u32, central: bool| {
+            let mut h = Vec::new();
+            h.extend_from_slice(&sig.to_le_bytes());
+            if central {
+                h.extend_from_slice(&20u16.to_le_bytes()); // 写出版本
+            }
+            h.extend_from_slice(&20u16.to_le_bytes()); // 需要版本
+            h.extend_from_slice(&0x0800u16.to_le_bytes()); // 名字是 UTF-8
+            h.extend_from_slice(&8u16.to_le_bytes()); // deflate
+            h.extend_from_slice(&0u16.to_le_bytes()); // 时间
+            h.extend_from_slice(&0x21u16.to_le_bytes()); // 日期 1980-01-01
+            h.extend_from_slice(&crc.to_le_bytes());
+            h.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+            h.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes()); // 扩展长
+            if central {
+                h.extend_from_slice(&[0; 6]); // 注释长、盘号、内部属性
+                h.extend_from_slice(&0u32.to_le_bytes()); // 外部属性
+                h.extend_from_slice(&off.to_le_bytes());
+            }
+            h.extend_from_slice(name.as_bytes());
+            h
+        };
+        out.extend(head(0x04034b50, false));
+        out.extend_from_slice(&comp);
+        central.extend(head(0x02014b50, true));
+    }
+    let cd_off = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]); // 盘号
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_off.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -107,5 +158,11 @@ pub(crate) mod tests {
         assert!(is_zip(&z));
         let e = read_zip_entries(&z).unwrap();
         assert_eq!(e, vec![("Content/score.gpif".to_string(), b"<GPIF/>".to_vec())]);
+    }
+
+    #[test]
+    fn write_then_read() {
+        let files = vec![("VERSION".to_string(), b"7.0".to_vec()), ("Content/score.gpif".to_string(), "<GPIF>谱</GPIF>".repeat(50).into_bytes())];
+        assert_eq!(read_zip_entries(&write_zip(&files)).unwrap(), files);
     }
 }

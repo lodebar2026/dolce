@@ -17,7 +17,7 @@ use crate::formats::jly::emit_jly;
 use crate::formats::jpw::input::emit_jpwabc;
 
 /// 顺序即帮助里列的顺序
-pub const OUT_FORMATS: [TargetFormat; 8] = [
+pub const OUT_FORMATS: [TargetFormat; 10] = [
     TargetFormat::MusicXml,
     TargetFormat::J123,
     TargetFormat::Jpwabc,
@@ -26,6 +26,8 @@ pub const OUT_FORMATS: [TargetFormat; 8] = [
     TargetFormat::Shige,
     TargetFormat::Jly,
     TargetFormat::Jcx,
+    TargetFormat::Gp5,
+    TargetFormat::Gp,
 ];
 
 /// 写成一种格式的结果：原文（写 stdout 用）与落盘字节
@@ -43,6 +45,14 @@ pub fn message_zh(key: &str) -> Cow<'_, str> {
         "gp.invalid" => "不是能读的 Guitar Pro 文件",
         "gp.limit" => "Guitar Pro 文件太大",
         "gp.empty" => "Guitar Pro 文件里没有能转的音轨",
+        "gp.binary" => "Guitar Pro 是二进制格式，只能写成文件",
+        "gp.unavailable" => "这一版没有带 Guitar Pro 写出",
+        "gp.onlyFirstSong" => "Guitar Pro 只写了第一首",
+        "gp.drumsSkipped" => "打击乐声部没有写进 Guitar Pro",
+        "gp.voicesDropped" => "超出 Guitar Pro 声部数（GP5 每小节 2 个、GP7 4 个）的声部没有写",
+        "gp.tupletDropped" => "GP5 写不下的连音按不带连音写了（时值会差）",
+        "gp.unreachable" => "有比最低空弦还低的音，没有写进 Guitar Pro",
+        "gp.versesDropped" => "Guitar Pro 只写得下前 5 段歌词",
         _ => return Cow::Borrowed(key),
     })
 }
@@ -58,6 +68,8 @@ impl TargetFormat {
             TargetFormat::Jly => "jly",
             TargetFormat::Jcx => "jcx",
             TargetFormat::MusicXml => "musicxml",
+            TargetFormat::Gp5 => "gp5",
+            TargetFormat::Gp => "gp",
         }
     }
 
@@ -72,6 +84,8 @@ impl TargetFormat {
             TargetFormat::Jly => "jianpu-ly 文本（.jly）",
             TargetFormat::Jcx => "Muse 简谱（.jcx）",
             TargetFormat::MusicXml => "MusicXML",
+            TargetFormat::Gp5 => "Guitar Pro 5（.gp5）",
+            TargetFormat::Gp => "Guitar Pro 7（.gp）",
         }
     }
 
@@ -85,7 +99,14 @@ impl TargetFormat {
             TargetFormat::Jly => ".jly",
             TargetFormat::Jcx => ".jcx",
             TargetFormat::MusicXml => ".musicxml",
+            TargetFormat::Gp5 => ".gp5",
+            TargetFormat::Gp => ".gp",
         }
+    }
+
+    /// 二进制格式（Guitar Pro）：没有原文，只能落盘
+    pub fn is_binary(self) -> bool {
+        matches!(self, TargetFormat::Gp5 | TargetFormat::Gp)
     }
 
     /// 写成文本。`surface`：MusicXML 读进来的表层（123 / ABC 把纸写成 `I:meta page …`，转过去再打开纸不丢）。
@@ -100,6 +121,7 @@ impl TargetFormat {
             TargetFormat::Jly => emit_jly(doc)?.text,
             TargetFormat::Jcx => emit_jcx(doc),
             TargetFormat::MusicXml => score_doc_to_music_xml(doc, surface, &ToXmlOptions::default()).map_err(|e| e.key)?,
+            TargetFormat::Gp5 | TargetFormat::Gp => return Err("gp.binary".into()),
         })
     }
 
@@ -117,10 +139,26 @@ impl TargetFormat {
         Encoded { text, bytes }
     }
 
-    /// 写成文本再编码
+    /// 写成文本再编码；二进制格式直接出字节（`text` 空）
     pub fn write(self, doc: &ScoreDoc, surface: Option<&Surface>) -> Result<Encoded, String> {
+        if self.is_binary() {
+            return write_gp(self, doc).map(|(bytes, _)| Encoded { text: String::new(), bytes });
+        }
         self.emit(doc, surface).map(|t| self.encode(t))
     }
+}
+
+/// Guitar Pro 写出：字节 + 提示键
+#[cfg(feature = "gp")]
+pub fn write_gp(target: TargetFormat, doc: &ScoreDoc) -> Result<(Vec<u8>, Vec<String>), String> {
+    use crate::formats::gp::{score_doc_to_gp, GpOut};
+    let out = if target == TargetFormat::Gp5 { GpOut::Gp5 } else { GpOut::Gp };
+    score_doc_to_gp(doc, out).map(|(b, w)| (b, w.into_iter().map(|m| m.key).collect())).map_err(|m| m.key)
+}
+
+#[cfg(not(feature = "gp"))]
+pub fn write_gp(_target: TargetFormat, _doc: &ScoreDoc) -> Result<(Vec<u8>, Vec<String>), String> {
+    Err("gp.unavailable".into())
 }
 
 /// 读进来的 MusicXML（五线谱识别的产物）→ 指定格式。写 MusicXML 时原文照出、只去掉识别 id（那是编辑器核对用的）

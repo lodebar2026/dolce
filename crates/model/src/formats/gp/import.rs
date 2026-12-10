@@ -205,13 +205,13 @@ fn harmony_of(c: &GpChord, frames: bool) -> Option<Harmony> {
     Some(h)
 }
 
-fn words(text: &str, pos: f64, after: usize) -> Direction {
+/// 拍上的文字：位置只靠 `after_elements`（第一声部的拍下标）。不另记 `offset`——MusicXML 里那是相对位移，记拍位会再挪一次
+fn words(text: &str, after: usize) -> Direction {
     Direction {
         kind: "words".into(),
         text: Some(text.into()),
         placement: Some(Placement::Above),
         after_elements: (after > 0).then_some(after as f64),
-        offset: (pos > 0.0).then_some(pos),
         ..Direction::default()
     }
 }
@@ -424,8 +424,16 @@ fn pair_legato(part: &mut Part) {
 /// 一条音轨建声部时跨小节带着的状态
 #[derive(Default)]
 struct VoiceState {
-    /// 弦 → 上一个音（和弦 id、第几个音、实际音高、品）
+    /// 弦 → 上一个音（和弦 id、第几个音、实际音高、品）。不在弦上的音（`midi`）按音高另记，键见 [`tie_key`]
     last: HashMap<u32, (ElementId, usize, f64, i32)>,
+}
+
+/// 延音线配对的键：在弦上的按弦号；记 MIDI 音高的（GP6+ 的人声、钢琴）没有弦，按音高（加 1000 与弦号错开）
+fn tie_key(n: &GpNote) -> u32 {
+    match n.midi {
+        Some(m) => 1000 + m.max(0) as u32,
+        None => n.string,
+    }
 }
 
 pub fn gp_to_score_doc(s: &GpScore, fallback_title: &str) -> Result<GpImportResult, Msg> {
@@ -551,13 +559,12 @@ pub fn gp_to_score_doc(s: &GpScore, fallback_title: &str) -> Result<GpImportResu
                 let refs: Vec<&GpBeat> = beats.iter().collect();
                 let groups = tuplet_groups(&refs);
                 let mut chord_ids: Vec<ElementId> = vec![];
-                let mut pos = 0.0;
                 for beat in beats {
                     let len = beat_len(beat, q);
                     let after = m.elements.len();
                     if vi == 0 {
                         if let Some(text) = beat.text.as_ref().filter(|x| !x.trim().is_empty()) {
-                            dirs.push(words(text.trim(), pos, after));
+                            dirs.push(words(text.trim(), after));
                         }
                         // 混音表常把没变的速度也写一遍，只在变了时记
                         if let Some(bpm) = beat.tempo.filter(|&t| first_part && t != cur_tempo) {
@@ -613,10 +620,12 @@ pub fn gp_to_score_doc(s: &GpScore, fallback_title: &str) -> Result<GpImportResu
                         ns.sort_by_key(|n| std::cmp::Reverse(n.string));
                         for (ni, n) in ns.iter().enumerate() {
                             let mut n = n.clone();
+                            // GP6+ 的快速拨弦记在拍上：落到各音
+                            n.tremolo_picking = n.tremolo_picking.or(beat.tremolo_picking);
                             let mut midi = midi_of(&n);
                             let mut tie_from = None;
                             if n.tie {
-                                if let Some(&(pid, pidx, pmidi, pfret)) = state.last.get(&n.string) {
+                                if let Some(&(pid, pidx, pmidi, pfret)) = state.last.get(&tie_key(&n)) {
                                     midi = pmidi;
                                     n.fret = pfret;
                                     tie_from = Some((pid, pidx));
@@ -650,7 +659,7 @@ pub fn gp_to_score_doc(s: &GpScore, fallback_title: &str) -> Result<GpImportResu
                                     _ => 2.0,
                                 });
                             }
-                            state.last.insert(n.string, (ch.id, ni, midi, n.fret));
+                            state.last.insert(tie_key(&n), (ch.id, ni, midi, n.fret));
                             ch.notes.push(note);
                         }
                         // 拍级技巧挂在第一个音上
@@ -686,9 +695,6 @@ pub fn gp_to_score_doc(s: &GpScore, fallback_title: &str) -> Result<GpImportResu
                     }
                     if let Some(c) = &beat.chord {
                         ch.harmony = harmony_of(c, inst.is_some());
-                    }
-                    if ch.grace.is_none() {
-                        pos += len;
                     }
                     chord_ids.push(ch.id);
                     m.elements.push(Element::Chord(ch));

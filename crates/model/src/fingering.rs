@@ -12,6 +12,8 @@
 //!   3. 品位本身（同样合适时取低把位）。
 //!
 //!   空弦不计入跨度与把位。这些是排六线谱的通行做法（低把位优先、减少换把），不是按某首曲子调出来的数。
+//! - 击勾弦、滑音（带 `span: Start` 的）的下一个音（同声部、单音）够得着就放在同一根弦上：
+//!   这两种技巧只在同弦上成立，Guitar Pro 等也按同弦配对，换了弦读回就丢。只管单音，和弦里各音照代价挑。
 //! - 够不着（比最低空弦还低、超过品数）的音不给弦品，排版时六线谱上不画它。
 
 use crate::doc::*;
@@ -134,9 +136,12 @@ pub fn assign_part(part: &mut Part) -> Vec<(ElementId, usize)> {
     }
     let tr = part_transpose(part);
     let mut prev_pos: Option<f64> = None;
+    // 声部 → 前一个音的连奏起音弦
+    let mut legato: std::collections::HashMap<u32, f64> = Default::default();
     for m in &mut part.measures {
         for el in &mut m.elements {
             let Element::Chord(ch) = el else { continue };
+            let pin = legato.remove(&(ch.voice as u32));
             if ch.rest.is_some() || ch.rhythm == Some(true) {
                 continue;
             }
@@ -161,6 +166,14 @@ pub fn assign_part(part: &mut Part) -> Vec<(ElementId, usize)> {
                     _ => want.push((i, midi)),
                 }
             }
+            if let (Some(s), [(i, midi)], true) = (pin, want.as_slice(), ch.notes.len() == 1) {
+                if let Some(f) = fret_of(&inst, s, *midi) {
+                    let n = &mut ch.notes[*i];
+                    let techniques = n.tab.take().and_then(|t| t.techniques);
+                    n.tab = Some(TabNote { string: s, fret: f, explicit: None, techniques });
+                    want.clear();
+                }
+            }
             if !want.is_empty() {
                 let got = assign_chord(&inst, &fixed, &want, prev_pos);
                 for &(i, _) in &want {
@@ -181,9 +194,20 @@ pub fn assign_part(part: &mut Part) -> Vec<(ElementId, usize)> {
                 }
             }
             prev_pos = chord_position(ch);
+            if let Some(s) = legato_string(ch) {
+                legato.insert(ch.voice as u32, s);
+            }
         }
     }
     unreachable
+}
+
+/// 和弦里带连奏起音（击勾弦、滑音的 `span: Start`）的音所在的弦：同声部下一个单音要留在这根弦上
+fn legato_string(ch: &Chord) -> Option<f64> {
+    ch.notes.iter().filter_map(|n| n.tab.as_ref()).find_map(|t| {
+        let starts = t.techniques.iter().flatten().any(|x| x.span == Some(SpanType::Start) && matches!(x.kind, TechKind::HammerOn | TechKind::PullOff | TechKind::Slide));
+        (starts && t.string >= 1.0).then_some(t.string)
+    })
 }
 
 /// 和弦里按弦的平均品位（空弦不算）；全是空弦或没有弦品时 None。下一和弦的自动指法据此留在同一把位
@@ -244,9 +268,11 @@ pub fn strings_to_write(song: &Song) -> std::collections::HashSet<(ElementId, us
         let Some(inst) = part.strings.as_ref().filter(|i| !i.tuning.is_empty()) else { continue };
         let tr = part_transpose(part);
         let mut prev_pos: Option<f64> = None;
+        let mut legato: std::collections::HashMap<u32, f64> = Default::default();
         for m in &part.measures {
             for el in &m.elements {
                 let Element::Chord(ch) = el else { continue };
+                let pin = legato.remove(&(ch.voice as u32));
                 if ch.rest.is_some() || ch.rhythm == Some(true) {
                     continue;
                 }
@@ -261,6 +287,19 @@ pub fn strings_to_write(song: &Song) -> std::collections::HashSet<(ElementId, us
                     })
                     .collect();
                 let mut fixed_idx: Vec<usize> = vec![];
+                // 连奏的下一个单音：读回时够得着就放在起音那根弦上（见 assign_part），与之不同才写
+                if let (Some(s), [x], true) = (pin, notes.as_slice(), ch.notes.len() == 1) {
+                    if fret_of(inst, s, x.1).is_some() {
+                        if x.2 != s {
+                            out.insert((ch.id, x.0));
+                        }
+                        prev_pos = chord_position(ch);
+                        if let Some(s) = legato_string(ch) {
+                            legato.insert(ch.voice as u32, s);
+                        }
+                        continue;
+                    }
+                }
                 loop {
                     let fixed: Vec<(f64, f64)> = notes.iter().filter(|x| fixed_idx.contains(&x.0)).map(|x| (x.2, x.3)).collect();
                     let want: Vec<(usize, f64)> = notes.iter().filter(|x| !fixed_idx.contains(&x.0)).map(|x| (x.0, x.1)).collect();
@@ -273,6 +312,9 @@ pub fn strings_to_write(song: &Song) -> std::collections::HashSet<(ElementId, us
                 }
                 out.extend(fixed_idx.into_iter().map(|i| (ch.id, i)));
                 prev_pos = chord_position(ch);
+                if let Some(s) = legato_string(ch) {
+                    legato.insert(ch.voice as u32, s);
+                }
             }
         }
     }
@@ -344,5 +386,21 @@ mod tests {
         let mut strings: Vec<(f64, f64)> = got.iter().map(|(_, s, f)| (*s, *f)).collect();
         strings.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(strings, vec![(1.0, 0.0), (2.0, 1.0), (3.0, 0.0), (4.0, 2.0), (5.0, 3.0)]);
+    }
+
+    /// 击弦的下一个音放在同一根弦上（C 之后的 D 跟着放同弦高 2 品，不换到上一根弦的空弦）；写 123 时不必写弦号
+    #[test]
+    fn legato_keeps_string() {
+        let doc = crate::formats::abc::parse::parse_123("X:1\nK:C\nM:2/4\nV:1 tab=guitar\n!hammer-on!1 2 |]\n");
+        let frets: Vec<(f64, f64)> = doc.songs[0].parts[0].measures[0]
+            .elements
+            .iter()
+            .filter_map(|e| e.as_chord())
+            .flat_map(|c| c.notes.iter().filter_map(|n| n.tab.as_ref()).map(|t| (t.string, t.fret)))
+            .collect();
+        assert_eq!(frets.len(), 2);
+        assert_eq!(frets[0].0, frets[1].0, "{frets:?}");
+        assert_eq!(frets[1].1 - frets[0].1, 2.0);
+        assert!(strings_to_write(&doc.songs[0]).is_empty());
     }
 }

@@ -14,7 +14,7 @@ categories.workspace = true
 [features]
 default = ["export-system"]
 # 导出 PDF / PPTX（字体由宿主给字节；网页 wasm 只开这个）
-export = ["dolce-engrave/fontfile", "dep:krilla", "dep:flate2", "dep:crc32fast"]
+export = ["dolce-engrave/fontfile", "dep:krilla", "dolce-model/gp"]
 # 再加系统字体（fontdb 扫系统目录）与成书 DrawList → PDF、书级量字（export::book）。桌面与命令行开
 export-system = ["export", "dolce-engrave/fontfile-system"]
 
@@ -28,8 +28,6 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 indexmap = { version = "2", features = ["serde"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "perf"] }
 krilla = { version = "0.8.2", default-features = false, features = ["raster-images"], optional = true }
-flate2 = { version = "1", optional = true }
-crc32fast = { version = "1", optional = true }
 
 [lints]
 workspace = true

@@ -66,6 +66,10 @@ pub enum TargetFormat {
     Jly,
     Jcx,
     MusicXml,
+    /// Guitar Pro 5 二进制（`.gp5`）
+    Gp5,
+    /// Guitar Pro 7（`.gp`）
+    Gp,
 }
 
 impl TargetFormat {
@@ -79,6 +83,8 @@ impl TargetFormat {
             "jly" => TargetFormat::Jly,
             "jcx" => TargetFormat::Jcx,
             "musicxml" => TargetFormat::MusicXml,
+            "gp5" => TargetFormat::Gp5,
+            "gp" => TargetFormat::Gp,
             _ => return None,
         })
     }
@@ -114,6 +120,18 @@ const XML_ONLY: &[Feature] = &[F::TremoloPair];
 /// 123 / ABC 写 `V: tab=`、`!string=n!`、技巧装饰与 `%%chordframe`（规范 §7.1，`formats/abc/guitar.rs`）；
 /// 其余文本格式不扩（用户定 2026-12-10）
 const GUITAR: &[Feature] = &[F::Tablature, F::GuitarTechnique, F::ChordFrame];
+
+/// Guitar Pro 两种都装不下的。依据见写出端 `formats/gp/export.rs` 模块头：GP 是按音轨、拍、弦记的演奏谱，
+/// 没有弧线（只有击勾弦、滑弦）、八度线、写明的符杠分组、页面与版面、扩展 meta、印刷段号；歌词一条音轨最多 5 段、
+/// 按「有音的拍」依次配字（休止上的字、内声部的词写不出）；打击乐（节奏音符）声部不写；
+/// 扫弦当不了琶音、只有一种顿音、没有符头样式；房号、调号、速度、力度、段落标记、和弦图都有写法
+const GP_GONE: &[Feature] = &[
+    F::HarmonyOffset, F::HarmonyRows, F::InnerVoiceLyrics, F::CrossStaff, F::OctaveShift, F::BeamGroup,
+    F::RhythmStack, F::RhythmPosition, F::RhythmNote, F::GraceArc, F::PlayOrder, F::SingOrder, F::SectionOrder,
+    F::Style, F::LayoutDirectives, F::Layouts, F::TonicDegree, F::ShortOpenVolta, F::Slur, F::TextLine, F::MultiSong,
+    F::PageText, F::Meta, F::Paper, F::VerseLabel, F::InvisibleRest, F::SlurCrossTuplet, F::LyricOnRest, F::PageBreak,
+    F::MultiRest, F::Notehead, F::Arpeggio, F::Staccatissimo, F::TremoloPair, F::NestedArc,
+];
 
 /// 目标格式装不下的特性（能力表「除了这几样，其余都装得下」）。**装不下的写在这里，并在注释里写清依据。**
 pub fn gone(target: TargetFormat) -> Vec<Feature> {
@@ -194,6 +212,8 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         // 见 `docs/模块/模型.md` 的关键判据。主音唱名（`6=E`）只有 `<fifths>`/`<mode>`，读回不记唱名。
         // jianpu-ly、Muse、`.jpwabc` 的调号也只写 `1=` 大调 / 调号，主音唱名同样写不出。
         TargetFormat::MusicXml => &[&[F::PlayOrder, F::SingOrder, F::SectionOrder, F::Style, F::LayoutDirectives, F::NestedArc, F::OddTuplet, F::TonicDegree, F::Layouts]],
+        // GP5 比 GP7 少的（每小节两个声部、连音只有 3、5–7、9–13）按文档逐处查不出来，写出时在提示里报（`gp::score_doc_to_gp`）
+        TargetFormat::Gp5 | TargetFormat::Gp => &[GP_GONE],
     };
     list.iter().flat_map(|l| l.iter().copied()).collect()
 }

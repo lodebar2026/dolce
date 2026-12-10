@@ -322,7 +322,8 @@ const isCurrentFormat = (app: App, id: ConvertTarget): boolean => {
  *  **换格式前会列出目标格式装不下的东西**（`convert/capability.ts`），确认了才写。
  *  - 文本格式：写一份新文件，编辑器里仍是原文档（`App.saveAsFormat`）。
  *  - `.musicxml`：没有代码区，另存成文本格式就是「转成它再编辑」——转过去（`convertToTextDoc`）再落盘，
- *    之后编辑的就是新存的那份。 */
+ *    之后编辑的就是新存的那份。
+ *  - Guitar Pro（.gp5 / .gp）：二进制、给第三方软件，只写一份新文件（`FileSession.saveAsGp`）；打开 GP 时已转成编辑格式，没有「当前就是 GP」。 */
 function saveAsItems(app: App): ExportItem[] {
   const items: ExportItem[] = [];
   // 有识别会话：识别项目排第一（原图、识别结果与在改的谱一起，重开接着核对）
@@ -351,6 +352,9 @@ function saveAsItems(app: App): ExportItem[] {
         if (a.docFormat !== "musicxml") await a.saveFileAs(); // 用户在丢失提示里取消了就还是 musicxml
       },
     });
+  }
+  for (const target of ["gp5", "gp"] as const) {
+    items.push({ label: t(`fmt.target.${target}`), available: () => true, run: (a) => a.saveAsGp(target) });
   }
   return items;
 }

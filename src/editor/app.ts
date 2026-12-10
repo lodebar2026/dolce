@@ -82,7 +82,7 @@ export type { OmrFormat } from "../omr";
 export type { PaperEngine, PaperChoice } from "./stylestate";
 import type { PaperChoice } from "./stylestate";
 import { openMidi } from "./midi-import";
-import { openGp } from "./gp-import";
+import { openGp, type GpTarget } from "./gp-import";
 
 /** 谱面区的四档排版模式。见 `App.setViewModeButtons` 的注释：这是两组正交状态的组合。 */
 export type ViewMode = JianpuLayoutMode | "staff" | "mixed";
@@ -2320,6 +2320,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   saveFile(): Promise<void> { return this.files.saveFile(); }
   saveFileAs(): Promise<void> { return this.files.saveFileAs(); }
   saveAsFormat(target: ConvertTarget): Promise<void> { return this.files.saveAsFormat(target); }
+  saveAsGp(target: GpTarget): Promise<void> { return this.files.saveAsGp(target); }
   isDirty(): boolean { return this.files.isDirty(); }
   confirmReplace(closing = false): Promise<boolean> { return this.files.confirmReplace(closing); }
   markClean(): void { this.files.markClean(); }

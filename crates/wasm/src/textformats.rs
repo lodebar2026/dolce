@@ -244,6 +244,21 @@ pub fn gp_import(bytes: &[u8], title: &str) -> String {
     }
 }
 
+/// `ScoreDoc`（JSON）→ Guitar Pro：`target` 是 `gp5` / `gp`，回 `[字节, 提示 Msg[] 的 JSON]`；写不出抛 `Msg`
+#[cfg(feature = "gp")]
+#[wasm_bindgen(js_name = gpExport)]
+pub fn gp_export(doc: &str, target: &str) -> Result<js_sys::Array, JsValue> {
+    use dolce_model::formats::gp::{score_doc_to_gp, GpOut};
+    let out = match target {
+        "gp5" => GpOut::Gp5,
+        "gp" => GpOut::Gp,
+        _ => return Err(JsValue::from_str(&format!("unknown target {target}"))),
+    };
+    let doc: ScoreDoc = parse("ScoreDoc", doc)?;
+    let (bytes, warnings) = score_doc_to_gp(&doc, out).map_err(|m| crate::js_sys_error(&to_json(&m)))?;
+    Ok(js_sys::Array::of2(&js_sys::Uint8Array::from(bytes.as_slice()).into(), &JsValue::from_str(&to_json(&warnings))))
+}
+
 // ───────────────────────── 重排写回原文 ─────────────────────────
 
 /// 文本谱按乐句 / 每行 n 小节重排（`relayoutFanqieText`）：`plans` 是逐首的新行（`planLines` 的结果，`null` = 这首不动）

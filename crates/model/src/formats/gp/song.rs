@@ -9,7 +9,7 @@
 
 use crate::doc::SlideKind;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpScore {
     pub title: String,
     pub subtitle: String,
@@ -30,14 +30,14 @@ pub struct GpScore {
 }
 
 /// 歌词挂在哪个音轨上，几行各从第几小节起（0 起）
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpLyrics {
     pub track: usize,
     pub lines: Vec<(usize, String)>,
 }
 
 /// 所有音轨共用的小节头
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpMasterBar {
     pub num: u32,
     pub den: u32,
@@ -68,7 +68,7 @@ pub enum GpJump {
     Direction(String),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpTrack {
     pub name: String,
     /// 空弦音高（MIDI），从高音弦排起
@@ -85,12 +85,12 @@ pub struct GpTrack {
     pub bars: Vec<GpBar>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpBar {
     pub voices: Vec<Vec<GpBeat>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpBeat {
     /// 空拍（不占地方的占位，GP 第二声部大多是这个）
     pub empty: bool,
@@ -122,7 +122,7 @@ pub struct GpBeat {
     pub dynamic: Option<&'static str>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpNote {
     pub string: u32,
     /// 不在弦上的音（GP6+ 的钢琴、人声）直接记 MIDI 音高
@@ -153,7 +153,7 @@ pub struct GpNote {
 }
 
 /// 音上的倚音（GP3–5）
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpGrace {
     pub fret: i32,
     pub duration: u32,
@@ -163,7 +163,7 @@ pub struct GpGrace {
 }
 
 /// 和弦图
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpChord {
     pub name: String,
     /// 图顶第几品（≤ 1 = 画琴枕）

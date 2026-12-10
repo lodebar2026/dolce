@@ -25,6 +25,7 @@ regex = { version = "1", default-features = false, features = ["std", "unicode-p
 ts-rs = { workspace = true, optional = true, features = ["indexmap-impl"] }
 # Guitar Pro（`gp` 特性）：GPX 之外的 .gp 是 zip，解 deflate 用纯 Rust 实现（能编 wasm）
 miniz_oxide = { version = "0.8", optional = true }
+crc32fast = { version = "1", optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
@@ -35,7 +36,7 @@ ts = ["dep:ts-rs"]
 # 简繁词表引擎（OpenCC 词表，s2t 约 1 MB）：界面走 TS opencc-js，这份给命令行 / 外部用
 hanconv-dict = []
 # Guitar Pro 读入（formats::gp）
-gp = ["dep:miniz_oxide"]
+gp = ["dep:miniz_oxide", "dep:crc32fast"]
 
 [[example]]
 name = "conv"

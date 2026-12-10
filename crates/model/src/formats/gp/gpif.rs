@@ -167,7 +167,7 @@ fn track_info(t: &Tree, tr: NodeId) -> TrackInfo {
         g.tuning = pitches;
     }
     g.capo = find_property(t, tr, "CapoFret").and_then(|p| num(t, p, "Fret")).unwrap_or(0.0).max(0.0) as i32;
-    g.frets = 24;
+    g.frets = find_property(t, tr, "FretCount").and_then(|p| num(t, p, "Number")).map_or(24, |v| v.clamp(1.0, 99.0) as i32);
     let itype = child(t, tr, "InstrumentSet").map(|s| text(t, s, "Type").to_ascii_lowercase()).unwrap_or_default();
     let channel9 = t.get_elements_by_tag_name(tr, "PrimaryChannel").into_iter().any(|c| t.text_content(c).trim() == "9");
     g.percussion = itype.contains("drum") || itype.contains("percussion") || channel9;
@@ -388,6 +388,18 @@ fn beat(t: &Tree, el: NodeId, tb: &Tables, n_strings: usize, diagrams: &HashMap<
     b
 }
 
+/// 一拍占几个全音符（倚音拍不占）
+fn beat_whole(b: &GpBeat) -> f64 {
+    if b.grace {
+        return 0.0;
+    }
+    let mut v = (2.0 - 0.5f64.powi(b.dots as i32)) / b.duration.max(1) as f64;
+    if let Some((n, m)) = b.tuplet {
+        v *= m as f64 / n as f64;
+    }
+    v
+}
+
 /// 解析 `score.gpif` 文本。不是 GPIF 回 None
 pub fn read_gpif(text_src: &str) -> Option<GpScore> {
     let doc = crate::xml::parse(text_src).ok()?;
@@ -481,7 +493,8 @@ pub fn read_gpif(text_src: &str) -> Option<GpScore> {
             g.bars.push(bar);
         }
     }
-    // 速度自动化
+    // 速度自动化：`Position` 是小节里的位置（0–1）。小节开头的记在小节上；小节中间的落到第一条音轨第一声部那一刻起的拍上
+    let mut mid_bar: Vec<(usize, f64, f64)> = vec![];
     if let Some(mt) = child(t, root, "MasterTrack") {
         for a in t.get_elements_by_tag_name(mt, "Automation") {
             if text(t, a, "Type") != "Tempo" {
@@ -489,10 +502,29 @@ pub fn read_gpif(text_src: &str) -> Option<GpScore> {
             }
             let Some(bpm) = text(t, a, "Value").split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) else { continue };
             let bar = num(t, a, "Bar").unwrap_or(0.0).max(0.0) as usize;
-            if bar == 0 && s.bars.first().is_none_or(|b| b.tempo.is_none()) && s.tempo == 120.0 {
+            let pos = num(t, a, "Position").unwrap_or(0.0).clamp(0.0, 1.0);
+            if pos > 0.0 {
+                mid_bar.push((bar, pos, bpm));
+            } else if bar == 0 && s.bars.first().is_none_or(|b| b.tempo.is_none()) && s.tempo == 120.0 {
                 s.tempo = bpm;
             } else if let Some(b) = s.bars.get_mut(bar) {
                 b.tempo = Some(bpm);
+            }
+        }
+    }
+    if let Some((_, first)) = staves.first_mut() {
+        for (bar, pos, bpm) in mid_bar {
+            let Some(mb) = s.bars.get(bar) else { continue };
+            let bar_len = mb.num as f64 / mb.den.max(1) as f64;
+            let Some(beats) = first.bars.get_mut(bar).and_then(|b| b.voices.first_mut()) else { continue };
+            let mut at = 0.0;
+            for b in beats.iter_mut() {
+                // 位置写出时取到千分位
+                if at >= (pos - 1e-3) * bar_len && !b.grace {
+                    b.tempo = Some(bpm);
+                    break;
+                }
+                at += beat_whole(b);
             }
         }
     }

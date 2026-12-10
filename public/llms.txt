@@ -33,7 +33,7 @@
   支持四声部并排、和弦与力度。
 - **ABC 记谱**：原生解析，可直接编辑存回，多声部、反复 / 房号、和弦、装饰音、歌词。
 - **MusicXML**：单声部可转成 123 等格式编辑，或保持 MusicXML 看五线谱 / 混排；导出 MusicXML 给 MuseScore 等软件。
-- **打开 Guitar Pro**：`.gp3` `.gp4` `.gp5` `.gpx` `.gp`（GP3–GP8）转成带六线谱的谱来编辑 / Open Guitar Pro files (GP3–GP8) as scores with tablature。
+- **打开与另存 Guitar Pro**：`.gp3` `.gp4` `.gp5` `.gpx` `.gp`（GP3–GP8）转成带六线谱的谱来编辑，另存为 `.gp5` / `.gp` / Open Guitar Pro files (GP3–GP8) as scores with tablature, save as `.gp5` / `.gp`。
 - **吉他谱（六线谱）**：五线谱 + 六线谱、纯六线谱、简谱 + 六线谱，和弦指法图；弦品按调弦、变调夹自动算，常用技巧（击勾弦、滑音、推弦、泛音、扫弦…）；123 / ABC 声部写 `tab=guitar`，MusicXML 吉他谱读写。
 - **四档排版**：展开（反复与多段歌词逐遍展开，投影用）、原样（印刷用）、五线谱、简谱与五线谱混排。
 - **按乐句重排**：综合歌词标点与音乐信号在小节边界重新断行，可一键还原。

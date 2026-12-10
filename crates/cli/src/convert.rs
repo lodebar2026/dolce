@@ -25,7 +25,7 @@ use dolce_model::formats::jpw::file::JpwFile;
 use dolce_model::formats::jpw::read::jpw_to_score_doc;
 use dolce_model::formats::gp::{gp_to_score_doc, zip::read_zip_entries};
 use dolce_model::formats::midi::import::{midi_to_score_doc, MidiGrid, MidiImportOptions};
-use dolce_model::formats::targets::{message_zh, OUT_FORMATS};
+use dolce_model::formats::targets::{message_zh, write_gp, OUT_FORMATS};
 use dolce_model::doc::ScoreDoc;
 use dolce_model::fromxml::{load_score_doc, LoadedXml};
 use dolce_model::toxml::{score_doc_to_music_xml, ToXmlOptions};
@@ -64,7 +64,7 @@ pub fn usage() -> String {
         "  dolce convert <输入…|目录…> [-f 格式] [-o 输出] [选项…]
       格式转换、MIDI 导出与排版导出（支持 .123 / .abc / .jcx / .jpwabc / .jps / .jly / .musicxml / .mxl / .mid / .gp .gpx .gp5 .gp4 .gp3）
       格式（-f / --format，未指定时可从 -o 扩展名推断）：
-        谱面：{text_list}
+        谱面：{text_list}（jpwabc / jcx / gp5 / gp 要 -o 落盘）
         音频：midi / mid（标准 MIDI，按演唱顺序展开、默认带声部名与逐遍歌词）
         排版：pdf（矢量 PDF）、png（光栅图）、svg（独立 SVG）、pptx（投影幻灯片）
       输入：--from=<格式> 手动指定输入格式；目录取里面支持的乐谱文件（不递归）；多文件时 -o 给目录
@@ -162,6 +162,8 @@ impl OutFormat {
             "jpwabc" => Some(Self::Score(TargetFormat::Jpwabc)),
             "jly" => Some(Self::Score(TargetFormat::Jly)),
             "jcx" => Some(Self::Score(TargetFormat::Jcx)),
+            "gp5" => Some(Self::Score(TargetFormat::Gp5)),
+            "gp" => Some(Self::Score(TargetFormat::Gp)),
             "musicxml" | "xml" => Some(Self::Score(TargetFormat::MusicXml)),
             "mid" | "midi" => Some(Self::Midi),
             "pdf" => Some(Self::Pdf),
@@ -203,7 +205,7 @@ impl OutFormat {
                 | Self::Pdf
                 | Self::Png
                 | Self::Pptx
-                | Self::Score(TargetFormat::Jpwabc | TargetFormat::Jcx)
+                | Self::Score(TargetFormat::Jpwabc | TargetFormat::Jcx | TargetFormat::Gp5 | TargetFormat::Gp)
         )
     }
 }
@@ -932,6 +934,14 @@ fn export_score_format(
             return Ok((enc.text, enc.bytes));
         }
     }
+    if target.is_binary() {
+        // Guitar Pro：二进制，写不下的逐条报到 stderr
+        let (bytes, warnings) = write_gp(target, &loaded.doc).map_err(|e| message_zh(&e).into_owned())?;
+        for w in warnings {
+            eprintln!("  ! {}", message_zh(&w));
+        }
+        return Ok((String::new(), bytes));
+    }
     let enc = target
         .write(&loaded.doc, loaded.surface.as_ref())
         .map_err(|e| message_zh(&e).into_owned())?;
@@ -1137,6 +1147,8 @@ mod tests {
         assert_eq!(OutFormat::from_out_path(Path::new("a/b.pdf")), Some(OutFormat::Pdf));
         assert_eq!(OutFormat::from_out_path(Path::new("a/b.mid")), Some(OutFormat::Midi));
         assert_eq!(OutFormat::from_out_path(Path::new("a/b.jps")), None);
+        assert_eq!(OutFormat::from_out_path(Path::new("a/b.gp5")), Some(OutFormat::Score(TargetFormat::Gp5)));
+        assert!(OutFormat::Score(TargetFormat::Gp).is_binary());
         assert_eq!(paged_path(Path::new("/tmp/a.png"), 0, 1), PathBuf::from("/tmp/a.png"));
         assert_eq!(paged_path(Path::new("/tmp/a.png"), 1, 3), PathBuf::from("/tmp/a-2.png"));
     }
@@ -1149,7 +1161,7 @@ mod tests {
         for tf in OUT_FORMATS {
             let (text, bytes) = export_score_format(&loaded, tf, &o, &mut res)
                 .unwrap_or_else(|e| panic!("导出 {} 失败：{e}", tf.id()));
-            assert!(!text.trim().is_empty(), "{} 文本为空", tf.id());
+            assert!(tf.is_binary() || !text.trim().is_empty(), "{} 文本为空", tf.id());
             assert!(!bytes.is_empty(), "{} 字节为空", tf.id());
         }
     }
