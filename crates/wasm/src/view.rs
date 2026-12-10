@@ -142,11 +142,6 @@ struct PlanIn {
     kind: String,
     #[serde(default)]
     n: f64,
-    /// 按乐句、有尺子时的断句参数（成书出厂值，门面从样式表取）
-    #[serde(default)]
-    content: Option<dolce_model::play::phrase::PhraseOptions>,
-    #[serde(default)]
-    mid: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -164,7 +159,7 @@ struct PhraseCutsOut {
     overflow: Option<usize>,
 }
 
-/// 按乐句 / 每行 n 小节重排的新行与断点（`phraseCuts` / `planLines`）。`plan`：`{kind, n?, content?, mid?}`；
+/// 按乐句 / 每行 n 小节重排的新行与断点（`phraseCuts` / `planLines`）。`plan`：`{kind, n?}`（按乐句时断句参数取成书出厂值 `default_content_options`）；
 /// `measured`：`{width, spans: [[元素 id, {x0, x1, x1b?}]]}` 或 `"null"`（没有尺子）。回 `{cuts, lines, kept, overflow}`
 #[wasm_bindgen(js_name = modelPhraseCuts)]
 pub fn model_phrase_cuts(doc: &str, song: usize, plan: &str, measured: &str) -> Result<String, JsValue> {
@@ -172,10 +167,10 @@ pub fn model_phrase_cuts(doc: &str, song: usize, plan: &str, measured: &str) -> 
     let p: PlanIn = parse("LinePlan", plan)?;
     let m: Option<MeasuredIn> = parse("Measured", measured)?;
     let m = m.map(|m| phraselines::Measured { width: m.width, spans: m.spans.into_iter().collect() });
-    let content = p.content.unwrap_or_default();
+    let (content, mid) = phraselines::default_content_options();
     let plan = match p.kind.as_str() {
         "bars" => phraselines::LinePlan::Bars(p.n),
-        _ => phraselines::LinePlan::Phrase { content: &content, mid: p.mid },
+        _ => phraselines::LinePlan::Phrase { content: &content, mid },
     };
     let view = slots::doc_view(&d, None);
     let (cuts, out) = phraselines::phrase_cuts(&d, &view, song, &plan, m.as_ref()).map_err(view_err)?;

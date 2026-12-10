@@ -1,7 +1,7 @@
 // `.ss` 歌本样式表：文本 ↔ `StyleRule[]`。语法规范见 docs/格式/ss.md。
 //
 // 手写解析（词法 → 语句），报错带 `行:列`。只做「形状」：长度表达式、字段插值、组件调用都原样存成 AST
-// （`template.ts` 在排版时按上下文求值）。成书的 `BookStyle` 由解析结果另算（`bookss.ts`）。
+// （`template.ts` 在排版时按上下文求值）。成书的 `BookStyle` 由解析结果另算（Rust `style/bookss.rs`）。
 //
 // 无 DOM 依赖（Node CLI 与浏览器两侧都要 import）。
 import type { StyleContext, StyleRule } from "./cascade";

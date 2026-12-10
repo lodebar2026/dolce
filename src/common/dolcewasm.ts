@@ -147,7 +147,7 @@ export interface DolceWasm {
   modelPhraseLineStarts(song: string, part: string, ids: string, breaks: string, opts: string): string;
   /** 成书段落词挂到哪个和弦：回 `[[元素 id, 词]]` */
   modelSectionWordTargets(song: string, part: string, ids: string, rows: string): string;
-  /** 按乐句 / 每行 n 小节重排：回 `{cuts, lines, kept, overflow}` */
+  /** 按乐句 / 每行 n 小节重排：`plan` 是 `{kind, n?}`，回 `{cuts, lines, kept, overflow}` */
   modelPhraseCuts(doc: string, song: number, plan: string, measured: string): string;
   /** 逐遍走小节：扁平步骤（放小节 `0, mid, pass, skip, limit, last, glue, 项下标`、换页 `1`、往回跳只换行 `2`） */
   walkPlay(items: Float64Array, jumpBack: boolean): Float64Array;
@@ -227,6 +227,24 @@ export interface DolceWasm {
   omrJianpuDoc(score: string): string;
   /** 各音符（拍平序）的和弦落点 `"h"` / `"s<k>"` / `"l<k>"` */
   omrChordPlaces(score: string): string;
+
+  // 成书样式与标点挤压（crates/wasm/src/book.rs）：编辑器不用，Node 脚本经 `cli/book.ts` 调
+  /** `home` 是用户目录（拼默认字体路径），回 `BookStyle` JSON */
+  bookDefaultStyle(home: string): string;
+  bookDefaultFonts(home: string): string;
+  bookRoleFontDefaults(): string;
+  /** 回 `{style, errors}` 的 JSON */
+  bookValidateStyle(style: string, home: string): string;
+  bookInkSample(role: string): string;
+  /** computed 样式表 JSON → `BookStyle` JSON；样式表写错抛 `Error` */
+  bookStyleOf(sheet: string, id: string): string;
+  bookPrintSs(style: string): string;
+  punctPairTrim(prev: string, next: string): number;
+  punctPairTrimIn(mode: string, prev: string, next: string): number;
+  /** `slack` 是 `[prev.left, prev.right, next.left, next.right]`，空 = 不封顶 */
+  punctPairTrimPx(mode: string, prev: string, next: string, em: number, slack: Float64Array): number;
+  /** 回 `[x0, x1, …, 总宽]`；`slack` 每字两项或空 */
+  punctCompressRun(chars: string[], advances: Float64Array, em: number, mode: string, slack: Float64Array): Float64Array;
 }
 
 /** 按需载入的那份（crates/jcx-wasm，同目录 `dolce_jcx_wasm.*`）：Muse .jcx 字节编解码，GBK / BIG5 码表占体积所以不进开机那份。 */

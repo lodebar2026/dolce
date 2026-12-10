@@ -291,7 +291,7 @@ export interface Lyric {
   elision?: string;
   /** 副歌：这一行词被多遍共用（`Lyric.refrain` 的对应物） */
   refrain?: boolean;
-  /** 收尾标点。**并入前一字、不占音符格**（规则在 `common/cjkpunct.ts`） */
+  /** 收尾标点。**并入前一字、不占音符格**（规则在 `crates/model/src/formats/abc/lyricpunct.rs`） */
   trailingPunctuation?: string;
   /** 印刷段号（`<1.>`）：印在该段歌词首字之前、**不占音符格**。语料 55.6% 这么写 */
   verseLabel?: string;

@@ -327,8 +327,8 @@ block 用 `line-height`（倍数）那两套已经合并——同一件事分两
 
 ## 10. 成书：样式表就是全部，没有 json
 
-成书的 `BookStyle` 只是内存里的中间对象，由样式表算出（`src/style/bookss.ts::bookStyleOf`）；
-反方向 `printBookSs` 给统计脚本用。两个方向读同一张对照表，逐字段往返：
+成书的 `BookStyle` 只是内存里的中间对象，由样式表算出（`crates/engrave/src/style/bookss.rs::book_style_of`）；
+反方向 `print_book_ss` 给统计脚本用（Node 门面 `src/cli/book.ts` 的 `bookStyleOf` / `printBookSs`）。两个方向读同一张对照表，逐字段往返：
 
 | `BookStyle` | 写在 |
 |---|---|

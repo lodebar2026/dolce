@@ -23,7 +23,7 @@ export interface KeyDef {
   mixed?: string;
   /** 成书 `BookStyle` 上的路径（`metrics.systemGapEm`、`layout.verseNumbers`…）；缺 = 成书不读。
    *  字段名以 `Em` 结尾的，样式表里**必须**写 `em` 单位（基准是字号，不是墨迹高），数值原样存进字段（不乘字号，浮点逐位不变）；
-   *  其余长度写裸数（pt）。成书这一路由 `style/bookss.ts` 读。 */
+   *  其余长度写裸数（pt）。成书这一路由 Rust `style/bookss.rs` 读。 */
   book?: string;
   /** 解析出的长度再乘这个数才落进 `jianpu` 那一列（样式表与尺子口径不同的：弧高写弧顶、尺子存控制点；反复点写直径、尺子存半径）。 */
   jianpuScale?: number;

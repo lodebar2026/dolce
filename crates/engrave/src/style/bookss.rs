@@ -1,17 +1,18 @@
-//! 歌本 `.ss` → 成书样式（编辑器侧 `src/style/bookss.ts` 同口径，改一边要同改另一边）。**成书没有 json**：BookStyle 只是内存里的中间对象，由样式表算出。
+//! 成书样式 ↔ 歌本 `.ss`（唯一一份；Node 脚本经 dolce-wasm 的 `bookStyleOf` / `printBookSs` 调）。**成书没有 json**：BookStyle 只是内存里的中间对象，由样式表算出。
 //!
 //! ```text
 //!   book_style_of(sheet, id)   computed 样式表 → BookStyle（rebuild / relayout / 各检查脚本的入口）
+//!   print_book_ss(style)       BookStyle → 样式表文本（统计脚本生成歌本的实测部分）
 //! ```
 //!
-//! 按对照表逐字段读。**数值原样读**：`*Em` 字段在样式表里写 `em` 单位，读时只剥单位、不乘字号；
-//! 文本 → double 用 `Number(raw)` 的口径。**不补默认值**。
+//! 两个方向读同一张对照表，逐字段往返。**数值原样进出**：`*Em` 字段在样式表里写 `em` 单位，读回时只剥单位、不乘字号；
+//! 文本 ↔ double 用 `String(number)` / `Number(raw)` 的口径。**不补默认值**。
 
 use crate::style::keys::{KeyDef, KeyKind, BREAK_KEYS, FLOW_KEYS, JIANPU_KEYS, TOC_KEYS};
 use crate::style::sheet::{is_style_role, StyleSheet};
 use crate::style::units::is_js_decimal;
-use crate::style::value::num;
-use dolce_model::base::js::number;
+use crate::style::value::{json_quote, num, to_uint32};
+use dolce_model::base::js::{num_to_string, number};
 use serde_json::{Map, Value};
 
 type R<T> = Result<T, String>;
@@ -146,6 +147,145 @@ fn expr_text(e: &Value, where_: &str) -> R<String> {
 
 // ───────────────────────── BookStyle → 样式表 ─────────────────────────
 
+/// 数值写成文本：`String(number)` 是能还原出同一个 double 的最短写法。词法不认指数形式，遇到就报错。
+fn num_text(v: Option<&Value>, where_: &str) -> R<String> {
+    let s = match v {
+        Some(Value::Number(n)) => num_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Some(x) => crate::style::value::js_to_string(x),
+        None => "undefined".into(),
+    };
+    let body = s.strip_prefix('-').unwrap_or(&s);
+    let ok = match body.split_once('.') {
+        None => !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()),
+        Some((a, b)) => !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()),
+    };
+    if !ok {
+        return Err(format!("{where_}：{s} 写不成样式表的数字（指数形式或非有限数）"));
+    }
+    Ok(s)
+}
+
+/// `alignMode` 的驼峰写成样式表的短横（`inkCenter` → `ink-center`）。
+fn kebab(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_ascii_uppercase() {
+            out.push('-');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// 生成歌本样式表的**实测部分**（纸、字体、角色、间距、断句、起排位置、目录几何）。
+/// 模板与手调常量不在这里，写在歌本自己的 `.ss`，加载时排在这份之后。
+pub fn print_book_ss(style: &Value) -> R<String> {
+    let mut l: Vec<String> = vec![];
+    let page = style.get("page").cloned().unwrap_or(Value::Null);
+    let m = page.get("margin").cloned().unwrap_or(Value::Null);
+    let mirror = crate::style::value::js_to_string(page.get("mirror").unwrap_or(&Value::Null));
+    l.push(format!(
+        "@page {{ size: {} {}; margin: {} {} {} {}; mirror: {mirror}; }}",
+        num_text(page.get("w"), "page.w")?,
+        num_text(page.get("h"), "page.h")?,
+        num_text(m.get("top"), "margin.top")?,
+        num_text(m.get("outer"), "margin.outer")?,
+        num_text(m.get("bottom"), "margin.bottom")?,
+        num_text(m.get("inner"), "margin.inner")?,
+    ));
+    l.push(String::new());
+
+    for (name, f) in style.get("fonts").and_then(Value::as_object).into_iter().flatten() {
+        let s = |k: &str| f.get(k).map(crate::style::value::js_to_string).unwrap_or_else(|| "undefined".into());
+        let mut body = vec![format!("family: {};", json_quote(&s("family")))];
+        if f.get("file").is_some() {
+            body.push(format!("file: {};", json_quote(&s("file"))));
+        }
+        if f.get("face").is_some() {
+            body.push(format!("face: {};", json_quote(&s("face"))));
+        }
+        if f.get("mode").is_some() {
+            body.push(format!("mode: {};", s("mode")));
+        }
+        if f.get("bold").is_some() {
+            body.push(format!("bold: {};", s("bold")));
+        }
+        l.push(format!("@font-face {name} {{ {} }}", body.join(" ")));
+    }
+    l.push(String::new());
+
+    for (role, r) in style.get("roles").and_then(Value::as_object).into_iter().flatten() {
+        let s = |k: &str| r.get(k).map(crate::style::value::js_to_string).unwrap_or_else(|| "undefined".into());
+        let mut body = vec![format!("font: {};", s("font")), format!("size: {};", num_text(r.get("size"), &format!("{role}.size"))?), format!("align-mode: {};", kebab(&s("align")))];
+        let ba = r.get("baselineAdjust");
+        if ba.and_then(Value::as_f64) != Some(0.0) {
+            body.push(format!("baseline-adjust: {};", num_text(ba, &format!("{role}.baselineAdjust"))?));
+        }
+        if let Some(c) = r.get("color") {
+            body.push(format!("color: #{:08x};", to_uint32(c.as_f64().unwrap_or(f64::NAN))));
+        }
+        l.push(format!("{role} {{ {} }}", body.join(" ")));
+    }
+    l.push(String::new());
+
+    // 一块里的键按 BookStyle 的字段顺序写（先 metrics 后 layout）；表里没有的字段说明排版不读，不写
+    let mut block = |name: &str, table: &[(&str, KeyDef)]| -> R<()> {
+        let mut body: Vec<String> = vec![];
+        for group in ["metrics", "layout"] {
+            for (field, v) in style.get(group).and_then(Value::as_object).into_iter().flatten() {
+                let path = format!("{group}.{field}");
+                let Some((key, def)) = table.iter().find(|(_, d)| d.book == Some(path.as_str())) else { continue };
+                if def.kind == KeyKind::Bool || def.kind == KeyKind::Word {
+                    body.push(format!("  {key}: {};", crate::style::value::js_to_string(v)));
+                } else {
+                    let unit = if field.ends_with("Em") { "em" } else { "" };
+                    body.push(format!("  {key}: {}{unit};", num_text(Some(v), &path)?));
+                }
+            }
+        }
+        if !body.is_empty() {
+            l.push(format!("@{name} {{"));
+            l.extend(body);
+            l.push("}".into());
+            l.push(String::new());
+        }
+        Ok(())
+    };
+    block("jianpu", JIANPU_KEYS)?;
+    block("break", BREAK_KEYS)?;
+
+    let tb = style.get("titleBlock").cloned().unwrap_or(Value::Null);
+    let mut flow = vec![];
+    for (k, f) in FLOW_KEYS {
+        let Some(f) = f else { continue };
+        if let Some(v) = tb.get(*f) {
+            flow.push(format!("{k}: {};", num_text(Some(v), &format!("titleBlock.{f}"))?));
+        }
+    }
+    if !flow.is_empty() {
+        l.push(format!("@flow {{ {} }}", flow.join(" ")));
+        l.push(String::new());
+    }
+
+    let toc = style.get("toc").cloned().unwrap_or(Value::Null);
+    let mut toc_body = vec![];
+    for (k, f) in TOC_KEYS {
+        let Some(v) = toc.get(*f) else { continue };
+        let text = match v {
+            Value::String(s) => json_quote(s),
+            _ => num_text(Some(v), &format!("toc.{f}"))?,
+        };
+        toc_body.push(format!("{k}: {text};"));
+    }
+    if !toc_body.is_empty() {
+        l.push(format!("@toc {{ {} }}", toc_body.join(" ")));
+        l.push(String::new());
+    }
+    Ok(l.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +305,9 @@ mod tests {
         let a = book_style_of(&sheet, "t").unwrap();
         assert_eq!(a["metrics"]["systemGapEm"], num(2.2));
         assert_eq!(a["roles"]["note"]["align"], "inkCenter");
+        let text = print_book_ss(&a).unwrap();
+        let back = book_style_of(&compute_style(&[&parse_ss(&text).unwrap()], &ctx(&[("engine", Value::String("book".into()))])), "t").unwrap();
+        assert_eq!(a, back, "{text}");
+        assert_eq!(print_book_ss(&back).unwrap(), text);
     }
 }

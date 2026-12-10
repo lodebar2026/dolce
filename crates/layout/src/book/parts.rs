@@ -269,7 +269,7 @@ pub fn ornament_frame_path(tiles: &[OrnamentTileSpec], bx: BoxRect, edges: &str)
 
 // ─────────────────────────────── 折行
 
-/// 行首禁则：收尾标点（与编辑器 `src/common/cjkpunct.ts::NO_LINE_START` 同一组字，改一边要同改另一边）
+/// 行首禁则：收尾标点
 fn no_line_start(c: char) -> bool {
     "，。、；：！？」』）〉》…·%,.;:!?)]}".contains(c)
 }

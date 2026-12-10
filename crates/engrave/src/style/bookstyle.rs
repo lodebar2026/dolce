@@ -1,7 +1,7 @@
-//! 书籍样式（编辑器侧 `src/style/bookstyle.ts` 同口径，改一边要同改另一边）：一本书「长什么样」的完整参数集——页面 / 版心、各角色的字体与字号、各处间距。
+//! 书籍样式（唯一一份实现；`src/style/bookstyle.ts` 只有类型声明，Node 脚本经 dolce-wasm 调这里）：一本书「长什么样」的完整参数集——页面 / 版心、各角色的字体与字号、各处间距。
 //!
 //! 内存形态是 JSON 值（由歌本 `.ss` 算出，[`crate::style::bookss::book_style_of`]），**不补默认值**：没写的字段就不出现，
-//! 由消费端（[`crate::style::book`]）兜底。所以用 `Value` 承载，字段与单位约定见 `src/style/bookstyle.ts` 头注释
+//! 由消费端（[`crate::style::book`]）兜底。所以用 `Value` 承载，字段与单位约定见 `src/style/bookstyle.ts` 的类型声明
 //! （`size` 是字号不是墨迹高；`*Em` 随音符字号缩放；线宽、点直径、页面尺寸、页边距存 pt）。
 
 use crate::style::sheet::STYLE_ROLES;
@@ -10,7 +10,12 @@ use serde_json::{json, Map, Value};
 
 /// 本机可用的一套默认字体（原书是转曲的，PDF 里没有字体资源，只能按面貌配同族替代）。
 pub fn default_fonts() -> Value {
-    let fz = format!("{}/Library/Fonts", std::env::var("HOME").unwrap_or_default());
+    default_fonts_in(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// 同 [`default_fonts`]，用户目录由调用方给（wasm 里读不到环境变量，Node 宿主把 `HOME` 传进来）。
+pub fn default_fonts_in(home: &str) -> Value {
+    let fz = format!("{home}/Library/Fonts");
     json!({
         "wei": { "family": "FZWeiBei-S03S", "file": format!("{fz}/方正魏碑简体.ttf") },
         "serif": { "family": "FZBaoSong-Z04", "file": format!("{fz}/方正报宋_GBK.TTF") },
@@ -68,6 +73,11 @@ pub fn role_font_defaults() -> Value {
 
 /// 一份可用的默认样式（A4 之外的值都是占位，实际由统计覆盖）。
 pub fn default_book_style() -> Value {
+    default_book_style_in(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// 同 [`default_book_style`]，字体目录按给定的用户目录（见 [`default_fonts_in`]）。
+pub fn default_book_style_in(home: &str) -> Value {
     let mut roles = Map::new();
     for r in STYLE_ROLES {
         let (_, font, align) = ROLE_FONT.iter().find(|(x, _, _)| *x == r).expect("每个角色都有默认字体");
@@ -76,7 +86,7 @@ pub fn default_book_style() -> Value {
     json!({
         "id": "default",
         "page": { "w": 425.197, "h": 612.283, "mirror": true, "margin": { "inner": 52.0, "outer": 52.0, "top": 94.0, "bottom": 94.0 } },
-        "fonts": default_fonts(),
+        "fonts": default_fonts_in(home),
         "roles": roles,
         "metrics": {
             "systemGapEm": 2.2,
@@ -144,9 +154,14 @@ pub fn default_book_style() -> Value {
 
 /// 校验：缺角色、缺字体引用、量值不合理都列出来（不报错，让调用方决定）。
 pub fn validate_book_style(s: &Value) -> (Value, Vec<String>) {
+    validate_book_style_in(s, &std::env::var("HOME").unwrap_or_default())
+}
+
+/// 同 [`validate_book_style`]，缺省字体目录按给定的用户目录（见 [`default_fonts_in`]）。
+pub fn validate_book_style_in(s: &Value, home: &str) -> (Value, Vec<String>) {
     let mut errors = vec![];
     let patch = if s.is_null() { json!({}) } else { s.clone() };
-    let style = merge_style(&default_book_style(), &patch);
+    let style = merge_style(&default_book_style_in(home), &patch);
     for r in STYLE_ROLES {
         let Some(rs) = get_path(&style, &["roles", r]).filter(|v| crate::style::sheet::truthy(Some(v))) else {
             errors.push(format!("缺角色 {r}"));

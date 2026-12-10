@@ -485,8 +485,8 @@ fn source_lines(lead: &VoiceStream) -> Vec<NewLine> {
     lines
 }
 
-/// 编辑器「按乐句重排」的断句参数：缺省成书样式那几项（`src/style/bookstyle.ts` 默认值；编辑器侧 `src/jianpu/phrase.ts::contentOptions` 从样式取同一套，改默认要两边同步）。
-/// 排版引擎拿不到样式表的那几处（`%%sing` 投影逐遍断句）用它。回（参数，是否采用行内断点）。
+/// 编辑器「按乐句重排」的断句参数：与缺省成书样式（`dolce-engrave::style::bookstyle::default_book_style` 的 `layout.phrase*`）同一套，改默认要两边同步。
+/// 编辑器「按乐句重排」（wasm `modelPhraseCuts`）与排版引擎拿不到样式表的那几处（`%%sing` 投影逐遍断句）都用它。回（参数，是否采用行内断点）。
 pub fn default_content_options() -> (PhraseOptions, bool) {
     let opts = PhraseOptions {
         content_only: Some(true),

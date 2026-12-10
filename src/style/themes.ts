@@ -136,7 +136,7 @@ export const THEMES: Record<ThemeId, StyleLayer> = {
     },
     ...PRINT_FOOT,
   ],
-  // 成书的其余一切在 `book` 块（由歌本样式表算出的 BookStyle，见 style/bookss.ts），由调用方作为第二层叠上
+  // 成书的其余一切在 `book` 块（由歌本样式表算出的 BookStyle，见 Rust style/bookss.rs），由调用方作为第二层叠上
   book: [{ set: { jianpu: { preset: "book" } } }],
   staff: [{ set: { page: { paper: STAFF_PAPER_DEFAULT }, staff: { preset: "musicpp" } } }],
 };

@@ -10,7 +10,6 @@
 
 import { dolce } from "../common/dolce";
 import { call } from "../model/rustdoc";
-import { defaultBookStyle } from "../style/bookstyle";
 import type { SourceSpan } from "./ast";
 import type { ElementId, ScoreDoc } from "../model/doc";
 
@@ -62,27 +61,6 @@ export interface PhraseCut {
   page: boolean;
 }
 
-/** 有尺子时的断句参数：**与成书同一套**（`contentOnly`，参数取成书出厂值；尺子不进断句，只在选档、收拾行首行尾、并碎行时用）。 */
-function contentOptions(): { content: object; mid: boolean } {
-  const L = defaultBookStyle().layout;
-  return {
-    mid: L.phraseMidBreak,
-    content: {
-      contentOnly: true,
-      lenWeight: L.phraseLenWeight,
-      breakWeight: L.phraseBreakWeight,
-      parallelWeight: L.phraseParallelWeight ?? 6,
-      tailLongWeight: L.phraseTailLongWeight ?? 0,
-      shortSentenceWords: 4,
-      repeatLenBonus: true,
-      evenWeight: L.phraseEvenWeight ?? 0,
-      tailWeight: L.phraseTailWeight ?? 0,
-      fitSlack: L.phraseFitSlack ?? 0,
-      moreRowsSlack: L.phraseMoreRowsSlack ?? 0,
-    },
-  };
-}
-
 /** 尺子量出的跨度换成 Rust 吃的 `[元素 id, 跨度]`（元素 id 是数，字符串键本来就按 id 查不到，略去）。 */
 function measuredIn(m: ReturnType<FitMeasure>): string {
   if (!m) return "null";
@@ -104,7 +82,7 @@ function runPlan(sdoc: ScoreDoc, songIdx: number, plan: LinePlan): PlanResult {
   let planIn: object;
   let measured: ReturnType<FitMeasure> = null;
   if (plan.kind === "phrase") {
-    planIn = { kind: "phrase", ...contentOptions() };
+    planIn = { kind: "phrase" }; // 断句参数取成书出厂值（Rust `phraselines::default_content_options`）
     measured = plan.measure ? plan.measure(sdoc, songIdx) : null;
   } else {
     planIn = { kind: "bars", n: plan.n };

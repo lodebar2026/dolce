@@ -14,13 +14,14 @@
 //     换字号时版式自动跟随。
 //   - 不随字号缩放的量（线宽、点直径、页面尺寸、页边距）存 pt。
 //
-// 无 DOM 依赖（Node CLI 与浏览器两侧都要 import）。
-import { STYLE_ROLES, mergeStyle, type AlignMode, type DeepPartial, type FontRef, type StyleRole } from "./sheet";
+// **这里只有类型**：缺省值、校验、样本字、样式表读写都在 Rust（`crates/engrave/src/style/bookstyle.rs`、`bookss.rs`），
+// Node 脚本经 dolce-wasm 调（门面 `cli/book.ts`）。
+import type { AlignMode, FontRef, StyleRole } from "./sheet";
 
 export interface RoleStyle {
   /** 引用 BookStyle.fonts 的键。 */
   font: string;
-  /** 字号（font-size，pt）：同类型字形墨迹高的中位数 ÷ 样本字的墨迹占比（见 `INK_SAMPLE`）。 */
+  /** 字号（font-size，pt）：同类型字形墨迹高的中位数 ÷ 样本字的墨迹占比（见 `crates/engrave/src/style/bookstyle.rs::INK_SAMPLE`）。 */
   size: number;
   /** 基线修正（× size）：PageSpec 的 baselineY 是**字形下缘中位数**、不是真基线，
    *  换字体后拉丁/数字行会整体错半个字。由 `scripts/relayout.mjs --calibrate` 标定一次写回。 */
@@ -199,7 +200,7 @@ export interface TocRule {
   headingGapBelow?: number;
 }
 
-/** 成书样式的**内存形态**：由歌本 `.ss` 算出（`style/bookss.ts::bookStyleOf`），没有文件形态。 */
+/** 成书样式的**内存形态**：由歌本 `.ss` 算出（`crates/engrave/src/style/bookss.rs::book_style_of`），没有文件形态。 */
 export interface BookStyle {
   /** 书的标识（取样式表文件名），出书时写进 DrawList。 */
   id: string;
@@ -216,199 +217,4 @@ export interface BookStyle {
   layout: BookLayoutOpts;
   toc: TocRule;
   titleBlock: TitleBlock;
-}
-
-/** 本机可用的一套默认字体（原书是转曲的，PDF 里没有字体资源，只能按面貌配同族替代）。 */
-export function defaultFonts(): Record<string, FontRef> {
-  // 浏览器里没有 `process`（正式构建把 `process.env` 换成 `{}`，开发服务器不换，直接读会抛错、按乐句重排失败）
-  const FZ = `${(typeof process !== "undefined" ? process.env.HOME : undefined) ?? ""}/Library/Fonts`;
-  return {
-    // 原书那四款方正字体（装在用户字体目录）。都是 TrueType，能正常子集嵌入，
-    // 所以走文字不走轮廓——可选中可搜索。
-    // **注意**：系统自带的 WeibeiSC-Bold.otf 是 CFF，pdf-lib 的子集产物 poppler 与 pdfjs
-    // 都认不出来（"Unable to detect correct font file Type/Subtype"），那种只能 mode:"path"。
-    wei: { family: "FZWeiBei-S03S", file: `${FZ}/方正魏碑简体.ttf` }, // 标题
-    serif: { family: "FZBaoSong-Z04", file: `${FZ}/方正报宋_GBK.TTF` }, // 歌词与正文
-    kai: { family: "FZKai-Z03", file: `${FZ}/方正楷体_GBK.TTF` }, // 词曲署名
-    hei: { family: "FZHei-B01S", file: `${FZ}/方正黑体简体.TTF` }, // 曲号、分类页眉
-    xingkai: { family: "FZXingKai-S04", file: `${FZ}/方正行楷_GBK.ttf` }, // 目录的分类标题
-    times: { family: "Times New Roman", file: "/System/Library/Fonts/Supplemental/Times New Roman.ttf" },
-    // 兜底：方正那四款是印刷字库，字表不含「祂」「衪」「啰」这些（歌本里真的会用到）。
-    // 只在主字体缺字时才用得上，用不到就不会被嵌进 PDF。
-    fallbackCjk: { family: "Songti SC", file: "/System/Library/Fonts/Supplemental/Songti.ttc", face: "Songti SC Regular" },
-    music: { family: "Bravura", file: "public/redist/Bravura.otf", mode: "path" },
-  };
-}
-
-/** 各角色量墨迹高用的样本字：原书量到的是墨迹高，除以这个字在该角色字体里的「墨迹高 ÷ 字号」就是字号。
- *  没列的角色（汉字档）一律用「国」——私有仓库 `pdflayout/stats.ts` 汉字档也只按汉字取样，两边口径一致。 */
-export const INK_SAMPLE: Partial<Record<StyleRole, string>> = {
-  note: "5",
-  tuplet: "3",
-  chord: "G",
-  keyMeter: "4",
-  footer: "8",
-  verseNum: "1",
-};
-
-export function inkSampleOf(role: StyleRole): string {
-  return INK_SAMPLE[role] ?? "国";
-}
-
-/** 各角色默认引用哪个字体（字号由统计填，这里只给字体与对齐口径）。 */
-const ROLE_FONT: Record<StyleRole, { font: string; align: AlignMode }> = {
-  title: { font: "wei", align: "center" },
-  songNumber: { font: "hei", align: "outer" },
-  category: { font: "hei", align: "outer" },
-  credit: { font: "kai", align: "right" },
-  keyMeter: { font: "times", align: "left" },
-  note: { font: "times", align: "inkCenter" },
-  tuplet: { font: "times", align: "inkCenter" },
-  verseNum: { font: "times", align: "left" },
-  chord: { font: "times", align: "inkCenter" },
-  lyric: { font: "serif", align: "inkCenter" },
-  lyric2: { font: "serif", align: "inkCenter" },
-  sectionWord: { font: "serif", align: "left" },
-  story: { font: "serif", align: "left" },
-  // 目录：歌名用楷体、分类标题用行楷（原书就是这么排的）
-  toc: { font: "kai", align: "left" },
-  tocHeading: { font: "xingkai", align: "center" },
-  tocSub: { font: "xingkai", align: "center" },
-  frontTitle: { font: "wei", align: "center" },
-  header: { font: "hei", align: "outer" },
-  footer: { font: "times", align: "outer" },
-  // SMuFL 走轮廓（fonts.music.mode = "path"）：PDF 里就不必嵌 Bravura，
-  // 也绕开 PUA 码位在子集 cmap 上的编码风险。
-  smufl: { font: "music", align: "pen" },
-};
-
-export function roleFontDefaults(): Record<StyleRole, { font: string; align: AlignMode }> {
-  return { ...ROLE_FONT };
-}
-
-/** 一份可用的默认样式（A4 之外的值都是占位，实际由私有仓库 pdflayout/stats.ts 覆盖）。 */
-export function defaultBookStyle(): BookStyle {
-  const roles = {} as Record<StyleRole, RoleStyle>;
-  for (const r of STYLE_ROLES) {
-    roles[r] = { font: ROLE_FONT[r].font, size: 10, baselineAdjust: 0, align: ROLE_FONT[r].align };
-  }
-  return {
-    id: "default",
-    page: {
-      w: 425.197,
-      h: 612.283,
-      mirror: true,
-      margin: { inner: 52, outer: 52, top: 94, bottom: 94 },
-    },
-    fonts: defaultFonts(),
-    roles,
-    metrics: {
-      systemGapEm: 2.2,
-      noteStepEm: 1.5,
-      lyricGapEm: 0.1,
-      bracketWidth: 0,
-      bracketFootEm: 0,
-      repeatDotDiam: 1.6,
-      chordToNoteEm: 1.3,
-      chordPlain: true,
-      lyricToLyricEm: 1.5,
-      // 原是 × 音符墨迹高的 0.9 / 0.66 / 0.41，× 0.674（Times 数字墨迹占字号）折成字号口径
-      slurArcEm: 0.607,
-      slurMaxArcEm: 0.445,
-      slurMinArcEm: 0.276,
-      slurFlatSpanSteps: 4,
-      slurFlatNotes: 0,
-      slurFlatRatio: 7,
-      slurThicknessEm: 6 / 28,
-      barlineWidthEm: 2 / 28,
-      finalBarlineWidthEm: 3.5 / 28,
-      stackGapEm: 0.1667,
-    },
-    layout: {
-      // 0 = 一页装多少行交给排版器按页高定。成书要的是装满，硬定行数会空掉半页；
-      // 编辑器那条路（原 jpscore）另有自己的 4。
-      linesPerPage: 0,
-      phrase: true,
-      phraseTargetMeas: 0,
-      phraseLenWeight: 0.25,
-      phraseBreakWeight: 3,
-      phraseMidBreak: true,
-      phraseMergeShort: true,
-      // 断句那几个开关的默认值**要写在这儿**：统计脚本（gen-bookstyle.mjs）每次按这份默认值
-      // 生成歌本的实测样式表，只在生成物里调参的话，重跑一次就全丢了。
-      phraseEvenWeight: 1,
-      phraseTailWeight: 1,
-      phraseContentOnly: true,
-      phraseParallelWeight: 6,
-      // 这三个是 2026-08-27/28 调好的成书口径，**同样只能写在这儿**：9 月 1 日重跑一次统计
-      // 就全丢过一次——096《哈利路亚！感谢主》的四行塌回两行（补刀再切成三行）、全书 D8 9 → 12。
-      phraseTailLongWeight: 3,
-      phraseMoreRowsSlack: 4,
-      phraseFitSlack: 0,
-      verseNumbers: "auto",
-      maxHorizontalScale: 2,
-    },
-    toc: {
-      leader: "…",
-      lineGap: 19.4,
-      firstBaseline: 109,
-      left: 52,
-      right: 361.5,
-      indexColumns: 2,
-      indexLineGap: 15.8,
-      indexFirstBaseline: 116,
-      titleBaseline: 78.5,
-    },
-    titleBlock: {
-      numberBaseline: 77.9,
-      firstSystemTop: 139.95,
-      contSystemTop: 106,
-      midStartGap: 40,
-      footerBaseline: 556.5,
-    },
-  };
-}
-
-/** 校验：缺角色、缺字体引用、量值不合理都列出来（不抛异常，让调用方决定）。 */
-export function validateBookStyle(s: unknown): { style: BookStyle; errors: string[] } {
-  const errors: string[] = [];
-  const style = mergeStyle(defaultBookStyle(), (s ?? {}) as DeepPartial<BookStyle>);
-  for (const r of STYLE_ROLES) {
-    const rs = style.roles[r];
-    if (!rs) {
-      errors.push(`缺角色 ${r}`);
-      continue;
-    }
-    if (!(rs.size > 0)) errors.push(`角色 ${r} 字号无效：${rs.size}`);
-    if (!style.fonts[rs.font]) errors.push(`角色 ${r} 引用了不存在的字体 ${rs.font}`);
-  }
-  if (!(style.page.w > 0 && style.page.h > 0)) errors.push("页面尺寸无效");
-  const m = style.metrics;
-  for (const [k, v] of Object.entries(m)) {
-    if (typeof v === "boolean" || typeof v === "string") continue; // chordPlain、accidentalStyle 这类开关
-    if (typeof v !== "number" || !Number.isFinite(v)) errors.push(`metrics.${k} 无效：${v}`);
-  }
-  return { style, errors };
-}
-
-/** 该页的四边留白。mirror 为真时按页奇偶把 inner 放到左/右。 */
-export function pageMargins(s: BookStyle, pageNo: number): { left: number; right: number; top: number; bottom: number } {
-  const { inner, outer, top, bottom } = s.page.margin;
-  if (!s.page.mirror) return { left: inner, right: outer, top, bottom };
-  const oddPage = pageNo % 2 === 1; // 奇数页在右手边，装订边在左
-  return { left: oddPage ? inner : outer, right: oddPage ? outer : inner, top, bottom };
-}
-
-export function roleOf(s: BookStyle, role: StyleRole): RoleStyle {
-  return s.roles[role] ?? s.roles.lyric;
-}
-
-/** em → pt（基准：音符字号）。 */
-export function emToPt(s: BookStyle, em: number): number {
-  return em * s.roles.note.size;
-}
-
-/** 该角色实际用哪个字体。 */
-export function fontOf(s: BookStyle, role: StyleRole): FontRef {
-  return s.fonts[roleOf(s, role).font] ?? Object.values(s.fonts)[0];
 }
