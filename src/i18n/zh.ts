@@ -682,6 +682,9 @@ export const zh = {
   "feat.arpeggio": "琶音",
   "feat.notehead": "叉形、圈叉等符头（简谱印成节奏音符 X）",
   "feat.tremoloPair": "两音之间的震音（会写成各占一半的两个音）",
+  "feat.tablature": "六线谱的调弦与弦品（读回后按自动指法重排）",
+  "feat.guitarTechnique": "吉他演奏技巧（击弦、勾弦、推弦、滑音、泛音等）",
+  "feat.chordFrame": "和弦指法图",
   "loss.body": "这份谱里有 {n} 样东西，存成 {format} 之后会丢：",
   "loss.continue": "要继续吗？",
   // 解析诊断（随解析按界面语言产出）

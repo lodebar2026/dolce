@@ -52,6 +52,7 @@ features! {
     OddTuplet = "oddTuplet", SlurCrossTuplet = "slurCrossTuplet", LyricOnRest = "lyricOnRest", PageBreak = "pageBreak",
     Tremolo = "tremolo", Bowing = "bowing", Rehearsal = "rehearsal", MultiRest = "multiRest", Notehead = "notehead",
     Arpeggio = "arpeggio", Staccatissimo = "staccatissimo", Layouts = "layouts", TremoloPair = "tremoloPair",
+    Tablature = "tablature", GuitarTechnique = "guitarTechnique", ChordFrame = "chordFrame",
 }
 
 /// 目标格式（文本谱两种方言各算一种）
@@ -109,6 +110,10 @@ const EXT_123: &[Feature] = &[F::Tremolo, F::Bowing, F::Rehearsal, F::MultiRest,
 /// 123 照存原名不画（规范 §8.3），简谱各格式都没有写法
 const XML_ONLY: &[Feature] = &[F::TremoloPair];
 
+/// 弦乐器（吉他谱）那几样：调弦与弦品、演奏技巧、和弦指法图。MusicXML 写得下（`tabxml.rs`）；
+/// 123 / ABC 的吉他谱语法（计划中的 `V: tab=`、`!string=n!`）做出来之前，文本格式一律写不下
+const GUITAR: &[Feature] = &[F::Tablature, F::GuitarTechnique, F::ChordFrame];
+
 /// 目标格式装不下的特性（能力表「除了这几样，其余都装得下」）。**装不下的写在这里，并在注释里写清依据。**
 pub fn gone(target: TargetFormat) -> Vec<Feature> {
     let list: &[&[Feature]] = match target {
@@ -122,7 +127,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         // 符杠一律按拍自动连（§11「语料高频但刻意不做」），写明的跨拍连杠写不出
         // `w:` 只跟 `&` 的第一支（§7.4），第二支自己的歌词写不出
         // `.Repeat` 的演唱顺序写不出（`I:playorder` 用户定 2026-10-31 去掉）；分段跳着唱写 `P:`，投影逐页逐行定死写 `%%sing`（用户定 2026-11-03）
-        TargetFormat::J123 => &[&[F::PlayOrder, F::HarmonyOffset, F::CrossStaff, F::InnerVoiceLyrics, F::SlurCrossTuplet, F::LyricOnRest, F::OctaveShift, F::BeamGroup], XML_ONLY],
+        TargetFormat::J123 => &[&[F::PlayOrder, F::HarmonyOffset, F::CrossStaff, F::InnerVoiceLyrics, F::SlurCrossTuplet, F::LyricOnRest, F::OctaveShift, F::BeamGroup], XML_ONLY, GUITAR],
         // 标准 ABC：样式被规范标为 VOLATILE（§11，「not standardised」），所以 123 才把样式另走样式表；`.Repeat` 的演唱顺序同 123 写不出。
         // 休止不跟词（ABC §5.1「syllables are not aligned on … rests」）；
         // 换页写 `%%newpage`（§11.4.7 排版指令）；换行本身含小节中间的都装得下（`break-roundtrip-check` 实测）
@@ -131,7 +136,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         TargetFormat::Abc => &[&[
             F::Style, F::PlayOrder, F::SingOrder, F::InnerVoiceLyrics, F::RhythmNote, F::RhythmStack, F::RhythmPosition, F::CrossStaff,
             F::OctaveShift, F::HarmonyOffset, F::LyricOnRest, F::Rehearsal, F::MultiRest,
-        ], XML_ONLY],
+        ], XML_ONLY, GUITAR],
         // `.jpwabc` 的语法**刻意不扩**：和弦、力度、多声部都写不进去。音符堆：写出端只留最高音、删 voice > 1。
         // `P:` 不展开进 `.Repeat`（用户定 2026-10-31：`.Repeat` 是旧私有扩展，只读不写新东西）
         TargetFormat::Jpwabc => &[
@@ -142,14 +147,15 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             ],
             EXT_123,
             XML_ONLY,
+            GUITAR,
         ],
         // 文本谱：投影档谱面不画和弦 / 力度 / 多声部，但文本谱**原文**装得下和弦、力度（`&f`、`<`…`!`）——
         // 这里算的是「另存为之后还在不在」，所以按解析器的能力写。
         // 番茄另外没有页眉页脚与版面指令字段（写了会被嗅探成诗歌本，见 [`crate::formats::fanqie::dialect::EmitStyle::page_fields`]）；
         // 番茄的调号字段 `D:` 只有音名、没有主音唱名（诗歌本的 `6=E4/4` 写得出）；
         // 只罩一小节的房 `]/` 不生效、照样封口（番茄官方，[`crate::formats::fanqie::dialect::DialectSpec::open_volta_needs_two_measures`]）
-        TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], XML_ONLY],
-        TargetFormat::Shige => &[FANQIE_GONE, XML_ONLY],
+        TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], XML_ONLY, GUITAR],
+        TargetFormat::Shige => &[FANQIE_GONE, XML_ONLY, GUITAR],
         // jianpu-ly 装不下什么，依据 `docs/格式/jianpu-ly.md` 与写出端（[`crate::formats::jly::emit`]）的 `warnings`：
         //   · 多声部 / 多曲只写第一路（`NextScore` 本版不写）；扩展 meta、纸、样式表、页面文字没有字段；
         //   · 演唱顺序只认跳转裸词（`Fine`/`DC`/`Segno`/`ToCoda`），`playOrder` 的自定义跳转写不出；
@@ -166,6 +172,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             ],
             EXT_123,
             XML_ONLY,
+            GUITAR,
         ],
         // Muse `.jcx`（`emit.rs`，说明书 §3.2）：一个文件一首；没有样式表、演唱顺序、扩展 meta（只留「来源」`S:`）、
         // 纸张字段（Muse 的 `%%` 排版参数与本项目的不是一套）；页面文字只有左上 `I:` 与右上 `C:`，页脚没有；
@@ -180,6 +187,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             ],
             EXT_123,
             XML_ONLY,
+            GUITAR,
         ],
         // MusicXML 装不下的两样：`playOrder` 的 skip/limit（`<ending>` 只能整小节）与样式引用。
         // 见 `docs/模块/模型.md` 的关键判据。主音唱名（`6=E`）只有 `<fifths>`/`<mode>`，读回不记唱名。
@@ -399,6 +407,15 @@ pub fn features_used(doc: &ScoreDoc, surface: Option<&Surface>) -> Vec<Feature> 
                     }
                     if n.is_some_and(|n| n.arpeggiate == Some(true)) || arts.iter().any(|a| deco_key(a) == Some("arp")) {
                         add(F::Arpeggio);
+                    }
+                    for t in c.notes.iter().filter_map(|x| x.tab.as_ref()) {
+                        add(F::Tablature);
+                        if t.techniques.as_ref().is_some_and(|v| !v.is_empty()) {
+                            add(F::GuitarTechnique);
+                        }
+                    }
+                    if c.harmony.as_ref().is_some_and(|h| h.frame.is_some()) {
+                        add(F::ChordFrame);
                     }
                     let head = chord_notehead(c.notes.iter().map(|x| x.notehead.as_deref()));
                     if head.is_some_and(|h| h != "slash") || arts.iter().any(|a| notehead_of(a).is_some_and(|h| !h.is_empty())) {

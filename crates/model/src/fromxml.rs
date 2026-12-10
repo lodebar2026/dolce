@@ -7,6 +7,7 @@ use crate::doc::*;
 use crate::helpers::{empty_doc, empty_song, IdGen, SOURCE_ID_PREFIX};
 use crate::jianpu::{assign_degrees, c_major};
 use crate::metakeys::add_meta;
+use crate::tabxml;
 use crate::xmlsurface::{attr_num, child, child_num as num, child_text, children, read_font, split_face_name, Slot, Surface};
 use crate::base::js;
 use crate::base::Msg;
@@ -31,7 +32,9 @@ pub fn load_score_doc(xml_text: &str) -> Result<LoadedXml, Msg> {
 pub fn score_doc_from_xml(xml: XmlDoc) -> LoadedXml {
     let root = xml.root;
     let mut rd = Reader { s: Surface::new(xml), ids: IdGen::new(), marks: MarkSink::default() };
-    let doc = rd.read(root);
+    let mut doc = rd.read(root);
+    // 吉他谱的「五线谱 + TAB 谱表」两条谱表并成一份音（`tabproject.rs` 模块头）
+    crate::tabproject::merge_tab_staves(&mut doc);
     LoadedXml { doc, surface: rd.s }
 }
 
@@ -339,7 +342,9 @@ impl Reader {
             onset: None,
             alt: None,
             alt_inline: None,
+            frame: None,
         };
+        h.frame = tabxml::read_frame(t, el);
         if let Some(r) = root_el {
             if alter_left(t, r, "root-alter") {
                 h.root.alter_left = Some(true);
@@ -500,7 +505,9 @@ impl Reader {
             put(&mut n.ornaments, list);
         }
         if let Some(tech) = child(t, nots, "technical") {
-            let list: Vec<String> = t.children(tech).map(|c| t.tag(c).to_owned()).collect();
+            // 弦品与弦乐器技巧归 `Note.tab`（`tabxml.rs`），不进和弦级的名字表
+            let hs = t.parent(nots).is_some_and(|n| tabxml::has_string(t, n));
+            let list: Vec<String> = t.children(tech).filter(|&c| !tabxml::claims_technical(t, c, hs)).map(|c| t.tag(c).to_owned()).collect();
             put(&mut n.technical, list);
         }
         if let Some(fer) = child(t, nots, "fermata") {
@@ -1080,6 +1087,7 @@ impl Reader {
                         note.accidental_parentheses = Some(true);
                     }
                     note.notehead = child_text_truthy(t, c, "notehead");
+                    note.tab = tabxml::read_tab_note(t, c);
                     let ties = children(t, c, "tie");
                     if !ties.is_empty() {
                         let mut tie = Tie::default();
@@ -1335,6 +1343,7 @@ impl Reader {
                 end_break: None,
                 break_sources: None,
                 muse_attrs: None,
+                strings: tabxml::read_strings(self.t(), p),
             };
             part.oid = self.bind(p, Slot::Default);
             if let Some(&sp) = score_parts.get(&id) {

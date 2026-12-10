@@ -57,6 +57,8 @@ struct XNode {
     sur: Option<NodeId>,
     /// 覆盖 `OWNS[name].attrs`
     own_attrs: Option<Vec<&'static str>>,
+    /// 在 `OWNS[name].kids` 之外这个节点还管的子节点（按音而定的：弦乐器音上的 `<slide>`）
+    own_kids: &'static [&'static str],
 }
 
 impl XNode {
@@ -104,6 +106,9 @@ fn owns(tag: &str) -> Option<Own> {
         "measure" => o(&["number", "implicit"], k(&["print", "barline", "attributes", "direction", "harmony", "note", "backup", "forward", "sound"])),
         "print" => o(&["new-system", "new-page"], None),
         "attributes" => o(&[], k(&["divisions", "key", "time", "staves", "clef", "transpose", "measure-style"])),
+        // 弦乐器的调弦由 `Part.strings` 写；`<staff-details>` 本身不归 attributes 管（隐藏谱表那种照回填）
+        "staff-details" => o(&["number"], k(&["staff-lines", "staff-tuning", "capo"])),
+        "staff-tuning" => o(&["line"], Some(Kids::All)),
         "measure-style" => o(&[], k(&["multiple-rest"])),
         "key" => o(&[], k(&["cancel", "fifths", "mode", "key-step", "key-alter"])),
         "time" => o(&["symbol"], k(&["beats", "beat-type"])),
@@ -132,7 +137,8 @@ fn owns(tag: &str) -> Option<Own> {
         "articulations" | "ornaments" | "technical" => o(&[], Some(Kids::All)),
         "lyric" => o(&["number", "name", "placement"], k(&["syllabic", "text", "extend", "elision"])),
         "extend" => o(&["type"], None),
-        "harmony" => o(&["staff"], k(&["root", "kind", "bass", "degree", "offset"])),
+        "harmony" => o(&["staff"], k(&["root", "kind", "bass", "degree", "offset", "frame"])),
+        "frame" => o(&[], Some(Kids::All)),
         "root" | "bass" | "degree" => o(&[], Some(Kids::All)),
         "kind" => o(&["text", "use-symbols", "parentheses-degrees"], None),
         "direction" => o(&["placement"], k(&["direction-type", "offset", "staff"])),
@@ -155,7 +161,7 @@ fn match_key(tag: &str) -> Option<&'static [&'static str]> {
     Some(match tag {
         "part-group" => &["type", "number"],
         "slur" | "tied" | "tuplet" => &["type", "number"],
-        "beam" | "lyric" | "clef" | "staff-layout" => &["number"],
+        "beam" | "lyric" | "clef" | "staff-layout" | "staff-details" => &["number"],
         "page-margins" => &["type"],
         "barline" => &["location"],
         _ => return None,
@@ -287,11 +293,12 @@ impl<'s> Out<'s> {
         if matches!(own, Some(Kids::All)) {
             return kids;
         }
+        let extra = self.nodes[n].own_kids;
         let mut out = kids;
         let mut head = 0usize;
         let mut placed: HashMap<NodeId, usize> = used.clone();
         for (i, &c) in orig.iter().enumerate() {
-            if used.contains_key(&c) || matches!(own, Some(Kids::Some(l)) if l.contains(&t.tag(c))) {
+            if used.contains_key(&c) || matches!(own, Some(Kids::Some(l)) if l.contains(&t.tag(c))) || extra.contains(&t.tag(c)) {
                 continue;
             }
             let node = self.nodes.len();
@@ -565,7 +572,13 @@ fn harmony_xml_as(o: &mut Out, h: &Harmony, cx: &Ctx, ty: Option<&str>) {
     // 简谱来源只有和弦原文，结构交给和弦文字解析
     if h.kind.is_empty() {
         if let Some(t) = h.text.as_deref().filter(|t| !t.is_empty()) {
-            o.raw(chord_text_xml(t, h.offset.unwrap_or(0.0), None, ty));
+            let mut xml = chord_text_xml(t, h.offset.unwrap_or(0.0), None, ty);
+            if let Some(f) = &h.frame {
+                // `<frame>` 排在 `<offset>` 之前（schema 次序）
+                let at = xml.find("<offset>").or_else(|| xml.rfind("</harmony>")).unwrap_or(xml.len());
+                xml.insert_str(at, &frame_xml(f));
+            }
+            o.raw(xml);
             return;
         }
     }
@@ -600,10 +613,55 @@ fn harmony_xml_as(o: &mut Out, h: &Harmony, cx: &Ctx, ty: Option<&str>) {
         o.text("degree-type", g.kind.as_str(), vec![], None);
         o.close();
     }
+    if let Some(f) = &h.frame {
+        frame_el(o, f);
+    }
     if let Some(off) = h.offset.filter(|x| *x != 0.0 && !x.is_nan()) {
         o.num("offset", off);
     }
     o.close();
+}
+
+/// 和弦指法图 `<frame>`（逐元素写，原节点在的话按标签配对、格式照旧）
+fn frame_el(o: &mut Out, f: &ChordFrame) {
+    o.open0("frame");
+    o.num("frame-strings", f.strings);
+    o.num("frame-frets", f.frets);
+    if let Some(ff) = f.first_fret.filter(|v| *v > 1.0) {
+        o.num("first-fret", ff);
+    }
+    for n in &f.notes {
+        o.open0("frame-note");
+        o.num("string", n.string);
+        o.num("fret", n.fret);
+        if let Some(fg) = n.fingering.as_deref().filter(|s| !s.is_empty()) {
+            o.text("fingering", fg, vec![], None);
+        }
+        if let Some(b) = &n.barre {
+            o.leaf("barre", vec![("type", s(b.as_str()))], None);
+        }
+        o.close();
+    }
+    o.close();
+}
+
+/// 和弦指法图 `<frame>` 的原文（一行写完）：只有和弦原文、整段走 `chord_text_xml` 的那条路用
+fn frame_xml(f: &ChordFrame) -> String {
+    let mut x = format!("<frame><frame-strings>{}</frame-strings><frame-frets>{}</frame-frets>", js::num_to_string(f.strings), js::num_to_string(f.frets));
+    if let Some(ff) = f.first_fret.filter(|v| *v > 1.0) {
+        x += &format!("<first-fret>{}</first-fret>", js::num_to_string(ff));
+    }
+    for n in &f.notes {
+        x += &format!("<frame-note><string>{}</string><fret>{}</fret>", js::num_to_string(n.string), js::num_to_string(n.fret));
+        if let Some(fg) = n.fingering.as_deref().filter(|s| !s.is_empty()) {
+            x += &format!("<fingering>{}</fingering>", escape_text(fg));
+        }
+        if let Some(b) = &n.barre {
+            x += &format!("<barre type=\"{}\"/>", b.as_str());
+        }
+        x += "</frame-note>";
+    }
+    x + "</frame>"
 }
 
 fn is_digits(s: &str) -> bool {
@@ -653,7 +711,7 @@ fn truthy_len<T>(v: &Option<Vec<T>>) -> bool {
 }
 
 /// 一个音符元素上要挂的 `<notations>`（含跨元素记号的起止；`starts` / `stops` 是 `song.marks` 的下标）
-fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &[usize], marks: &[Mark], cx: &Ctx) {
+fn notations_xml(o: &mut Out, nt: Option<&Notations>, tab: Option<&TabNote>, starts: &[usize], stops: &[usize], marks: &[Mark], cx: &Ctx) {
     let tremolo = nt.and_then(|x| x.tremolo).filter(|x| *x != 0.0 && !x.is_nan());
     let strokes = |v: Option<f64>| v.filter(|x| *x != 0.0 && !x.is_nan());
     let pair = [("start", strokes(nt.and_then(|x| x.tremolo_start))), ("stop", strokes(nt.and_then(|x| x.tremolo_stop)))];
@@ -667,7 +725,8 @@ fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &
             || x.fermata == Some(true)
             || x.arpeggiate == Some(true)
             || x.glissando == Some(true)
-    }) || !starts.is_empty()
+    }) || tab.is_some()
+        || !starts.is_empty()
         || !stops.is_empty();
     if !has {
         return;
@@ -687,7 +746,11 @@ fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &
     let mut stops = stops.to_vec();
     js::sort_by(&mut starts, |a, b| order(a) - order(b));
     js::sort_by(&mut stops, |a, b| order(a) - order(b));
-    o.open0("notations");
+    let nots = o.open0("notations");
+    if tab.is_some() {
+        // 弦乐器音上的 `<slide>` 归 `Note.tab` 管（删掉的滑音不该被回填回来）
+        o.nodes[nots].own_kids = &["slide"];
+    }
     // 同一个音上先收后起；真·自起自收的收口放最后
     let selfs: Vec<usize> = starts.iter().copied().filter(|m| stops.contains(m)).collect();
     let write_stop = |o: &mut Out, i: usize| {
@@ -731,10 +794,20 @@ fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &
             o.leaf("arpeggiate", vec![], None);
         }
     }
+    for x in tab.and_then(|t| t.techniques.as_ref()).into_iter().flatten() {
+        if let (TechKind::Slide, Some(sp)) = (&x.kind, &x.span) {
+            let a = vec![("type", s(sp.as_str())), ("line-type", s("solid"))];
+            match x.text.as_deref() {
+                Some(tx) => o.text("slide", tx, a, None),
+                None => o.leaf("slide", a, None),
+            };
+        }
+    }
     for (tag, list) in [("articulations", nt.and_then(|x| x.articulations.as_ref())), ("ornaments", nt.and_then(|x| x.ornaments.as_ref())), ("technical", nt.and_then(|x| x.technical.as_ref()))] {
         let trem = if tag == "ornaments" { tremolo } else { None };
         let pair_here = tag == "ornaments" && paired;
-        if list.is_none_or(|l| l.is_empty()) && trem.is_none() && !pair_here {
+        let tab_here = if tag == "technical" { tab } else { None };
+        if list.is_none_or(|l| l.is_empty()) && trem.is_none() && !pair_here && tab_here.is_none() {
             continue;
         }
         o.open0(tag);
@@ -752,6 +825,9 @@ fn notations_xml(o: &mut Out, nt: Option<&Notations>, starts: &[usize], stops: &
                     o.num_a("tremolo", v, vec![("type", s(ty))]);
                 }
             }
+        }
+        if let Some(t) = tab_here {
+            tab_technical_xml(o, t);
         }
         o.close();
     }
@@ -847,6 +923,9 @@ fn chord_xml(o: &mut Out, ch: &Chord, starts: &[usize], stops: &[usize], marks: 
             o.text("notehead", "slash", vec![], None);
         } else if let Some(nh) = note.and_then(|n| n.notehead.as_deref()).filter(|x| !x.is_empty()) {
             o.text("notehead", nh, vec![], None);
+        } else if note.and_then(|n| n.tab.as_ref()).and_then(|t| t.techniques.as_ref()).is_some_and(|v| v.iter().any(|x| x.kind == TechKind::Dead)) {
+            // 闷音（死音）照通行写法画 ×
+            o.text("notehead", "x", vec![], None);
         }
         if ch.staff > 1.0 {
             o.num("staff", ch.staff);
@@ -863,7 +942,7 @@ fn chord_xml(o: &mut Out, ch: &Chord, starts: &[usize], stops: &[usize], marks: 
         };
         let st: Vec<usize> = starts.iter().copied().filter(|&i| on(marks[i].start_note)).collect();
         let sp: Vec<usize> = stops.iter().copied().filter(|&i| on(marks[i].end_note)).collect();
-        notations_xml(o, if with_notations { ch.notations.as_ref() } else { None }, &st, &sp, marks, cx);
+        notations_xml(o, if with_notations { ch.notations.as_ref() } else { None }, note.and_then(|n| n.tab.as_ref()), &st, &sp, marks, cx);
         if with_notations {
             for l in ch.lyrics.iter().flatten() {
                 lyric_xml(o, l, cx);
@@ -1095,7 +1174,82 @@ fn print_xml(o: &mut Out, p: Option<&Print>, lay: Option<&PrintLayout>, cx: &Ctx
 }
 
 /// `shown`：本小节起这个声部的谱表显示与否（`<staff-details print-object>`）
-fn attributes_xml(o: &mut Out, attrs: &MeasureAttrs, shown: Option<bool>, cx: &Ctx) {
+/// 弦乐器的 `<staff-details>`：写在 TAB 谱号那条谱表上（没有 TAB 谱号的写在第 1 条，只记调弦）。
+/// `<staff-tuning line>` 从最低那根弦数起（`tabxml.rs` 模块头）
+fn staff_details_xml(o: &mut Out, st: &StringedInstrument, attrs: &MeasureAttrs) {
+    let tab = attrs.clefs.iter().flatten().find(|c| c.sign == ClefSign::Tab);
+    let number = tab.and_then(|c| c.staff);
+    o.open("staff-details", vec![("number", n(number))], None, false);
+    let lines = st.tuning.len();
+    if tab.is_some() {
+        o.num("staff-lines", lines as f64);
+    }
+    for (i, p) in st.tuning.iter().enumerate().rev() {
+        o.open("staff-tuning", vec![("line", Some((lines - i).to_string()))], None, false);
+        o.text("tuning-step", p.step.as_str(), vec![], None);
+        if p.alter != 0.0 && !p.alter.is_nan() {
+            o.num("tuning-alter", p.alter);
+        }
+        o.num("tuning-octave", p.octave);
+        o.close();
+    }
+    if let Some(c) = st.capo.filter(|c| *c > 0.0) {
+        o.num("capo", c);
+    }
+    o.close();
+}
+
+/// 音上 `<technical>` 里弦乐器那部分：弦品与技巧（滑音另写 `<slide>`，在 `notations_xml`）
+fn tab_technical_xml(o: &mut Out, t: &TabNote) {
+    o.num("string", t.string);
+    o.num("fret", t.fret);
+    for x in t.techniques.iter().flatten() {
+        let span = x.span.as_ref().map(|v| v.as_str().to_owned());
+        match &x.kind {
+            TechKind::HammerOn | TechKind::PullOff => match x.text.as_deref() {
+                Some(tx) => {
+                    o.text(x.kind.as_str(), tx, vec![("type", span)], None);
+                }
+                None => {
+                    o.leaf(x.kind.as_str(), vec![("type", span)], None);
+                }
+            },
+            TechKind::Bend => {
+                o.open0("bend");
+                o.num("bend-alter", x.value.unwrap_or(2.0));
+                if x.pre == Some(true) {
+                    o.leaf("pre-bend", vec![], None);
+                }
+                if x.release == Some(true) {
+                    o.leaf("release", vec![], None);
+                }
+                o.close();
+            }
+            TechKind::Tap => {
+                o.leaf("tap", vec![], None);
+            }
+            TechKind::Harmonic | TechKind::ArtificialHarmonic => {
+                o.open0("harmonic");
+                o.leaf(if x.kind == TechKind::Harmonic { "natural" } else { "artificial" }, vec![], None);
+                o.close();
+            }
+            TechKind::Fingering | TechKind::Pluck => {
+                o.text(x.kind.as_str(), x.text.as_deref().unwrap_or(""), vec![], None);
+            }
+            TechKind::Slide if x.span.is_some() => {}
+            TechKind::Slide => {
+                // 不成对的滑音（Guitar Pro 的滑入滑出）MusicXML 没有元素，照 `tabxml.rs` 的名字写
+                let kind = x.slide.as_ref().map_or("", |k| k.as_str());
+                o.text("other-technical", format!("slide {kind}").trim_end(), vec![], None);
+            }
+            k => {
+                o.text("other-technical", k.as_str(), vec![], None);
+            }
+        }
+    }
+}
+
+fn attributes_xml(o: &mut Out, attrs: &MeasureAttrs, shown: Option<bool>, strings: Option<&StringedInstrument>, cx: &Ctx) {
     o.open("attributes", vec![], cx.sur(attrs.oid), false);
     if let Some(d) = attrs.divisions {
         o.num("divisions", d);
@@ -1109,8 +1263,10 @@ fn attributes_xml(o: &mut Out, attrs: &MeasureAttrs, shown: Option<bool>, cx: &C
     if let Some(s) = attrs.staves {
         o.num("staves", s);
     }
+    let hide_tab = strings.and_then(|s| s.hide_tab_clef) == Some(true);
     for c in attrs.clefs.iter().flatten() {
-        o.open("clef", vec![("number", nz(c.staff))], None, false);
+        let po = (hide_tab && c.sign == ClefSign::Tab).then(|| "no".to_owned());
+        o.open("clef", vec![("number", nz(c.staff)), ("print-object", po)], None, false);
         o.text("sign", c.sign.as_str(), vec![], None);
         if let Some(l) = c.line {
             o.num("line", l);
@@ -1122,6 +1278,9 @@ fn attributes_xml(o: &mut Out, attrs: &MeasureAttrs, shown: Option<bool>, cx: &C
     }
     if let Some(sh) = shown {
         o.leaf("staff-details", vec![("print-object", s(if sh { "yes" } else { "no" }))], None);
+    }
+    if let Some(st) = strings.filter(|s| !s.tuning.is_empty()) {
+        staff_details_xml(o, st, attrs);
     }
     if let Some(tr) = &attrs.transpose {
         o.open0("transpose");
@@ -1147,6 +1306,8 @@ fn attributes_xml(o: &mut Out, attrs: &MeasureAttrs, shown: Option<bool>, cx: &C
 #[derive(Default)]
 pub(crate) struct AxisOpts<'a> {
     pub shown: Option<bool>,
+    /// 声部头一小节：弦乐器的调弦写进这一小节的 `<attributes>`
+    pub strings: Option<&'a StringedInstrument>,
     pub number: Option<String>,
     pub attrs: Option<Option<&'a MeasureAttrs>>,
 }
@@ -1173,9 +1334,9 @@ fn measure_xml(o: &mut Out, m: &Measure, by_start: &MarksBy, by_end: &MarksBy, m
         None => m.attrs.as_ref(),
         Some(a) => a,
     };
-    if attrs.is_some() || axis.shown.is_some() {
+    if attrs.is_some() || axis.shown.is_some() || axis.strings.is_some() {
         let empty = MeasureAttrs::default();
-        attributes_xml(o, attrs.unwrap_or(&empty), axis.shown, cx);
+        attributes_xml(o, attrs.unwrap_or(&empty), axis.shown, axis.strings, cx);
     }
     let count = m.elements.len() as f64;
     let dir_at = |d: &Direction| js::min(d.after_elements.unwrap_or(0.0), count);
@@ -1199,7 +1360,7 @@ fn measure_xml(o: &mut Out, m: &Measure, by_start: &MarksBy, by_end: &MarksBy, m
                 continue;
             }
             move_to(o, cursor, la.onset.unwrap_or(end));
-            attributes_xml(o, &la.attrs, None, cx);
+            attributes_xml(o, &la.attrs, None, None, cx);
         }
     };
     let write_dir = |o: &mut Out, cursor: &mut f64, end: f64, d: &Direction| {
@@ -1317,8 +1478,9 @@ fn part_xml(o: &mut Out, pi: usize, part: &Part, song: &Song, cx: &Ctx, axis: Op
     match axis {
         Some(ax) if ax.grouped => axis_measures_xml(o, pi, part, song, ax, &by_start, &by_end, cx),
         _ => {
-            for m in &part.measures {
-                measure_xml(o, m, &by_start, &by_end, &song.marks, cx, AxisOpts::default());
+            for (i, m) in part.measures.iter().enumerate() {
+                let opts = AxisOpts { strings: if i == 0 { part.strings.as_ref() } else { None }, ..AxisOpts::default() };
+                measure_xml(o, m, &by_start, &by_end, &song.marks, cx, opts);
             }
         }
     }
@@ -1400,7 +1562,12 @@ fn axis_measures_xml(o: &mut Out, pi: usize, part: &Part, song: &Song, axis: &Ti
                     Some(r) => note(r.as_ref(), &mut w_key, &mut w_time),
                     None => note(m.attrs.as_ref(), &mut w_key, &mut w_time),
                 }
-                let opts = AxisOpts { shown: toggle, number: rf.map(|r| r.number.clone()), attrs: replaced.as_ref().map(|r| r.as_ref()) };
+                let opts = AxisOpts {
+                    shown: toggle,
+                    strings: if li == 0 && !first_written { part.strings.as_ref() } else { None },
+                    number: rf.map(|r| r.number.clone()),
+                    attrs: replaced.as_ref().map(|r| r.as_ref()),
+                };
                 measure_xml(o, m, by_start, by_end, &song.marks, cx, opts);
                 first_written = true;
                 continue;
@@ -1435,8 +1602,10 @@ fn axis_measures_xml(o: &mut Out, pi: usize, part: &Part, song: &Song, axis: &Ti
                 meter
             };
             note(attrs.as_ref(), &mut w_key, &mut w_time);
+            // 曲首的空小节代写这个声部头一小节的谱号，调弦也跟着写在这里
+            let strings = if first_written { None } else { part.strings.as_ref() };
             if attrs.is_some() || toggle.is_some() {
-                attributes_xml(o, attrs.as_ref().unwrap_or(&MeasureAttrs::default()), toggle, cx);
+                attributes_xml(o, attrs.as_ref().unwrap_or(&MeasureAttrs::default()), toggle, strings, cx);
             }
             first_written = true;
             let len = rf.map_or(0.0, measure_length);
@@ -1491,6 +1660,11 @@ pub fn score_doc_to_music_xml(doc: &ScoreDoc, surface: Option<&Surface>, options
     let mut popts = options.project.clone();
     popts.slur_ties = Some(popts.slur_ties.unwrap_or(!has_tie_syntax(doc)));
     let song = project_for_music_xml(src, &popts)?;
+    // 弦乐器声部展开成「五线谱 + TAB 谱表」（`tabproject.rs`）
+    let song = match crate::tabproject::expand_tab_staves(&song) {
+        Some(s) => std::borrow::Cow::Owned(s),
+        None => song,
+    };
     let projected = matches!(song, std::borrow::Cow::Owned(_));
     let cx = Ctx { surface, layout: options.layout, source_ids: options.source_ids, rids: options.rids };
     let mut o = Out::new(surface.map(|s| s.tree()));

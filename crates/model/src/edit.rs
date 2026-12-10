@@ -535,6 +535,13 @@ fn touched(doc: &mut ScoreDoc, locs: &[ChordLoc], hooks: &mut dyn EditHooks) {
     let mut seen: HashSet<(usize, usize, usize)> = HashSet::new();
     for l in locs {
         hooks.forget_stem(l.chord(doc));
+        // 弦乐器：改过音高的音让弦品跟上（`fingering.rs::refret`）
+        if let Some(inst) = l.part(doc).strings.clone() {
+            let tr = crate::fingering::part_transpose(l.part(doc));
+            for n in &mut l.chord_mut(doc).notes {
+                crate::fingering::refret(&inst, n, tr);
+            }
+        }
         if !seen.insert(l.mkey()) {
             continue;
         }

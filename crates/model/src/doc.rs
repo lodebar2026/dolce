@@ -438,10 +438,39 @@ pub struct Harmony {
     pub alt: Option<Box<Harmony>>,
     /// 替代和弦照 ABC `"G(Em)"` 印在同一排的括号里（缺省 = 上下两排）
     #[serde(skip_serializing_if = "Option::is_none")] pub alt_inline: Option<bool>,
+    /// 和弦指法图（MusicXML `<frame>`、Guitar Pro 和弦图、123 `%%chordframe`）
+    #[serde(skip_serializing_if = "Option::is_none")] pub frame: Option<ChordFrame>,
     /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
+}
+
+/// 和弦指法图，口径照 MusicXML `<frame>`：弦号从高音弦数起，`fret` 0 是空弦；
+/// **没有 `FrameNote` 的弦不弹**（画 ×）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "doc.gen.ts", optional_fields))]
+#[derive(Default)]
+pub struct ChordFrame {
+    pub strings: f64,
+    /// 图上画几格
+    pub frets: f64,
+    /// 图顶是第几品（缺省 1：顶上画琴枕粗线）
+    #[serde(skip_serializing_if = "Option::is_none")] pub first_fret: Option<f64>,
+    pub notes: Vec<FrameNote>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "doc.gen.ts", optional_fields))]
+#[derive(Default)]
+pub struct FrameNote {
+    pub string: f64,
+    pub fret: f64,
+    #[serde(skip_serializing_if = "Option::is_none")] pub fingering: Option<String>,
+    /// 横按：起点那根弦记 start、终点那根记 stop
+    #[serde(skip_serializing_if = "Option::is_none")] pub barre: Option<SpanType>,
 }
 
 str_enum! {
@@ -774,10 +803,82 @@ pub struct Note {
     #[serde(skip_serializing_if = "Option::is_none")] pub unpitched: Option<Unpitched>,
     /// \[五线谱\] 这个音自己的 `<type size>`
     #[serde(skip_serializing_if = "Option::is_none")] pub type_size: Option<String>,
+    /// 弦乐器（吉他、贝斯…）上这个音的弦、品与技巧。声部带 `Part.strings` 时才有意义
+    #[serde(skip_serializing_if = "Option::is_none")] pub tab: Option<TabNote>,
     /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
+}
+
+/// 一个音在弦乐器上的按法。
+///
+/// 弦号从**高音弦**数起（1 = 最细那根），与 MusicXML `<string>`、Guitar Pro 一致；品相对**变调夹**数（谱面惯例：夹 2 品时空弦记 0，
+/// 见 `StringedInstrument.capo`）。弦品与 `pitch` 是同一件事的两种写法：读入时照原文两边都记，改音高的编辑路径负责把品跟上
+/// （`fingering.rs`），写出端两边都写。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "doc.gen.ts", optional_fields))]
+#[derive(Default)]
+pub struct TabNote {
+    pub string: f64,
+    pub fret: f64,
+    /// 弦品是读入时照写的（MusicXML、GP、123 的 `!string=n!`），不是自动指法算的。自动指法只改没有显式的
+    #[serde(skip_serializing_if = "Option::is_none")] pub explicit: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub techniques: Option<Vec<Technique>>,
+}
+
+str_enum! {
+    /// 弦乐器演奏技巧。名字对齐 MusicXML `<technical>` 的元素名，没有对应元素的取通行英文名
+    pub enum TechKind {
+        HammerOn = "hammer-on", PullOff = "pull-off", Slide = "slide", Bend = "bend", Tap = "tap",
+        Harmonic = "harmonic", ArtificialHarmonic = "artificial-harmonic", PalmMute = "palm-mute", LetRing = "let-ring",
+        Vibrato = "vibrato", WideVibrato = "wide-vibrato", Ghost = "ghost", Dead = "dead", Slap = "slap", Pop = "pop",
+        TremoloPicking = "tremolo-picking", Whammy = "whammy", StrokeUp = "stroke-up", StrokeDown = "stroke-down",
+        Fingering = "fingering", Pluck = "pluck",
+    }
+}
+
+str_enum! {
+    /// 滑音的走法（Guitar Pro 分得细；MusicXML 只有起止配对的 `<slide>`，记成 `Shift`）
+    pub enum SlideKind {
+        Shift = "shift", Legato = "legato", InFromBelow = "in-below", InFromAbove = "in-above", OutDown = "out-down", OutUp = "out-up",
+    }
+}
+
+/// 推弦曲线上的一个点：`pos` 是在音长里的位置（0–1），`value` 是升高的半音数（全音推 = 2）
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "doc.gen.ts", optional_fields))]
+#[derive(Default)]
+pub struct BendPoint {
+    pub pos: f64,
+    pub value: f64,
+}
+
+/// 一个技巧。只有 `kind` 必填，其余按种类用：
+/// - 击弦 / 勾弦 / 滑音（起止配对的）：`span` 记 start / stop，`text` 是印的字（"H"、"P"、"sl."）
+/// - 推弦：`value` 是最高处的半音数；`pre` 预推、`release` 放；Guitar Pro 来的带整条曲线 `points`
+/// - 滑音：`slide` 是走法
+/// - 指法：`text` 是指法字（"1"、"p"、"i"…）
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "doc.gen.ts", optional_fields))]
+pub struct Technique {
+    pub kind: TechKind,
+    #[serde(skip_serializing_if = "Option::is_none")] pub span: Option<SpanType>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub pre: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub release: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub points: Option<Vec<BendPoint>>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub slide: Option<SlideKind>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub text: Option<String>,
+}
+
+impl Technique {
+    pub fn of(kind: TechKind) -> Technique {
+        Technique { kind, span: None, value: None, pre: None, release: None, points: None, slide: None, text: None }
+    }
 }
 
 str_enum! {
@@ -1150,10 +1251,41 @@ pub struct Part {
     #[serde(skip_serializing_if = "Option::is_none")] pub break_sources: Option<Vec<BreakSource>>,
     /// Muse `.jcx` 的 `V:` 声明里 style 与名字以外的参数原文，只为写回 `.jcx` 时照写
     #[serde(skip_serializing_if = "Option::is_none")] pub muse_attrs: Option<String>,
+    /// 弦乐器（吉他、贝斯、尤克里里…）：调弦、变调夹、六线谱怎么显示。有它才排六线谱
+    #[serde(skip_serializing_if = "Option::is_none")] pub strings: Option<StringedInstrument>,
     /// 身份放最后：JSON 里排在末尾，编辑器侧镜像（`rustdoc.ts`）删掉它时对象不退化
     #[serde(rename = "_oid", default, skip_serializing_if = "Oid::is_none")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub oid: Oid,
+}
+
+str_enum! {
+    /// 弦乐器声部怎么显示：只五线谱、只六线谱、五线谱下挂六线谱（两条谱表、音只存一份，见 `tabproject.rs`）
+    pub enum TabDisplay { Standard = "standard", Tab = "tab", Both = "both" }
+}
+
+/// 弦乐器声部的乐器信息。
+///
+/// `tuning` 从**高音弦**排起（与 `TabNote.string` 的弦号一致：`tuning[0]` 是 1 弦），记**实际发音**的音高
+/// （吉他标准调弦 E4 B3 G3 D3 A2 E2，MusicXML `<staff-tuning>` 同此口径）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "doc.gen.ts", optional_fields))]
+pub struct StringedInstrument {
+    pub tuning: Vec<Pitch>,
+    /// 变调夹夹在第几品（0 / 缺省 = 不夹）。六线谱上的品位照谱面惯例相对**变调夹**记（`fingering.rs`）
+    #[serde(skip_serializing_if = "Option::is_none")] pub capo: Option<f64>,
+    /// 指板品数（缺省 24）：自动指法的上限
+    #[serde(skip_serializing_if = "Option::is_none")] pub frets: Option<f64>,
+    pub display: TabDisplay,
+    /// 乐器名（`guitar` / `bass` / `ukulele`…，123 的 `tab=`）：缺省调弦从它来，写出时照写
+    #[serde(skip_serializing_if = "Option::is_none")] pub instrument: Option<String>,
+    /// 六线谱下方的说明文字（123 的 `label=`，`%T` 换成调弦）
+    #[serde(skip_serializing_if = "Option::is_none")] pub label: Option<String>,
+    /// 纯六线谱（`display = tab`）在谱下画节奏符干、符杠
+    #[serde(skip_serializing_if = "Option::is_none")] pub tab_rhythm: Option<bool>,
+    /// 不画六线谱开头的「TAB」谱号
+    #[serde(skip_serializing_if = "Option::is_none")] pub hide_tab_clef: Option<bool>,
 }
 
 // ───────────────────────── 跨元素的东西 ─────────────────────────

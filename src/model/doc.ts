@@ -265,6 +265,26 @@ export interface Harmony {
   alt?: Harmony;
   /** 替代和弦印在同一排、加括号（`G(Em)`）；缺省印成上下两排 */
   altInline?: boolean;
+  /** 和弦指法图（MusicXML `<frame>`） */
+  frame?: ChordFrame;
+}
+
+/** 和弦指法图，口径照 MusicXML `<frame>`：弦号从高音弦数起，`fret` 0 是空弦；没有 `FrameNote` 的弦不弹（画 ×） */
+export interface ChordFrame {
+  strings: number;
+  /** 图上画几格 */
+  frets: number;
+  /** 图顶是第几品（缺省 1：顶上画琴枕粗线） */
+  firstFret?: number;
+  notes: FrameNote[];
+}
+
+export interface FrameNote {
+  string: number;
+  fret: number;
+  fingering?: string;
+  /** 横按：起点那根弦记 start、终点那根记 stop */
+  barre?: "start" | "stop" | "continue";
 }
 
 export interface Lyric {
@@ -510,6 +530,36 @@ export interface Note {
   unpitched?: { step?: Pitch["step"]; octave?: number };
   /** [五线谱] 这个音自己的 `<type size>`（和弦里单个音画小，如「上方音画小」）。首音的另记在 `Chord.typeSize` */
   typeSize?: string;
+  /** 弦乐器上这个音的弦、品与技巧（声部带 `Part.strings` 时才有意义；口径见 Rust `doc.rs::TabNote`） */
+  tab?: TabNote;
+}
+
+/** 一个音在弦乐器上的按法。弦号从高音弦数起（1 = 最细那根），品相对变调夹数 */
+export interface TabNote {
+  string: number;
+  fret: number;
+  /** 弦品是读入时照写的，不是自动指法算的 */
+  explicit?: boolean;
+  techniques?: Technique[];
+}
+
+/** 弦乐器演奏技巧（名字对齐 MusicXML `<technical>`） */
+export type TechKind =
+  | "hammer-on" | "pull-off" | "slide" | "bend" | "tap" | "harmonic" | "artificial-harmonic" | "palm-mute" | "let-ring"
+  | "vibrato" | "wide-vibrato" | "ghost" | "dead" | "slap" | "pop" | "tremolo-picking" | "whammy" | "stroke-up" | "stroke-down"
+  | "fingering" | "pluck";
+
+export interface Technique {
+  kind: TechKind;
+  span?: "start" | "stop" | "continue";
+  /** 推弦最高处的半音数 */
+  value?: number;
+  pre?: boolean;
+  release?: boolean;
+  /** 推弦曲线：`pos` 在音长里的位置（0–1），`value` 半音数 */
+  points?: { pos: number; value: number }[];
+  slide?: "shift" | "legato" | "in-below" | "in-above" | "out-down" | "out-up";
+  text?: string;
 }
 
 /** 无时值占位 `y` 与不可见休止 `x`。
@@ -753,6 +803,27 @@ export interface Part {
   /** Muse `.jcx` 的 `V:` 声明里 style 与名字以外的参数原文（`ins=1 vol=100 brk=3`，播放乐器、音量、括号…）：
    *  模型不用它，只为写回 `.jcx` 时照写，不然打开再存一遍 Muse 那边的设置就没了 */
   museAttrs?: string;
+  /** 弦乐器（吉他、贝斯、尤克里里…）：调弦、变调夹、六线谱怎么显示。有它才排六线谱 */
+  strings?: StringedInstrument;
+}
+
+/** 弦乐器声部的乐器信息。`tuning` 从高音弦排起、记实际发音的音高 */
+export interface StringedInstrument {
+  tuning: Pitch[];
+  /** 变调夹夹在第几品（六线谱上的品位相对变调夹记） */
+  capo?: number;
+  /** 指板品数（缺省 24） */
+  frets?: number;
+  /** 只五线谱 / 只六线谱 / 五线谱下挂六线谱 */
+  display: "standard" | "tab" | "both";
+  /** 乐器名（`guitar` / `bass` / `ukulele`…） */
+  instrument?: string;
+  /** 六线谱下方的说明文字（`%T` 换成调弦） */
+  label?: string;
+  /** 纯六线谱画节奏符干、符杠 */
+  tabRhythm?: boolean;
+  /** 不画六线谱开头的「TAB」谱号 */
+  hideTabClef?: boolean;
 }
 
 // ───────────────────────── 跨元素的东西 ─────────────────────────

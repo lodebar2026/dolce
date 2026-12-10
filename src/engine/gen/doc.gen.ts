@@ -58,6 +58,11 @@ afterElements?: number, source?: SourceSpan, };
 
 export type BeamVal = "begin" | "continue" | "end" | "forward hook" | "backward hook";
 
+/**
+ * 推弦曲线上的一个点：`pos` 是在音长里的位置（0–1），`value` 是升高的半音数（全音推 = 2）
+ */
+export type BendPoint = { pos: number, value: number, };
+
 export type BoundaryBehavior = "join" | "split";
 
 export type BreakKind = "system" | "page";
@@ -147,6 +152,20 @@ typeSize?: string,
  * \[五线谱\] 小节内起点（divisions）。**缺省 = 前一个元素的终点**；只在与缺省不同时写
  */
 onset?: number, attachedSources?: Array<AttachedSource>, source?: SourceSpan, };
+
+/**
+ * 和弦指法图，口径照 MusicXML `<frame>`：弦号从高音弦数起，`fret` 0 是空弦；
+ * **没有 `FrameNote` 的弦不弹**（画 ×）。
+ */
+export type ChordFrame = { strings: number, 
+/**
+ * 图上画几格
+ */
+frets: number, 
+/**
+ * 图顶是第几品（缺省 1：顶上画琴枕粗线）
+ */
+firstFret?: number, notes: Array<FrameNote>, };
 
 /**
  * \[五线谱\] `<clef>`
@@ -356,6 +375,12 @@ export type FontSpec = { family?: string, size?: number, weight?: string,
  */
 style?: string, };
 
+export type FrameNote = { string: number, fret: number, fingering?: string, 
+/**
+ * 横按：起点那根弦记 start、终点那根记 stop
+ */
+barre?: SpanType, };
+
 /**
  * 倚音信息 `<grace>`
  */
@@ -417,7 +442,11 @@ alt?: Harmony,
 /**
  * 替代和弦照 ABC `"G(Em)"` 印在同一排的括号里（缺省 = 上下两排）
  */
-altInline?: boolean, };
+altInline?: boolean, 
+/**
+ * 和弦指法图（MusicXML `<frame>`、Guitar Pro 和弦图、123 `%%chordframe`）
+ */
+frame?: ChordFrame, };
 
 export type HarmonyDegree = { value: number, alter: number, type: DegreeType, };
 
@@ -790,7 +819,11 @@ unpitched?: Unpitched,
 /**
  * \[五线谱\] 这个音自己的 `<type size>`
  */
-typeSize?: string, };
+typeSize?: string, 
+/**
+ * 弦乐器（吉他、贝斯…）上这个音的弦、品与技巧。声部带 `Part.strings` 时才有意义
+ */
+tab?: TabNote, };
 
 export type NoteType = "maxima" | "long" | "breve" | "whole" | "half" | "quarter" | "eighth" | "16th" | "32nd" | "64th" | "128th" | "256th";
 
@@ -844,7 +877,11 @@ breakSources?: Array<BreakSource>,
 /**
  * Muse `.jcx` 的 `V:` 声明里 style 与名字以外的参数原文，只为写回 `.jcx` 时照写
  */
-museAttrs?: string, };
+museAttrs?: string, 
+/**
+ * 弦乐器（吉他、贝斯、尤克里里…）：调弦、变调夹、六线谱怎么显示。有它才排六线谱
+ */
+strings?: StringedInstrument, };
 
 /**
  * \[五线谱\] `<part-group>`：SATB 的括号分组。← 123 的 `%%score {(S A) (T B)}`
@@ -990,6 +1027,8 @@ verse?: number, };
  */
 export type SingPass = { items: Array<SingItem>, };
 
+export type SlideKind = "shift" | "legato" | "in-below" | "in-above" | "out-down" | "out-up";
+
 /**
  * 一首歌。多曲文件是 `ScoreDoc.songs` 多项。
  */
@@ -1084,6 +1123,38 @@ export type SpanType = "start" | "stop" | "continue";
 export type Step = "A" | "B" | "C" | "D" | "E" | "F" | "G";
 
 /**
+ * 弦乐器声部的乐器信息。
+ *
+ * `tuning` 从**高音弦**排起（与 `TabNote.string` 的弦号一致：`tuning[0]` 是 1 弦），记**实际发音**的音高
+ * （吉他标准调弦 E4 B3 G3 D3 A2 E2，MusicXML `<staff-tuning>` 同此口径）。
+ */
+export type StringedInstrument = { tuning: Array<Pitch>, 
+/**
+ * 变调夹夹在第几品（0 / 缺省 = 不夹）。六线谱上的品位照谱面惯例相对**变调夹**记（`fingering.rs`）
+ */
+capo?: number, 
+/**
+ * 指板品数（缺省 24）：自动指法的上限
+ */
+frets?: number, display: TabDisplay, 
+/**
+ * 乐器名（`guitar` / `bass` / `ukulele`…，123 的 `tab=`）：缺省调弦从它来，写出时照写
+ */
+instrument?: string, 
+/**
+ * 六线谱下方的说明文字（123 的 `label=`，`%T` 换成调弦）
+ */
+label?: string, 
+/**
+ * 纯六线谱（`display = tab`）在谱下画节奏符干、符杠
+ */
+tabRhythm?: boolean, 
+/**
+ * 不画六线谱开头的「TAB」谱号
+ */
+hideTabClef?: boolean, };
+
+/**
  * 样式引用。← 123 的 `I:style` 与 inline `[I:style …]`。样式**本体**在独立样式表里。
  */
 export type StyleRef = { 
@@ -1122,6 +1193,32 @@ lyrics?: Array<Lyric>, before?: Array<InlineItem>,
 lineBreakAfter?: BreakKind, attachedSources?: Array<AttachedSource>, source?: SourceSpan, };
 
 export type Syllabic = "single" | "begin" | "middle" | "end";
+
+export type TabDisplay = "standard" | "tab" | "both";
+
+/**
+ * 一个音在弦乐器上的按法。
+ *
+ * 弦号从**高音弦**数起（1 = 最细那根），与 MusicXML `<string>`、Guitar Pro 一致；品相对**变调夹**数（谱面惯例：夹 2 品时空弦记 0，
+ * 见 `StringedInstrument.capo`）。弦品与 `pitch` 是同一件事的两种写法：读入时照原文两边都记，改音高的编辑路径负责把品跟上
+ * （`fingering.rs`），写出端两边都写。
+ */
+export type TabNote = { string: number, fret: number, 
+/**
+ * 弦品是读入时照写的（MusicXML、GP、123 的 `!string=n!`），不是自动指法算的。自动指法只改没有显式的
+ */
+explicit?: boolean, techniques?: Array<Technique>, };
+
+export type TechKind = "hammer-on" | "pull-off" | "slide" | "bend" | "tap" | "harmonic" | "artificial-harmonic" | "palm-mute" | "let-ring" | "vibrato" | "wide-vibrato" | "ghost" | "dead" | "slap" | "pop" | "tremolo-picking" | "whammy" | "stroke-up" | "stroke-down" | "fingering" | "pluck";
+
+/**
+ * 一个技巧。只有 `kind` 必填，其余按种类用：
+ * - 击弦 / 勾弦 / 滑音（起止配对的）：`span` 记 start / stop，`text` 是印的字（"H"、"P"、"sl."）
+ * - 推弦：`value` 是最高处的半音数；`pre` 预推、`release` 放；Guitar Pro 来的带整条曲线 `points`
+ * - 滑音：`slide` 是走法
+ * - 指法：`text` 是指法字（"1"、"p"、"i"…）
+ */
+export type Technique = { kind: TechKind, span?: SpanType, value?: number, pre?: boolean, release?: boolean, points?: Array<BendPoint>, slide?: SlideKind, text?: string, };
 
 /**
  * `Song.tempos` 的一项：数字为 BPM，字符串为文字术语

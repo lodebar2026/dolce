@@ -22,6 +22,7 @@ MusicXML 是五线谱主格式，双向：
 | `xmlproject.rs` | 简谱来源 → MusicXML 形状（写出前） |
 | `jianpuproject.rs` | MusicXML 形状 → 简谱形状（简谱排版、123 写出前） |
 | `directionmarks.rs` | `<direction>` 挂到音上、小节末的力度顺延 |
+| `tabxml.rs` / `tabproject.rs` | 吉他谱：`<staff-details>` 调弦与变调夹、`<technical>` 弦品与技巧、`<slide>`、`<frame>` 的读入；五线谱 + TAB 两条谱表并回一份音 / 写出前展开 |
 | `xmlsync.rs` | `.musicxml` 的源码同步索引 |
 | `src/editor/xmllayout.ts::engraveScoreDoc` | 导出的版面坐标：五线谱引擎按设置里的纸排一遍，坐标装进 `EngravedLayout` 交给写出端，不写进模型 |
 | `src/editor/export.ts::buildMusicXml` | 导出调度（见下） |
@@ -58,6 +59,12 @@ MusicXML 形状的文档（首小节带 `attrs.divisions`）不经投影，重�
 没有代码区，谱面上改的是模型（`src/model/edit.ts`），改完经 `toxml` 整份重写；索引取原节点记的原文区间、对到隐藏代码区里的原文（`src/editor/sync.ts::buildXml`）。
 判据见 [实现/可视化编辑](../实现/可视化编辑.md)「MusicXML：改模型」。增删音、改时值、拆并小节后整曲的版面坐标作废，改由五线谱引擎自动铺排。
 
+## 吉他谱
+
+外部软件写吉他谱的惯例是一个 part 两条谱表（第 2 条 TAB 谱号、`<staff-details>` 记调弦，音写两遍）。读入后并成一份音（两条谱表逐拍音高对得上才并，
+对不上的整个声部照原样留两条谱表）；写出时再展开成这个形状，TAB 谱表上的音带 `<technical><string><fret>`。MusicXML 没有元素的技巧（闷音、揉弦、let ring…）
+写成 `<other-technical>名字</other-technical>`。口径与认领表见 `tabxml.rs` / `tabproject.rs` 模块头。
+
 ## 已知限制
 
 - `.Repeat` 的 skip/limit（房内接入偏移、只唱到第 n 个音符）不表达，`<ending>` 只能整小节。
@@ -68,3 +75,5 @@ MusicXML 形状的文档（首小节带 `attrs.divisions`）不经投影，重�
 - 简谱档里同一谱表的第二个 `<voice>` 排成并排下行（同 123 的 `&`）；第三个起、一个 part 的第二条谱表（`<staves>2`）简谱排不下。
 - 跨行小节没合并时会出现 `48+16` 这类时值不满的成对小节。
 - credit 与 creator 写法本身不一致的（繁简、拼写）认不出是同一位，各写各的。
+- 带 TAB 谱表的 MusicXML 重写不保证逐字节稳定：TAB 谱表上那份音并回后按模型重新生成，原节点的坐标等表层不再带回。
+- 调弦取第一个带 `<staff-tuning>` 的 `<staff-details>`，曲中换调弦不表达。

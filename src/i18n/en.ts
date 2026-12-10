@@ -683,6 +683,9 @@ export const en: Record<MsgKey, string> = {
   "feat.arpeggio": "Arpeggios",
   "feat.notehead": "X and circle-X noteheads (jianpu prints them as rhythm notes X)",
   "feat.tremoloPair": "Two-note tremolos (written as two notes of half length each)",
+  "feat.tablature": "Tablature tuning and string/fret choices (re-fingered automatically on reopen)",
+  "feat.guitarTechnique": "Guitar techniques (hammer-ons, pull-offs, bends, slides, harmonics…)",
+  "feat.chordFrame": "Chord diagrams",
   "loss.body": "This score has {n} thing(s) that will be lost when saved as {format}:",
   "loss.continue": "Continue?",
   // 解析诊断（随解析按界面语言产出）
