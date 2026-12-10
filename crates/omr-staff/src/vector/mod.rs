@@ -115,6 +115,8 @@ pub struct VecFrame {
     pub staff_lines: Vec<usize>,
     /// 竖段（不短于三格，小节线 / 系统线候选）。
     pub segs: Vec<VSeg>,
+    /// 六线谱（还没配谱表、没读品位；[`recognize_vector`] 里认领）。
+    pub tabs: Vec<crate::tab::TabStaff>,
 }
 
 /// 横线原语。
@@ -165,28 +167,46 @@ pub fn frame_vector(vp: &VecPage) -> Option<VecFrame> {
     let joined = joined_hsegs(vp);
     let hs: Vec<HSeg> = joined.iter().map(|(h, _)| *h).collect();
     let height = staff_height(vp);
-    let found = staves_from_hsegs(&hs, height);
+    let (found, tab_groups) = staves_from_hsegs(&hs, height);
     if found.is_empty() {
         return None;
     }
-    // 横段 → 并成它的 `vp.lines` 下标
-    let staff_lines: Vec<usize> = found.iter().flat_map(|(_, five)| five.iter().flat_map(|&k| joined[k].1.iter().copied())).collect();
+    // 横段 → 并成它的 `vp.lines` 下标（TAB 的弦线也记作谱线：探针上不算符号墨）
+    let staff_lines: Vec<usize> = found.iter().flat_map(|(_, five)| five.iter().flatten().copied()).chain(tab_groups.iter().flatten().flatten().copied()).flat_map(|k| joined[k].1.iter().copied()).collect();
+    let tabs: Vec<crate::tab::TabStaff> = tab_groups.iter().map(|g| crate::tab::from_hsegs(&hs, g)).collect();
     let staves: Vec<_> = found.into_iter().map(|(s, _)| s).collect();
     let spaces: Vec<f64> = staves.iter().map(|s| s.space()).collect();
     let thicks: Vec<f64> = staves.iter().flat_map(|s| s.thick).collect();
     let unit = Unit { space: median(&spaces, 0.0), thick: median(&thicks, 1.0) };
     let ink = VecInk::new(vp, &staff_lines);
-    let segs = vsegs(vp, unit.space * VSEG_MIN);
+    let mut segs = vsegs(vp, unit.space * VSEG_MIN);
+    // 吉他谱：小节线、系统线从谱表一直画到 TAB 底（位图那边连墨一起划掉）。伸进 TAB 的竖段截在谱表末线，整段在谱表之下的丢掉
+    for t in &tabs {
+        let Some(si) = crate::tab::anchor(t, &staves) else { continue };
+        let st = &staves[si];
+        let below = |y: f64, x: f64| y > st.bottom(x) + unit.space * 0.5;
+        segs.retain_mut(|g| {
+            let x = g.cx();
+            if x < t.left - t.space || x > t.right + t.space || (g.y1 as f64) < t.top(x) - t.space {
+                return true;
+            }
+            if below(g.y0 as f64, x) {
+                return (g.y0 as f64) >= t.bottom(x) + t.space;
+            }
+            g.y1 = st.bottom(x).round().max(g.y0 as f64) as usize;
+            true
+        });
+    }
     let systems = find_systems(&ink, None, &staves, &unit);
     let bars = page_barlines(&ink, &segs, &staves, &systems, &unit);
     let paper = Paper { pt: 1.0 / vp.scale, origin: vp.origin, w: vp.origin.0 + vp.w as f64 / vp.scale, h: vp.origin.1 + vp.h as f64 / vp.scale };
-    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), vector: true, paper };
-    Some(VecFrame { layout, staff_lines, segs })
+    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), tabs: Vec::new(), vector: true, paper };
+    Some(VecFrame { layout, staff_lines, segs, tabs })
 }
 
 /// 一个路径对象在外框 `r` 里的那部分画成白底黑字的小图（四周垫白，同位图读数字的 `attrs::lead::cell`）：只画这一个对象，
 /// 压着的谱线、穿过的干都不进图。
-fn piece_cell(vp: &VecPage, o: &dolce_omr_core::source::vector::VObj, r: &dolce_omr_core::image::Rect) -> dolce_omr_core::ocr::surface::Gray {
+pub(crate) fn piece_cell(vp: &VecPage, o: &dolce_omr_core::source::vector::VObj, r: &dolce_omr_core::image::Rect) -> dolce_omr_core::ocr::surface::Gray {
     let (x0, y0) = (r.x.floor() as i64, r.y.floor() as i64);
     let (w, h) = ((r.right().ceil() as i64 - x0 + 1).max(1) as usize, (r.bottom().ceil() as i64 - y0 + 1).max(1) as usize);
     let pad = (h / 5).max(2);
@@ -273,10 +293,13 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         f.layout.bands = bands;
         f.layout.jianpu = jianpu;
     }
-    let in_band = |r: &dolce_omr_core::image::Rect| f.layout.bands.iter().any(|b| mixed::inside(b, &f.layout.staves[b.anchor], r));
+    // 吉他谱：TAB 配谱表、读品位；TAB 一带的字与路径块不进字形、文字候选（同简谱带）
+    let all_pieces = glyphs::path_pieces(&vp);
+    f.layout.tabs = crate::tab::claim_vector(&vp, std::mem::take(&mut f.tabs), &f.layout.staves, &all_pieces, ocr);
+    let in_band = |r: &dolce_omr_core::image::Rect| f.layout.bands.iter().any(|b| mixed::inside(b, &f.layout.staves[b.anchor], r)) || f.layout.tabs.iter().any(|t| t.covers(r));
     // 字形：文字层里的音乐字体字，加上路径画的字形块（转曲页）
     // 带里的对象归简谱行，不进字形候选、不读字
-    let pieces: Vec<glyphs::GlyphPiece> = glyphs::path_pieces(&vp).into_iter().filter(|p| !in_band(&p.rect)).collect();
+    let pieces: Vec<glyphs::GlyphPiece> = all_pieces.into_iter().filter(|p| !in_band(&p.rect)).collect();
     let mut syms: Vec<glyphs::VSym> = glyphs::music_chars(&vp).into_iter().filter(|s| !in_band(&s.rect)).collect();
     let mut path_syms = glyphs::path_glyphs(&pieces, f.layout.unit.space, &vp, pc);
     let staff_zone = |r: &dolce_omr_core::image::Rect| {
@@ -365,7 +388,12 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         t
     } else {
         let tiles = dolce_omr_core::source::raster::side_tiles(pc, None);
-        let lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs);
+        let mut lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs);
+        // TAB 上的品位数字不是文字
+        for l in lines.iter_mut() {
+            l.segs.retain(|s| !f.layout.tabs.iter().any(|t| t.covers(&s.rect)));
+        }
+        lines.retain(|l| !l.segs.is_empty());
         let credits = text::header(&f.layout, &vp, &lines, 1.0);
         let (running, footer) = text::margins(&f.layout, &vp, &lines, 1.0);
         let labels = crate::text::staff_labels(&f.layout, &lines);

@@ -201,6 +201,14 @@ pub struct HeadSrc {
     pub src: Src,
 }
 
+/// 六线谱上的一个品位：第几弦（1 = 高音弦）、第几品（相对变调夹），配上的音。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabFret {
+    pub pitch: Pitch,
+    pub string: u8,
+    pub fret: u8,
+}
+
 /// 一个事件：和弦（`pitches` 自低到高；单音也是）或休止（`pitches` 为空）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
@@ -242,6 +250,9 @@ pub struct Event {
     /// 挂在前面的倚音（自左而右；每个是一个小音符或倚音和弦的各音；写出成带斜杠的小音符）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graces: Vec<Vec<Pitch>>,
+    /// 六线谱上与这个和弦同一列的品位（`pitch` 是配上的那个音）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frets: Vec<TabFret>,
     /// 杠组号（整曲内唯一；同一条杠连着的音同号，写出时同一声部里挨着的同号音连成一组 `<beam>`）。0 = 不在杠上。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub beam: u32,
@@ -249,7 +260,7 @@ pub struct Event {
 
 impl Event {
     pub fn new(pitches: Vec<Pitch>, ntype: NoteType, dots: u8, stem_up: Option<bool>) -> Self {
-        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), beam: 0 }
+        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), frets: Vec::new(), beam: 0 }
     }
 
     /// 这个音（休止为 None）的识别出处。
@@ -308,6 +319,9 @@ pub struct Part {
     /// 声部名（谱表左边印的、或分谱合订里各份页眉上的乐器名）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// 弦乐器（谱表下挂着六线谱的声部）：调弦，高音弦在前、实际音高。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning: Option<Vec<Pitch>>,
     /// 分谱合订里这一份自己的页眉（这一组首页印的，去掉乐器名那条）；`Some` 即这个声部是合订里单独的一份，写出时另成一份谱（[`Score::part_scores`]）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits: Option<Vec<Credit>>,

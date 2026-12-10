@@ -97,6 +97,9 @@ The interface is available in **English and Chinese**: it follows your browser l
   every format. Dropped images are routed to jianpu or staff recognition automatically (by looking for five-line staves),
   or you can choose explicitly. If staves are assigned to the wrong parts, fix the mapping in the parts panel and
   the score is rebuilt without re-recognizing.
+- **Guitar score recognition.** For staff + tablature scores, the fret numbers on the TAB are matched to the staff
+  notes column by column, so strings and frets come out with the notes (the TAB wins when the two disagree on pitch),
+  and the tuning (Drop D and the like) and written octave are inferred from the whole score.
 - **Command-line recognition.** `dolce omr images-or-PDFs… -f format -o out` batch-recognizes jianpu and staff
   images and PDFs into text notation, 123, ABC, MusicXML and the other formats, with the same recognizer and writers
   as the editor. For jianpu, `-l lyrics.txt` cross-checks against the song's lyric text (look-alike characters are

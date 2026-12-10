@@ -692,6 +692,11 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                 let arcs: Vec<(usize, &Arc)> = page.spans.arcs.iter().enumerate().filter(|(_, a)| a.staff == i && a.end_staff == i).collect();
                 row_arcs(&arcs, &anchors, &ms, from, sp_row, sys_i, &mut pending[p], &mut span_recs[p], &mut ids);
                 sys_anchors[k] = anchors.clone();
+                // 吉他谱：TAB 的品位按 x 配给同一列的音
+                if let Some(tr) = page.layout.tabs.iter().find(|t| t.staff == i) {
+                    let cols: Vec<(f64, usize, usize)> = anchors.iter().map(|a| (a.x, a.bar, a.event)).collect();
+                    crate::tab::fuse::pair_row(&tr.frets, &cols, &mut ms, sp_row);
+                }
                 let wedges: Vec<&Wedge> = page.spans.wedges.iter().filter(|w| w.staff == i).collect();
                 let rests: Vec<Anchor> = beats.clone();
                 beats.extend(anchors.iter().copied());
@@ -800,6 +805,7 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
     let vector = pages.iter().any(|p| p.layout.vector);
     let layout = paper::source_layout(pages, &systems, &slots_all, &slot_at);
     let mut score = Score { title, credits, parts, layout };
+    crate::tab::fuse::settle(&mut score);
     apply_texts(&mut score, &c.texts);
     let mut song = Song { score, systems, pages: geom, slot_at, assignment: slots_all, doubts, meter: stats, fused, vector };
     let gs = partbook::groups(pages);

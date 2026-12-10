@@ -390,6 +390,9 @@ impl Builder {
                 if e.cross.contains(p) {
                     n.notehead = Some("x".to_owned());
                 }
+                if let Some(f) = e.frets.iter().find(|f| f.pitch == *p) {
+                    n.tab = Some(TabNote { string: f.string as f64, fret: f.fret as f64, explicit: Some(true), techniques: None });
+                }
                 if let Some(&(_, a)) = e.shown.iter().find(|(q, _)| q == p) {
                     n.accidental = Some(Accidental::parse(match a {
                         2 => "double-sharp",
@@ -681,7 +684,7 @@ pub fn score_to_doc(score: &os::Score) -> Built {
         })
         .collect();
     song.credits = (!credits.is_empty()).then_some(credits);
-    let empty = os::Part { measures: vec![os::Measure::default()], staves: 1, name: None, credits: None };
+    let empty = os::Part { measures: vec![os::Measure::default()], staves: 1, name: None, credits: None, tuning: None };
     let parts: Vec<&os::Part> = if score.parts.is_empty() { vec![&empty] } else { score.parts.iter().collect() };
     // 原谱版面：各声部的行首小节与系统逐个对得上才写（对不上就照自动铺排，不写错位的间距）
     let is_start = |mi: usize, m: &os::Measure| mi == 0 || m.new_system || m.new_page;
@@ -696,6 +699,11 @@ pub fn score_to_doc(score: &os::Score) -> Built {
         b.open.clear();
         let mut perc = false;
         let mut part = Part { id: format!("P{}", pi + 1), name: p.name.clone(), ..Part::default() };
+        // 谱表下挂着六线谱的声部：调弦照推出的，五线谱与六线谱两者都显示
+        if let Some(t) = &p.tuning {
+            let instrument = (t.len() == 6 || t.len() == 7).then(|| "guitar".to_owned());
+            part.strings = Some(StringedInstrument { tuning: t.iter().map(pitch_of).collect(), capo: None, frets: None, display: TabDisplay::Both, instrument, label: None, tab_rhythm: None, hide_tab_clef: None });
+        }
         let mut si = 0;
         for mi in 0..p.measures.len() {
             let mut m = b.measure(p, mi, &mut perc);
@@ -765,7 +773,7 @@ mod tests {
     }
 
     fn one(measures: Vec<OMeasure>) -> Score {
-        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None, credits: None }], layout: None }
+        Score { title: None, credits: vec![], parts: vec![OPart { measures, staves: 1, name: None, credits: None, tuning: None }], layout: None }
     }
 
     #[test]

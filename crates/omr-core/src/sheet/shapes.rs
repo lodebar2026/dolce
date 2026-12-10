@@ -32,6 +32,8 @@ pub enum Family {
     Sonata,
     Doremi,
     Anastasia,
+    /// SMuFL 字体（码位照 SMuFL 标准统一，没有逐家字典）。
+    Smufl,
 }
 
 impl Family {
@@ -46,6 +48,7 @@ impl Family {
             Family::Petrucci => "Petrucci",
             Family::Sonata => "Sonata",
             Family::Doremi => "Doremi",
+            Family::Smufl => "SMuFL",
         }
     }
 }
@@ -77,6 +80,9 @@ pub fn music_family(font: &str) -> Option<Family> {
         Family::Anastasia
     } else if f.starts_with("Doremi") {
         Family::Doremi
+    } else if ["Bravura", "Leland", "Petaluma", "Sebastian", "Gootville", "FinaleMaestro", "Finale Maestro"].iter().any(|n| f.starts_with(n) || f.strip_prefix("GP").is_some_and(|g| g.starts_with(n))) {
+        // SMuFL 字体：本软件导出的 PDF（Bravura）与常见新式打谱软件的输出；吉他谱软件导出的把 Bravura 改名加了 `GP` 前缀
+        Family::Smufl
     } else {
         return None;
     })
@@ -134,6 +140,28 @@ const DOREMI: Table = &[
 /// 按 Mac 编码映出来 `Þ` 成了 U+FB01）。
 const ANASTASIA: Table = &[(0xe6, "tremolo3"), (0x25, "segno"), (0xde, "coda"), (0xfb01, "coda")];
 
+/// SMuFL 标准码位（只收识别用到的那些）。
+const SMUFL: Table = &[
+    (0xe050, "gClef"), (0xe052, "gClef8vb"), (0xe062, "fClef"), (0xe05c, "cClef"), (0xe069, "unpitchedPercussionClef1"), (0xe06a, "unpitchedPercussionClef2"),
+    (0xe047, "segno"), (0xe048, "coda"), (0xe043, "repeatDots"),
+    (0xe080, "timeSig0"), (0xe081, "timeSig1"), (0xe082, "timeSig2"), (0xe083, "timeSig3"), (0xe084, "timeSig4"),
+    (0xe085, "timeSig5"), (0xe086, "timeSig6"), (0xe087, "timeSig7"), (0xe088, "timeSig8"), (0xe089, "timeSig9"),
+    (0xe08a, "timeSigCommon"), (0xe08b, "timeSigCutCommon"),
+    (0xe0a0, "noteheadDoubleWhole"), (0xe0a2, "noteheadWhole"), (0xe0a3, "noteheadHalf"), (0xe0a4, "noteheadBlack"),
+    (0xe0a7, "noteheadXWhole"), (0xe0a8, "noteheadXHalf"), (0xe0a9, "noteheadXBlack"),
+    (0xe1e7, "augmentationDot"),
+    (0xe220, "tremolo1"), (0xe221, "tremolo2"), (0xe222, "tremolo3"),
+    (0xe240, "flag8thUp"), (0xe241, "flag8thDown"), (0xe242, "flag16thUp"), (0xe243, "flag16thDown"), (0xe244, "flag32ndUp"), (0xe245, "flag32ndDown"),
+    (0xe260, "accidentalFlat"), (0xe261, "accidentalNatural"), (0xe262, "accidentalSharp"), (0xe263, "accidentalDoubleSharp"), (0xe264, "accidentalDoubleFlat"),
+    (0xe4a0, "articAccentAbove"), (0xe4a1, "articAccentBelow"), (0xe4a2, "articStaccatoAbove"), (0xe4a3, "articStaccatoBelow"),
+    (0xe4a4, "articTenutoAbove"), (0xe4a5, "articTenutoBelow"), (0xe4a6, "articStaccatissimoAbove"), (0xe4a7, "articStaccatissimoBelow"),
+    (0xe4ac, "articMarcatoAbove"), (0xe4ad, "articMarcatoBelow"), (0xe4c0, "fermataAbove"), (0xe4c1, "fermataBelow"),
+    (0xe4e2, "restDoubleWhole"), (0xe4e3, "restWhole"), (0xe4e4, "restHalf"), (0xe4e5, "restQuarter"), (0xe4e6, "rest8th"),
+    (0xe4e7, "rest16th"), (0xe4e8, "rest32nd"), (0xe4e9, "rest64th"), (0xe4ee, "restHBar"),
+    (0xe520, "dynamicPiano"), (0xe521, "dynamicMezzo"), (0xe522, "dynamicForte"), (0xe52b, "dynamicPP"), (0xe52c, "dynamicMP"), (0xe52d, "dynamicMF"), (0xe52f, "dynamicFF"),
+    (0xeca3, "metNoteHalfUp"), (0xeca5, "metNoteQuarterUp"), (0xeca7, "metNote8thUp"),
+];
+
 fn tables(f: Family) -> &'static [Table] {
     match f {
         Family::Maestro => &[MAESTRO, COMMON],
@@ -147,6 +175,7 @@ fn tables(f: Family) -> &'static [Table] {
         Family::Sonata => &[SONATA, OPUS, COMMON],
         Family::Doremi => &[DOREMI, OPUS, COMMON],
         Family::Anastasia => &[ANASTASIA],
+        Family::Smufl => &[SMUFL],
     }
 }
 

@@ -116,6 +116,27 @@ impl Pitch {
     pub fn step_name(&self) -> char {
         ['C', 'D', 'E', 'F', 'G', 'A', 'B'][self.step as usize % 7]
     }
+
+    /// MIDI 音号（中央 C = 60）。
+    pub fn midi(&self) -> i32 {
+        const SEMI: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+        (self.octave as i32 + 1) * 12 + SEMI[self.step as usize % 7] + self.alter as i32
+    }
+
+    /// MIDI 音号按调号拼写：调内音照调号的升降；调外音调号带升号（或 C 调）拼成升、带降号拼成降。
+    pub fn from_midi(midi: i32, key: Key) -> Pitch {
+        let at = |step: u8, alter: i8| {
+            let p = Pitch { step, octave: 0, alter };
+            let oct = (midi - p.midi()).div_euclid(12);
+            Pitch { octave: oct as i8, ..p }
+        };
+        let fits = |p: &Pitch| p.midi() == midi;
+        if let Some(p) = (0..7u8).map(|s| at(s, key.alter_of(s))).find(fits) {
+            return p;
+        }
+        let alter = if key.fifths < 0 { -1 } else { 1 };
+        (0..7u8).map(|s| at(s, alter)).find(fits).unwrap_or_else(|| at(0, 0))
+    }
 }
 
 /// 拍号的印法。

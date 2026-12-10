@@ -9,10 +9,10 @@ use dolce_omr_core::sheet::{LineCurve, Staff, Unit};
 use std::sync::Arc;
 
 /// 逐列取样的步长（像素）：谱线横跨整页，抽稀不影响。
-const COL_STEP: usize = 4;
+pub(crate) const COL_STEP: usize = 4;
 /// 线距下限（像素）；上限随长边放（高分辨率图线距能到六十来像素）。
-const MIN_SPACE: f64 = 6.0;
-const MAX_SPACE: f64 = 40.0;
+pub(crate) const MIN_SPACE: f64 = 6.0;
+pub(crate) const MAX_SPACE: f64 = 40.0;
 /// 五连四个间距彼此的相对偏差上限。
 const EVEN_TOL: f64 = 0.22;
 /// 一段黑最厚多少（相对线距）：更厚的是符头、符杠、黑边。
@@ -72,7 +72,9 @@ fn continues(bin: &Binary, h: &Hit) -> bool {
 /// 找一页的谱表；一行都凑不出（封面、歌词页、简谱页）回 None。谱表自上而下排好。
 pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
     let max_space = MAX_SPACE.max((bin.w.max(bin.h) / 50) as f64);
-    let hits = column_hits(bin, max_space);
+    let tabs = crate::tab::find(bin);
+    let in_tab = |h: &Hit| tabs.iter().any(|t| (t.left..=t.right).contains(&(h.x as f64)) && h.ys[0] >= t.top(h.x as f64) - t.space / 2.0 && h.ys[4] <= t.bottom(h.x as f64) + t.space / 2.0);
+    let hits: Vec<Hit> = column_hits(bin, max_space).into_iter().filter(|h| !in_tab(h)).collect();
     if hits.len() < 20 {
         return None;
     }
@@ -343,7 +345,30 @@ fn single_line_staves(bin: &Binary, staves: &[Staff], unit: &Unit) -> Vec<Staff>
 }
 
 /// 逐取样列找五连：相邻五段黑，各段不厚过间距的 `MAX_THICK`，四个间距彼此相差不过 `EVEN_TOL`。
+/// 六线谱（吉他谱的 TAB）一列有六条等距的线，取五条也凑得成五连，这些命中由 [`find_staves`] 按认出的 TAB 带剔掉。
+/// 不能在这一列就按「五连往下还接得上等距长线」剔：扫描谱里谱表上下隔一格常有加线、符杠这类长线，凑成六条的列很多，整列丢了谱表就断了。
 fn column_hits(bin: &Binary, max_space: f64) -> Vec<Hit> {
+    column_groups(bin, max_space, false)
+        .into_iter()
+        .map(|g| Hit { x: g.x, ys: std::array::from_fn(|k| g.ys[k]), space: g.space, thick: g.thick })
+        .collect()
+}
+
+/// 一列上一组等距的线（五线谱五条、TAB 六七条）。
+#[derive(Clone, Debug)]
+pub(crate) struct Group {
+    pub x: usize,
+    pub ys: Vec<f64>,
+    pub space: f64,
+    pub thick: f64,
+}
+
+/// 一组至多几条线：七弦吉他的 TAB；再多是两行谱挨得只隔一格的巧合，不收。
+pub(crate) const MAX_LINES: usize = 7;
+
+/// 逐取样列找等距线组：先凑五连（判据同 [`column_hits`]），`extend` 时再往下接间距差不过 `EVEN_TOL` 的线，接到 [`MAX_LINES`] 为止；
+/// 线组用掉的段不再参与这一列后面的凑法。
+pub(crate) fn column_groups(bin: &Binary, max_space: f64, extend: bool) -> Vec<Group> {
     let mut out = Vec::new();
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for x in (0..bin.w).step_by(COL_STEP) {
@@ -360,23 +385,48 @@ fn column_hits(bin: &Binary, max_space: f64) -> Vec<Hit> {
             }
             runs.push((a, y));
         }
+        let ctr = |r: (usize, usize)| (r.0 + r.1 - 1) as f64 / 2.0;
         let mut i = 0;
         while i + 5 <= runs.len() {
-            let c: Vec<f64> = runs[i..i + 5].iter().map(|&(a, b)| (a + b - 1) as f64 / 2.0).collect();
+            let c: Vec<f64> = runs[i..i + 5].iter().map(|&r| ctr(r)).collect();
             let gaps: Vec<f64> = c.windows(2).map(|p| p[1] - p[0]).collect();
             let (lo, hi) = gaps.iter().fold((f64::MAX, f64::MIN), |(l, h), &g| (l.min(g), h.max(g)));
             let mean = (c[4] - c[0]) / 4.0;
-            let thick = runs[i..i + 5].iter().map(|&(a, b)| (b - a) as f64).sum::<f64>() / 5.0;
             let max_run = runs[i..i + 5].iter().map(|&(a, b)| b - a).max().unwrap_or(0) as f64;
             if mean >= MIN_SPACE && mean <= max_space && (hi - lo) <= mean * EVEN_TOL && max_run <= mean * MAX_THICK {
-                out.push(Hit { x, ys: [c[0], c[1], c[2], c[3], c[4]], space: mean, thick });
-                i += 5; // 这五段用掉了（同一列下一行谱从下一段起）
+                let mut ys = c;
+                let mut j = i + 5;
+                while extend && j < runs.len() && ys.len() < MAX_LINES + 1 {
+                    let g = ctr(runs[j]) - ys[ys.len() - 1];
+                    if (g - mean).abs() > mean * EVEN_TOL || (runs[j].1 - runs[j].0) as f64 > mean * MAX_THICK || !long_line(bin, x, runs[j], mean) {
+                        break;
+                    }
+                    ys.push(ctr(runs[j]));
+                    j += 1;
+                }
+                let n = ys.len();
+                let thick = runs[i..j].iter().map(|&(a, b)| (b - a) as f64).sum::<f64>() / n as f64;
+                if n <= MAX_LINES {
+                    let space = (ys[n - 1] - ys[0]) / (n - 1) as f64;
+                    out.push(Group { x, ys, space, thick });
+                }
+                i = j; // 这几段用掉了（同一列下一行谱从下一段起）
             } else {
                 i += 1;
             }
         }
     }
     out
+}
+
+/// 往下接第六条起的线要是长线：左右各 `LONG_REACH` 个线距处那一行（上下各放一像素）也有墨。
+/// 谱表下一排等距的加线只有一个符头宽，接不上；TAB 弦线与谱线一样长（碰巧压着品位数字的列另一边照样有墨）。
+const LONG_REACH: f64 = 2.0;
+
+fn long_line(bin: &Binary, x: usize, run: (usize, usize), space: f64) -> bool {
+    let d = (space * LONG_REACH).round() as i64;
+    let ink = |xx: i64| xx >= 0 && (xx as usize) < bin.w && (run.0.saturating_sub(1)..(run.1 + 1).min(bin.h)).any(|y| bin.data[y * bin.w + xx as usize] != 0);
+    ink(x as i64 - d) && ink(x as i64 + d)
 }
 
 /// 命中串成轨迹：按 x 扫，接到中心最近、相差不过半格、中断不过 `TRACK_GAP` 格的轨迹上。
@@ -541,7 +591,7 @@ fn make_staff(bin: &Binary, hits: &[Hit], x0: usize, x1: usize, cols: usize) -> 
 
 /// 逐取样列的偏移（量不到是 NaN）补成整页一条：量到的列之间线性插值，两头按整段斜率（两两连线斜率的中位数）外推，
 /// 再滑动中位数压掉单列的跳变。
-fn fill_curve(raw: &[f64]) -> Vec<f32> {
+pub(crate) fn fill_curve(raw: &[f64]) -> Vec<f32> {
     let known: Vec<usize> = (0..raw.len()).filter(|&i| !raw[i].is_nan()).collect();
     if known.is_empty() {
         return vec![0.0; raw.len()];
@@ -593,11 +643,83 @@ const HSEG_SPAN: (f64, f64) = (0.8, 4.0);
 /// **横段成谱表**（精确几何的横段：矢量页的谱线对象；判据照「左端对齐、等距、连着五条」）：
 /// 拿每条候选当顶线、试后面几条当第二线定出线距，再按「已找到那几条的平均间距」往下推（误差不累积），推不出时按紧挨的五条平均间距等距兜底。
 /// `height`：谱表高的估计（音乐字号；没有就按页宽估），只用来卡线距上下限。回各谱表与所用横段的下标。
-pub fn staves_from_hsegs(hs: &[dolce_omr_core::sheet::prims::HSeg], height: f64) -> Vec<(Staff, [usize; 5])> {
+///
+/// 五条往下还接得上等距线的是六线谱（吉他谱 TAB），整组（六到七条）另回，不当谱表：回（谱表，TAB 各组所用横段的下标）。
+///
+/// 同一条线断成几段的（按小节分段画、在粗小节线或反复记号处断开；TAB 的弦线在每个品位数字处断开）先串成一条（[`chain`]），
+/// 各组按线回横段下标（外层一条线、内层那条线串起的各段）。
+pub fn staves_from_hsegs(hs: &[dolce_omr_core::sheet::prims::HSeg], height: f64) -> (Vec<(Staff, LineSegs)>, Vec<LineSegs>) {
+    let chains = chain(hs, height);
+    let lines: Vec<dolce_omr_core::sheet::prims::HSeg> = chains
+        .iter()
+        .map(|c| {
+            let mut h = hs[c[0]];
+            h.x0 = c.iter().map(|&i| hs[i].x0).fold(f64::MAX, f64::min);
+            h.x1 = c.iter().map(|&i| hs[i].x1).fold(f64::MIN, f64::max);
+            h
+        })
+        .collect();
+    if std::env::var("OMR_CHAIN_DEBUG").is_ok() {
+        for c in chains.iter().filter(|c| c.len() > 1) {
+            eprintln!("串 y{:.1} {:?}", hs[c[0]].y, c.iter().map(|&i| format!("{:.0}-{:.0}w{:.2}", hs[i].x0, hs[i].x1, hs[i].w)).collect::<Vec<_>>());
+        }
+    }
+    let (staves, tabs) = staves_from_lines(&lines, height);
+    let back = |l: Vec<usize>| -> Vec<Vec<usize>> { l.into_iter().map(|k| chains[k].clone()).collect() };
+    (staves.into_iter().map(|(s, l)| (s, back(l))).collect(), tabs.into_iter().map(back).collect())
+}
+
+/// 往下接的第六、七条线横向至少盖住前五条公共跨度的这么多（TAB 弦线与谱线等长）。
+const TAB_COVER: f64 = 0.8;
+
+/// 一组线：外层一条线、内层那条线由哪几段横段串成。
+pub type LineSegs = Vec<Vec<usize>>;
+/// [`staves_from_lines`] 的回：（谱表与五条线的下标，TAB 各组线的下标）。
+type LinesFound = (Vec<(Staff, Vec<usize>)>, Vec<Vec<usize>>);
+
+/// 串成一条线：同高（差不过线宽的一半）、线宽相近（差不过较粗的一半）、横向缝隙不过 `CHAIN_GAP` 个谱表高；
+/// 串起来的线上有墨的长度要占它横跨的 `CHAIN_COVER` 以上（一排加线隔着音符排开，缝多墨少，不串）。
+const CHAIN_GAP: f64 = 0.5;
+const CHAIN_COVER: f64 = 0.6;
+
+fn chain(hs: &[dolce_omr_core::sheet::prims::HSeg], height: f64) -> Vec<Vec<usize>> {
+    let mut idx: Vec<usize> = (0..hs.len()).collect();
+    idx.sort_by(|&a, &b| hs[a].y.total_cmp(&hs[b].y).then(hs[a].x0.total_cmp(&hs[b].x0)));
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for i in idx {
+        let h = &hs[i];
+        let tol = (h.w / 2.0).max(0.5);
+        let hit = out.iter_mut().rev().take_while(|c| h.y - hs[c[0]].y <= tol).find(|c| {
+            let last = &hs[*c.last().unwrap()];
+            let x1 = c.iter().map(|&k| hs[k].x1).fold(f64::MIN, f64::max);
+            (last.y - h.y).abs() <= tol && (last.w - h.w).abs() <= 0.5 * last.w.max(h.w) && h.x0 - x1 <= height * CHAIN_GAP
+        });
+        match hit {
+            Some(c) => c.push(i),
+            None => out.push(vec![i]),
+        }
+    }
+    // 墨太稀的串拆回单段
+    let mut res = Vec::new();
+    for c in out {
+        let span = c.iter().map(|&k| hs[k].x1).fold(f64::MIN, f64::max) - c.iter().map(|&k| hs[k].x0).fold(f64::MAX, f64::min);
+        let ink: f64 = c.iter().map(|&k| hs[k].len()).sum();
+        if c.len() > 1 && ink < span * CHAIN_COVER {
+            res.extend(c.into_iter().map(|k| vec![k]));
+        } else {
+            res.push(c);
+        }
+    }
+    res
+}
+
+/// [`staves_from_hsegs`] 的本体：`hs` 是已串好的线。
+fn staves_from_lines(hs: &[dolce_omr_core::sheet::prims::HSeg], height: f64) -> LinesFound {
     let max_len = hs.iter().map(|h| h.len()).fold(0.0, f64::max);
     if max_len <= 0.0 {
-        return vec![];
+        return (vec![], vec![]);
     }
+    let mut tabs: Vec<Vec<usize>> = Vec::new();
     let long_lefts: Vec<f64> = hs.iter().filter(|h| h.len() >= max_len * 0.9).map(|h| h.x0).collect();
     let long_left = median(&long_lefts, 0.0);
     let mut cands: Vec<usize> = (0..hs.len()).filter(|&i| hs[i].len() >= max_len * HSEG_LONG || (hs[i].len() >= height * SHORT_STAFF && (hs[i].x0 - long_left).abs() <= height * 0.25)).collect();
@@ -651,6 +773,24 @@ pub fn staves_from_hsegs(hs: &[dolce_omr_core::sheet::prims::HSeg], height: f64)
         }
         let Some(mut five) = picked else { continue };
         five.sort_by(|&a, &b| hs[a].y.total_cmp(&hs[b].y));
+        // 往下接等距线：接得上的是 TAB。弦线与五条一样长（横向盖住五条公共跨度的 `TAB_COVER`）；
+        // 谱表下一串加线隔得也等距、串起来也不短，但盖不住整行
+        let dd = (hs[five[4]].y - hs[five[0]].y) / 4.0;
+        let (l5, r5) = (five.iter().map(|&c| hs[c].x0).fold(f64::MIN, f64::max), five.iter().map(|&c| hs[c].x1).fold(f64::MAX, f64::min));
+        let mut group = five.clone();
+        while group.len() < MAX_LINES {
+            let want = hs[*group.last().unwrap()].y + dd;
+            let next = cands.iter().copied().filter(|&c| !used[c] && !group.contains(&c) && hs[c].x1.min(r5) - hs[c].x0.max(l5) >= (r5 - l5) * TAB_COVER).map(|c| (c, (hs[c].y - want).abs())).filter(|&(_, e)| e < dd * HSEG_TOL).min_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((c, _)) = next else { break };
+            group.push(c);
+        }
+        if group.len() > 5 {
+            for &c in &group {
+                used[c] = true;
+            }
+            tabs.push(group);
+            continue;
+        }
         for &c in &five {
             used[c] = true;
         }
@@ -658,10 +798,10 @@ pub fn staves_from_hsegs(hs: &[dolce_omr_core::sheet::prims::HSeg], height: f64)
         let right = five.iter().map(|&c| hs[c].x1).fold(f64::MIN, f64::max);
         let ys = [0, 1, 2, 3, 4].map(|n| hs[five[n]].y);
         let thick = [0, 1, 2, 3, 4].map(|n| hs[five[n]].w.max(1.0));
-        out.push((Staff { ys, thick, curve: None, left, right, one_line: false }, [five[0], five[1], five[2], five[3], five[4]]));
+        out.push((Staff { ys, thick, curve: None, left, right, one_line: false }, five.clone()));
     }
     out.sort_by(|a, b| a.0.ys[0].total_cmp(&b.0.ys[0]));
-    out
+    (out, tabs)
 }
 
 /// 左端该对齐的谱行：个别行左段的谱线印得淡、断成碎点，逐列验墨（五条里要四条）走不过去，左端停在半路。
@@ -742,5 +882,33 @@ mod tests {
         assert!((s.top(540.0) - 164.0).abs() < 1.5, "{}", s.top(540.0));
         assert!(s.left <= 54.0 && s.right >= 555.0, "{} {}", s.left, s.right);
         assert!((staves[0].pos(300.0, staves[0].top(300.0) + 18.0) - 3.0).abs() < 0.2);
+    }
+
+    /// 谱表（线距 10）下接六线 TAB（线距 15，弦线在品位数字处断开、谱线在反复记号处断开）：一行谱表、一组六线。
+    #[test]
+    fn hsegs_staff_with_tab() {
+        use dolce_omr_core::sheet::prims::HSeg;
+        let seg = |x0: f64, x1: f64, y: f64| HSeg { x0, x1, y, w: 1.0, obj: 0 };
+        let mut hs = Vec::new();
+        for k in 0..5 {
+            let y = 100.0 + 10.0 * k as f64;
+            hs.push(seg(50.0, 400.0, y));
+            hs.push(seg(406.0, 900.0, y));
+        }
+        for k in 0..6 {
+            let y = 200.0 + 15.0 * k as f64;
+            let mut x = 50.0;
+            for gap in [180.0, 330.0, 600.0] {
+                hs.push(seg(x, gap, y));
+                x = gap + 12.0;
+            }
+            hs.push(seg(x, 900.0, y));
+        }
+        let (staves, tabs) = staves_from_hsegs(&hs, 45.0);
+        assert_eq!(staves.len(), 1);
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].len(), 6);
+        assert!(tabs[0].iter().all(|l| l.len() == 4));
+        assert!(staves[0].0.left <= 50.0 && staves[0].0.right >= 900.0);
     }
 }

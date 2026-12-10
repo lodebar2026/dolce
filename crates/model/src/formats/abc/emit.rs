@@ -1240,10 +1240,13 @@ impl Emitter {
     /// 倚音 `{6,}` / `{ab}`
     fn grace_text(&self, ch: &Chord) -> String {
         let dur = self.grace_duration_text(ch);
+        // 吉他谱的弦号、技巧逐音写在括号里的音前（和音括号前的那份并回各音）
+        let (common, per) = self.guitar_decos(ch);
+        let deco = |i: usize| if per.is_empty() { String::new() } else { common.clone() + per.get(i).map_or("", |s| s.as_str()) };
         let body = if ch.notes.len() > 1 && self.writes_chord_groups() {
-            self.chord_group_text(ch.notes.iter().map(|n| self.note_text(n)).collect(), ch.notes.len()) + &dur
+            self.chord_group_text(ch.notes.iter().enumerate().map(|(i, n)| deco(i) + &self.note_text(n)).collect(), ch.notes.len()) + &dur
         } else {
-            ch.notes.iter().map(|n| self.note_text(n) + &dur).collect()
+            ch.notes.iter().enumerate().map(|(i, n)| deco(i) + &self.note_text(n) + &dur).collect()
         };
         format!("{{{}{}}}", self.grace_slash_text(ch), body)
     }

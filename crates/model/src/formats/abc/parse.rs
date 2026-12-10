@@ -1103,11 +1103,18 @@ fn build_music_line(ctx: &mut Ctx, pb: &mut PartBuild, tokens: &[Token], marks: 
 
             TokenKind::Grace => {
                 for g in t.notes.iter().flatten() {
-                    let notes = if g.kind == TokenKind::ChordGroup {
-                        g.notes.iter().flatten().map(|x| ctx.d.note(x)).collect()
-                    } else {
-                        vec![ctx.d.note(g)]
-                    };
+                    let toks: Vec<&Token> = if g.kind == TokenKind::ChordGroup { g.notes.iter().flatten().collect() } else { vec![g] };
+                    // 倚音的逐音装饰只收吉他谱的（弦号、技巧），其余不认
+                    let notes: Vec<_> = toks
+                        .iter()
+                        .map(|x| {
+                            let mut n = ctx.d.note(x);
+                            if let Some(ds) = x.decos.as_ref().or(if g.kind == TokenKind::ChordGroup { None } else { g.decos.as_ref() }) {
+                                super::guitar::note_level_decos(&mut n, ds);
+                            }
+                            n
+                        })
+                        .collect();
                     let mut ch = new_chord(ctx.ids.next(), pb.voice, Duration { divisions: 0.0, kind: grace_type(Some(g)), dots: 0.0, time_mod: None }, t.source);
                     ch.notes = notes;
                     ch.grace = Some(GraceInfo {

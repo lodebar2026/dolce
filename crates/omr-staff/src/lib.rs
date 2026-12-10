@@ -10,6 +10,7 @@
 //! - [`notes`]：音符数据——符头候选、符干与挂头、休止、符杠符尾、临时记号与附点、连音
 //! - [`text`]：文本及符号——文字行、分类与归属、页眉
 //! - [`spans`]：线性符号——弧、松叶、房子
+//! - [`tab`]：六线谱（吉他谱 TAB）——找 TAB 谱表、读品位、与五线谱互证
 //! - [`mixed`]：混排简谱互证——简谱行定位与划出、交简谱路线认、逐小节配对纠错
 //! - [`page`] / [`song`] / [`session`]：一页的流水线、整曲拼接与可编辑识别会话
 //! - [`vector`]：矢量 PDF 取原语与探针
@@ -24,5 +25,6 @@ pub mod prep;
 pub mod session;
 pub mod song;
 pub mod spans;
+pub mod tab;
 pub mod text;
 pub mod vector;

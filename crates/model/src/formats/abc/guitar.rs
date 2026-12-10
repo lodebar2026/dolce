@@ -825,6 +825,18 @@ G !string=5!5 !hammer-on!6 7 [!string=6!1!string=4!3] | !bend=full!!release!1' !
         assert_eq!(crate::formats::abc::emit::emit_123(&back), out);
     }
 
+    /// 倚音也带弦号：写在倚音括号里的音前，读回同一根弦（不写时读回按前一音的把位挑弦，会挑到别的弦）
+    #[test]
+    fn grace_string_roundtrip() {
+        let src = "X:1\nK:1=E\nM:4/4\nV:1 clef=treble-8 tab=guitar\n!string=1!5'_ {!string=1!3'__} 4' 3' 2' 0_ |";
+        let doc = crate::formats::abc::parse::parse_123(src);
+        let t = tabs(&doc);
+        assert_eq!((t[1][0].0, t[1][0].1), (1.0, 4.0));
+        let out = crate::formats::abc::emit::emit_123(&doc);
+        assert!(out.contains("{!string=1!3'__}"), "{out}");
+        assert_eq!(tabs(&crate::formats::abc::parse::parse_123(&out)), t);
+    }
+
     #[test]
     fn abc_roundtrip_and_non_guitar() {
         let src = "X:1\nT:t\nM:4/4\nL:1/4\nK:G\nV:1 tab=guitar tuning=\"D, A, D G B e\" clef=tab\nD, !ghost!F !slide!G [!string=3!B!string=2!d] |";

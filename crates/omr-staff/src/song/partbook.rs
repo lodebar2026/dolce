@@ -107,7 +107,7 @@ pub(super) fn split(song: &mut Song, pages: &[Page], gs: &[Range<usize>]) {
             carry_attrs(&part.measures[..lo], &mut measures[0], staves == 2);
             new_idx[g][p] = Some(song.score.parts.len());
             lo_of[g][p] = lo;
-            song.score.parts.push(Part { measures, staves, name: nm.clone(), credits: Some(own.clone()) });
+            song.score.parts.push(Part { measures, staves, name: nm.clone(), credits: Some(own.clone()), tuning: None });
         }
     }
     let mut slot_at = vec![(0usize, 1u8); nslot * gs.len()];

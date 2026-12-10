@@ -480,14 +480,14 @@ pub(crate) fn cell(f: &PageFrame, x0: i64, x1: i64, y0: i64, y1: i64) -> Gray {
 }
 
 /// OCR 逐字候选 → 数：每个字取候选里排最前的数字（压着谱线、糊了孔的数字常被读成汉字，数字排在后几名）。
-/// 一个字读一位，两个字读两位；`ok` 限定合法的数。
+/// 一个字读一位，两个字读两位（十位只认头名、且后面接得出合法的数）；`ok` 限定合法的数。
 pub(crate) fn digits_of(alts: &[Vec<String>], ok: impl Fn(u32) -> bool) -> Option<u32> {
-    // 一位数：候选前几名里排最前的合法数字；两位数（12、16）只认两个字都是头名的
+    // 一位数：候选前几名里排最前的合法数字；两位数（拍号 12、16，品位 10–24）只认两个字都是头名的
     let digit = |a: &Vec<String>, top: usize, ok1: &dyn Fn(u32) -> bool| a.iter().take(top).filter_map(|s| s.parse::<u32>().ok().filter(|_| s.len() == 1)).find(|d| ok1(*d));
     match alts.len() {
         1 => digit(&alts[0], 4, &|d| ok(d)),
         2 => {
-            let a = digit(&alts[0], 1, &|d| d == 1)?;
+            let a = digit(&alts[0], 1, &|d| d >= 1 && (0..10).any(|e| ok(d * 10 + e)))?;
             let b = digit(&alts[1], 1, &|d| ok(a * 10 + d))?;
             Some(a * 10 + b)
         }
@@ -673,4 +673,19 @@ pub fn read_lead(f: &PageFrame, row: usize, ocr: Option<&dyn DigitReader>) -> Ro
     }
     out.lead_end = right;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_digit_reads() {
+        let a = |s: &str| vec![s.to_string()];
+        // 品位 10–24：十位不只 1
+        assert_eq!(digits_of(&[a("2"), a("2")], |d| d <= 30), Some(22));
+        assert_eq!(digits_of(&[a("1"), a("2")], |d| d <= 30), Some(12));
+        // 拍号分子不认 22
+        assert_eq!(digits_of(&[a("2"), a("2")], |d| [12, 16].contains(&d)), None);
+    }
 }

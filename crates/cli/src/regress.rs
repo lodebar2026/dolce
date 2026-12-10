@@ -53,7 +53,7 @@ struct Song {
 }
 
 pub fn run(o: &Opts) -> Result<ExitCode, String> {
-    if !["jianpu", "solo", "chorus", "vector", "xinbian"].contains(&o.kind.as_str()) {
+    if !["jianpu", "solo", "chorus", "vector", "xinbian", "guitar"].contains(&o.kind.as_str()) {
         return Err(format!("不认识的语料档「{}」", o.kind));
     }
     if o.jobs > 0 {
@@ -66,8 +66,12 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     fs::create_dir_all(&out).map_err(|e| format!("建 {}：{e}", out.display()))?;
 
     let script = |rel: &str| dev_root().join("scripts").join(rel).to_string_lossy().into_owned();
-    let listed = node(&o.web, &[&script("rust-omr/corpus.mjs"), &o.kind])?;
-    let mut songs: Vec<Song> = serde_json::from_str(&listed).map_err(|e| format!("曲目清单：{e}"))?;
+    let mut songs: Vec<Song> = if o.kind == "guitar" {
+        crate::guitar::songs(&o.web)?.into_iter().map(|(key, inputs)| Song { rec: key.clone(), key, inputs }).collect()
+    } else {
+        let listed = node(&o.web, &[&script("rust-omr/corpus.mjs"), &o.kind])?;
+        serde_json::from_str(&listed).map_err(|e| format!("曲目清单：{e}"))?
+    };
     if let Some(s) = &o.only {
         songs.retain(|x| matches(&x.key, s));
     }
@@ -105,17 +109,44 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         "jianpu" => node(&o.web, &[&script("solo-ops.mjs"), "--jianpu", &format!("--from={outs}"), &format!("--out={reps}")])?,
         "solo" => node(&o.web, &[&script("solo-ops.mjs"), "--staff", &format!("--from={outs}"), &format!("--out={reps}")])?,
         "xinbian" => node_env(&o.web, &[("STAFFIMG", "testdata/新编赞美诗五线谱")], &[&script("solo-ops.mjs"), "--staff", &format!("--from={outs}"), &format!("--out={reps}")])?,
+        "guitar" => judge_guitar(&o.web, &songs, &out, &report)?,
         "vector" => node_env(&o.web, &[("CHORUS", "testdata/矢量谱")], &[&script("chorus-ops.mjs"), &format!("--from={outs}"), &format!("--out-dir={outs}")])?,
         _ => node(&o.web, &[&script("chorus-ops.mjs"), &format!("--from={outs}"), &format!("--out-dir={outs}")])?,
     };
     fs::write(out.join("judge.txt"), &log).ok();
 
-    let code = compare(&report, &o.reference.join(ref_name(&o.kind)), o.only.as_deref(), o.area.as_deref())?;
+    print!("{log}");
+    let reference = o.reference.join(ref_name(&o.kind));
+    let code = if reference.exists() {
+        compare(&report, &reference, o.only.as_deref(), o.area.as_deref())?
+    } else {
+        println!("基线 {} 不存在，不比", reference.display());
+        ExitCode::SUCCESS
+    };
     if o.replay.is_none() {
         let last = out.with_file_name(format!("{}.last.json", out.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string())));
         vs_last(&report, &last, o.area.as_deref())?;
     }
     Ok(code)
+}
+
+/// 吉他谱各曲判分（[`crate::guitar::judge`]），报告落 `report`，回逐曲读数与合计。
+fn judge_guitar(web: &Path, songs: &[Song], out: &Path, report: &Path) -> Result<String, String> {
+    let mut rows = Vec::new();
+    let mut log = String::new();
+    let mut sum = [0u64; 2];
+    for s in songs {
+        let r = crate::guitar::judge(&s.key, &out.join(format!("{}.rec.musicxml", s.rec)), &web.join("testdata/吉他").join(&s.key).join("gt.123"))?;
+        let (t, z) = (r["total"].as_u64().unwrap_or(0), r["scratch"].as_u64().unwrap_or(0));
+        sum[0] += t;
+        sum[1] += z;
+        log.push_str(&format!("  {}：{t}/{z} 步 {}\n", s.key, r["areas"]));
+        rows.push(r);
+    }
+    let pct = if sum[1] > 0 { (1.0 - sum[0] as f64 / sum[1] as f64) * 100.0 } else { 100.0 };
+    log.push_str(&format!("吉他谱合计 {:.2}%（{}/{}）\n", pct, sum[0], sum[1]));
+    fs::write(report, serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?).map_err(|e| format!("写 {}：{e}", report.display()))?;
+    Ok(log)
 }
 
 /// 各档基线报告在归档目录里的文件名（合唱谱是并起来的那份 `chorus-parts/ops.json`）。

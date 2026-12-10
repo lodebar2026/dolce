@@ -451,6 +451,11 @@ fn parse_mxl_rootfile(container_xml: &str) -> Option<String> {
     None
 }
 
+/// 按扩展名读一个乐谱文件成模型（回归判分用）。
+pub(crate) fn load_doc(path: &Path) -> Result<ScoreDoc, String> {
+    Ok(load_input(path, None, MidiGrid::Mixed)?.doc)
+}
+
 fn load_input(path: &Path, forced: Option<InFormat>, midi_grid: MidiGrid) -> Result<LoadedDoc, String> {
     let format = forced
         .or_else(|| InFormat::from_path(path))

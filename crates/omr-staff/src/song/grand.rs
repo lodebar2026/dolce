@@ -138,9 +138,9 @@ mod tests {
         let ev = |v: u8| Event { voice: v, ..Event::new(vec![], NoteType::Quarter, 0, None) };
         let m = |e: Event, c: Clef| Measure { attrs: Attrs { clef: Some(c), ..Attrs::default() }, events: vec![e], ..Measure::default() };
         let parts = vec![
-            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1, name: None, credits: None },
-            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1, name: None, credits: None },
-            Part { measures: vec![m(ev(2), Clef::BASS)], staves: 1, name: None, credits: None },
+            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1, name: None, credits: None, tuning: None },
+            Part { measures: vec![m(ev(1), Clef::TREBLE)], staves: 1, name: None, credits: None, tuning: None },
+            Part { measures: vec![m(ev(2), Clef::BASS)], staves: 1, name: None, credits: None, tuning: None },
         ];
         let (out, at) = merge(parts, &[1], &[]);
         assert_eq!(out.len(), 2);

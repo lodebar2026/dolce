@@ -801,7 +801,20 @@ impl Lexer {
                 let inner = self.lex_line(&line[body_at..close], line_no, line_offset, column_base + body_at);
                 i = close + 1;
                 let mut t = tok(TokenKind::Grace, start, i);
-                t.notes = Some(inner.tokens.into_iter().filter(|x| matches!(x.kind, TokenKind::Note | TokenKind::ChordGroup)).collect());
+                // 倚音括号里写在音前的装饰（吉他谱的弦号、技巧）记到那个音上
+                let mut decos: Vec<String> = vec![];
+                let mut notes = vec![];
+                for mut x in inner.tokens {
+                    if x.kind == TokenKind::Deco {
+                        decos.extend(x.value.take());
+                    } else if matches!(x.kind, TokenKind::Note | TokenKind::ChordGroup) {
+                        if !decos.is_empty() {
+                            x.decos = Some(std::mem::take(&mut decos));
+                        }
+                        notes.push(x);
+                    }
+                }
+                t.notes = Some(notes);
                 if acciaccatura {
                     t.acciaccatura = Some(true);
                 }
