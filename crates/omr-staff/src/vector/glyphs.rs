@@ -135,8 +135,8 @@ pub fn curve_glyphs(vp: &VecPage, space: f64, pc: &dolce_omr_core::source::PageC
     path_glyphs(&pieces, space, vp, pc).into_iter().filter(|s| CURVE_SHAPES.contains(&s.name)).collect()
 }
 
-/// 曲线对象里只收这几种（弧、延长记号的拱另有一路）。
-const CURVE_SHAPES: &[&str] = &["rest8th", "rest16th", "rest32nd", "flag8thUp", "flag8thDown", "flag16thUp", "flag16thDown", "flag32ndUp", "flag32ndDown"];
+/// 曲线对象里只收这几种（弧、延长记号的拱另有一路）。四分休止一笔细长的折线，Guitar Pro 的转曲 PDF 里也归成曲线对象。
+const CURVE_SHAPES: &[&str] = &["restQuarter", "rest8th", "rest16th", "rest32nd", "flag8thUp", "flag8thDown", "flag16thUp", "flag16thDown", "flag32ndUp", "flag32ndDown"];
 
 const PLAIN_SHAPES: &[&str] = &[
     "articTenutoAbove", "articTenutoBelow", "legerLine", "stem", "augmentationDot", "articStaccatoAbove", "articStaccatoBelow",
@@ -175,6 +175,47 @@ pub fn hollow_heads(pieces: &[GlyphPiece], syms: &mut [VSym], zone: &dyn Fn(&Rec
         s.dist = 0;
     }
 }
+
+/// 按位置认方块休止（转曲页）：全休止与二分休止是一个实心横方块，没有曲线、归成 [`VKind::Poly`]，不进字形块，
+/// 签名也同一切实心矩形分不开（Guitar Pro 导出的 PDF 不嵌音乐字体，休止全是轮廓）。单环、填满外框（矩形）、宽高在方块窗里、
+/// 顶边贴第二线（挂着的全休止）或底边贴第三线（坐着的二分休止）的记 `restWhole`，全 / 二分交给休止那一步按同一位置再分。
+/// `skip`：不收的框（简谱带、六线谱里的）。
+pub fn block_rests(vp: &VecPage, staves: &[dolce_omr_core::sheet::Staff], skip: &dyn Fn(&Rect) -> bool) -> Vec<VSym> {
+    use dolce_omr_core::source::vector::ObjSrc;
+    let mut out = Vec::new();
+    for o in vp.objs.iter().filter(|o| o.kind == VKind::Poly && o.fill && !o.curved && o.twin_of.is_none() && matches!(o.src, ObjSrc::Path(_)) && o.rings.len() == 1) {
+        let rc = o.rect;
+        if rc.w <= 0.0 || rc.h <= 0.0 || skip(&rc) {
+            continue;
+        }
+        let r = &o.rings[0];
+        let area = (0..r.len()).map(|i| {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            a.0 * b.1 - b.0 * a.1
+        });
+        if area.sum::<f64>().abs() / 2.0 < BLOCK_FILL * rc.w * rc.h {
+            continue;
+        }
+        let cx = rc.x + rc.w / 2.0;
+        let Some(st) = staves.iter().find(|st| {
+            let sp = st.space();
+            let (w, h) = (rc.w / sp, rc.h / sp);
+            cx >= st.left && cx <= st.right && (BLOCK_W.0..=BLOCK_W.1).contains(&w) && (BLOCK_H.0..=BLOCK_H.1).contains(&h)
+                && ((st.pos(cx, rc.y) - 2.0).abs() <= BLOCK_POS_TOL || (st.pos(cx, rc.bottom()) - 4.0).abs() <= BLOCK_POS_TOL)
+        }) else {
+            continue;
+        };
+        out.push(VSym { obj: o.id, name: "restWhole", rect: rc, dist: 0, em: 4.0 * st.space(), curved: false });
+    }
+    out
+}
+
+/// 方块休止：轮廓面积占外框至少这么多（矩形）；宽、高（线距）的窗——各字体全休止宽 1~2 格、高 0.4~0.6 格
+/// （Guitar Pro 的 0.94 × 0.55 格），窗往外各放一些；贴线的边离线（谱位，半格为 1）不过这么多。
+const BLOCK_FILL: f64 = 0.9;
+const BLOCK_W: (f64, f64) = (0.9, 2.6);
+const BLOCK_H: (f64, f64) = (0.3, 0.95);
+const BLOCK_POS_TOL: f64 = 0.3;
 
 /// 两道环一个整个在另一个的外框里。
 fn nested(rings: &[Vec<(f64, f64)>]) -> bool {
