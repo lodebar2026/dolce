@@ -8,20 +8,26 @@ struct ScenePageIn {
     h: f64,
 }
 
-/// 场景 → 矢量 PDF（`dolce_layout::export::scene`，krilla 写、字体按系统字体库 + 随包 Bravura 选，嵌不了的转曲并叠不可见文字层）
+/// 场景 → 矢量 PDF（`dolce_layout::export::scene`，krilla 写、字体按系统字体库 + 随包 Bravura 选，嵌不了的转曲并叠不可见文字层）。
+/// 只回字节、不写盘：写盘由前端走 fs 插件（`export.ts::exportLayoutPdf`），受 capability 里的写入范围管；
+/// 命令自己拿路径 `std::fs::write` 就绕过了那道范围。建字体库要扫系统字体、整份写出也费时，放阻塞线程池，不卡界面。
+/// `FontBook` 里是 `RefCell` 缓存、不能跨线程共享，所以每次现建、不做全局缓存。
 #[tauri::command]
-fn export_scene_pdf(pages: Vec<ScenePageIn>, bg: Option<f64>, title: Option<String>, out_path: String, app_handle: tauri::AppHandle) -> Result<(), String> {
-    let mut book = dolce_layout::export::fonts::FontBook::system();
-    if let Ok(res_dir) = app_handle.path().resource_dir() {
-        let bravura = res_dir.join("Bravura.otf");
-        if bravura.exists() {
+async fn export_scene_pdf(pages: Vec<ScenePageIn>, bg: Option<f64>, title: Option<String>, app_handle: tauri::AppHandle) -> Result<tauri::ipc::Response, String> {
+    let bravura = app_handle.path().resource_dir().ok().map(|d| d.join("Bravura.otf")).filter(|p| p.exists());
+    let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let mut book = dolce_layout::export::fonts::FontBook::system();
+        if let Some(bravura) = bravura {
             book.add_file(&bravura).map_err(|e| format!("Bravura：{e}"))?;
         }
-    }
-    let pages: Vec<dolce_layout::export::scene::ScenePage> = pages.into_iter().map(|p| dolce_layout::export::scene::ScenePage { scene: p.scene, w_pt: p.w, h_pt: p.h }).collect();
-    let info = dolce_layout::export::pdf::DocInfo { title, outline: Vec::new() };
-    let (bytes, _report) = dolce_layout::export::scene::scene_pdf(&book, &pages, bg, &info)?;
-    std::fs::write(&out_path, &bytes).map_err(|e| e.to_string())
+        let pages: Vec<dolce_layout::export::scene::ScenePage> = pages.into_iter().map(|p| dolce_layout::export::scene::ScenePage { scene: p.scene, w_pt: p.w, h_pt: p.h }).collect();
+        let info = dolce_layout::export::pdf::DocInfo { title, outline: Vec::new() };
+        let (bytes, _report) = dolce_layout::export::scene::scene_pdf(&book, &pages, bg, &info)?;
+        Ok(bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 // ── 识别（`crates/omr`）：Tauri 命令在 omr.rs ─────────────────────────────

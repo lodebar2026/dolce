@@ -19,12 +19,15 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https://api.github.com https://lodebar2026.github.io; worker-src 'self' blob:; object-src 'none'; base-uri 'self'",
       "headers": {
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Embedder-Policy": "require-corp"
       }
     }
+  },
+  "plugins": {
+    "fs": { "requireLiteralLeadingDot": true }
   },
   "bundle": {
     "active": true,

@@ -255,7 +255,10 @@ export async function exportLayoutPdf(app: App): Promise<void> {
     // 场景交 Rust 写出端（`dolce_export::scene`）：真文字（可选可搜）、字体嵌子集，嵌不了的转曲并叠不可见文字层
     const scenes = await pageScenes(painter);
     const pages = scenes.map((scene, i) => ({ scene, ...painter.pageSize(i) }));
-    await invoke("export_scene_pdf", { pages, bg: app.style.bgColor, title: name, outPath });
+    // 命令只回字节，写盘走 fs 插件，受 capability 的写入范围管（见 `src-tauri/src/lib.rs::export_scene_pdf`）
+    const bytes = await invoke<ArrayBuffer>("export_scene_pdf", { pages, bg: app.style.bgColor, title: name });
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    await writeFile(outPath, new Uint8Array(bytes));
   } else {
     // 写出端在 Rust（dolce-export-wasm，按需载入）：给了本地字体出矢量，否则逐页栅格
     const { vectorPdf, rasterPdf } = await import("./pdfexport");

@@ -571,10 +571,11 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
 window.addEventListener("DOMContentLoaded", () => {
   boot().catch((e) => {
     console.error(e);
-    document.body.insertAdjacentHTML(
-      "beforeend",
-      `<pre style="color:red;white-space:pre-wrap">${String(e?.stack ?? e)}</pre>`,
-    );
+    // 错误文字可能带用户文件里的内容，按文本放、不拼 HTML
+    const pre = document.createElement("pre");
+    pre.style.cssText = "color:red;white-space:pre-wrap";
+    pre.textContent = String(e?.stack ?? e);
+    document.body.append(pre);
   });
 });
 

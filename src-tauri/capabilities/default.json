@@ -7,7 +7,6 @@
     "core:default",
     "core:window:allow-set-title",
     "core:window:allow-destroy",
-    "core:webview:allow-internal-toggle-devtools",
     "opener:default",
     {
       "identifier": "opener:allow-open-url",
@@ -19,7 +18,19 @@
     },
     "dialog:default",
     "fs:allow-read-file",
-    "fs:allow-write-file",
+    {
+      "identifier": "fs:allow-write-file",
+      "deny": [
+        { "path": "$HOME/Library/LaunchAgents/**" },
+        { "path": "$HOME/Library/Application Support/**" },
+        { "path": "$HOME/Library/Preferences/**" },
+        { "path": "$HOME/Library/Containers/**" },
+        { "path": "$HOME/Library/Group Containers/**" },
+        { "path": "$HOME/AppData/**" },
+        { "path": "$HOME/.*" },
+        { "path": "$HOME/.*/**" }
+      ]
+    },
     "fs:allow-read-text-file",
     "fs:allow-read-dir",
     "fs:allow-exists",
