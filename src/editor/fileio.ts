@@ -6,6 +6,14 @@ import { isTauri } from "@tauri-apps/api/core";
 // 编解码挪到无依赖的 common/jpwcodec.ts（Node 端也用），这里照旧导出
 export { decodeJpwabc, encodeJpwabc } from "../common/jpwcodec";
 
+/** 路径在别的应用的数据目录里（macOS 的 `~/Library/Containers`、`~/Library/Group Containers`，比如从微信收的文件）。
+ *  macOS 的「App 数据」保护：不经用户在选文件框里点选就去读这些目录，系统会弹「想访问其他 App 的数据」；
+ *  桌面版是临时签名（ad-hoc），每次构建签名都变，点了允许也记不住，所以凡是没经用户点选的访问（开机重开上次文件、
+ *  顺着谱所在目录找样式表）一律避开这些目录。用户自己在选文件框里选的文件照常读，系统不问。 */
+export function isOtherAppData(path: string): boolean {
+  return /\/Library\/(Group )?Containers\//.test(path);
+}
+
 export function isTauriRuntime(): boolean {
   try {
     return isTauri();

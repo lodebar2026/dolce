@@ -14,7 +14,7 @@ import type { StyleRule } from "../style/cascade";
 import { parseSs } from "../style/ss";
 import { HEADER_ROLES, type HeaderRole } from "../style/header";
 import type { DeepPartial, RoleDecl, StyleSheet } from "../style/sheet";
-import { isTauriRuntime } from "./fileio";
+import { isOtherAppData, isTauriRuntime } from "./fileio";
 
 export type BookSheetSource = "ref" | "manual" | "auto";
 
@@ -77,12 +77,16 @@ export async function findBookSheet(docPath: string, ref: string | undefined, ma
     }
   };
   const dir = dirOf(docPath);
-  if (ref) {
+  // 别的应用的数据目录（微信收的文件等）里不找旁边的样式表、不往上扫：没经用户点选去读那里，
+  // macOS 会弹「访问其他 App 的数据」（见 `isOtherAppData`）。手动指定的照用
+  const foreign = isOtherAppData(dir);
+  if (ref && !foreign) {
     const hit = await read(join(dir, ref), "ref");
     if (hit) return hit;
   }
   const manual = manualFor(dir, map);
   if (manual !== undefined) return manual ? read(manual, "manual") : null;
+  if (foreign) return null;
 
   let home = "";
   try {

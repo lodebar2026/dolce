@@ -4,7 +4,7 @@
 // （原文、格式、`filePath`）仍在 App，这里只通过 `FileHost` 要；读进来的内容怎么落地（`importBytes` /
 // `openProject` / `adoptText`）也仍是 App 的事。
 
-import { isTauriRuntime, saveBytes } from "./fileio";
+import { isOtherAppData, isTauriRuntime, saveBytes } from "./fileio";
 import { DOC_EXT, acceptAttr, isConvertedFile, isProjectFile } from "../common/filetypes";
 import { clearDraft, loadDraft, saveDraft, type Draft } from "./autosave";
 import { formatOf, type DocFormatId, type FormatAdapter } from "./formats";
@@ -55,7 +55,8 @@ export class FileSession {
   async tryRestoreLastFile(): Promise<boolean> {
     if (!isTauriRuntime()) return false;
     const path = loadLastFile();
-    if (!path) return false;
+    // 别的应用的数据目录里的（微信收的文件等）不自动重开：没经用户点选去读，macOS 每次开机都要弹授权框（见 `isOtherAppData`）
+    if (!path || isOtherAppData(path)) return false;
     try {
       const { readFile } = await import("@tauri-apps/plugin-fs");
       const bytes = await readFile(path);
