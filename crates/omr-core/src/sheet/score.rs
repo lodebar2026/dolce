@@ -81,6 +81,10 @@ pub enum Art {
     Staccatissimo,
     Tenuto,
     Accent,
+    /// 装饰音：颤音（tr，`trill-mark`）、波音（带竖杠，`mordent`）、逆波音（不带竖杠的短颤，`inverted-mordent`）。
+    Trill,
+    Mordent,
+    InvertedMordent,
     Arpeggiate,
     /// 单音震音，带斜线道数（1–4）。
     Tremolo(u8),

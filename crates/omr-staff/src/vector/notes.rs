@@ -39,6 +39,12 @@ const BAND_MIN: f64 = 0.18;
 const GRACE_EM: f64 = 0.8;
 /// 行中的调号串紧跟在小节线（或换谱号）之后这么多格以内。
 const MID_KEY_GAP: f64 = 2.0;
+/// 琶音波纹：同一列的段横向错开不过 [`ARP_COL_DX`]、上下相隔不过 [`ARP_COL_GAP`]；列右缘到和弦最左头的左缘不过 [`ARP_GAP`]（线距）。
+const ARP_COL_DX: f64 = 0.3;
+const ARP_COL_GAP: f64 = 0.5;
+const ARP_GAP: f64 = 1.5;
+/// 打击乐谱号（两道竖条）比高音谱号窄两格上下，后面的调号照高音谱号的位置起排：离谱号右缘的上限多放这么多（线距；八段锦小钗 3.3 格）。
+const PERC_KEY_GAP: f64 = 1.5;
 /// 行中调号串的右缘离下一个符头至少这么多格：紧贴符头的是那个音的临时记号。
 const MID_KEY_CLEAR: f64 = 0.8;
 
@@ -86,8 +92,13 @@ fn acc_pos(f: &Layout, si: usize, s: &VSym, kind: Acc) -> f64 {
     }
 }
 
+/// 排调号用的谱号：打击乐谱表也有印调号的（八段锦小钗、小鼓随全曲转调），照高音谱号的位置排（升 F 在第五线）。
+fn key_clef(c: Clef) -> Clef {
+    if c == Clef::PERCUSSION { Clef::TREBLE } else { c }
+}
+
 fn is_head(name: &str) -> bool {
-    matches!(name, "noteheadBlack" | "noteheadHalf" | "noteheadWhole" | "noteheadDoubleWhole") || is_cross(name)
+    matches!(name, "noteheadBlack" | "noteheadHalf" | "noteheadWhole" | "noteheadDoubleWhole" | "noteheadCircleX") || is_cross(name)
 }
 
 /// 打击乐的叉形头（×）：按实心 / 空心 / 全音符同样成音，另记形状。
@@ -163,6 +174,8 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
         let mut mine: Vec<&VSym> = syms.iter().filter(|s| staff_of(f, s, -6.0, 14.0) == Some(si)).collect();
         mine.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
         let head_x = |from: f64| mine.iter().filter(|s| is_head(s.name) && s.rect.x > from).map(|s| s.rect.x).fold(f64::MAX, f64::min);
+        // 音或休止：行中换调号后面整行只有休止的（八段锦唢呐换一升后全是休止）也是正文
+        let music_x = |from: f64| mine.iter().filter(|s| (is_head(s.name) || s.name.starts_with("rest")) && s.rect.x > from).map(|s| s.rect.x).fold(f64::MAX, f64::min);
         let mut out = RowAttrs { lead_end: st.left, ..Default::default() };
         let mut right = st.left;
         let mut clef = None;
@@ -188,8 +201,9 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
             None => false,
         };
         if !fell {
-            if let Some(c) = clef.filter(|c| *c != Clef::PERCUSSION) {
-                let (n, r, _) = key_chain(f, si, c, &mine, right, KEY_GAP_FIRST, head_x(right));
+            if let Some(c) = clef {
+                let gap = KEY_GAP_FIRST + if c == Clef::PERCUSSION { PERC_KEY_GAP } else { 0.0 };
+                let (n, r, _) = key_chain(f, si, key_clef(c), &mine, right, gap, head_x(right));
                 out.key = Some(Key { fifths: n });
                 out.key_sure = true;
                 right = right.max(r);
@@ -210,11 +224,14 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
                 changes.push(Change { x: s.cx(), attrs: Attrs { clef: Some(c), key: None, time: None, staff: 0 } });
             }
         }
-        if let Some(c) = cur_clef.or(clef).filter(|c| *c != Clef::PERCUSSION) {
+        if let Some(c) = cur_clef.or(clef).map(key_clef) {
             for b in f.bars[si].iter().filter(|b| b.x > right + sp) {
                 let start = b.x1;
-                // 行末的提示调号、拍号（后面本行没有音了，下一行行首自己读）不收
-                if head_x(start) == f64::MAX {
+                // 行末的提示调号、拍号（后面本行没有音、没有休止、也没有小节线了，下一行行首自己读）不收；
+                // 多小节休止的横杠是路径不是字形，只能靠右边还有一根小节线认出后面是小节
+                let next_bar = f.bars[si].iter().map(|b2| b2.x0).filter(|&x| x > start + sp * 2.0).fold(f64::MAX, f64::min);
+                let stop = music_x(start).min(next_bar);
+                if stop == f64::MAX {
                     continue;
                 }
                 // 右边紧挨着一个同高符头的升降号是那个音的临时记号，调号串到它为止（C 调曲子小节线后的临时还原 / 升号不当转调）
@@ -231,14 +248,14 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
                 if nat.first().is_some_and(|s| s.rect.x - start > sp * MID_KEY_GAP) {
                     continue;
                 }
-                let (mut n, mut r, _) = key_chain(f, si, c, &after, from, if nat.is_empty() { MID_KEY_GAP } else { KEY_GAP }, head_x(start));
+                let (mut n, mut r, _) = key_chain(f, si, c, &after, from, if nat.is_empty() { MID_KEY_GAP } else { KEY_GAP }, stop);
                 // 还原号后面字典认不出升降号的（转曲页换了一套字体，同行首）：从还原号串右缘起走位图读法
                 if n == 0 && !nat.is_empty() && fell {
-                    if let Some((n2, r2)) = mid_key.map(|g| g(si, c, from)).filter(|&(n2, r2)| n2 != 0 && r2 < head_x(start)) {
+                    if let Some((n2, r2)) = mid_key.map(|g| g(si, c, from)).filter(|&(n2, r2)| n2 != 0 && r2 < stop) {
                         (n, r) = (n2, r2);
                     }
                 }
-                if n != 0 && head_x(start) - r < sp * MID_KEY_CLEAR {
+                if n != 0 && stop - r < sp * MID_KEY_CLEAR {
                     continue;
                 }
                 if n != 0 || !nat.is_empty() {
@@ -248,7 +265,7 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
                     }
                 } else if let Some(t) = time_at(f, si, &after, start, start + sp * TIME_GAP)
                     .map(|(t, _, _)| t)
-                    .or_else(|| mid_time.filter(|_| fell).and_then(|g| g(si, start, (start + sp * TIME_GAP).min(head_x(start)))))
+                    .or_else(|| mid_time.filter(|_| fell).and_then(|g| g(si, start, (start + sp * TIME_GAP).min(stop))))
                 {
                     changes.push(Change { x: b.x + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0 } });
                 }
@@ -306,7 +323,8 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         let (x, y) = (s.cx(), s.cy());
         let kind = match s.name {
             "noteheadBlack" | "noteheadXBlack" => HeadKind::Filled,
-            "noteheadHalf" | "noteheadXHalf" => HeadKind::Half,
+            // ⊗（圈叉头，打击乐）：八段锦钢片琴吊镲印成不带干的 ⊗、占二分（头形本身模型里还没有写法，照普通头记）
+            "noteheadHalf" | "noteheadXHalf" | "noteheadCircleX" => HeadKind::Half,
             _ => HeadKind::Whole,
         };
         let pos = st.pos(x, y).round() as i32;
@@ -438,10 +456,40 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
                 n if n.starts_with("articStaccato") => Art::Staccato,
                 n if n.starts_with("articTenuto") && !n.contains("Staccato") => Art::Tenuto,
                 n if n.starts_with("articAccent") || n.starts_with("articMarcato") => Art::Accent,
+                "ornamentTrill" => Art::Trill,
+                "ornamentMordent" => Art::Mordent,
+                "ornamentShortTrill" => Art::InvertedMordent,
                 _ => continue,
             };
             let (dx, gap) = art_reach(kind);
-            attach_art(row, sp, kind, s.cx(), s.cy(), s.rect, dx, gap);
+            attach_art(row, sp, kind, s.cx(), s.cy(), s.rect, dx, gap, true);
+        }
+        // 琶音：竖着一段接一段的波纹字（`wiggleArpeggiato*`）并成一列，挂到右边紧挨着、头的纵向范围与这一列交叠的和弦
+        let mut wig: Vec<dolce_omr_core::image::Rect> = syms.iter().filter(|s| s.name.starts_with("wiggleArpeggiato") && s.cx() > from && staff_of(f, s, -12.0, 20.0) == Some(si)).map(|s| s.rect).collect();
+        wig.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        let mut cols: Vec<dolce_omr_core::image::Rect> = Vec::new();
+        for r in wig {
+            match cols.iter_mut().find(|c| (c.cx() - r.cx()).abs() < ARP_COL_DX * sp && r.y <= c.bottom() + ARP_COL_GAP * sp && r.bottom() >= c.y - ARP_COL_GAP * sp) {
+                Some(c) => *c = c.union(&r),
+                None => cols.push(r),
+            }
+        }
+        for c in cols {
+            let hit = row
+                .chords
+                .iter_mut()
+                .filter(|ch| ch.heads.iter().any(|h| h.y >= c.y - 0.5 * sp && h.y <= c.bottom() + 0.5 * sp))
+                .filter_map(|ch| {
+                    let left = ch.heads.iter().map(|h| h.x).fold(f64::MAX, f64::min) - HEAD_W / 2.0 * sp;
+                    let gap = left - c.right();
+                    (gap >= -0.2 * sp && gap <= ARP_GAP * sp).then_some((gap, ch))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, ch)) = hit {
+                if !ch.arts.contains(&Art::Arpeggiate) {
+                    ch.arts.push(Art::Arpeggiate);
+                }
+            }
         }
         // 震音：SMuFL 名带道数（tremolo1–4）
         for s in syms.iter().filter(|s| s.cx() > from && staff_of(f, s, -12.0, 20.0) == Some(si)) {

@@ -25,6 +25,17 @@ const STACC_MAX: f64 = 0.6;
 /// 贴头记号离和弦外沿（头缘或干端）的空隙范围、横向离和弦最多多远（相对线距）。
 const ART_GAP: (f64, f64) = (0.05, 1.1);
 const ART_DX: f64 = 0.35;
+/// 矢量路贴头记号离外沿的下限（负值：容外框压进按半格估的头缘一点）。
+const EXACT_GAP_MIN: f64 = -0.25;
+/// 矢量路记号落在干端一侧时离干端的上限多放这么多（线距）：排版软件把断奏楔统一摆到谱表外，干端在谱表里、外面隔着谱线与符杠（八段锦干端外 1.5 格）。
+const EXACT_STEM_GAP: f64 = 0.75;
+/// 矢量路横向多放这么多（线距）：八段锦谱表外一排楔有的对着干、偏头心大半格。
+const EXACT_DX_SLACK: f64 = 0.5;
+/// 装饰音（tr、波音）：字宽一格半到两格半、对着头连符尾居中，横向偏头心一格上下；常印在谱表上方，离头比断奏点远（八段锦的 tr 离头一格半）；
+/// 干端一侧的会压着干端、符尾（下限 [`ORN_STEM_GAP_MIN`]）。
+const ORN_DX: f64 = 1.3;
+const ORN_STEM_GAP_MIN: f64 = -1.0;
+const ORN_GAP: f64 = 3.0;
 /// 保持线：宽范围、最厚多少（相对线距）、占包围盒的比例。
 const TENUTO_W: (f64, f64) = (0.8, 1.7);
 const TENUTO_H: f64 = 0.4;
@@ -136,7 +147,7 @@ pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
             } else {
                 continue;
             };
-            attach_art(row, sp, kind, b.cx, b.cy, b.rect, dx_max, gap_max);
+            attach_art(row, sp, kind, b.cx, b.cy, b.rect, dx_max, gap_max, false);
         }
     }
 }
@@ -173,27 +184,44 @@ pub fn attach_fermata(f: &crate::page::Layout, rows: &mut [RowNotes], r: dolce_o
     true
 }
 
-/// 贴头记号（断奏点、保持线、重音）挂到和弦外沿（头缘或干端）之外最近的和弦。断奏点、保持线只认贴着头那一侧的。
+/// 贴头记号（断奏点、保持线、重音、装饰音）挂到和弦外沿（头缘或干端）之外最近的和弦。
+/// 位图路断奏点、保持线只认贴着头那一侧的（干端一侧的小点多是别的东西：符尾末梢、邻行的附点）。
+/// `exact`（矢量路，字形身份与外框都确定）放宽几处，都是排版软件的摆法：
+/// - 也收干端一侧的：断奏楔等统一摆在谱表外时，干朝上的音记号落在干端；离干端上限多放 [`EXACT_STEM_GAP`]（中间隔着谱线、符杠）；
+/// - 横向取到各头心与干的最近者（二度和弦有头错到干另一边），再多放 [`EXACT_DX_SLACK`]（楔对着干、偏头心大半格的也有）；
+/// - 上方 / 下方按头心分（装饰音压着干端、符尾，框心低过干端）；离外沿下限放到 [`EXACT_GAP_MIN`]（贴头印的楔外框底与按半格估的头顶差一两个单位），
+///   装饰音在干端一侧放到 [`ORN_STEM_GAP_MIN`]；
+/// - 几个和弦都够得着时按「离外沿 + 横距」取最近（谱表外一排楔离各音外沿一样远，只按离外沿取会挂到邻音）。
+///
 /// `dx_max` / `gap_max`：横向最远、离外沿最远（相对线距）。两种证据共用。
 #[allow(clippy::too_many_arguments)]
-pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: dolce_omr_core::image::Rect, dx_max: f64, gap_max: f64) -> bool {
+pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: dolce_omr_core::image::Rect, dx_max: f64, gap_max: f64, exact: bool) -> bool {
+    let orn = matches!(kind, Art::Trill | Art::Mordent | Art::InvertedMordent);
+    let dx_lim = (dx_max + if exact { EXACT_DX_SLACK } else { 0.0 }) * sp;
     let hit = row
         .chords
         .iter_mut()
-        .filter(|c| (c.x - cx).abs() <= dx_max * sp)
+        .filter(|c| if exact { exact_dx(c, cx) } else { (c.x - cx).abs() } <= dx_lim)
         .filter_map(|c| {
             let top = (c.heads[0].y - 0.5 * sp).min(c.stem.map_or(f64::MAX, |st| st.top as f64));
             let bot = (c.heads.last().unwrap().y + 0.5 * sp).max(c.stem.map_or(f64::MIN, |st| st.bottom as f64));
-            let above = cy < top;
-            if kind != Art::Accent && c.stem.is_some_and(|st| st.up == above) {
+            let above = if exact { cy < c.heads[0].y } else { cy < top };
+            let on_stem = c.stem.is_some_and(|st| st.up == above);
+            if kind != Art::Accent && on_stem && !exact {
                 return None;
             }
             let x = if above { c.heads[0].x } else { c.heads.last().unwrap().x };
-            if (x - cx).abs() > dx_max * sp {
+            let dx = if exact { exact_dx(c, cx) } else { (x - cx).abs() };
+            if dx > dx_lim {
                 return None;
             }
-            let gap = if above { top - r.bottom() } else if cy > bot { r.y - bot } else { return None };
-            (gap >= ART_GAP.0 * sp && gap <= gap_max * sp).then_some((gap, c))
+            let gap = if above { top - r.bottom() } else if exact || cy > bot { r.y - bot } else { return None };
+            let (lo, hi) = match (exact, on_stem) {
+                (false, _) => (ART_GAP.0, gap_max),
+                (true, true) => (if orn { ORN_STEM_GAP_MIN } else { EXACT_GAP_MIN }, gap_max + EXACT_STEM_GAP),
+                (true, false) => (EXACT_GAP_MIN, gap_max),
+            };
+            (gap >= lo * sp && gap <= hi * sp).then_some((if exact { gap.max(0.0) + dx } else { gap }, c))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
     let Some((_, c)) = hit else { return false };
@@ -201,6 +229,11 @@ pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: d
         c.arts.push(kind);
     }
     true
+}
+
+/// 矢量路记号心到和弦的横向距离：取到各头心与干的最近者（二度和弦有头错到干另一边，记号对着整个和弦的墨居中）。
+fn exact_dx(c: &crate::notes::Chord, cx: f64) -> f64 {
+    c.heads.iter().map(|h| (h.x - cx).abs()).chain(c.stem.map(|st| (st.x as f64 - cx).abs())).fold(f64::MAX, f64::min)
 }
 
 /// 震音斜道（外框 `r`、`n` 道）挂到和弦。带干的：干的列落在斜道框里（左右各让 `TREM_STEM_X`）、框心在干的上下端之间；
@@ -243,5 +276,9 @@ const TREM_WHOLE_DY: f64 = 3.0;
 
 /// 贴头记号的横向与空隙上限（相对线距）：重音放宽。
 pub fn art_reach(kind: Art) -> (f64, f64) {
-    if kind == Art::Accent { (ACCENT_DX, ACCENT_GAP) } else { (ART_DX, ART_GAP.1) }
+    match kind {
+        Art::Accent => (ACCENT_DX, ACCENT_GAP),
+        Art::Trill | Art::Mordent | Art::InvertedMordent => (ORN_DX, ORN_GAP),
+        _ => (ART_DX, ART_GAP.1),
+    }
 }

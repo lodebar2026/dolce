@@ -222,24 +222,30 @@ fn white(c: [u8; 4]) -> bool {
 }
 
 /// 扁长（细长曲线对象的外形）：长边过短边的 2.5 倍。
-/// 只有一条不闭合的子路径（首尾不重合、没有 Close）：描边画的弧、一段段拼起来的弧的一段（字形是闭合的轮廓）。
+/// 子路径都不闭合（首尾不重合、没有 Close）：描边画的弧、一段段拼起来的弧的一段（字形是闭合的轮廓）；
+/// 也有把月牙的上下两沿各画一条开口曲线、同一对象描边的（八段锦行首接过来的半截弧，外框不扁）。子路径条数由调用方限。
 fn open_path(segs: &[Seg]) -> bool {
     let mut first: Option<(f64, f64)> = None;
     let mut last = (0.0, 0.0);
+    let mut any = false;
+    let open = |f: Option<(f64, f64)>, l: (f64, f64)| f.is_some_and(|f| (f.0 - l.0).abs() + (f.1 - l.1).abs() > 1e-3);
     for s in segs {
         match *s {
             Seg::Move(x, y) => {
-                if first.is_some() {
+                if first.is_some() && !open(first, last) {
                     return false;
                 }
                 first = Some((x, y));
                 last = (x, y);
             }
-            Seg::Line(x, y) | Seg::Cubic(_, _, _, _, x, y) => last = (x, y),
+            Seg::Line(x, y) | Seg::Cubic(_, _, _, _, x, y) => {
+                last = (x, y);
+                any = true;
+            }
             Seg::Close => return false,
         }
     }
-    first.is_some_and(|f| (f.0 - last.0).abs() + (f.1 - last.1).abs() > 1e-3)
+    any && open(first, last)
 }
 
 fn elongated(r: &Rect) -> bool {

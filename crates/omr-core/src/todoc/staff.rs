@@ -458,8 +458,20 @@ impl Builder {
             })
             .map(str::to_owned)
             .collect();
+        let orns: Vec<String> = e
+            .arts
+            .iter()
+            .filter_map(|a| match a {
+                Art::Trill => Some("trill-mark"),
+                Art::Mordent => Some("mordent"),
+                Art::InvertedMordent => Some("inverted-mordent"),
+                _ => None,
+            })
+            .map(str::to_owned)
+            .collect();
         let n = Notations {
             articulations: (!arts.is_empty()).then_some(arts),
+            ornaments: (!orns.is_empty()).then_some(orns),
             fermata: e.arts.contains(&Art::Fermata).then_some(true),
             arpeggiate: e.arts.contains(&Art::Arpeggiate).then_some(true),
             tremolo: e.arts.iter().find_map(|a| if let Art::Tremolo(n) = a { Some(*n as f64) } else { None }),

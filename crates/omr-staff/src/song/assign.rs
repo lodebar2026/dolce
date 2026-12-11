@@ -245,8 +245,18 @@ pub fn auto_slots(profiles: &[Vec<StaffProfile>]) -> Vec<Vec<usize>> {
 
 /// 各系统的调号读数（同系统互证过的）顺着乐曲定下来：没读出的沿用；孤零零一个系统与前后都不同的照前后改；
 /// 收得不干净（后面还跟着像升降号的墨）又比邻近系统少几个同种记号的，照邻近的补——少读常见，转调少见且前后系统会一致。
-pub(super) fn settle_keys(read: &[Option<(i8, bool)>]) -> Vec<i8> {
-    settle(read, |a, b| a.unsigned_abs() < b.unsigned_abs() && (a == 0 || (a > 0) == (b > 0))).into_iter().map(|v| v.unwrap_or(0)).collect()
+/// `ends`：各系统行中最后换成的调号。行首读数与上一系统行中换成的调号相同的，是换调后的新调（八段锦行末换两升、下一行行首两升、
+/// 再下一行又换回一升），照读数留着，不照前后改。
+pub(super) fn settle_keys(read: &[Option<(i8, bool)>], ends: &[Option<i8>]) -> Vec<i8> {
+    let mut out: Vec<i8> = settle(read, |a, b| a.unsigned_abs() < b.unsigned_abs() && (a == 0 || (a > 0) == (b > 0))).into_iter().map(|v| v.unwrap_or(0)).collect();
+    for i in 1..out.len() {
+        if let (Some((v, _)), Some(e)) = (read[i], ends.get(i - 1).copied().flatten()) {
+            if v == e {
+                out[i] = v;
+            }
+        }
+    }
+    out
 }
 
 /// 一串按乐曲次序的读数（值, 把握大）定下来：没读出的沿用前一个（开头的取后面第一个）；一段读数夹在两段相同的读数之间、
@@ -346,12 +356,14 @@ mod key_tests {
     #[test]
     fn underread_rows_follow_neighbours() {
         // 孤零零一个系统少读
-        assert_eq!(settle_keys(&[Some((-3, true)), Some((-2, true)), Some((-3, true))]), vec![-3, -3, -3]);
+        assert_eq!(settle_keys(&[Some((-3, true)), Some((-2, true)), Some((-3, true))], &[]), vec![-3, -3, -3]);
         // 开头两个系统收得不干净、少读一个
-        assert_eq!(settle_keys(&[Some((-1, false)), Some((-1, false)), Some((-2, true))]), vec![-2, -2, -2]);
+        assert_eq!(settle_keys(&[Some((-1, false)), Some((-1, false)), Some((-2, true))], &[]), vec![-2, -2, -2]);
         // 真转调：前后各成一段、都收得干净
-        assert_eq!(settle_keys(&[Some((-1, true)), Some((-1, true)), Some((2, true)), Some((2, true))]), vec![-1, -1, 2, 2]);
+        assert_eq!(settle_keys(&[Some((-1, true)), Some((-1, true)), Some((2, true)), Some((2, true))], &[]), vec![-1, -1, 2, 2]);
         // 没读出的沿用
-        assert_eq!(settle_keys(&[None, Some((1, true)), None]), vec![1, 1, 1]);
+        assert_eq!(settle_keys(&[None, Some((1, true)), None], &[]), vec![1, 1, 1]);
+        // 上一系统行中换成两升，这一系统行首两升、下一系统又是一升：换调后的新调，不照前后改
+        assert_eq!(settle_keys(&[Some((1, true)), Some((2, true)), Some((1, true))], &[Some(2), Some(1), None]), vec![1, 2, 1]);
     }
 }

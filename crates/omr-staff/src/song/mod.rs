@@ -209,6 +209,33 @@ fn beam_id(pn: usize, local: u32) -> u32 {
 }
 
 /// 弱起与跨行劈开的小节按拍数定（各声部的小节结构相同，按全部声部量）：
+/// 行末线上印的 𝄋 / ⊕（记在本行末小节最后一个拍点后）是提示：下一系统第一小节开头也印了同一个的，只留下一系统那个
+/// （八段锦钢片琴第 31 小节多小节休止后的「⊕」，第 33 小节行头又印一个，乐谱只有一处）。
+fn drop_warning_signs(parts: &mut [Part]) {
+    for p in parts.iter_mut() {
+        for i in 0..p.measures.len().saturating_sub(1) {
+            if !p.measures[i + 1].new_system {
+                continue;
+            }
+            let next: Vec<Dir> = p.measures[i + 1].events.first().map(|e| e.pre.iter().map(|d| d.dir.clone()).filter(|d| matches!(d, Dir::Segno | Dir::Coda)).collect()).unwrap_or_default();
+            if next.is_empty() {
+                continue;
+            }
+            // 往回扫到本行最后一个有音的小节（多小节休止展成的几小节都只有休止，⊕ 记在其中第一小节上）
+            let mut k = i;
+            loop {
+                for e in p.measures[k].events.iter_mut() {
+                    e.post.retain(|d| !next.contains(&d.dir));
+                }
+                if k == 0 || p.measures[k].new_system || p.measures[k].events.iter().any(|e| !e.pitches.is_empty()) {
+                    break;
+                }
+                k -= 1;
+            }
+        }
+    }
+}
+
 /// 曲首小节不满拍、又是整拍的是弱起；系统首小节与上一系统末小节都不满、合起来正好一小节的是跨行劈开的后半截
 /// （或上一小节各声部都不满、有一个声部两半合起来正好一小节）；
 /// 按宽度估成劈开、两半其实各自满拍的撤掉。都记 `implicit`。
@@ -274,7 +301,12 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
         .iter()
         .flat_map(|p| p.layout.systems.iter().map(move |sys| sys.staves.iter().filter_map(|&i| p.attrs[i].key.map(|k| (k.fifths, p.attrs[i].key_sure))).next()))
         .collect();
-    let mut keys = settle_keys(&sys_keys);
+    // 各系统行中最后换成的调号（取第一个有行中换调号的行）：下一系统行首读数与它相同的是换调后的新调，不当孤零零的误读照前后改
+    let sys_end_keys: Vec<Option<i8>> = pages
+        .iter()
+        .flat_map(|p| p.layout.systems.iter().map(move |sys| sys.staves.iter().find_map(|&i| p.attrs[i].changes.iter().filter_map(|c| c.attrs.key).next_back().map(|k| k.fifths))))
+        .collect();
+    let mut keys = settle_keys(&sys_keys, &sys_end_keys);
     for (n, k) in keys.iter_mut().enumerate() {
         if let Some(f) = c.key_at(n) {
             *k = f;
@@ -539,7 +571,8 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                     at.clef = Some(c);
                 }
                 clef[p] = Some(c);
-                let kk = if a.clef.is_some_and(|c| c.sign == dolce_omr_core::sheet::music::ClefSign::Percussion) { Key::default() } else { sys_key };
+                // 打击乐谱表：自己读出调号的（谱面印着）照全系统的调号，没印的记 C 调
+                let kk = if a.clef.is_some_and(|c| c.sign == dolce_omr_core::sheet::music::ClefSign::Percussion) && a.key.is_none_or(|k| k.fifths == 0) { Key::default() } else { sys_key };
                 if first || key[p] != Some(kk) {
                     at.key = Some(kk);
                 }
@@ -802,6 +835,7 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
     for (part, recs) in parts.iter_mut().zip(span_recs) {
         mark_spans(part, recs);
     }
+    drop_warning_signs(&mut parts);
     split_bars(&mut parts);
     // 花括号括着的两个槽位合成大谱表
     let pairs = grand_pairs(pages, &slots_all, &profs, nparts);

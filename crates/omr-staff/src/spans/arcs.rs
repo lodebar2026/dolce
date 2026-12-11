@@ -155,15 +155,16 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
             let cand = match (s, e) {
                 (Some((i, ci)), Some((j, cj))) if chords[i].x < chords[j].x => Some((Some(ChordRef::of(&chords[i])), Some(ChordRef::of(&chords[j])), ci + cj)),
                 (Some((i, ci)), _) => {
-                    // 画到行尾：越过本行最后一个和弦、离谱表右端不远
+                    // 画到行尾：越过本行最后一个和弦、离谱表右端不远。起端是本行最后一个和弦（跨行延音线）；
+                    // 矢量曲线对象本身是一整条弧（不是没接上的碎段），起端在前面的也收：跨行的圆滑线罩着行末几个音（八段锦中音笙第 52 小节）
                     let last = chords.last().map_or(f64::MIN, |c| c.x);
-                    (b.0 > last + OPEN_PAST * sp && b.0 >= st.right - OPEN_EDGE * sp && chords[i].x >= last - 1.0).then_some((Some(ChordRef::of(&chords[i])), None, ci + 10.0))
+                    (b.0 > last + OPEN_PAST * sp && b.0 >= st.right - OPEN_EDGE * sp && (p.curve || chords[i].x >= last - 1.0)).then_some((Some(ChordRef::of(&chords[i])), None, ci + 10.0))
                 }
                 (None, Some((j, cj))) => {
-                    // 从行首来：起在本行第一个和弦之前、离行首区不远
+                    // 从行首来：起在本行第一个和弦之前、离行首区不远；止端是第一个和弦（矢量曲线对象同上，止端可在后面）
                     let first = chords.first().map_or(f64::MAX, |c| c.x);
                     let lead = attrs.get(si).map_or(st.left, |r| r.lead_end.max(st.left));
-                    (a.0 < first - OPEN_PAST * sp && a.0 <= lead + OPEN_EDGE * sp && chords[j].x <= first + 1.0).then_some((None, Some(ChordRef::of(&chords[j])), cj + 10.0))
+                    (a.0 < first - OPEN_PAST * sp && a.0 <= lead + OPEN_EDGE * sp && (p.curve || chords[j].x <= first + 1.0)).then_some((None, Some(ChordRef::of(&chords[j])), cj + 10.0))
                 }
                 _ => None,
             };
