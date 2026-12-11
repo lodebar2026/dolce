@@ -27,6 +27,9 @@ const DOT_DX: (f64, f64) = (0.7, 2.6);
 /// 点离最近的间心最多差这么多、离头的音级最多差这么多（半格为 1）。
 const DOT_IN_SPACE: f64 = 0.6;
 const DOT_NEAR_HEAD: f64 = 1.4;
+/// 两个点的中心横竖都差不到这么多（相对线距）是同一个点：有的导出软件把一个附点画两遍（Guitar Pro 转曲 PDF 两个重合的路径对象），
+/// 不能数成双附点；双附点的两点左右隔半格以上。
+const DOT_SAME: f64 = 0.2;
 /// 休止的点：点心在休止右缘之右多远（相对线距）。
 const REST_DOT_DX: (f64, f64) = (0.1, 1.3);
 /// 反复点：离带反复点的小节线不到这么多（相对线距）。
@@ -114,16 +117,18 @@ pub fn attach_acc(row: &mut RowNotes, r: dolce_omr_core::image::Rect, pos: f64, 
 }
 
 /// 附点（各点的中心）挂到和弦与休止上：点落在间里——头在线上时点在上面（偶尔下面）那个间，头在间里时点与头同高；
-/// 一个和弦里各头的点上下排成一列，点数 = 同一个间里横排着几个。反复记号的两点（紧挨着带反复点的小节线）不算。两种证据共用。
+/// 一个和弦里各头的点上下排成一列，点数 = 同一个间里横排着几个（重合的点只算一个）。反复记号的两点（紧挨着带反复点的小节线）不算。两种证据共用。
 pub fn attach_dots(f: &crate::page::Layout, si: usize, row: &mut RowNotes, dots: impl Iterator<Item = (f64, f64)>) {
     let s = &f.staves[si];
     let sp = s.space();
     let repeat = |x: f64| f.bars.get(si).is_some_and(|bs| bs.iter().any(|b| (b.repeat_left && b.x > x && b.x - x < REPEAT_NEAR * sp) || (b.repeat_right && b.x < x && x - b.x < REPEAT_NEAR * sp)));
     let mut chord_dots: Vec<Vec<i32>> = vec![Vec::new(); row.chords.len()];
+    let mut seen: Vec<(f64, f64)> = Vec::new();
     for (cx, cy) in dots {
-        if repeat(cx) {
+        if repeat(cx) || seen.iter().any(|&(x, y)| (x - cx).abs() < DOT_SAME * sp && (y - cy).abs() < DOT_SAME * sp) {
             continue;
         }
+        seen.push((cx, cy));
         let pos = s.pos(cx, cy);
         let space = ((pos - 1.0) / 2.0).round() * 2.0 + 1.0;
         if (pos - space).abs() > DOT_IN_SPACE {

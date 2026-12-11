@@ -396,10 +396,9 @@ fn path_lines(segs: &[Seg], tx: &dyn Fn(f64, f64) -> (f64, f64), obj: u32, lw: f
                 out.push(vl(a, b, w));
                 continue;
             }
-            // 填充的粗四边形（符杠）不拆边
-            if !stroke {
-                continue;
-            }
+            // 填充的粗四边形（符杠）不拆边。带描边的也不拆（Guitar Pro 转曲 PDF 的杠是填充再描一道细边）：
+            // 拆了它就成了几条细线段的「线对象」，数杠只看厚带，整条杠就丢了
+            continue;
         }
         // 描边折线逐边成段（斜边也留：松叶的两条臂常是一条 M L L 折线；框架只取横、竖段）
         if pts.len() > 2 && stroke {
