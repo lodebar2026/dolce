@@ -137,15 +137,22 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
         return None;
     }
     staves.sort_by(|a, b| a.ys[0].total_cmp(&b.ys[0]));
-    // 同一行谱认成两行（两截都往外验墨延到整行）：横向重叠、首线在重叠段中点差不过半格的，留横跨更长的那行
+    // 同一行谱认成两行：横向重叠、首线在重叠段中点差不过 `SAME_STAFF` 格的（真的两行谱至少隔一个谱表高）。
+    // 差不过半格是两截都往外验墨延到整行，留横跨更长的那行；
+    // 差一格上下的是错开一条线凑出的假五连——贴着首线或末线平行走的长弧、歌词延长线（斜页上谱线收拢处正好离末线一格），
+    // 跟谱线凑成五连等距，逐列只在那一段量得到。留重叠段上五条线沿线有墨比例高的那行（`line_fill`）：
+    // 量到五连的列数不行，假五连的几截轨迹按端点拼进同一行时能比真谱行还多（我主今复活 p2，假行一截错一条线、一截把弧当首线，
+    // 走向和谱线相反）。两截各自的轨迹在收轨迹那步没碰上（先收的那截横向不重叠）才会到这里。
     let mut keep: Vec<Staff> = Vec::new();
     for s in staves {
-        let dup = keep.iter_mut().find(|k| {
+        let dup = keep.iter_mut().find_map(|k| {
             let (l, r) = (k.left.max(s.left), k.right.min(s.right));
-            l < r && (k.top((l + r) / 2.0) - s.top((l + r) / 2.0)).abs() < space * 0.5
+            let d = (k.top((l + r) / 2.0) - s.top((l + r) / 2.0)).abs();
+            (l < r && d < space * SAME_STAFF).then_some((k, d < space * 0.5, l, r))
         });
         match dup {
-            Some(k) if s.right - s.left > k.right - k.left => *k = s,
+            Some((k, true, ..)) if s.right - s.left > k.right - k.left => *k = s,
+            Some((k, false, l, r)) if line_fill(bin, &s, l, r) > line_fill(bin, k, l, r) => *k = s,
             Some(_) => {}
             None => keep.push(s),
         }
@@ -160,6 +167,23 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
         staves.sort_by(|a, b| a.ys[0].total_cmp(&b.ys[0]));
     }
     Some((unit, staves))
+}
+
+/// `[l, r]` 段上逐取样列、五条线各在线心上下（半个线宽加一像素）内有墨的比例：真谱表五条线全程有墨，
+/// 错开一条线的假五连有一条落在弧、延长线外的空白里。
+fn line_fill(bin: &Binary, s: &Staff, l: f64, r: f64) -> f64 {
+    let (mut hit, mut all) = (0usize, 0usize);
+    let mut x = l;
+    while x <= r {
+        for k in 0..5 {
+            let yc = s.line_y(k, x).round() as i64;
+            let h = (s.thick[k] / 2.0).ceil() as i64 + 1;
+            all += 1;
+            hit += (yc - h..=yc + h).any(|y| bin.ink(x as i64, y)) as usize;
+        }
+        x += COL_STEP as f64;
+    }
+    hit as f64 / all.max(1) as f64
 }
 
 /// 单线谱：横线够长（不短过本页五线谱表宽的这个比例）。
