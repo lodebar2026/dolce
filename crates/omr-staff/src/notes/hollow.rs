@@ -240,7 +240,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             }
             None => {
                 // 全音符：够宽、所在墨块就是孤立的一个环
-                let (alone, union) = isolated_ring(f, holes, hole, y, (left.1, right.1), half, scale, sp);
+                let (alone, union) = isolated_ring(f, si, holes, hole, y, (left.1, right.1), half, scale, sp);
                 if outer_w >= whole_min(scale) && alone {
                     trace(hole, format!("全音符，位 {pos}"));
                     head.kind = HeadKind::Whole;
@@ -259,7 +259,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
 /// 叠成「8」字的全音符去线后常劈成左右两半，两块合起来量。合框里上下另有头那么大的孔（叠着的全音符）高可到 [`WHOLE_STACK_H`] 格。
 /// `reach`：左右壁伸出孔框多远（像素）。回 (孤立, 合框 (x0, y0, x1, y1))。
 #[allow(clippy::too_many_arguments)]
-fn isolated_ring(f: &PageFrame, holes: &Holes, hole: (i64, i64, i64, i64), y: i64, reach: (i64, i64), half: i64, scale: f64, sp: f64) -> (bool, Option<(f64, f64, f64, f64)>) {
+fn isolated_ring(f: &PageFrame, si: usize, holes: &Holes, hole: (i64, i64, i64, i64), y: i64, reach: (i64, i64), half: i64, scale: f64, sp: f64) -> (bool, Option<(f64, f64, f64, f64)>) {
     let (hx, _, hw, _) = hole;
     let side = |x0: i64, dir: i64, reach: i64| -> i32 {
         (1..=reach.max(1) + 1)
@@ -290,7 +290,51 @@ fn isolated_ring(f: &PageFrame, holes: &Holes, hole: (i64, i64, i64, i64), y: i6
         })
     });
     let max_h = if stacked { WHOLE_STACK_H } else { WHOLE_BLOB.1 };
-    (union.is_some_and(|u| u.2 - u.0 <= WHOLE_BLOB.0 * scale * sp && u.3 - u.1 <= max_h * scale * sp), union)
+    (union.is_some_and(|u| ring_width(f, si, &ids, u) <= WHOLE_BLOB.0 * scale * sp && u.3 - u.1 <= max_h * scale * sp), union)
+}
+
+/// 合框 `u` 里墨块 `ids` 的横向跨度（像素），加线不算：加线上下的全音符与穿过 / 贴着它的加线连成一块，
+/// 加线两头各伸出头外小半格，整块宽过 [`WHOLE_BLOB`]，全音符就被当成粘着别的东西（二分有干、不过这一关，所以只有全音符漏）。
+/// 只扣落在谱表外加线位置上（偶数音级、离线心不过一点）的细横墨；粘着弧、渐强号等别的细线照旧算进宽里。
+fn ring_width(f: &PageFrame, si: usize, ids: &[i32; 2], u: (f64, f64, f64, f64)) -> f64 {
+    let s = &f.staves[si];
+    let sp = s.space();
+    let max_t = (f.unit.thick * 1.5).ceil() as i64 + 1;
+    let slack = (0.15 * sp).max(1.0) + f.unit.thick / 2.0;
+    let w = f.ink.w as i64;
+    let (x0, x1) = (u.0.floor().max(0.0) as i64, (u.2.ceil() as i64).min(w));
+    let (y0, y1) = (u.1.floor().max(0.0) as i64, (u.3.ceil() as i64).min(f.ink.h as i64));
+    let mine = |x: i64, y: i64| {
+        let v = f.labels[(y * w + x) as usize];
+        v != 0 && ids.contains(&v)
+    };
+    let ledger = |x: i64, ya: i64, yb: i64| {
+        let c = (ya + yb - 1) as f64 / 2.0;
+        let p = (s.pos(x as f64, c) / 2.0).round() as i32 * 2;
+        yb - ya <= max_t && !(0..=8).contains(&p) && (s.y_of(x as f64, p as f64) - c).abs() <= slack
+    };
+    // 每列：有一段不是加线的纵向墨段就算这一列
+    let solid = |x: i64| {
+        let mut y = y0;
+        while y < y1 {
+            if !mine(x, y) {
+                y += 1;
+                continue;
+            }
+            let a = y;
+            while y < y1 && mine(x, y) {
+                y += 1;
+            }
+            if !ledger(x, a, y) {
+                return true;
+            }
+        }
+        false
+    };
+    match ((x0..x1).find(|&x| solid(x)), (x0..x1).rev().find(|&x| solid(x))) {
+        (Some(a), Some(b)) => (b - a + 1) as f64,
+        _ => u.2 - u.0,
+    }
 }
 
 /// 开口内腔离谱表上下至多几格：歌词里的字母 o 也围得出一个。
@@ -482,7 +526,7 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
                 }
                 continue;
             }
-            let (alone, _) = isolated_ring(f, holes, cav, y, (l, r), half, scale, sp);
+            let (alone, _) = isolated_ring(f, si, holes, cav, y, (l, r), half, scale, sp);
             if !alone {
                 if dbg2 {
                     eprintln!("    无干，不孤立");
