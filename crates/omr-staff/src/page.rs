@@ -159,8 +159,16 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
 
 /// 识别一页；没有谱表回 None。
 pub fn recognize_page(src: &SourceImage, ocr: Option<&dyn DigitReader>) -> Option<Page> {
-    let frame = frame_page(src, ocr.and_then(|o| o.cached()))?;
+    let mut frame = frame_page(src, ocr.and_then(|o| o.cached()))?;
     let attrs = attrs::page_attrs(&frame, ocr);
+    // 读出了行首拍号的行，行首区里（谱号之后、拍号右缘之前）的「小节线」是拍号的竖笔（见 `attrs::lead::in_time_col`）
+    for (i, a) in attrs.iter().enumerate() {
+        if a.time.is_some() {
+            let s = &frame.staves[i];
+            let from = s.left + s.space() * 2.0;
+            frame.layout.bars[i].retain(|b| b.x <= from || b.x >= a.lead_end);
+        }
+    }
     let notes = page_notes(&frame, &attrs, ocr);
     let mut notes = notes;
     let text = crate::text::page_text(&frame, src, &notes, ocr);
@@ -172,6 +180,8 @@ pub fn recognize_page(src: &SourceImage, ocr: Option<&dyn DigitReader>) -> Optio
         }
         row.chords.retain(|c| !c.heads.is_empty());
     }
+    let mut attrs = attrs;
+    attrs::mid_changes(&frame, &mut attrs, &mut notes, ocr);
     let spans = crate::spans::page_spans(&frame, &attrs, &notes, &text);
     Some(Page { layout: frame.layout, attrs, notes, text, spans })
 }

@@ -78,3 +78,109 @@ pub fn page_attrs(f: &PageFrame, ocr: Option<&dyn DigitReader>) -> Vec<RowAttrs>
     agree::page_share(f, &raw, &mut rows);
     rows
 }
+
+/// 行中的调号串紧跟在小节线之后这么多格以内（同矢量路 `MID_KEY_GAP`）。
+const MID_KEY_GAP: f64 = 2.0;
+/// 行中调号串的右缘离后面第一个音至少这么多格：紧贴符头的是那个音的临时记号（同矢量路 `MID_KEY_CLEAR`）。
+const MID_KEY_CLEAR: f64 = 0.8;
+/// 头的半宽（格）：符头中心往左这么多是它的左缘。
+const HEAD_HALF: f64 = 0.6;
+/// 拍号的右缘离小节线（或前面调号串右缘）不过这么多格。
+const MID_TIME_GAP: f64 = 3.0;
+/// 同系统别的行在同一处读到切换：两处 x 差不过这么多格（同一根贯穿的小节线）。
+const MID_SAME_X: f64 = 1.5;
+
+/// 行中换拍号常见的那些：分子 2、3、4、6、9、12，以二分音符为一拍的只配 2~4 拍。行中的读数噪声多（小节线后的休止、和弦列
+/// 也能被 OCR 读出两个「数」），读出 5、7 拍、7/2 这类少见的拍号多半是误读；语料里行中换拍没有这些。
+fn common_time(t: &Time) -> bool {
+    matches!(t.beats, 2 | 3 | 4 | 6 | 9 | 12) && (t.beat_type != 2 || t.beats <= 4)
+}
+
+/// 一行的一处候选。
+#[derive(Clone, Copy, Debug)]
+struct MidCand {
+    /// 小节线 x
+    bar: f64,
+    key: Option<Key>,
+    /// 打头的还原号个数
+    naturals: usize,
+    /// 拍号与拍号列的 [左, 右]
+    time: Option<(Time, f64, f64)>,
+}
+
+/// **行中切换**（位图）：认完音符后补一趟，小节线后紧跟的还原号串 + 调号串、拍号。判据同矢量路 `vector::notes::page_attrs`：
+/// - 小节线后面本行要还有音、休止或小节线（行末的提示调号、拍号下一行行首自己读）；
+/// - 调号串打头离小节线不过 `MID_KEY_GAP` 格，右缘离后面第一个音至少 `MID_KEY_CLEAR` 格（读进了第一个音的临时记号的过不了）；
+/// - 拍号右缘离小节线（或调号串）不过 `MID_TIME_GAP` 格。窗口不截在第一个音上：拍号的数字（「3」的圆肚）常被认成假符头，
+///   正落在拍号列里，整列也常被认成一个四分休止；收下的拍号列里的头、休止摘掉（榮耀之主 p5 第 48 小节 3/4）。只收常见拍号（`common_time`）；
+/// - 位图上单个小节线后的升降号常是第一个音的临时记号、拍号的两个数字也可能是 OCR 把别的墨读成了数，所以要**同系统别的行同一根小节线后也读到**
+///   （调号各行可以不同——移调乐器——只要也读到切换；拍号要读数相同）。只有一行的系统：调号要有还原号串打头或升降过一个，拍号不收。
+///
+/// 只记 `changes`，行首读数不动；谱号的行中切换没做（位图上缩小的谱号要另认字形）。
+pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::notes::RowNotes], ocr: Option<&dyn DigitReader>) {
+    let mut cands: Vec<Vec<MidCand>> = vec![Vec::new(); f.staves.len()];
+    for (si, row) in rows.iter().enumerate() {
+        let (Some(clef), Some(n)) = (row.clef, notes.get(si)) else { continue };
+        if clef == Clef::PERCUSSION {
+            continue;
+        }
+        let st = &f.staves[si];
+        let sp = st.space();
+        // 音与休止的左缘
+        let mut music: Vec<f64> = n.chords.iter().flat_map(|c| c.heads.iter().map(|h| h.x - sp * HEAD_HALF)).chain(n.rests.iter().map(|r| r.rect.0)).collect();
+        music.sort_by(f64::total_cmp);
+        let bars = &f.bars[si];
+        for b in bars.iter().filter(|b| b.x > row.lead_end + sp) {
+            let start = b.x1;
+            let next_bar = bars.iter().map(|b2| b2.x0).filter(|&x| x > start + sp * 2.0).fold(f64::MAX, f64::min);
+            let first = music.iter().copied().find(|&x| x > start).unwrap_or(f64::MAX);
+            if first.min(next_bar) == f64::MAX {
+                continue;
+            }
+            let k = lead::read_mid_key(f, si, clef, start, first.min(next_bar));
+            let key_ok = (k.fifths != 0 || k.naturals > 0) && k.left - start <= sp * MID_KEY_GAP && first.min(next_bar) - k.right >= sp * MID_KEY_CLEAR;
+            let from = if key_ok { k.right } else { start };
+            let end = (from + sp * MID_TIME_GAP).min(next_bar);
+            // 行中的拍号只收常见的（`common_time`）：小节线后撑着谱表的四分休止，OCR 读得出两个「数」（我愿更忠心 p3 读成 7/2）。
+            // 按休止排除不行：真拍号整列也常被认成一个四分休止（宽高都差不多），只是宽些
+            let time = if end > from { lead::read_time_hit_between(f, si, from - sp * 0.2, end, ocr) } else { None }.filter(|(t, _)| common_time(t)).map(|(t, r)| (t, from, r));
+            if key_ok || time.is_some() {
+                cands[si].push(MidCand { bar: b.x, key: key_ok.then_some(Key { fifths: k.fifths }), naturals: k.naturals, time });
+            }
+        }
+    }
+    for sys in &f.systems {
+        let live: Vec<usize> = sys.staves.iter().copied().filter(|&i| rows[i].clef.is_some_and(|c| c != Clef::PERCUSSION)).collect();
+        let alone = live.len() < 2;
+        for &si in &sys.staves {
+            let sp = f.staves[si].space();
+            let mut changes: Vec<Change> = Vec::new();
+            for c in &cands[si] {
+                let others = || live.iter().filter(|&&j| j != si).flat_map(|&j| cands[j].iter()).filter(|o| (o.bar - c.bar).abs() <= sp * MID_SAME_X);
+                if let Some(k) = c.key {
+                    let ok = if alone { k.fifths.abs() > 1 || c.naturals > 0 } else { others().any(|o| o.key.is_some()) };
+                    if ok {
+                        changes.push(Change { x: c.bar + 0.5, attrs: Attrs { clef: None, key: Some(k), time: None, staff: 0 } });
+                    }
+                }
+                if let Some((t, l, r)) = c.time {
+                    if !alone && others().any(|o| o.time.is_some_and(|o| o.0 == t)) {
+                        changes.push(Change { x: c.bar + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0 } });
+                        // 拍号列里的头、休止是数字（整列常被认成一个四分休止）认出来的
+                        let n = &mut notes[si];
+                        for ch in n.chords.iter_mut() {
+                            ch.heads.retain(|h| h.x < l || h.x > r);
+                        }
+                        n.chords.retain(|ch| !ch.heads.is_empty());
+                        n.rests.retain(|x| x.x < l || x.x > r);
+                    }
+                }
+            }
+            if std::env::var("OMR_DBG").is_ok() && !cands[si].is_empty() {
+                eprintln!("行中切换 行{si} y{:.0}：候选 {:?} → 收 {:?}", f.staves[si].top(f.staves[si].left), cands[si], changes.iter().map(|c| (c.x, c.attrs.key, c.attrs.time)).collect::<Vec<_>>());
+            }
+            changes.sort_by(|a, b| a.x.total_cmp(&b.x));
+            rows[si].changes = changes;
+        }
+    }
+}

@@ -610,10 +610,15 @@ pub fn read_time(f: &PageFrame, s: &Staff, us: &[Unit], start: f64, end: f64, oc
 
 /// 行中 `[start, end]` 之间的拍号（小节线后换拍）：同行首拍号一份读法，读不出数回 None。
 pub fn read_time_between(f: &PageFrame, row: usize, start: f64, end: f64, ocr: Option<&dyn DigitReader>) -> Option<Time> {
+    read_time_hit_between(f, row, start, end, ocr).map(|t| t.0)
+}
+
+/// 同 [`read_time_between`]，连拍号列的右缘一起回。
+pub fn read_time_hit_between(f: &PageFrame, row: usize, start: f64, end: f64, ocr: Option<&dyn DigitReader>) -> Option<(Time, f64)> {
     let s = &f.staves[row];
     let sp = s.space();
     let us = units_in(f, s, start - sp * 0.5, end + sp, -6.0, 16.0);
-    read_time(f, s, &us, start, end, ocr).and_then(|t| t.time)
+    read_time(f, s, &us, start, end, ocr).and_then(|t| Some((t.time?, t.right)))
 }
 
 /// 调号按单元读、按竖笔读，取数出来多的那份（墨连成片时单元读不全，竖笔照样数得清）。回 (升降数, 串收得干净, 右缘)。
@@ -629,14 +634,40 @@ fn key_units_or_strokes(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from:
 
 /// 行中 `start`（小节线后还原号串的右缘）起的调号串：同行首调号一份读法。回 (升降数, 右缘)。
 pub fn read_key_after(f: &PageFrame, row: usize, clef: Clef, start: f64) -> (i8, f64) {
+    let k = read_mid_key(f, row, clef, start, f64::MAX);
+    (k.fifths, k.right)
+}
+
+/// 行中小节线后的调号串。
+pub struct MidKey {
+    /// 打头的还原号个数（清掉旧调）。
+    pub naturals: usize,
+    /// 串里第一个像升降还原号的单元的左缘（没有是 `f64::MAX`）。
+    pub left: f64,
+    pub fifths: i8,
+    pub right: f64,
+}
+
+/// 行中 `start` 起的还原号串 + 调号串：调号同行首一份读法。`stop`：后面第一个音的左缘——按竖笔数的那份不看音，
+/// 竖笔数到 `stop` 以外的（把符干也数成了升降号）不取。
+pub fn read_mid_key(f: &PageFrame, row: usize, clef: Clef, start: f64, stop: f64) -> MidKey {
     let s = &f.staves[row];
     let sp = s.space();
     let us = units_in(f, s, start - sp * 0.3, start + sp * 10.0, -6.0, 16.0);
     // 像素里还原号的墨比给的起点宽一点，开头的还原号单元先跳过
     let from = us.iter().take_while(|u| acc_kind(f, u, sp) == Some(Acc::Natural)).count();
+    let left = us.iter().find(|u| acc_sized(u, sp)).map_or(f64::MAX, |u| u.rect.x);
     let start = us[..from].iter().map(|u| u.rect.right()).fold(start, f64::max);
-    let (n, _, r) = key_units_or_strokes(f, s, clef, &us, from, start);
-    (n, r)
+    let k = read_key(f, s, clef, &us, from, start);
+    let (n2, r2) = read_key_strokes(f, s, clef, start);
+    let (fifths, right) = if n2.unsigned_abs() > k.fifths.unsigned_abs() && r2 < stop { (n2, r2) } else { (k.fifths, k.right) };
+    MidKey { naturals: from, left, fifths, right }
+}
+
+/// x 落在一个撑满谱表、拍号宽的单元里：上下两个数字竖笔对齐连成一笔的拍号（4/4 两个「4」的竖笔），
+/// 竖笔撑满谱表被当成小节线，系统各行同一 x 又互相作证（榮耀之主 p5 第二系统）。
+fn in_time_col(sp: f64, us: &[Unit], x: f64) -> bool {
+    us.iter().any(|u| (-0.7..=0.9).contains(&u.top) && (7.1..=8.7).contains(&u.bottom) && (0.8..=2.8).contains(&u.w(sp)) && x >= u.rect.x && x <= u.rect.right())
 }
 
 /// 一行谱的行首区。
@@ -665,8 +696,8 @@ pub fn read_lead(f: &PageFrame, row: usize, ocr: Option<&dyn DigitReader>) -> Ro
         out.key_sure = sure && out.clef_sure;
         right = r;
     }
-    // 行首区的右界：左端十四格以内、第一条小节线之前
-    let end = f.bars[row].iter().map(|b| b.x0).find(|&x| x > right + sp).unwrap_or(f64::MAX).min(s.left + sp * 14.0);
+    // 行首区的右界：左端十四格以内、第一条小节线之前。落在一个拍号模样的单元里的「小节线」不算（`in_time_col`）
+    let end = f.bars[row].iter().filter(|b| !in_time_col(sp, &us, b.x)).map(|b| b.x0).find(|&x| x > right + sp).unwrap_or(f64::MAX).min(s.left + sp * 14.0);
     if let Some(t) = read_time(f, s, &us, right - sp * 0.2, end, ocr) {
         out.time = t.time;
         right = t.right;
