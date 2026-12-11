@@ -652,6 +652,16 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
                     seq_len += ons.len();
                     n0 = n1;
                 }
+                // 谱面上什么都没印的小节（矢量路线判的，见 `RowNotes::blank`）记一个整小节休止：Guitar Pro 导出的谱空小节不印休止，
+                // 写出时空着的小节没有时值，后面的软件读成零长或报错；与多小节休止展开补的同一个记法
+                for (j, m) in ms.iter_mut().enumerate() {
+                    let Some(b) = bs.get(j) else { continue };
+                    let x0 = if j == 0 { lead } else { bs[j - 1].x };
+                    let mid = (x0 + b.x) / 2.0;
+                    if m.events.is_empty() && notes.blank.iter().any(|&(a, z)| a <= mid && mid <= z) {
+                        m.events.push(Event::new(vec![], score::NoteType::Whole, 0, None));
+                    }
+                }
                 // 房子：记在印着它的这一行上，罩着哪几个小节。房号不读字：前一小节以反复结束线收尾的是第 2 房；
                 // 罩着的最后一小节以反复结束线收尾的是第 1 房；都看不出、又印在行首的是第 2 房。
                 // 横线画到行尾的先不收，下一个系统行首接着的那一条是它的续段（不另起）；下一个系统没有续段的，收在上一个系统的末小节

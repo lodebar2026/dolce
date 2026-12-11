@@ -97,6 +97,10 @@ pub struct RowNotes {
     /// 连音候选（[`tuplets`]）；满拍裁决收下的记到和弦上。
     #[serde(default)]
     pub tuplets: Vec<tuplets::TupletCand>,
+    /// 谱面上什么都没印的小节（左右小节线之间的 x 段）：整曲拼接时记一个整小节休止。只有矢量路线给（墨迹确定）；
+    /// 位图上认不出音的小节多半是漏认，不当空小节。
+    #[serde(default)]
+    pub blank: Vec<(f64, f64)>,
 }
 
 /// 与墨块 `b` 隔着细缝的别的墨块：同一行里一小截存疑像素（不长过 `slit`）两边分别是 `b` 与另一块的墨。

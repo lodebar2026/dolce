@@ -29,9 +29,13 @@ const TIME_GAP: f64 = 3.0;
 /// 临时记号离它的符头最多几格（记号右缘到符头左缘），与符头差不过几个音级（中心同高、差不过 0.35 格）。
 const TEMP_ACC_DX: f64 = 1.2;
 const TEMP_ACC_POS: f64 = 0.7;
+/// 空小节判据：谱表上下、小节线内侧各放这么多格（相对线距）。
+const BLANK_PAD: f64 = 0.5;
+/// 行首区对象串：相邻两个对象的间隙不过这么多格（相对线距；谱号与调号、调号与拍号之间约 1 格）。
+const BLANK_LEAD_GAP: f64 = 1.5;
 /// 符杠原语不薄于这么多（相对线距；同位图数杠的厚度下限）。
 const BAND_MIN: f64 = 0.18;
-/// 字号小于本页符头字号中位数的这个比例的符头是倚音。
+/// 字号（或墨迹高）小于本页符头字号（同名符头墨迹高）中位数的这个比例的符头是倚音。
 const GRACE_EM: f64 = 0.8;
 /// 行中的调号串紧跟在小节线（或换谱号）之后这么多格以内。
 const MID_KEY_GAP: f64 = 2.0;
@@ -264,9 +268,21 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     let mut all: Vec<(Head, Option<Stem>)> = Vec::new();
     // 同一个符头印了两遍（同一字形、同一位置）只收一个
     let mut seen: Vec<(i64, i64, &str)> = Vec::new();
-    // 倚音：字号比本页符头字号的中位数小两成以上（与本页同类比，不设绝对值）；另记下来，成和弦之后挂到右边的主音上
+    // 倚音：字号比本页符头字号的中位数小两成以上（与本页同类比，不设绝对值）；另记下来，成和弦之后挂到右边的主音上。
+    // 字号相同、墨迹框比本页同名符头的中位高小两成以上的也是：Guitar Pro 导出的 PDF 倚音与主音同一字号，靠变换矩阵缩小，字号读不出差别
     let ems: Vec<f64> = syms.iter().filter(|s| is_head(s.name)).map(|s| s.em).collect();
     let grace_em = dolce_omr_core::geom::median(&ems, 0.0) * GRACE_EM;
+    let head_h = |name: &str| {
+        let hs: Vec<f64> = syms.iter().filter(|s| s.name == name).map(|s| s.rect.h).collect();
+        dolce_omr_core::geom::median(&hs, 0.0)
+    };
+    let grace_h: Vec<(&str, f64)> = {
+        let mut names: Vec<&str> = syms.iter().filter(|s| is_head(s.name)).map(|s| s.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        names.into_iter().map(|n| (n, head_h(n) * GRACE_EM)).collect()
+    };
+    let is_grace = |s: &VSym| s.em < grace_em || grace_h.iter().any(|&(n, h)| n == s.name && s.rect.h < h);
     let mut grace_heads: Vec<(usize, f64, i32)> = Vec::new();
     for s in syms.iter().filter(|s| is_head(s.name)) {
         let Some(si) = staff_of(f, s, POS_MIN as f64 - 0.5, POS_MAX as f64 + 0.5) else { continue };
@@ -275,7 +291,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         if s.cx() < from {
             continue;
         }
-        if s.em < grace_em {
+        if is_grace(s) {
             if std::env::var("OMR_GRACE_DEBUG").is_ok() {
                 eprintln!("矢量倚音 si{si} x{:.0} y{:.0} {} em{:.2}/{:.2}", s.cx(), s.cy(), s.name, s.em, grace_em);
             }
@@ -459,7 +475,55 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         let sp = f.staves[si].space();
         crate::notes::graces::attach(row, sp, &crate::notes::graces::group_by_x(sp, &hs));
     }
+    for (si, row) in rows.iter_mut().enumerate() {
+        row.blank = blank_bars(f, ink.vp, si, attrs.get(si).map_or(f.staves[si].left, |a| a.lead_end));
+    }
     rows
+}
+
+/// 一行谱里什么都没印的小节（左右小节线之间的 x 段）：谱表上下各放 [`BLANK_PAD`] 格、离两边小节线各 [`BLANK_PAD`] 格的框里，
+/// 除横贯整小节的（谱线）与正文字体的字（小节号、文字指示）以外一个对象也没有。Guitar Pro 导出的谱空小节不印休止（曲末的空小节），要靠这个补整小节休止；
+/// 有墨而一个音都没认出的不算（那是漏认，补休止反把漏音盖住）。
+/// 行首第一小节从行首区之后算起：取读出的行首区右缘与「从谱表左缘起一个挨一个（间隙不过 [`BLANK_LEAD_GAP`] 格）的对象串」右缘的大者——
+/// Guitar Pro 转曲 PDF 的谱号字形认不出，行首区右缘停在谱表左缘；只在一个音都没认出的小节上用，串多吃进一个音也不会误补。
+fn blank_bars(f: &Layout, vp: &dolce_omr_core::source::vector::VecPage, si: usize, lead_end: f64) -> Vec<(f64, f64)> {
+    let st = &f.staves[si];
+    let sp = st.space();
+    let Some(bars) = f.bars.get(si) else { return Vec::new() };
+    let (y0, y1) = (st.top(st.left) - BLANK_PAD * sp, st.bottom(st.left) + BLANK_PAD * sp);
+    // 框里的对象（横贯 [x0, x1] 的除外；正文字体的字不算：小节号贴在谱表上方，字底伸进框里）
+    let text = |o: &dolce_omr_core::source::vector::VObj| vp.char_of(o).is_some_and(|c| super::glyphs::music_family(&c.font).is_none());
+    let inside = |x0: f64, x1: f64| -> Vec<(f64, f64)> {
+        vp.objs
+            .iter()
+            .filter(|o| !text(o))
+            .map(|o| o.rect)
+            .filter(|r| !(r.x <= x0 && r.right() >= x1) && r.right() > x0 && r.x < x1 && r.bottom() > y0 && r.y < y1)
+            .map(|r| (r.x, r.right()))
+            .collect()
+    };
+    let mut left = lead_end;
+    if let Some(b) = bars.first() {
+        let mut objs = inside(st.left + BLANK_PAD * sp, b.x0);
+        objs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut right = st.left;
+        for (a, z) in objs {
+            if a > right + BLANK_LEAD_GAP * sp {
+                break;
+            }
+            right = right.max(z);
+        }
+        left = left.max(right);
+    }
+    let mut out = Vec::new();
+    for b in bars {
+        let (x0, x1) = (left + BLANK_PAD * sp, b.x0 - BLANK_PAD * sp);
+        left = b.x1;
+        if x1 - x0 >= sp && inside(x0, x1).is_empty() {
+            out.push((x0, x1));
+        }
+    }
+    out
 }
 
 /// 头挂到了邻音的干上（高低八度交替的十六分：低音头右缘贴着高音朝下的干，干从高音一直伸过它）：

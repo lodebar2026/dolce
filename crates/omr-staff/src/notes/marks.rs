@@ -32,6 +32,9 @@ const DOT_NEAR_HEAD: f64 = 1.4;
 const DOT_SAME: f64 = 0.2;
 /// 休止的点：点心在休止右缘之右多远（相对线距）。
 const REST_DOT_DX: (f64, f64) = (0.1, 1.3);
+/// 休止的点：点心可在休止框上下各出这么多（相对线距）。点落在间心，二分休止只有半个间高、贴在线上，
+/// 点在它所贴那条线上方的间里，点心与框上沿平齐或略高（Guitar Pro 转曲的附点二分休止高出约 0.07 格），只认框内会漏。
+const REST_DOT_DY: f64 = 0.5;
 /// 反复点：离带反复点的小节线不到这么多（相对线距）。
 const REPEAT_NEAR: f64 = 1.3;
 
@@ -150,7 +153,7 @@ pub fn attach_dots(f: &crate::page::Layout, si: usize, row: &mut RowNotes, dots:
         }
         if let Some(r) = row.rests.iter_mut().find(|r| {
             let dx = (cx - (r.rect.0 + r.rect.2)) / sp;
-            dx >= REST_DOT_DX.0 && dx <= REST_DOT_DX.1 && cy >= r.rect.1 && cy <= r.rect.1 + r.rect.3
+            dx >= REST_DOT_DX.0 && dx <= REST_DOT_DX.1 && cy >= r.rect.1 - REST_DOT_DY * sp && cy <= r.rect.1 + r.rect.3 + REST_DOT_DY * sp
         }) {
             r.dots = (r.dots + 1).min(2);
         }
