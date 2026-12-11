@@ -460,8 +460,21 @@ pub struct JianpuShape {
     pub sustains: f64,
 }
 
-/// 名义时值 → 简谱写法。
+/// 减时线条数上限（1/1024 音符）：坏文件里极小的时值不该折出成千上万条减时线
+const MAX_BEAMS: f64 = 8.0;
+/// 增时线条数上限：坏文件里极大的时值（如 duration 写成 1e9）不该折出上亿条增时线
+pub const MAX_SUSTAINS: f64 = 64.0;
+
+/// 名义时值 → 简谱写法。时值不是正的有限数（缺 `<duration>` / `<type>` 的音）回全零：当四分照记、不画线。
 pub fn jianpu_shape(q: f64) -> JianpuShape {
+    if !(q.is_finite() && q > 0.0) {
+        return JianpuShape { beams: 0.0, dots: 0.0, sustains: 0.0 };
+    }
+    let s = jianpu_shape_raw(q);
+    JianpuShape { beams: s.beams.min(MAX_BEAMS), dots: s.dots, sustains: s.sustains.min(MAX_SUSTAINS) }
+}
+
+fn jianpu_shape_raw(q: f64) -> JianpuShape {
     if q >= 1.0 {
         // 四分以上：一个四分（或附点四分）本体 + 若干增时线。附点二分 = `5 - -`
         let sustains = js::max(0.0, (q + 1e-9).floor() - 1.0);

@@ -624,7 +624,9 @@ const STEP_NAMES: [Step; 7] = [Step::C, Step::D, Step::E, Step::F, Step::G, Step
 
 /// MIDI 音高按调号拼成音名：调内音照调号；调外音升号调（含 C）记升、降号调记降。
 pub fn spell(midi: f64, fifths: f64) -> Pitch {
-    let pc = midi % 12.0;
+    // 坏文件里的音高（负数、小数、NaN，如 GP 的负调弦）：取整、按欧氏余数取音级，NaN 当中央 C
+    let midi = if midi.is_finite() { midi.round() } else { 60.0 };
+    let pc = midi.rem_euclid(12.0);
     let fit = |shift: f64| -> Option<Pitch> {
         for s in 0..7 {
             let alter = key_alter(s as f64, fifths) + shift;
@@ -637,7 +639,8 @@ pub fn spell(midi: f64, fifths: f64) -> Pitch {
     fit(0.0)
         .or_else(|| fit(if fifths < 0.0 { -1.0 } else { 1.0 }))
         .or_else(|| fit(if fifths < 0.0 { 1.0 } else { -1.0 }))
-        .expect("十二个半音总拼得出")
+        // 调号本身离谱（非整数、NaN）时三遍都拼不出：按 C 调拼（C 调本音 + 升号覆盖全部十二个音级）
+        .unwrap_or_else(|| if fifths == 0.0 { Pitch { step: Step::C, alter: 0.0, octave: 4.0 } } else { spell(midi, 0.0) })
 }
 
 #[cfg(test)]
@@ -657,6 +660,19 @@ mod tests {
     }
     fn opts(grid: MidiGrid) -> MidiImportOptions {
         MidiImportOptions { grid, fifths: None, beats: None, beat_type: None }
+    }
+
+    /// 坏输入不 panic：负音高（GP 负调弦）、小数、NaN、离谱调号
+    #[test]
+    fn spell_bad_input() {
+        let p = spell(-1.0, 0.0);
+        assert_eq!((p.step, p.alter, p.octave), (Step::B, 0.0, -2.0));
+        let p = spell(-11.0, -3.0);
+        assert_eq!((p.step, p.alter), (Step::D, -1.0));
+        spell(60.4, 0.0);
+        spell(f64::NAN, 0.0);
+        spell(61.0, 0.5);
+        spell(61.0, f64::NAN);
     }
 
     #[test]

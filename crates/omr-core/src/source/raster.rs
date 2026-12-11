@@ -36,6 +36,50 @@ impl SourceImage {
     }
 }
 
+/// 原图像素数上限（约 A4 600 dpi 的 1.15 倍）。识别要在原图上再出灰度、二值、放大几份，内存随像素数成倍涨：
+/// 一张十几 KB 的 15000² 白 PNG 就能让识别吃掉七八 GB、网页 wasm（4 GB 地址空间）必然中止。
+/// 超过的先按面积平均缩到这个数以内——再高的分辨率对识别没有用处（判据按本页线距归一）。
+pub const MAX_SOURCE_PIXELS: usize = 40_000_000;
+/// 图片文件单边像素上限与解码内存上限：再大的当坏文件（解压炸弹）直接报错，不去解码。
+const MAX_DECODE_SIDE: u32 = 40_000;
+const MAX_DECODE_ALLOC: u64 = 2 << 30;
+
+/// 超过 [`MAX_SOURCE_PIXELS`] 的缩到以内（灰度、彩色一起按面积平均）；页上位置 `rect` 不变（点不变、每像素的点数变大）。
+pub fn fit_pixels(im: SourceImage) -> SourceImage {
+    let n = im.w * im.h;
+    if n <= MAX_SOURCE_PIXELS || im.w == 0 || im.h == 0 {
+        return im;
+    }
+    let f = (MAX_SOURCE_PIXELS as f64 / n as f64).sqrt();
+    let (nw, nh) = (((im.w as f64 * f) as usize).max(1), ((im.h as f64 * f) as usize).max(1));
+    let gray = box_shrink(&im.gray, im.w, im.h, 1, nw, nh);
+    let rgb = if im.rgb.len() == n * 3 { box_shrink(&im.rgb, im.w, im.h, 3, nw, nh) } else { Vec::new() };
+    SourceImage { w: nw, h: nh, gray, rgb, ..im }
+}
+
+/// 面积平均缩小（每个目标像素取它盖住的源像素块的均值）。
+fn box_shrink(src: &[u8], w: usize, h: usize, ch: usize, nw: usize, nh: usize) -> Vec<u8> {
+    let mut out = vec![0u8; nw * nh * ch];
+    for y in 0..nh {
+        let (y0, y1) = (y * h / nh, ((y + 1) * h / nh).max(y * h / nh + 1).min(h));
+        for x in 0..nw {
+            let (x0, x1) = (x * w / nw, ((x + 1) * w / nw).max(x * w / nw + 1).min(w));
+            let cnt = ((y1 - y0) * (x1 - x0)) as u64;
+            for c in 0..ch {
+                let mut sum = 0u64;
+                for sy in y0..y1 {
+                    let row = sy * w;
+                    for sx in x0..x1 {
+                        sum += src[(row + sx) * ch + c] as u64;
+                    }
+                }
+                out[(y * nw + x) * ch + c] = ((sum + cnt / 2) / cnt) as u8;
+            }
+        }
+    }
+    out
+}
+
 /// 拼图页：最大的一块图占不到页面的这个比例，才看是不是好几块拼的。
 const MOSAIC_COVER: f64 = 0.5;
 /// 拼图页：其余各块合起来至少有最大那块的这么大。
@@ -50,9 +94,9 @@ pub fn page_image(pc: &PageContent) -> Option<SourceImage> {
     let rest: f64 = tiles.iter().map(area).sum::<f64>() - area(big);
     let one = |t: &PageImage| SourceImage { w: t.w, h: t.h, gray: t.gray.clone(), rgb: t.rgb.clone(), kind: t.kind, rect: t.rect, page_w: pc.width, page_h: pc.height, size_known: true };
     if tiles.len() < 2 || area(big) >= page_area * MOSAIC_COVER || rest < area(big) * MOSAIC_REST {
-        return Some(one(big));
+        return Some(fit_pixels(one(big)));
     }
-    Some(mosaic(&tiles, big, pc.width, pc.height))
+    Some(fit_pixels(mosaic(&tiles, big, pc.width, pc.height)))
 }
 
 /// 小图的页上高度不过这么多点（一行字的量级；更高的是插图、谱面）。
@@ -164,14 +208,26 @@ pub fn image_file(bytes: &[u8]) -> Result<SourceImage, String> {
     use image::{DynamicImage, ImageDecoder, ImageReader};
     let reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut dec = reader.into_decoder().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE);
+    limits.max_image_height = Some(MAX_DECODE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    dec.set_limits(limits).map_err(|e| e.to_string())?;
     let orient = dec.orientation().map_err(|e| e.to_string())?;
     let mut img = DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
     img.apply_orientation(orient);
     let color = img.color().has_color();
-    let rgb = img.to_rgb8();
-    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
-    let gray = if color { ink_gray(rgb.as_raw(), w, h) } else { img.to_luma8().into_raw() };
-    let rgb = if color { rgb.into_raw() } else { Vec::new() };
+    let (mut w, mut h) = (img.width() as usize, img.height() as usize);
+    let ch = if color { 3 } else { 1 };
+    let mut px = if color { img.into_rgb8().into_raw() } else { img.into_luma8().into_raw() };
+    // 超过像素上限的先缩（见 [`MAX_SOURCE_PIXELS`]；自己按面积平均缩，库里的缩放要开整张浮点中间图）；图片文件一像素算一点，缩完按新尺寸记
+    if w * h > MAX_SOURCE_PIXELS {
+        let f = (MAX_SOURCE_PIXELS as f64 / (w * h) as f64).sqrt();
+        let (nw, nh) = (((w as f64 * f) as usize).max(1), ((h as f64 * f) as usize).max(1));
+        px = box_shrink(&px, w, h, ch, nw, nh);
+        (w, h) = (nw, nh);
+    }
+    let (gray, rgb) = if color { (ink_gray(&px, w, h), px) } else { (px, Vec::new()) };
     Ok(SourceImage { w, h, gray, rgb, kind: if color { ImageKind::Color } else { ImageKind::Gray }, rect: Rect::new(0.0, 0.0, w as f64, h as f64), page_w: w as f64, page_h: h as f64, size_known: false })
 }
 
@@ -301,5 +357,35 @@ mod tests {
         assert!(fix_polarity(&mut b));
         assert_eq!(b.data, vec![0, 0, 0, 1]);
         assert!(!fix_polarity(&mut b));
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    /// 超过像素上限的缩到以内，均值不变
+    #[test]
+    fn fit_pixels_shrinks_big() {
+        let (w, h) = (8000, 6000);
+        let im = SourceImage { w, h, gray: vec![100; w * h], rgb: Vec::new(), kind: ImageKind::Gray, rect: Rect::new(0.0, 0.0, 595.0, 842.0), page_w: 595.0, page_h: 842.0, size_known: true };
+        let out = fit_pixels(im);
+        assert!(out.w * out.h <= MAX_SOURCE_PIXELS);
+        assert_eq!(out.gray.len(), out.w * out.h);
+        assert!(out.gray.iter().all(|&v| v == 100));
+        assert_eq!(out.rect.w, 595.0);
+    }
+
+    /// 解码前按单边上限拒掉（解压炸弹不去解码）
+    #[test]
+    fn image_file_rejects_huge_side() {
+        // 50000×1 的 PNG 头（IDAT 坏也无妨：尺寸检查在解码前）
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let ihdr = [&50_000u32.to_be_bytes()[..], &1u32.to_be_bytes(), &[8, 0, 0, 0, 0]].concat();
+        png.extend_from_slice(&(ihdr.len() as u32).to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&ihdr);
+        png.extend_from_slice(&[0; 4]);
+        assert!(image_file(&png).is_err());
     }
 }

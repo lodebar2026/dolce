@@ -228,8 +228,8 @@ fn footer_size(m: &JianpuGrid, role: &str) -> f64 {
         "subtitle" => st.header.subtitle.size,
         "credit" => st.header.credit.size,
         "scripture" => st.header.scripture.size,
-        _ => panic!(
-            "原样文档布局的模板认不出角色 {role}（可用：note lyric chord keyMeter verseNum ending sectionWord words header grace cue title subtitle credit scripture）"
-        ),
+        // `.ss` 解析按全部角色表（`is_known_role`：版面角色 + 模板角色）放行，`rights`、`tags`、`footer` 这些这里没有专门的字号：
+        // 按页眉页脚小字（`header`）排，不 panic（wasm 里 panic 弄坏整个实例）
+        _ => st.size.header,
     }
 }

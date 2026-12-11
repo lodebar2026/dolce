@@ -168,6 +168,9 @@ impl Doc {
 
     /// 整页渲染（RGBA）：PDF 每点 `scale` 像素；图片按 `scale` 缩放原图。
     pub fn render(&self, i: usize, scale: f64) -> Result<Rendered, String> {
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err(format!("渲染倍数 {scale} 不对"));
+        }
         let im = match self.part(i)? {
             (Part::Pdf(d), j) => return d.render(j, scale),
             (Part::Image(im), _) => im,

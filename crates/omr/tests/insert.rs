@@ -73,3 +73,21 @@ fn drop_then_insert_restores_note() {
     }
     assert!(ok * 5 >= picks.len() * 4, "补回 {ok}/{}", picks.len());
 }
+
+/// 核对视图「新声部」：某一行配到现有最大号 + 1 的新声部。原先拼曲按「单个系统最多几行」开声部表，新号越界 panic；
+/// 声部号超过总行数的关联表要报错、不 panic。
+#[test]
+fn rebuild_new_part_and_out_of_range() {
+    let Some((_doc, mut session, _pages)) = open() else { return };
+    let base = session.assignment();
+    let n0 = session.song().score.parts.len();
+    let next = base.iter().flatten().flatten().max().unwrap() + 1;
+    let mut slots = base.clone();
+    let last = slots[0].len() - 1;
+    slots[0][last] = Some(next);
+    let n1 = session.apply(Op::Rebuild { slots }).unwrap().score.parts.len();
+    assert!(n1 > n0, "{n0} → {n1}");
+    let mut bad = base;
+    bad[0][0] = Some(10_000);
+    assert!(session.apply(Op::Rebuild { slots: bad }).is_err());
+}

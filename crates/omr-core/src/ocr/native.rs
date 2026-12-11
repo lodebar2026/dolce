@@ -67,8 +67,17 @@ impl Pool {
     }
 
     fn run(&self, input: Vec<f32>, dims: &[usize]) -> Result<(Vec<f32>, Vec<usize>), String> {
-        // 取空闲的会话；都忙就等第一个
-        let mut guard = self.slots.iter().find_map(|m| m.try_lock().ok()).map_or_else(|| self.slots[0].lock().map_err(|e| e.to_string()), Ok)?;
+        // 取空闲的会话；都忙就等第一个。中毒的锁照用（槽里只是一个推理会话，上次推理 panic 不影响它）
+        use std::sync::{PoisonError, TryLockError};
+        let mut guard = self
+            .slots
+            .iter()
+            .find_map(|m| match m.try_lock() {
+                Ok(g) => Some(g),
+                Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
+            })
+            .unwrap_or_else(|| self.slots[0].lock().unwrap_or_else(PoisonError::into_inner));
         if guard.is_none() {
             let s = Session::builder(env()?)
                 .map_err(|e| e.to_string())?

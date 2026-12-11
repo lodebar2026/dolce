@@ -67,6 +67,8 @@ fn load() -> Result<Mutex<Lib>, String> {
 /// 拿锁调 PDFium。
 pub(crate) fn with<T>(f: impl FnOnce(&Lib) -> T) -> Result<T, String> {
     let lib = LIB.get_or_init(load).as_ref().map_err(|e| e.clone())?;
-    let g = lib.lock().map_err(|_| "PDFium 锁中毒".to_string())?;
+    // 锁只为串行化 PDFium 调用（它不是线程安全的）、不护着 Rust 侧的数据：之前哪次调用里 panic 了照样接着用，
+    // 否则一次 panic 之后进程里所有 PDF 都打不开
+    let g = lib.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Ok(f(&g))
 }

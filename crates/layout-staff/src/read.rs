@@ -2159,12 +2159,33 @@ fn part_groups_of(score: &StaffLayout, song: &Song) -> Vec<PartGroup> {
 /// 带弦乐器（`Part.strings`）的声部先按显示方式展开（`dolce_model::tabproject::expand_tab_staves`）：两者显示多一条 TAB 谱表、
 /// 和弦复制一份到第二谱表（复制件新 id、`src_id` 指回原和弦，点选仍认原和弦），纯六线谱把谱号换成 TAB。展开的那份同样是拷贝。
 pub fn prepare_song(song: &Song) -> Cow<'_, Song> {
+    if let Some(padded) = pad_parts(song) {
+        return Cow::Owned(prepare_song(&padded).into_owned());
+    }
     let Some(expanded) = dolce_model::tabproject::expand_tab_staves(song) else { return compress_song(song) };
     let out = match compress_song(&expanded) {
         Cow::Borrowed(_) => expanded,
         Cow::Owned(o) => o,
     };
     Cow::Owned(out)
+}
+
+/// 各声部小节数不齐（123 / ABC 里某个 `V:` 写短了、坏的 MusicXML）：短的在末尾补空小节（小节号照最长的那个声部）。
+/// 版面按系统的小节区间逐声部取小节，不齐就越界。齐的回 None。
+fn pad_parts(song: &Song) -> Option<Song> {
+    let longest = song.parts.iter().max_by_key(|p| p.measures.len())?;
+    let n = longest.measures.len();
+    if song.parts.iter().all(|p| p.measures.len() == n) {
+        return None;
+    }
+    let numbers: Vec<String> = longest.measures.iter().map(|m| m.number.clone()).collect();
+    let mut out = song.clone();
+    for p in &mut out.parts {
+        for k in p.measures.len()..n {
+            p.measures.push(dolce_model::doc::Measure { number: numbers[k].clone(), ..Default::default() });
+        }
+    }
+    Some(out)
 }
 
 fn compress_song(song: &Song) -> Cow<'_, Song> {

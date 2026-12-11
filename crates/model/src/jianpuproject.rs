@@ -54,7 +54,8 @@ fn is_duration_shaped(song: &Song) -> bool {
 }
 
 fn continues(n: f64) -> Vec<BeamVal> {
-    vec![BeamVal::Continue; n as usize]
+    // `jianpu_shape` 已夹过上限；这里再兜一道，防别的来路给个 NaN / 天文数字
+    vec![BeamVal::Continue; if n.is_finite() { n.clamp(0.0, 8.0) as usize } else { 0 }]
 }
 
 /// `Song` → 简谱形状（不必投的原样借出）
@@ -562,7 +563,8 @@ fn project_measure(m: &mut Measure, divisions: f64, new_id: &mut impl FnMut() ->
                 }
                 if ch.rest.is_some() {
                     // 简谱的长休止写成几个 0，不写增时线
-                    let beats = (q + 1e-9).floor();
+                    // 坏文件里的天文时值：最多拆成 MAX_SUSTAINS 个 0
+                    let beats = (q + 1e-9).floor().min(crate::jianpu::MAX_SUSTAINS);
                     ch.duration = Duration { divisions: Q, dots: 0.0, ..Default::default() };
                     let mut later: Vec<Harmony> = ch.later_harmonies.take().unwrap_or_default();
                     let (voice, staff, hidden) = (ch.voice, ch.staff, ch.print_object == Some(false));

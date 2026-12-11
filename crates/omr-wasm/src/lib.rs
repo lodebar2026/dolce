@@ -146,17 +146,24 @@ pub fn ocr_put(results: &str) -> Result<(), JsError> {
 /// OCR 探针（P12 12a：量 tract 在浏览器里的单条耗时；用 [`load_ocr`] 交的模型）。
 #[wasm_bindgen]
 pub fn ocr_read_line(gray: &[u8], w: usize, h: usize) -> Result<String, JsError> {
-    let g = Gray { w, h, data: gray.to_vec() };
+    let g = probe_gray(gray, w, h)?;
     let o = ocr().map_err(err)?.ocr.as_ref().ok_or_else(|| err("没有 OCR".into()))?;
     let r = o.read_lines(std::slice::from_ref(&g)).map_err(err)?;
-    Ok(r[0].iter().map(|c| c.ch.as_str()).collect())
+    Ok(r.first().map(|r| r.iter().map(|c| c.ch.as_str()).collect()).unwrap_or_default())
 }
 
 /// OCR 探针：整个画面检测出几个文本框。
 #[wasm_bindgen]
 pub fn ocr_detect(gray: &[u8], w: usize, h: usize) -> Result<usize, JsError> {
-    let g = Gray { w, h, data: gray.to_vec() };
+    let g = probe_gray(gray, w, h)?;
     let o = ocr().map_err(err)?.ocr.as_ref().ok_or_else(|| err("没有 OCR".into()))?;
     Ok(o.detect(&g, Rect::new(0.0, 0.0, w as f64, h as f64)).map_err(err)?.len())
 }
 
+/// 探针的灰度图：长度要与宽高对上（对不上读像素会越界 panic，wasm 里 panic 弄坏整个 Worker 实例）。
+fn probe_gray(gray: &[u8], w: usize, h: usize) -> Result<Gray, JsError> {
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(gray.len()) {
+        return Err(err(format!("灰度图长度 {} 与 {w}×{h} 对不上", gray.len())));
+    }
+    Ok(Gray { w, h, data: gray.to_vec() })
+}

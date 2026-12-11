@@ -11,13 +11,19 @@ use dolce_model::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
 /// 一份读进来的 MusicXML：读入时的模型（同步索引按它建）与表层
+///
+/// 模型与表层放在 `Rc` 里、**取出即放**：用的时候克隆一份引用、松开句柄表再用。句柄表（`RefCell`）若在排版途中一直借着，
+/// 途中一次 panic（wasm 里是 trap、不展开栈）或量字回调里 JS 抛错，借出标记就永远不复位，之后所有表层调用都报 already borrowed、
+/// 整个实例的 MusicXML 功能跟着失效；回调里 JS 再调进来查表层（重入）也一样。
 struct Handle {
-    doc: ScoreDoc,
-    surface: Surface,
+    doc: Rc<ScoreDoc>,
+    /// 改表层时取走、改完放回（途中 panic 则这份句柄从此按没有表层处理，不连累别的句柄）
+    surface: Option<Rc<Surface>>,
     /// 原文长度（按它估占用）
     size: usize,
     /// 表层改过几次（桌面版原生排版按它判断要不要重送快照，`modelSurfaceGen`）
@@ -52,7 +58,7 @@ impl Registry {
         self.tick += 1;
         let h = self.next;
         self.total += size;
-        self.map.insert(h, Handle { doc, surface, size, gen: 0, last: self.tick });
+        self.map.insert(h, Handle { doc: Rc::new(doc), surface: Some(Rc::new(surface)), size, gen: 0, last: self.tick });
         while self.total > BUDGET && self.map.len() > KEEP {
             let Some((&old, _)) = self.map.iter().filter(|(&k, _)| k != h).min_by_key(|(_, x)| x.last) else { break };
             self.remove(old);
@@ -88,8 +94,12 @@ thread_local! {
 }
 
 /// 取句柄（会记下用过）
+/// `f` 里只做取引用、改代号这类短事；万一表正借着（不该发生），当这个句柄不在、不 panic。
 fn with_handle<R>(h: u32, f: impl FnOnce(Option<&mut Handle>) -> R) -> R {
-    REG.with(|r| f(r.borrow_mut().get(h)))
+    REG.with(|r| match r.try_borrow_mut() {
+        Ok(mut reg) => f(reg.get(h)),
+        Err(_) => f(None),
+    })
 }
 
 fn msg_err(m: &Msg) -> JsValue {
@@ -108,19 +118,29 @@ pub(crate) fn to_json<T: Serialize + ?Sized>(v: &T) -> String {
     serde_json::to_string(v).expect("序列化")
 }
 
-/// 句柄 0 = 没有表层（文本来源）
+/// 句柄 0 = 没有表层（文本来源）。取出引用就松开句柄表，`f` 里排版、回调 JS 都不占着它。
 pub(crate) fn with_surface<R>(h: u32, f: impl FnOnce(Option<&Surface>) -> R) -> R {
-    with_handle(h, |x| f(x.map(|x| &x.surface)))
+    let s = with_handle(h, |x| x.and_then(|x| x.surface.clone()));
+    f(s.as_deref())
 }
 
-/// 要改表层的（改完代号加一）
+/// 要改表层的（改完代号加一）：从句柄里取走、松开句柄表、改完放回。
+/// 取走期间别的调用（JS 回调重入）看到的是没有表层；没人另外拿着引用时 `make_mut` 不复制。
 fn with_surface_mut<R>(h: u32, f: impl FnOnce(Option<&mut Surface>) -> R) -> R {
-    with_handle(h, |x| {
-        f(x.map(|x| {
+    let taken = with_handle(h, |x| {
+        x.and_then(|x| {
             x.gen += 1;
-            &mut x.surface
-        }))
-    })
+            x.surface.take()
+        })
+    });
+    let Some(mut rc) = taken else { return f(None) };
+    let r = f(Some(Rc::make_mut(&mut rc)));
+    with_handle(h, |x| {
+        if let Some(x) = x {
+            x.surface = Some(rc);
+        }
+    });
+    r
 }
 
 /// 表层的代号（改一次加一；句柄没了回 0）。
@@ -161,7 +181,8 @@ pub fn model_handle_count() -> u32 {
 /// `.musicxml` 的源码同步索引（`SyncIndex.buildXml`）：按读入时的模型与表层建；原节点对不上这份原文为 `"null"`。
 #[wasm_bindgen(js_name = modelXmlSync)]
 pub fn model_xml_sync(h: u32, text: &str) -> String {
-    with_handle(h, |x| to_json(&x.and_then(|x| xmlsync::build_xml_sync(&x.doc, &x.surface, text))))
+    let got = with_handle(h, |x| x.and_then(|x| Some((x.doc.clone(), x.surface.clone()?))));
+    to_json(&got.and_then(|(doc, s)| xmlsync::build_xml_sync(&doc, &s, text)))
 }
 
 /// 表层查询（`model/xmlsurface.ts` 的同名函数）：`what` 选哪一样，回 JSON（没有为 `null`）。

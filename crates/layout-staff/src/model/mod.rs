@@ -56,13 +56,13 @@ pub fn is_glyph(s: &str, name: &str) -> bool {
     matches!((it.next(), it.next()), (Some(c), None) if c == gc(name))
 }
 
-/// `meta.getBBox(glyph)`：串整个当一个码位查（多字、空串 panic）。
+/// `meta.getBBox(glyph)`：串整个当一个码位查。多字、空串、元数据里没有的码位回 None（调用方都按没有盒兜：宽 0、不挪），
+/// 不 panic——字形串可能来自文件里的记号（wasm 里 panic 弄坏整个实例）。
 pub fn get_bbox<'m>(meta: &'m MetaData, glyph: &str) -> Option<&'m GlyphBBox> {
     let mut it = glyph.chars();
     match (it.next(), it.next()) {
-        (Some(c), None) => meta.bbox(c).unwrap_or_else(|e| panic!("{e}")),
-        (Some(c), Some(_)) => panic!("{}", dolce_engrave::scene::smufl::UnknownGlyph(c)),
-        (None, _) => panic!("unknown smufl glyph: NaN"),
+        (Some(c), None) => meta.bbox(c).ok().flatten(),
+        _ => None,
     }
 }
 

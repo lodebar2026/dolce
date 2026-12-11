@@ -290,7 +290,24 @@ pub fn assemble(pages: &[Page], title: Option<String>) -> Song {
 
 /// 带约束拼整曲（[`Constraints`]：关联表、钉住的事实、从某处起改的谱号调号拍号）。只重跑拼接，不重认。
 pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> Song {
-    let nparts = pages.iter().flat_map(|p| p.layout.systems.iter().map(|s| s.staves.len())).max().unwrap_or(0);
+    // 各系统的行配到哪几个声部；各声部逐系统的行首谱号读数顺着乐曲定下来（行首换谱号少见：孤零零一行读得不同的照前后改）
+    let mixed = pages.iter().any(|p| !p.layout.bands.is_empty());
+    let profs = profiles(pages);
+    let nrows: usize = profs.iter().map(Vec::len).sum();
+    // 关联表：给了、每个系统的行数都对得上、声部号不超过总行数（声部再多也多不过行）就照它，否则自动指派
+    let mut slots_all = match &c.slots {
+        Some(s) if s.len() == profs.len() && s.iter().zip(&profs).all(|(a, b)| a.len() == b.len()) && s.iter().flatten().all(|&v| v < nrows.max(1)) => {
+            s.clone()
+        }
+        _ => auto_slots(&profs),
+    };
+    // 声部数：单个系统最多几行，或关联表里最大的声部号 + 1（核对视图「新声部」给的是现有最大号 + 1）
+    let nparts = pages
+        .iter()
+        .flat_map(|p| p.layout.systems.iter().map(|s| s.staves.len()))
+        .chain(slots_all.iter().flatten().map(|&v| v + 1))
+        .max()
+        .unwrap_or(0);
     let mut parts: Vec<Part> = (0..nparts).map(|_| Part::default()).collect();
     // 各声部现行的调号
     let mut key: Vec<Option<Key>> = vec![None; nparts];
@@ -312,14 +329,6 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
             *k = f;
         }
     }
-    // 各系统的行配到哪几个声部；各声部逐系统的行首谱号读数顺着乐曲定下来（行首换谱号少见：孤零零一行读得不同的照前后改）
-    let mixed = pages.iter().any(|p| !p.layout.bands.is_empty());
-    let profs = profiles(pages);
-    // 关联表：给了且每个系统的行数都对得上就照它，否则自动指派
-    let mut slots_all = match &c.slots {
-        Some(s) if s.len() == profs.len() && s.iter().zip(&profs).all(|(a, b)| a.len() == b.len()) => s.clone(),
-        _ => auto_slots(&profs),
-    };
     let mut clef_reads: Vec<Vec<Option<(Clef, bool)>>> = vec![Vec::new(); nparts];
     let mut sys_no = 0;
     for page in pages {

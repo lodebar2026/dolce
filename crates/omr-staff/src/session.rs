@@ -153,6 +153,11 @@ impl Session {
         if slots.len() != shape.len() || slots.iter().zip(&shape).any(|(a, &n)| a.len() != n) {
             return Err("关联表的形状与系统对不上".into());
         }
+        // 声部号再大也大不过总行数（每行单成一个声部）；越界的号会让拼曲按声部数开的表越界
+        let nrows: usize = shape.iter().sum();
+        if slots.iter().flatten().flatten().any(|&v| v >= nrows) {
+            return Err("关联表的声部号超出行数".into());
+        }
         self.hidden.clear();
         let mut kept: Vec<Vec<usize>> = Vec::new();
         let mut k = 0;

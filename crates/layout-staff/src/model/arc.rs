@@ -288,7 +288,8 @@ impl<'d> StaffLayout<'d> {
         let chl = if has_prev { None } else { Some(self.slur_start_chord(slur)) };
         let chr = if has_next { None } else { Some(self.slur_end_chord(slur)) };
 
-        let ref_ch = chl.or(chr).expect("起止至少一端在本系统");
+        // 两端都不在本系统（跨三个以上系统的长弧，本系统是中段）：没有本系统的音可定记法与高低，中段不画（原先 expect panic）
+        let ref_ch = chl.or(chr)?;
         let mut nota = self.note_part_staff(self[ref_ch].notes[0]).get_notation(&self.chord_tick(ref_ch));
         if let Some(f) = force_nota {
             nota = f;

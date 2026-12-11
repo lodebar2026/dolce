@@ -21,6 +21,9 @@ enum Rec {
     Jianpu { binary: Binary },
 }
 
+/// 宿主要的整页渲染像素数上限（A4 约 600 dpi）。
+const MAX_RENDER_PIXELS: f64 = 36_000_000.0;
+
 pub struct Handle {
     pub doc: Doc,
     rec: Mutex<Option<Rec>>,
@@ -28,14 +31,18 @@ pub struct Handle {
 
 /// `u32 个数` + 各个 `u32 长度` + 字节 → 各段。
 pub fn split_files(b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let u32_at = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize).ok_or("请求体太短");
+    // 个数、长度都是请求体里的数：先验够不够长再分配，下标一律 checked（wasm32 的 usize 只有 32 位）
+    const SHORT: &str = "请求体太短";
+    let u32_at = |o: usize| o.checked_add(4).and_then(|e| b.get(o..e)).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize).ok_or(SHORT);
     let n = u32_at(0)?;
-    let mut off = 4;
-    let mut out = Vec::with_capacity(n);
+    let mut off = 4usize;
+    let mut out = Vec::with_capacity(n.min(b.len() / 4));
     for _ in 0..n {
         let len = u32_at(off)?;
-        out.push(b.get(off + 4..off + 4 + len).ok_or("请求体太短")?.to_vec());
-        off += 4 + len;
+        let start = off + 4;
+        let end = start.checked_add(len).ok_or(SHORT)?;
+        out.push(b.get(start..end).ok_or(SHORT)?.to_vec());
+        off = end;
     }
     Ok(out)
 }
@@ -53,6 +60,9 @@ impl Handle {
     }
 
     pub fn render_bytes(&self, page: usize, scale: f64) -> Result<Vec<u8>, String> {
+        // 倍数由前端传入：出图压到 MAX_RENDER_PIXELS 以内（底图只给人看，再大没用、只会撑爆内存）
+        let (pw, ph) = self.doc.page_size(page)?;
+        let scale = if scale.is_finite() { scale.min((MAX_RENDER_PIXELS / (pw * ph).max(1.0)).sqrt()) } else { scale };
         let r = self.doc.render(page, scale)?;
         let mut out = Vec::with_capacity(8 + r.rgba.len());
         out.extend_from_slice(&(r.w as u32).to_le_bytes());
@@ -178,5 +188,21 @@ impl Handle {
         extra["xml"] = json!(xml);
         extra["review"] = json!(review);
         Ok(extra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_files;
+
+    #[test]
+    fn split_files_bad_lengths() {
+        // 个数是天文数字：不能先按它分配
+        assert!(split_files(&u32::MAX.to_le_bytes()).is_err());
+        // 长度越界
+        let b = [&1u32.to_le_bytes()[..], &u32::MAX.to_le_bytes(), b"ab"].concat();
+        assert!(split_files(&b).is_err());
+        let b = [&2u32.to_le_bytes()[..], &1u32.to_le_bytes(), b"a", &2u32.to_le_bytes(), b"bc"].concat();
+        assert_eq!(split_files(&b).unwrap(), vec![b"a".to_vec(), b"bc".to_vec()]);
     }
 }
