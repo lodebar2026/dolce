@@ -617,6 +617,7 @@ export const en: Record<MsgKey, string> = {
   "jpw.dashMix": "JP-Word can't combine extension dashes with underlines or dots",
   "jpw.doubleDot": "JP-Word doesn't support double dots",
   "jpw.doubleAcc": "JP-Word has no double sharps or flats",
+  "jly.tooShort": "jianpu-ly duration letters stop at 64ths (`h`); shorter notes cannot be written",
   // 导出 / 另存为 / 切格式 / 识别 / 试听
   "export.noPageSize": "Can't read the score page size",
   "export.noSvg": "There's no score on this page to export",

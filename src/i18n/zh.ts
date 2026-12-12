@@ -616,6 +616,7 @@ export const zh = {
   "jpw.dashMix": "JP-Word 的增时线不能与减时线、附点连写",
   "jpw.doubleDot": "JP-Word 不支持双附点",
   "jpw.doubleAcc": "JP-Word 没有重升重降",
+  "jly.tooShort": "jianpu-ly 的时值字母只到 64 分（`h`），再短写不出来",
   // 导出 / 另存为 / 切格式 / 识别 / 试听
   "export.noPageSize": "无法读取乐谱页面尺寸",
   "export.noSvg": "当前页面没有可导出的乐谱",

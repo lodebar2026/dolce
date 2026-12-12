@@ -16,7 +16,7 @@ const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/"/g, "&quot
 
 /** 换掉所有 `<text>`；没有原生模块时抛错。根上补 `xmlns`，成为独立的 `.svg`。 */
 export function outlinedSvg(svg: string): string {
-  const out = svg.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_m, attrStr: string, content: string) => {
+  const out = svg.replace(/<text((?: [^>]*)?)>([^<]*)<\/text>/g, (_m, attrStr: string, content: string) => {
     const a = attrsOf(attrStr);
     const text = unescape(content);
     const family = a.get("font-family") ?? "sans-serif";

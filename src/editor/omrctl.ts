@@ -1056,7 +1056,7 @@ export class OmrController implements FormatSource {
   /** 要落地成 `.musicxml` 的原文（从文本格式转回来的没有识别 id）：按换之前的谱写回 `<note id>`。 */
   stampStaffXml(xml: string, from: StaffView | null, load: (xml: string) => ScoreDoc): string {
     if (!from || !this.staffSession) return xml;
-    if (/<note\b[^>]*\bid="omr/.test(xml)) return xml;
+    if (/<note [^>]*\bid="omr/.test(xml)) return xml;
     return stampXmlIds(xml, from, load);
   }
 

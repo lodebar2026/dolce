@@ -88,7 +88,7 @@ export const DIALECT_JLY: EditDialect = {
   },
   /** 超过 4 条减时线（64 分）jianpu-ly 的字母就写不出来了 —— 如实拒绝，别硬写。 */
   validate(t) {
-    if (t.halvings > 4) return "jianpu-ly 的时值字母只到 64 分（`h`），再短写不出来";
+    if (t.halvings > 4) return tr("jly.tooShort");
     return null;
   },
   // 装饰与力度走 LilyPond 原样指令，**写在音符之后**（`1 \fermata`）

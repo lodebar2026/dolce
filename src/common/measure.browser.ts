@@ -191,9 +191,10 @@ function glyph(
     inkLeft = ink.left;
     inkRight = ink.right;
   } else {
-    const b = t.getBBox();
-    bboxTop = b.y;
-    bboxBottom = b.y + b.height;
+    // 拿不到 canvas（极少见的受限环境）：不调 `getBBox()`——它给整行字体盒，Bravura 一类会撑出几个字号的空白（见 CLAUDE.md）；
+    // 退回按字号估的 em 盒（上 0.88、下 0.12），左右用 advance。
+    bboxTop = -0.88 * fontSizePx;
+    bboxBottom = 0.12 * fontSizePx;
   }
   return { width, bbox: new Rect(inkLeft, bboxTop, inkRight, bboxBottom) };
 }
