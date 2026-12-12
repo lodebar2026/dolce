@@ -21,7 +21,7 @@ use dolce_engrave::grace::grace_hook;
 use dolce_engrave::keysig::{key_name_of_fifths, KeyLabel, KeyLabelStyle};
 use dolce_engrave::prims::text_item;
 use dolce_engrave::spacing::{AccidentalSide, AccidentalStyleKind};
-use dolce_engrave::stack::{beam_y, high_dot_y, low_dot_y, stack_bottom};
+use dolce_engrave::stack::{beam_y, octave_dot_ys, stack_bottom};
 use dolce_engrave::timesig::{TimeSigGlyph, TimeSigStyle};
 use dolce_model::base::geom::Matrix33;
 use dolce_engrave::scene::build::Env;
@@ -194,11 +194,8 @@ fn draw_column(score: &StaffLayout, col: &mut Node, md: PmId, c: ChordId, n: Not
     if oct != 0.0 {
         let db = font.char_bound(env.mc, &s);
         let cx0 = x + ((db.left + db.right) / 2.0) * row.scale;
-        let mut i = 0.0;
-        while i < oct.abs() {
-            let cy0 = if oct > 0.0 { high_dot_y(row.ink_top, i, &row.st) } else { low_dot_y(row.ink_bottom, ch.jp_beam_count(), i, &row.st) };
+        for cy0 in octave_dot_ys(oct, row.ink_top, row.ink_bottom, ch.jp_beam_count(), &row.st) {
             col.push(jp_dot(cx0, cy0, row.st.dot_radius, BLACK));
-            i += 1.0;
         }
     }
 

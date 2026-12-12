@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use dolce_engrave::dash::{sustain_dash, DashStyle};
 use dolce_engrave::jpnumber::beam_line;
-use dolce_engrave::stack::{beam_y, high_dot_y, low_dot_y, StackStyle};
+use dolce_engrave::stack::{beam_y, octave_dot_ys, StackStyle};
 use dolce_engrave::scene::{Edge, Identity, IdentityKind, Node, Role};
 use dolce_engrave::text::syllable::syllable_run;
 use dolce_engrave::text::CompressMode;
@@ -388,11 +388,8 @@ pub fn paint_layer(c: &mut Ctx, root: &mut Node, layer: &PlacedLayer, left: f64,
         let b = f.char_bound(env.mc, &ch);
         root.push(text(&ch, x - (b.left + b.right) / 2.0, y - (b.top + b.bottom) / 2.0, f.clone(), c.ink, env));
         let h = m.ink.note_height * cs;
-        for i in 0..n.octave.max(0) {
-            root.push(dot(c.ink, x, y + high_dot_y(-h / 2.0, i as f64, &cue), cue.dot_radius));
-        }
-        for i in 0..(-n.octave).max(0) {
-            root.push(dot(c.ink, x, y + low_dot_y(h / 2.0, note_beams(n), i as f64, &cue), cue.dot_radius));
+        for dy in octave_dot_ys(n.octave as f64, -h / 2.0, h / 2.0, note_beams(n), &cue) {
+            root.push(dot(c.ink, x, y + dy, cue.dot_radius));
         }
     }
     for u in &layer.underlines {

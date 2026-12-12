@@ -2395,9 +2395,16 @@ pub fn layout_staff<'d>(
     score
 }
 
-/// **自动段号**（同简谱 `dolce_layout_jianpu` 的 `place::song::auto_verse_numbers` 口径，样式键 `verse-numbers`；issue 24）：一个声部唱两段以上
-/// （`auto` 多于 `verseNumberAutoMin` 段）时，每段第一个字前印「1.」「2.」…（`LyricLayout.autoPrefix`）。
+/// **自动段号**（样式键 `verse-numbers`，与简谱同一键；issue 24）：一个声部唱两段以上
+/// （`auto` 档多于 `verseNumberAutoMin` 段）时，每段第一个字前印「1.」「2.」…（`LyricLayout.autoPrefix`）。
 /// 照诗歌本惯例只印一次，不像简谱逐行补。源里任一段首字带了段号（`1.圣`）的声部整个不补；副歌与非数字段号不标。
+/// 与简谱（`dolce_layout_jianpu` 的 `place::song::auto_verse_numbers`）**不是同一判据**，两边各按自己的单位算，没抽成一份：
+/// - 计数单位：这里按整个声部数不同的段（剔副歌、非数字段号），段号按段序压成 1、2、3…；简谱按每一行里有字的歌词行数，段号就是行序。
+/// - `auto` 档的门槛：这里逐声部看本声部够不够段；简谱先看全曲最多的那一声部够不够，够了再逐行补（只要该行有两段），
+///   所以一首里一个声部四段、另一个声部两段时，简谱两个声部都补，这里只补四段的那个。
+/// - `always` 档两边都是「两段起才补」，只是这里数整个声部、简谱数这一行。
+///
+/// `verseNumberAutoMin` 目前没有样式键可改，两边都是缺省 3。
 /// 源里的段号（`Lyric.verseLabel`：123 `<1.>`、ABC `1.~`、MusicXML 首字里的 `1.`）照源印，与补的同一种画法（`LyricLayout::prefix`）。
 /// 识别结果、123/ABC 转来的谱都不带印刷段号，从前五线谱一个也不印。歌本（`songbook.rs`）缺省 `never`，照书里原样。
 fn auto_verse_numbers(score: &mut StaffLayout) {

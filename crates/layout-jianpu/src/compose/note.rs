@@ -10,7 +10,7 @@ use dolce_engrave::jpslide::{jp_slide_arrow, jp_slide_of};
 use dolce_engrave::jptremolo::{jp_tremolo_count, jp_tremolo_strokes};
 use dolce_engrave::prims::music_text;
 use dolce_engrave::spacing::{AccidentalSide, AccidentalStyleKind};
-use dolce_engrave::stack::{high_dot_y, low_dot_y};
+use dolce_engrave::stack::octave_dot_ys;
 use dolce_model::base::geom::Rect;
 use dolce_model::Accidental;
 use dolce_engrave::scene::{Identity, IdentityKind, Node, Role};
@@ -164,11 +164,8 @@ pub fn paint_note(c: &Ctx, root: &mut Node, it: &PlacedItem, key: ItemsKey, at: 
                 g.push(n);
             }
         }
-        for i in 0..note.octave.max(0) {
-            g.push(octave_dot(c.ink, x, baseline + high_dot_y(-half, i as f64, &m.ink.stack), m.style.dot.octave));
-        }
-        for i in 0..(-note.octave).max(0) {
-            g.push(octave_dot(c.ink, x, baseline + low_dot_y(half, note_beams(note), i as f64, &m.ink.stack), m.style.dot.octave));
+        for y in octave_dot_ys(note.octave as f64, -half, half, note_beams(note), &m.ink.stack) {
+            g.push(octave_dot(c.ink, x, baseline + y, m.style.dot.octave));
         }
         for sd in stacked_digits(note, m) {
             let sch = digit_ch(sd.pitch);
@@ -180,11 +177,8 @@ pub fn paint_note(c: &Ctx, root: &mut Node, it: &PlacedItem, key: ItemsKey, at: 
                     g.push(n);
                 }
             }
-            for i in 0..sd.octave.max(0) {
-                g.push(octave_dot(c.ink, x, by + high_dot_y(-half, i as f64, &m.ink.stack), m.style.dot.octave));
-            }
-            for i in 0..(-sd.octave).max(0) {
-                g.push(octave_dot(c.ink, x, by + low_dot_y(half, 0.0, i as f64, &m.ink.stack), m.style.dot.octave));
+            for y in octave_dot_ys(sd.octave as f64, -half, half, 0.0, &m.ink.stack) {
+                g.push(octave_dot(c.ink, x, by + y, m.style.dot.octave));
             }
             let ink = ob.offset(x + odx, by + ody);
             for i in 0..note.dots {

@@ -1029,6 +1029,10 @@ fn draw_lrc_hyphen(score: &StaffLayout, l: crate::model::LyricId, container: &mu
     container.push(text_item(hyp, lrc.font.clone(), BLACK, cx - hyp_w / 2.0, -lrc.y, false, env));
 }
 
+/// 画歌词与段号。不走简谱用的 `dolce_engrave::syllable::lyric`（三段量宽、画时按主体居中的歌词节点）：五线谱的对齐在排版期就折进了
+/// `x_offset`（`lyric_update_width`，还认 MusicXML 的左 / 右对齐与符头宽），这里只照笔位画一串普通文字；
+/// 另有歌本档的 `musicpp_hwid_glyphs`（半宽标点不换字形、只把墨迹摆到格中心）与段号固定偏移（`verse_label_by_ink` 关时），
+/// 套简谱那份节点会改掉现有成品的笔位。
 pub fn draw_lrc(score: &StaffLayout, container: &mut Node, data: PmId, sub_staff: usize, env: &Env) {
     let eng = &score.options;
     let mif_xpos = score.pm_xpos(data);

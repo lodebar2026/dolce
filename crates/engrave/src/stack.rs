@@ -49,6 +49,14 @@ pub fn low_dot_y(ink_bottom: f64, beams: f64, i: f64, s: &StackStyle) -> f64 {
     beams_bottom(ink_bottom, beams, s) + s.gap + s.dot_radius + i * (2.0 * s.dot_radius + s.gap)
 }
 
+/// `oct` 个八度点逐颗的圆心 y，离数字最近的在前：正数是高音点（挂在 `ink_top` 之上），负数是低音点（挂在 `beams` 层减时线之下）。
+/// 简谱数字、简谱里的小字提示、五线谱上方的简谱数字摆八度点都走这一份；横向位置（简谱直接用数字的 x，五线谱对准数字墨迹中心）
+/// 与点的半径各由调用方给，这里只管竖向。
+pub fn octave_dot_ys(oct: f64, ink_top: f64, ink_bottom: f64, beams: f64, s: &StackStyle) -> impl Iterator<Item = f64> + '_ {
+    let n = oct.abs();
+    (0u32..).map(f64::from).take_while(move |&i| i < n).map(move |i| if oct > 0.0 { high_dot_y(ink_top, i, s) } else { low_dot_y(ink_bottom, beams, i, s) })
+}
+
 /// `oct` 个高音点之后这一摞的墨迹顶。
 pub fn stack_top(ink_top: f64, oct: f64, s: &StackStyle) -> f64 {
     if oct > 0.0 {
