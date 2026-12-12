@@ -197,7 +197,7 @@ export class HeadlessSession implements StyleStateHost {
     if (!doc) return null;
     const layoutName = { expanded: this.layoutFor("expanded").name, original: this.layoutFor("original").name };
     if (this.docFormat !== "123" && this.docFormat !== "abc") return { format: this.docFormat, doc, layoutName };
-    // 123 / ABC 的简谱档按版面在副本上落断行（同 `App._layoutDocs`；行长尺子同 `App._phraseMeasureFor`）
+    // 123 / ABC 的简谱档按版面在副本上落断行（同 `LayoutState.docsFor`；行长尺子同 `App.phraseMeasureFor`）
     const sheet = this.style.styleOf("original");
     const width = resolvePaper(sheet.page)?.w ?? LONG_IMAGE_WIDTH;
     const measure: FitMeasure | null = singleVoice(doc) ? (d, song) => measureDocument(d, sheet, width, false, song) : null;

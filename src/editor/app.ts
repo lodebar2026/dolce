@@ -15,8 +15,9 @@ import { STAFF_PAPER_DEFAULT, isPaper } from "../style/themes";
 import { colorToCss } from "../common/geom";
 import { MetaData } from "../smufl/smufl";
 import type { BarsOverflow, FitMeasure } from "../jianpu/phrase";
-import { activeLayout, applyLayoutBreaks, customLayouts, staffLayoutHard, viewOfLayout, layoutOf, VIEW_LAYOUT, withLinebreak } from "../jianpu/layoutdoc";
+import { applyLayoutBreaks, layoutOf } from "../jianpu/layoutdoc";
 import type { LayoutKind } from "./stylestate";
+import { LayoutState } from "./layoutstate";
 import { LayoutPicker } from "./layoutpick";
 import { applyBreakPlan, jianpuAddPlan, jianpuRemovePlan, projAddPlan, projRemovePlan, type BreakPlan } from "../jianpu/layoutbreak";
 import { spliceComments } from "../jianpu/docrelayout";
@@ -515,29 +516,16 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     return this._lineMode === "phrase";
   }
 
-  /** 分行写在原文的 `%%layout` 里（123 / ABC），不改写 `$` */
-  private get _layoutInText(): boolean {
-    return this.docFormat === "123" || this.docFormat === "abc";
-  }
-
-  /** 当前档的版面名：选了照这一档排的自定义版面就是它，否则内置四档 */
-  private get _viewLayout(): string {
-    return activeLayout(this.currentScoreDoc()?.songs[0], this.viewMode, this._customLayout).name;
-  }
-
-  /** 选中的自定义版面名（123 `%%layout 名 base=…`，规范 §9.1）；null = 用各档内置版面。只在内存，不进原文 */
-  private _customLayout: string | null = null;
+  /** 版面状态：选中的自定义版面、各档当前排的版面名与实际排的那份（`layoutstate.ts`） */
+  readonly layouts: LayoutState = new LayoutState(this);
 
   get customLayout(): string | null {
-    return this._customLayout;
+    return this.layouts.custom;
   }
 
   /** 选自定义版面（null = 回内置）：先切到它照的那一档，再重排 */
   async setCustomLayout(name: string | null): Promise<void> {
-    this._customLayout = name;
-    this._layoutDocCache = null;
-    const spec = name !== null ? customLayouts(this.currentScoreDoc()?.songs[0]).find((l) => l.name === name) : undefined;
-    const view = spec ? viewOfLayout(spec) : null;
+    const view = this.layouts.select(name);
     if (view && view !== this.viewMode) await this.setViewMode(view, true);
     else {
       await this.reload(this.getText());
@@ -547,42 +535,18 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
 
   /** StyleStateHost：某一类档当前排的版面（名、选项、是不是自定义），样式按它分层 */
   layoutFor(kind: LayoutKind): { name: string; spec?: LayoutSpec; custom: boolean } {
-    const view = kind === "staff" ? (this.mixedShowJianpuLayer ? "mixed" : "staff") : kind;
-    return activeLayout(this.currentScoreDoc()?.songs[0], view, this._customLayout);
+    return this.layouts.layoutFor(kind);
   }
 
   /** MixedHost：五线谱 / 混排档当前排的版面名 */
   get staffLayoutName(): string {
-    return this.layoutFor("staff").name;
+    return this.layouts.staffName;
   }
 
-  /** 五线谱 / 混排档按版面当硬断点排（123 / ABC 写了照源、每行 N 小节、装满或段落断点，`layoutdoc.ts::staffLayoutDoc`） */
+  /** 五线谱 / 混排档按版面当硬断点排 */
   get staffLayoutHard(): boolean {
-    const doc = this._layoutInText ? this.currentScoreDoc() : null;
-    return !!doc && staffLayoutHard(doc, this.staffLayoutName);
+    return this.layouts.staffHard;
   }
-
-  /** 某档当前排的版面名 */
-  private _layoutName(view: "expanded" | "original"): string {
-    return activeLayout(this.currentScoreDoc()?.songs[0], view, this._customLayout).name;
-  }
-
-  /** 各档实际排的那份：123 / ABC 的简谱档按 `%%layout 简谱` 在副本上落断行；别的格式开着「按乐句重排」时投影档挂按乐句断行的投影版面 */
-  private _layoutDocs(doc: ScoreDoc): JianpuSource["docFor"] {
-    const hit = this._layoutDocCache;
-    const key = this._layoutInText ? `text:${this._layoutName("original")}` : this.phraseOn ? "phrase" : "";
-    if (hit && hit.doc === doc && hit.key === key) return hit.docFor;
-    let docFor: JianpuSource["docFor"];
-    if (this._layoutInText) {
-      const original = applyLayoutBreaks(doc, this._layoutName("original"), this._phraseMeasureFor("original"));
-      docFor = original ? { original } : undefined;
-    } else if (this.phraseOn && doc.songs.some((s) => s.singOrder?.length)) {
-      docFor = { expanded: withLinebreak(doc, VIEW_LAYOUT.expanded, "phrase") };
-    }
-    this._layoutDocCache = { doc, key, docFor };
-    return docFor;
-  }
-  private _layoutDocCache: { doc: ScoreDoc; key: string; docFor: JianpuSource["docFor"] } | null = null;
 
   /** `.jpwabc` 当前源文的模型（与简谱排版器、导出同一份，元素 id 对得上）。 */
   get jpwDoc(): ScoreDoc | null {
@@ -624,7 +588,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     this._breakDesc = breakDesc; // 导出 PPTX 时另排一遍要用同一份分页描述
     this.syncView.buildIndex(doc);
     this.playback.refreshSpeedUi(); // 谱面 ♩= 随文本走，速度提示要跟着换（读 `_jpwDoc`）
-    const req = jianpuPaintRequest({ format: "jpwabc", doc, breakDesc, docFor: this._layoutDocs(doc) }, this.layoutMode, this.style.styleOf(this.layoutMode))!;
+    const req = jianpuPaintRequest({ format: "jpwabc", doc, breakDesc, docFor: this.layouts.docsFor(doc) }, this.layoutMode, this.style.styleOf(this.layoutMode))!;
     return this._layoutJianpu(req, (e) => console.error("layout failed", e));
   }
 
@@ -686,7 +650,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
 
   /** 简谱两档排的那份源（`.jpwabc` 是排版器那份模型）。没有文档时返回 null。 */
   private _jianpuSource(doc = this.docFormat === "jpwabc" ? this._jpwDoc : this.currentScoreDoc()): JianpuSource | null {
-    return doc ? { format: this.docFormat, doc, breakDesc: this._breakDesc, melodyPart: this.melodyPart, lyricPart: this.lyricPart, docFor: this._layoutDocs(doc), layoutName: { expanded: this._layoutName("expanded"), original: this._layoutName("original") } } : null;
+    return doc ? { format: this.docFormat, doc, breakDesc: this._breakDesc, melodyPart: this.melodyPart, lyricPart: this.lyricPart, docFor: this.layouts.docsFor(doc), layoutName: { expanded: this.layouts.nameOf("expanded"), original: this.layouts.nameOf("original") } } : null;
   }
 
   /** 投影档的排版请求（导出 PPTX 在别的档另排一份用，`export.ts::pptxPainter`）。没有曲行时返回 null。 */
@@ -1592,7 +1556,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
       this._disablePhrase();
       return;
     }
-    if (this._layoutInText) {
+    if (this.layouts.inText) {
       this._syncLineModeFromText();
       this._setPhraseAvailable(true);
       return;
@@ -1663,7 +1627,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   }
 
   private _setPhraseActive(): void {
-    if (this._bakeBtnEl) this._bakeBtnEl.hidden = !(this._layoutInText && this.layoutMode === "original" && this.mode !== "mixed" && this._lineMode !== "original");
+    if (this._bakeBtnEl) this._bakeBtnEl.hidden = !(this.layouts.inText && this.layoutMode === "original" && this.mode !== "mixed" && this._lineMode !== "original");
     const pairs: Array<[HTMLElement | null, LineMode]> = [
       [this._originalLayoutBtnEl, "original"], [this._phraseBtnEl, "phrase"], [this._barsBtnEl, "bars"],
     ];
@@ -1677,14 +1641,14 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   /** 切分行档：原始排版 / 按乐句重排 / 每行 `n` 小节。 */
   setLineMode(mode: LineMode, n?: number): void {
     if (!this.adapter.caps.phraseRelayout) return;
-    if (this._layoutInText) this._setLayoutLinebreak(mode, n);
+    if (this.layouts.inText) this._setLayoutLinebreak(mode, n);
     else this._setLineMode(mode, n);
   }
 
   /** 123 / ABC：档位按钮照当前档那个版面写的 `linebreak=`（第一首）亮 */
   private _syncLineModeFromText(): void {
     const doc = this.currentScoreDoc();
-    const lb = layoutOf(doc?.songs[0], this._viewLayout)?.linebreak;
+    const lb = layoutOf(doc?.songs[0], this.layouts.viewLayout)?.linebreak;
     const bars = lb?.startsWith("bars:") ? Number(lb.slice(5)) : NaN;
     this._lineMode = lb === "phrase" ? "phrase" : Number.isInteger(bars) ? "bars" : "original";
     this._barsAt = this._lineMode === "bars" ? bars : null;
@@ -1694,7 +1658,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
 
   /** 切档（视图）后按钮跟着这一档的版面亮 */
   syncLineModeToView(): void {
-    if (this._layoutInText && this.adapter.caps.phraseRelayout) this._syncLineModeFromText();
+    if (this.layouts.inText && this.adapter.caps.phraseRelayout) this._syncLineModeFromText();
   }
 
   /**
@@ -1707,7 +1671,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     const text = this.getText();
     const songs = Math.max(1, this.currentScoreDoc()?.songs.length ?? 1);
     let out = text;
-    for (let i = 0; i < songs; i++) out = dolce().abcSetLayoutOption(out, i, this._viewLayout, "linebreak", value);
+    for (let i = 0; i < songs; i++) out = dolce().abcSetLayoutOption(out, i, this.layouts.viewLayout, "linebreak", value);
     if (out !== text) this.setText(out);
   }
 
@@ -1717,7 +1681,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
    * 投影档缺省只管点中的那一遍（`pass=N`），`all` 管每一遍。没接手回 false（照常插 `$`、删音）。
    */
   layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[]): boolean {
-    if (!this._layoutInText || this.mode !== "jp" || ids.length === 0) return false;
+    if (!this.layouts.inText || this.mode !== "jp" || ids.length === 0) return false;
     const expanded = this.layoutMode === "expanded";
     if (!expanded && this._lineMode === "original") return false;
     const doc = this.currentScoreDoc();
@@ -1753,7 +1717,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
       this.setStatus(t(plan.key as MsgKey));
       return true;
     }
-    const layout = this._layoutName(expanded ? "expanded" : "original");
+    const layout = this.layouts.nameOf(expanded ? "expanded" : "original");
     const out = applyBreakPlan(this.getText(), song, layout, pass, plan, op === "page", (x) => this._markInsertAt(x));
     if (out === null) {
       this.setStatus(t(remove ? "status.layoutBreakAuto" : "status.layoutBreakPick"));
@@ -1774,10 +1738,10 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
 
   /** 123 / ABC 的简谱档：把当前按版面排出的行写成 `$`（转给只认 `$` 的程序时用），简谱版面的 `linebreak=` 去掉 */
   bakeLineBreaks(): void {
-    if (!this._layoutInText || this.layoutMode !== "original") return;
+    if (!this.layouts.inText || this.layoutMode !== "original") return;
     const doc = this.currentScoreDoc();
-    const name = this._layoutName("original");
-    const laid = doc && applyLayoutBreaks(doc, name, this._phraseMeasureFor("original"));
+    const name = this.layouts.nameOf("original");
+    const laid = doc && applyLayoutBreaks(doc, name, this.phraseMeasureFor("original"));
     if (!doc || !laid) {
       this.setStatus(t("status.bakeNothing"));
       return;
@@ -1864,11 +1828,11 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
    * 多声部的简谱档不给尺子（文本谱多声部不重断）。
    */
   private _fanqiePhraseMeasure(): FitMeasure | null {
-    return this._phraseMeasureFor(this.layoutMode);
+    return this.phraseMeasureFor(this.layoutMode);
   }
 
   /** 某一档的乐句重排尺子（见上） */
-  private _phraseMeasureFor(view: JianpuLayoutMode): FitMeasure | null {
+  phraseMeasureFor(view: JianpuLayoutMode): FitMeasure | null {
     if (view === "original") {
       const doc = this.docFormat === "jpwabc" ? this._jpwDoc : this.currentScoreDoc();
       if (!doc || !singleVoice(doc)) return null;
@@ -1893,7 +1857,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     if (!doc || doc.songs.length === 0) return null;
     const inSource = this.docFormat === "123";
     const song = inSource ? songAtOffset(text, doc, this.view.state.selection.main.head) : 0;
-    const report = await singFromLyrics(doc, song, lyrics, this.style.styleOf("expanded"), this.phraseOn && !this._layoutInText);
+    const report = await singFromLyrics(doc, song, lyrics, this.style.styleOf("expanded"), this.phraseOn && !this.layouts.inText);
     const s = doc.songs[song];
     const replaces = !!(s?.singOrder?.length || s?.sectionMarks?.length || s?.sectionOrder || (!inSource && this._singOverlay));
     if (!report.sing) return { report, apply: null, replaces, inSource };
@@ -1901,7 +1865,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
       const next = applySingFit(text, doc, song, report);
       // 开着「按乐句重排」写入的：写入后的原文就是两档的基准（档位不掉回原始排版，切回原始排版也不丢刚写进的 `%%sing`）
       const apply = (next: string) => {
-        if (this.phraseOn && !this._layoutInText) this._origLayoutText = this._phraseText = next;
+        if (this.phraseOn && !this.layouts.inText) this._origLayoutText = this._phraseText = next;
         this.setText(next);
       };
       return { report, apply: next === null ? null : () => apply(next), replaces, inSource };
@@ -2022,9 +1986,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
 
   /** 切档。**唯一入口**：两组状态该怎么配由这里说了算。点档位按钮回这一档的内置版面（`keepLayout` 是选自定义版面时自己调的） */
   async setViewMode(mode: ViewMode, keepLayout = false): Promise<void> {
-    if (!keepLayout && this._customLayout !== null) {
-      this._customLayout = null;
-      this._layoutDocCache = null;
+    if (!keepLayout && this.layouts.custom !== null) {
+      this.layouts.select(null);
       if (mode === this.viewMode) {
         await this.reload(this.getText());
         this._syncViewModeButtons();
