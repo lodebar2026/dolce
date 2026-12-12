@@ -60,8 +60,6 @@ export const fanqie = fanqieMod;
 export const xmlout = { ...xmllayout, ...jianpuinput, ...fromxml, ...fromjpw, ...jpwfile, ...jpwparse };
 
 export { HeadlessSession, type HeadlessView } from "../editor/headless";
-export { TsEngine } from "../engine/tsengine";
-export { isStale, StaleRevision, EngineFailure } from "../engine/api";
 export { ScorePainter, PaintResources } from "../layout/painter";
 export { staffChordSpans } from "../layout/rustlayout";
 export { outlinedSvg } from "./outline.node";

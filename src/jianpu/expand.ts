@@ -20,22 +20,6 @@ function itemsIn(items: readonly PlayItem[]): Float64Array {
   return a;
 }
 
-/** 简谱档：按原谱排一遍——一小节一项、pass = 0（多段歌词叠排、不展开任何反复）。 */
-export function identityPlan(measureCount: number): PlayItem[] {
-  const out: PlayItem[] = [];
-  for (let i = 0; i < measureCount; i++) {
-    const it = new PlayItem();
-    it.mid = i;
-    it.end = i + 1;
-    it.pass = 0;
-    it.skip = 0;
-    it.limit = -1;
-    it.endOfPass = false;
-    out.push(it);
-  }
-  return out;
-}
-
 /** 一个小节在这一遍里的裁切。 */
 export interface MeasureCut {
   /** 首小节跳过前几个和弦（弱起式接入，`.Repeat` 写作 `11.2-20V4`） */

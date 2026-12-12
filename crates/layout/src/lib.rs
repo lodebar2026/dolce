@@ -75,7 +75,7 @@ pub struct UpdateReply {
     pub pages: Vec<PageInfo>,
 }
 
-/// 会话调用的失败（前端 `src/engine/api.ts` 的 `StaleRevision` / `EngineFailure` 与此对应，改一边要同改另一边）。
+/// 会话调用的失败（wasm 绑定报错时 `message` 是它的 JSON，前端 `common/dolcewasm.ts::DolceEngineError` 与此对应，改一边要同改另一边）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum EngineError {

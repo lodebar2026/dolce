@@ -151,16 +151,6 @@ export class Matrix33 {
   }
 }
 
-export function newMatrix(): Matrix33 {
-  return new Matrix33();
-}
-
-// Color helpers (Skija Color.makeARGB) - we keep ints, render as #rrggbb / rgba.
-export class Colors {
-  static readonly black = 0xff000000;
-  static readonly blue = 0xff0000ff;
-}
-
 export function colorToCss(argb: number): string {
   const a = (argb >>> 24) & 0xff;
   const r = (argb >>> 16) & 0xff;

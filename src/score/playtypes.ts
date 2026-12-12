@@ -88,8 +88,6 @@ export class PlayData {
 
 // ───────────────────────── 试听时间轴 ─────────────────────────
 
-/** 力度缺省（没有力度记号时的 note-on velocity）。 */
-export const DEFAULT_VELOCITY = 100;
 
 /** 速度倍率的可选档位（试听工具条 + MIDI 导出共用）。 */
 export const SPEED_STEPS = [0.5, 0.6, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 2] as const;
@@ -134,7 +132,7 @@ export interface TimelineChord {
   readonly duration?: Fraction;
   /** 模型里的元素 id（高亮、起播点按它认） */
   readonly id?: ElementId;
-  /** note-on 力度 1..127，缺省 `DEFAULT_VELOCITY` */
+  /** note-on 力度 1..127，缺省 100 */
   readonly velocity?: number;
   /** false = 不当光标锚点（同一声部里的副 voice）。缺省 true */
   readonly cursor?: boolean;

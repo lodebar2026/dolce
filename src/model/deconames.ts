@@ -45,33 +45,3 @@ export function decoKey(name: string): string | undefined {
   return KEY.get(name) ?? KEY.get(name.toLowerCase());
 }
 
-/** 单音震音的道数：`!/!` `!//!` `!///!` `!////!`（ABC 2.1 标准没有震音，这是 abcm2ps / abc2svg / abcjs 的写法，四道只有 abcjs 认）、
- *  中文名 `!震音!`（三道）；不是震音返回 undefined。`tremolo` 不认：MusicXML 的双音震音（`type="start"/"stop"`）按元素名写出来就是它，
- *  对应那三家的 `!trem1!`–`!trem4!`（两音之间），不是单音的 */
-export function tremoloStrokes(name: string): number | undefined {
-  if (/^\/{1,4}$/.test(name)) return name.length;
-  return name === "震音" ? 3 : undefined;
-}
-
-/** 换符头的装饰 `!head-x!` `!head-circle-x!`（abc2svg：名字以 `head-` 开头的装饰换符头；`head-` 后面用 MusicXML 的 notehead 名）→ 符头名 */
-export function noteheadOf(name: string): string | undefined {
-  const m = /^head-([a-z][a-z-]*)$/i.exec(name);
-  return m ? m[1]!.toLowerCase() : undefined;
-}
-
-/** 整个和弦共用的非常规符头（打击乐的叉形、圈叉），写 `!head-…!` 用；各音不一样或是普通符头返回 undefined */
-export function chordNotehead(notes: readonly { notehead?: string }[]): string | undefined {
-  const h = notes[0]?.notehead?.trim();
-  return h && h !== "normal" && notes.every((n) => n.notehead?.trim() === h) ? h : undefined;
-}
-
-/** 排练号：123 的 `!rehearsal=A!`（也认 `!排练号=A!`）→ `A`；不是排练号返回 undefined。 */
-export function rehearsalOf(name: string): string | undefined {
-  const m = /^(?:rehearsal|排练号)\s*=\s*(.+)$/i.exec(name);
-  return m ? m[1]!.trim() : undefined;
-}
-
-/** 排练号自带方头括号（谱面印「【A】」，八段锦）：照原样排字、不再套方框；MusicXML 写 `enclosure="none"` */
-export function rehearsalBracketed(text: string): boolean {
-  return /^【.+】$/.test(text.trim());
-}
