@@ -1602,9 +1602,11 @@ pub fn place_key_changes(rows: &[RowFrame], sys: &[Option<(u32, u32)>], notes: &
 /// 单字符路读出的音名组：可带前后升降号。
 /// 和弦行里的跳转记号：只认写全的（`Fine`、D 后带点的 `D.C.` / `D. C`），宽松写法在和弦行多是连写和弦的误检（`G/D C` → `DC`）。
 static CHORD_ROW_JUMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"D\s*\.\s*[CS]\b\.?|Fine(?:[^a-z]|$)").unwrap());
-/// 段落方框里的英文段落词。
+/// 段落方框里的英文段落词。不用 `omr-core` `text::chords` 里同名的那份：那份是切和弦前要抹掉的词，多收 `fine`
+/// （`Fine` 在这里是跳转记号，另由 [`CHORD_ROW_JUMP`] 认，收进来会被当成段落名记下）。
 static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(intro|verse|chorus|pre-?chorus|bridge|coda|outro|ending|interlude|solo|refrain|tag)\d*").unwrap());
-/// 中文段名「(副歌)」：带括号的、或整块只有这两个字的。
+/// 中文段名「(副歌)」：带括号的、或整块只有这两个字的。不用 `text::chords` 里同名的那份：那份收全部中文段落名、括号可缺，
+/// 只为切和弦前抹掉；这里认到就记成「(副歌)」，别的段名、正文里夹着的「副歌」二字都不能算。
 static CN_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[（(]\s*副\s*歌\s*[)）]|^[\s（(【\[]*副\s*歌[\s)）】\]：:]*$").unwrap());
 /// 力度记号（相邻两个常读成一块：`mfdim.`）。
 static DYN_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)cresc|dim|ppp|pp|p|mp|mf|fff|ff|f").unwrap());
@@ -2361,8 +2363,7 @@ fn extend_spaced_title(ink: &Ink, ocr: &CachedOcr, num_h: f64, lines: &mut [Word
 
 /// 五度圈位置 → 大调调名（`Bb`、`F#`）。
 fn key_name(f: i32) -> String {
-    const NAMES: [&str; 15] = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
-    NAMES[(f + 7).clamp(0, 14) as usize].to_string()
+    dolce_omr_core::jppitch::TONICS[(f + 7).clamp(0, 14) as usize].to_string()
 }
 
 /// 调号的单字符读法：页眉里首行谱以上、标题中线左边的字号大小的块中找「=」——两道上下对齐的扁横，

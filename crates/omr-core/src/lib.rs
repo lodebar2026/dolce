@@ -29,6 +29,7 @@
 pub mod geom;
 pub mod image;
 pub use dolce_model::base::js;
+pub use dolce_model::jppitch;
 pub mod pixel;
 pub mod progress;
 pub mod stage;

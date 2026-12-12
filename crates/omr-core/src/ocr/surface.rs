@@ -113,6 +113,21 @@ pub fn blit(dst: &mut Gray, src: &Gray, s: Rect, d: Rect) {
     }
 }
 
+/// 几页灰度左对齐上下拼成一张（宽取最宽、窄页右边补白）：整曲多页按一张认（位图简谱、矢量简谱的底图）。
+pub fn stack<'a>(pages: impl IntoIterator<Item = (&'a [u8], usize, usize)>) -> Gray {
+    let pages: Vec<(&[u8], usize, usize)> = pages.into_iter().collect();
+    let mut all = Gray::new(pages.iter().map(|p| p.1).max().unwrap_or(1), pages.iter().map(|p| p.2).sum(), 255);
+    let w = all.w;
+    let mut y0 = 0;
+    for &(data, pw, ph) in &pages {
+        for y in 0..ph {
+            all.data[(y0 + y) * w..(y0 + y) * w + pw].copy_from_slice(&data[y * pw..(y + 1) * pw]);
+        }
+        y0 += ph;
+    }
+    all
+}
+
 /// 整幅缩放到 `w × h`。
 pub fn resize(src: &Gray, w: usize, h: usize) -> Gray {
     let mut out = Gray::new(w, h, 255);

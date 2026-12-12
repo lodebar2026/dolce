@@ -134,19 +134,11 @@ fn align<P, F>(ps: &[P], fs: &[&F], cost: &dyn Fn(&P, &F) -> i32) -> Vec<(usize,
 }
 
 /// 众数（并列取小的）。
+/// 众数，票数相同取小的（排好序再交给共用的 [`dolce_omr_core::geom::mode`]，先出现的就是小的）。
 fn mode(v: &[i32]) -> Option<i32> {
     let mut s = v.to_vec();
     s.sort_unstable();
-    let mut best: Option<(i32, usize)> = None;
-    let mut i = 0;
-    while i < s.len() {
-        let j = (i..s.len()).find(|&j| s[j] != s[i]).unwrap_or(s.len());
-        if best.is_none_or(|b| j - i > b.1) {
-            best = Some((s[i], j - i));
-        }
-        i = j;
-    }
-    best.map(|b| b.0)
+    dolce_omr_core::geom::mode(s).map(|b| b.0)
 }
 
 /// 整曲：逐声部推调弦、挪八度、按 TAB 改对不上的音高，调弦记到声部上。回改了几个音。

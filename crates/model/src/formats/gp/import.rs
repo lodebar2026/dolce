@@ -39,6 +39,8 @@ pub struct GpImportResult {
 
 const MAX_NOTES: usize = 200_000;
 
+/// 整数版最大公约数：这里约的是 GP 时值分母（u64）。不用 `base::fraction::gcd`：那份照 JS number 走 f64，
+/// 套过来要来回转型。
 fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }

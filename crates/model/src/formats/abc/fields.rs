@@ -4,6 +4,7 @@
 use super::u16s::{self, U16};
 use crate::base::{js, Msg, SourceSpan};
 use crate::jianpu::clef_from_name;
+use crate::jppitch::{fifths_of_key_name, tonic_fifths};
 use crate::keyshift::fifths_of_spelling;
 use crate::tempo::frac_at;
 pub use crate::tempo::{parse_tempo, parse_tempo_beat, TempoPart};
@@ -174,27 +175,6 @@ pub fn parse_voice_clef(value: &str) -> Option<Clef> {
 
 // ───────────────────────── K: 调号 ─────────────────────────
 
-fn fifths_123(sp: &str) -> Option<f64> {
-    Some(match sp {
-        "C" => 0.0,
-        "G" => 1.0,
-        "D" => 2.0,
-        "A" => 3.0,
-        "E" => 4.0,
-        "B" => 5.0,
-        "#F" => 6.0,
-        "#C" => 7.0,
-        "F" => -1.0,
-        "bB" => -2.0,
-        "bE" => -3.0,
-        "bA" => -4.0,
-        "bD" => -5.0,
-        "bG" => -6.0,
-        "bC" => -7.0,
-        _ => return None,
-    })
-}
-
 /// 调式 → 相对大调的五度偏移（`find` 按表的次序）
 const MODE_OFFSET: &[(&str, f64)] = &[
     ("major", 0.0),
@@ -345,7 +325,7 @@ pub fn parse_key(value: &str) -> KeyRead {
         c => c,
     });
     let spelling = normalize_spelling(&format!("{}{letter}", acc.map(String::from).unwrap_or_default()));
-    let Some(base) = fifths_123(&spelling) else {
+    let Some(base) = fifths_of_key_name(&spelling) else {
         let mut key = Key { fifths: 0.0, spelling: Some(spelling.clone()), ..Default::default() };
         if let Some(d) = tonic_degree.filter(|d| d != "1") {
             key.tonic_degree = Some(d);
@@ -398,24 +378,7 @@ pub fn parse_key_abc(value: &str) -> KeyRead {
     }
     let tonic = format!("{t}{}", acc.map(String::from).unwrap_or_default());
     let mode_word: String = cs[a..k].iter().collect::<String>().to_ascii_lowercase().chars().take(3).collect();
-    let base = match tonic.as_str() {
-        "Cb" => -7.0,
-        "Gb" => -6.0,
-        "Db" => -5.0,
-        "Ab" => -4.0,
-        "Eb" => -3.0,
-        "Bb" => -2.0,
-        "F" => -1.0,
-        "C" => 0.0,
-        "G" => 1.0,
-        "D" => 2.0,
-        "A" => 3.0,
-        "E" => 4.0,
-        "B" => 5.0,
-        "F#" => 6.0,
-        "C#" => 7.0,
-        _ => return bad(),
-    };
+    let Some(base) = tonic_fifths(&tonic) else { return bad() };
     let shift = if mode_word.is_empty() {
         Some(0.0)
     } else {

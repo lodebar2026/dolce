@@ -5,6 +5,7 @@
 //! 空心头、全音符内腔里那一截谱线是存疑的：判内腔时它不算墨。
 use dolce_omr_core::image::{Binary, Rect};
 use dolce_omr_core::pixel::ccl::connected_components;
+use dolce_omr_core::pixel::contour::for_each_hole;
 use dolce_omr_core::sheet::{Staff, Unit};
 use serde::{Deserialize, Serialize};
 
@@ -112,49 +113,14 @@ impl InkLayers {
     pub fn sealed(&self, max_area: usize) -> InkLayers {
         let (w, h) = (self.w, self.h);
         let mut tri = self.tri.clone();
-        let mut seen = vec![false; w * h];
-        let mut comp: Vec<usize> = Vec::new();
-        let mut stack: Vec<usize> = Vec::new();
-        for start in 0..w * h {
-            if seen[start] || self.tri[start] != BG {
-                continue;
-            }
-            comp.clear();
-            stack.push(start);
-            seen[start] = true;
-            // 碰到页边的不算围死；过大的照样走完（标记访问），只是不记像素
-            let mut open = false;
-            while let Some(i) = stack.pop() {
-                if comp.len() <= max_area {
-                    comp.push(i);
-                }
-                let (x, y) = (i % w, i / w);
-                open |= x == 0 || y == 0 || x + 1 == w || y + 1 == h;
-                let mut go = |j: usize| {
-                    if !seen[j] && self.tri[j] == BG {
-                        seen[j] = true;
-                        stack.push(j);
-                    }
-                };
-                if x > 0 {
-                    go(i - 1);
-                }
-                if x + 1 < w {
-                    go(i + 1);
-                }
-                if y > 0 {
-                    go(i - w);
-                }
-                if y + 1 < h {
-                    go(i + w);
-                }
-            }
-            if !open && comp.len() <= max_area {
-                for &i in &comp {
+        // 墨与存疑像素都非零（BG = 0），正好是找孔的「挡路」；碰到页边的不算围死，过大的不填
+        for_each_hole(&self.tri, w, h, max_area, |o| {
+            if o.area <= max_area {
+                for &i in o.px {
                     tri[i] = INK;
                 }
             }
-        }
+        });
         InkLayers { w, h, tri }
     }
 

@@ -3,7 +3,9 @@
 use dolce_omr_core::geom::quantile;
 use dolce_omr_core::image::Binary;
 use dolce_omr_core::pixel::morph::box_morph;
-use dolce_omr_core::pixel::texture::{drop_specks, halftone_counts, pinhole_counts};
+use dolce_omr_core::pixel::ccl::connected_components;
+use dolce_omr_core::pixel::contour::for_each_hole;
+use dolce_omr_core::pixel::texture::{drop_specks, fill_pinholes, halftone_counts, pinhole_counts};
 use dolce_omr_core::sheet::Staff;
 
 /// 判半调网点的门槛（谱表带内、线上孤点不计的孤立点占比）。实测该去网的 0.169；满页网点水印、不该去网的 0.101；其余 0.03 以下。
@@ -63,7 +65,7 @@ pub fn clean_texture(bin: &mut Binary, staves: &[Staff], allow_descreen: bool) -
     } else {
         let (ink, holes) = pinhole_counts(&bin.data, w, h, &rows);
         if ink > 0 && holes as f64 / ink as f64 > PINHOLE_RATIO {
-            fill_pinholes(bin);
+            fill_pinholes(&mut bin.data, w, h);
         }
     }
     // 网点水印：按块看孤点密度，只抹密的那几块
@@ -71,108 +73,40 @@ pub fn clean_texture(bin: &mut Binary, staves: &[Staff], allow_descreen: bool) -
     Some(halftone)
 }
 
-/// 补针孔：八邻域里至少六个是墨、或上下左右四邻全是墨（棋盘格抖动）的白点补成墨，补两遍。
-fn fill_pinholes(bin: &mut Binary) {
-    let (w, h) = (bin.w, bin.h);
-    for _ in 0..2 {
-        let d = &bin.data;
-        let mut add = Vec::new();
-        for y in 1..h.saturating_sub(1) {
-            for x in 1..w - 1 {
-                let i = y * w + x;
-                if d[i] != 0 {
-                    continue;
-                }
-                let n4 = d[i - w] + d[i - 1] + d[i + 1] + d[i + w];
-                let n = n4 + d[i - w - 1] + d[i - w + 1] + d[i + w - 1] + d[i + w + 1];
-                if n >= 6 || n4 == 4 {
-                    add.push(i);
-                }
-            }
-        }
-        if add.is_empty() {
-            break;
-        }
-        for i in add {
-            bin.data[i] = 1;
-        }
-    }
-}
-
 /// 按形态学去网：面积开（抹底纹点）→ 面积闭（填网点白隙）→ 方形闭（补碰着外面的白隙）。
+/// 墨块走共用的连通块（8 邻接），白隙走共用的找孔（4 邻接、碰页边的不算）。
 fn descreen(bin: &mut Binary, rows: &[u8]) {
     let (w, h) = (bin.w, bin.h);
-    let in_band = |c: &Comp| rows[(c.y0 + c.y1) / 2] != 0;
-    let dots: Vec<f64> = comps(bin, 1, true).iter().filter(|c| c.px.len() <= DOT_SCAN && in_band(c)).map(|c| c.px.len() as f64).collect();
+    let in_band = |y0: usize, y1: usize| rows[(y0 + y1) / 2] != 0;
+    let mut labels = vec![0i32; w * h];
+    // 面积下限 0：每块都出，块表下标 = 标号 - 1
+    let flat = connected_components(&bin.data, w, h, 0.0, &mut labels);
+    let blobs = flat.as_chunks::<8>().0;
+    let dots: Vec<f64> = blobs.iter().filter(|c| c[5] <= DOT_SCAN as f64 && in_band(c[2] as usize, (c[2] + c[4]) as usize - 1)).map(|c| c[5]).collect();
     let min = (quantile(&dots, DOT_PCT) * SPECK_K).max(2.0);
-    for c in comps(bin, 1, true) {
-        if (c.px.len() as f64) < min {
-            for i in c.px {
-                bin.data[i] = 0;
-            }
+    for (v, &l) in bin.data.iter_mut().zip(&labels) {
+        if l > 0 && blobs[l as usize - 1][5] < min {
+            *v = 0;
         }
     }
-    let holes = comps(bin, 0, false);
-    let gaps: Vec<f64> = holes.iter().filter(|c| c.px.len() <= DOT_SCAN && !c.edge && in_band(c)).map(|c| c.px.len() as f64).collect();
-    let gap = quantile(&gaps, DOT_PCT).max(1.0);
-    for c in holes {
-        if !c.edge && (c.px.len() as f64) < gap * GAP_K {
-            for i in c.px {
-                bin.data[i] = 1;
-            }
+    let mut gaps = Vec::new();
+    for_each_hole(&bin.data, w, h, 0, |o| {
+        if o.area <= DOT_SCAN && in_band(o.y0, o.y1) {
+            gaps.push(o.area as f64);
         }
+    });
+    let gap = quantile(&gaps, DOT_PCT).max(1.0);
+    let cap = (gap * GAP_K).ceil() as usize;
+    let mut fill = Vec::new();
+    for_each_hole(&bin.data, w, h, cap, |o| {
+        if (o.area as f64) < gap * GAP_K {
+            fill.extend_from_slice(o.px);
+        }
+    });
+    for i in fill {
+        bin.data[i] = 1;
     }
     let r = (gap.sqrt().round() as usize).max(1);
     box_morph(&mut bin.data, w, h, r, true);
     box_morph(&mut bin.data, w, h, r, false);
-}
-
-struct Comp {
-    px: Vec<usize>,
-    y0: usize,
-    y1: usize,
-    edge: bool,
-}
-
-/// 值为 `v` 的连通块（`eight`：8 邻接，否则 4 邻接）。白底那一整块也会出来（调用方按大小、碰边筛）。
-fn comps(bin: &Binary, v: u8, eight: bool) -> Vec<Comp> {
-    let (w, h) = (bin.w, bin.h);
-    let mut seen = vec![false; w * h];
-    let mut out = Vec::new();
-    let mut stack = Vec::new();
-    for i0 in 0..w * h {
-        if seen[i0] || bin.data[i0] != v {
-            continue;
-        }
-        seen[i0] = true;
-        stack.push(i0);
-        let mut c = Comp { px: Vec::new(), y0: h, y1: 0, edge: false };
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
-            c.px.push(i);
-            c.y0 = c.y0.min(y);
-            c.y1 = c.y1.max(y);
-            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
-                c.edge = true;
-            }
-            for dy in -1i64..=1 {
-                for dx in -1i64..=1 {
-                    if (dx == 0 && dy == 0) || (!eight && dx != 0 && dy != 0) {
-                        continue;
-                    }
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
-                        continue;
-                    }
-                    let j = ny as usize * w + nx as usize;
-                    if !seen[j] && bin.data[j] == v {
-                        seen[j] = true;
-                        stack.push(j);
-                    }
-                }
-            }
-        }
-        out.push(c);
-    }
-    out
 }

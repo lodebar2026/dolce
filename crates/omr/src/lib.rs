@@ -314,17 +314,8 @@ fn jianpu(doc: &Doc, srcs: Vec<(usize, PageSource)>, ocr: &CachedOcr, hook: &Hoo
 
 /// 几页灰度图上下拼起再二值化（矢量简谱的底图）。
 fn stack(pages: &[Gray]) -> Binary {
-    let w = pages.iter().map(|g| g.w).max().unwrap_or(1);
-    let h: usize = pages.iter().map(|g| g.h).sum::<usize>().max(1);
-    let mut all = vec![255u8; w * h];
-    let mut y0 = 0;
-    for g in pages {
-        for y in 0..g.h {
-            all[(y0 + y) * w..(y0 + y) * w + g.w].copy_from_slice(&g.data[y * g.w..(y + 1) * g.w]);
-        }
-        y0 += g.h;
-    }
-    binarize(&all, w, h)
+    let all = dolce_omr_core::ocr::surface::stack(pages.iter().map(|g| (&g.data[..], g.w, g.h)));
+    binarize(&all.data, all.w, all.h)
 }
 
 /// 纯矢量页的核对底图每点几像素（核对 JSON 里矢量页的坐标是 PDF 点）。

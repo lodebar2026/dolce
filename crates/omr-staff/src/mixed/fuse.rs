@@ -102,13 +102,9 @@ fn shape_of(t: NoteType) -> (HeadKind, u8) {
     }
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    v.sort_by(f64::total_cmp);
-    v.get(v.len() / 2).copied().unwrap_or(0.0)
-}
-
+/// 众数，票数相同取离 0 近的，再相同（±x 同票）取最后一次出现得晚的：倒过来交给共用的 [`dolce_omr_core::geom::mode_by`]。
 fn mode(v: &[i32]) -> Option<i32> {
-    v.iter().copied().max_by_key(|x| (v.iter().filter(|y| *y == x).count(), -x.abs()))
+    dolce_omr_core::geom::mode_by(v.iter().rev().copied(), |x, n| (n, -x.abs())).map(|b| b.0)
 }
 
 /// 和弦里最高的头的自然音序号。
@@ -151,7 +147,7 @@ pub fn calibrate(rows: &[(Ctx, &RowNotes)]) -> Calib {
             }
         }
     }
-    let shift = median(ds);
+    let shift = dolce_omr_core::geom::median(&ds, 0.0);
     let mut votes = Vec::new();
     for (c, n) in rows {
         let sp = c.st.space();

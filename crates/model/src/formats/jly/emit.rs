@@ -18,6 +18,7 @@
 //! ④ 圆滑线 `( )` 里的音不吃音节（LilyPond `slurMelismaBusy`），所以只有真的一字多音才写 `(`，其余写乐句线 `\( \)`。
 
 use crate::base::{js, Fraction};
+use crate::jppitch::tonic_name;
 use crate::marknames::is_dynamic_name;
 use crate::ScoreDoc;
 
@@ -51,15 +52,6 @@ const BEAM_LETTER: [&str; 5] = ["", "q", "s", "d", "h"];
 
 /// 模型没给换行时，一行写几个小节（简谱的常规版面：`.jly` 打开后按文件里的行排版，整首挤一行会叠成一团）
 const MEASURES_PER_LINE: usize = 4;
-
-/// 调号 `fifths` → 大调主音名（jianpu-ly 的 `1=<名>`）
-fn major_by_fifths(fifths: f64) -> Option<&'static str> {
-    const NAMES: [&str; 15] = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
-    if fifths.fract() != 0.0 || !(-7.0..=7.0).contains(&fifths) {
-        return None;
-    }
-    Some(NAMES[(fifths + 7.0) as usize])
-}
 
 /// 变音记号：引擎输入用一个空格表示「没有记号」，不能原样拼进 token
 fn alter_of(jp_alter: &str) -> &str {
@@ -217,7 +209,7 @@ fn header_lines(score: &JScore, first: Option<&JMeasure>) -> Vec<String> {
         out.push(format!("{kind}={}", text.replace('\n', " ")));
         seen.push(kind);
     }
-    if let Some(key) = first.and_then(|m| major_by_fifths(m.fifths)) {
+    if let Some(key) = first.and_then(|m| tonic_name(m.fifths)) {
         out.push(format!("1={key}"));
     }
     if let Some(m) = first {
@@ -541,7 +533,7 @@ fn emit_jly_of_score(score: &JScore, warnings: &mut Warnings) -> String {
             since_break = 0;
         }
         if m.key_change {
-            if let Some(tonic) = major_by_fifths(m.fifths) {
+            if let Some(tonic) = tonic_name(m.fifths) {
                 flush(&mut tokens, &mut lines);
                 lines.push(format!("1={tonic}"));
                 since_break = 0;

@@ -1,5 +1,6 @@
 //! 声部指派与谱号 / 调号沿用：各系统的行配到哪个声部、全曲的调号与谱号读数顺着乐曲定下来。
 use super::*;
+use dolce_omr_core::geom::mode;
 
 /// 一行谱的特征（声部指派用）：谱号、在花括号的上半 / 下半、有没有词、音域中位、谱面印的声部标签。
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,18 +67,6 @@ struct Slot {
     lyric: bool,
     pitch: Option<i32>,
     label: Option<String>,
-}
-
-fn mode<T: Clone + PartialEq>(v: impl Iterator<Item = T>) -> Option<(T, usize)> {
-    let mut c: Vec<(T, usize)> = Vec::new();
-    for x in v {
-        match c.iter_mut().find(|e| e.0 == x) {
-            Some(e) => e.1 += 1,
-            None => c.push((x, 1)),
-        }
-    }
-    // 票数相同取先出现的
-    c.into_iter().rev().max_by_key(|e| e.1)
 }
 
 fn median(mut v: Vec<i32>) -> Option<i32> {
@@ -199,7 +188,7 @@ pub fn auto_slots(profiles: &[Vec<StaffProfile>]) -> Vec<Vec<usize>> {
             let braces: Vec<BraceHalf> = full.iter().filter_map(|r| r[k].brace).collect();
             Slot {
                 clef: mode(full.iter().filter_map(|r| r[k].clef)).map(|c| c.0),
-                brace: if braces.len() * 2 > full.len() { mode(braces.into_iter()).map(|b| b.0) } else { None },
+                brace: if braces.len() * 2 > full.len() { mode(braces).map(|b| b.0) } else { None },
                 lyric: full.iter().filter(|r| r[k].lyric).count() * 2 >= full.len(),
                 pitch: median(full.iter().filter_map(|r| r[k].pitch).collect()),
                 label: None,

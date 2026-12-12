@@ -101,18 +101,60 @@ pub fn find_holes(data: &[u8], w: usize, h: usize, min_area: u32) -> Vec<i32> {
 
 /// 同 [`find_holes`]，每个孔多带面积：`[x, y, w, h, area] * n`。
 pub fn find_holes_area(data: &[u8], w: usize, h: usize, min_area: u32) -> Vec<i32> {
-    let mut blocked: Vec<u8> = data.iter().map(|&v| (v != 0) as u8).collect();
-    let mut stack: Vec<u32> = Vec::new();
-    let push = |i: usize, blocked: &mut Vec<u8>, stack: &mut Vec<u32>| {
+    let mut out = Vec::new();
+    for_each_hole(data, w, h, 0, |o| {
+        if o.area >= min_area as usize {
+            out.extend_from_slice(&[o.x0 as i32, o.y0 as i32, (o.x1 - o.x0 + 1) as i32, (o.y1 - o.y0 + 1) as i32, o.area as i32]);
+        }
+    });
+    out
+}
+
+/// 一个孔：外接盒（含两端）、面积、像素下标（面积不过 `px_cap` 时是全部像素，否则只记了前 `px_cap` 个）。
+pub struct Hole<'a> {
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
+    pub area: usize,
+    pub px: &'a [usize],
+}
+
+/// 整页逐个孔回调：非零算墨（挡路），先从四边洪泛掉通到页外的背景，剩下的背景团（4 邻接）按块首像素的光栅序逐个交给 `f`。
+/// 找孔、填小白缝（扫描件实心笔画里的缝、网点的白隙）、问「有没有孔」都走这一份；要改像素的调用方给 `px_cap`
+/// （只填小孔的给填的面积上限，大孔照样走完、不多记像素），只看盒与面积的给 0。
+pub fn for_each_hole(data: &[u8], w: usize, h: usize, px_cap: usize, mut f: impl FnMut(&Hole)) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    fn push(i: usize, blocked: &mut [u8], stack: &mut Vec<u32>) {
         if blocked[i] == 0 {
             blocked[i] = 1;
             stack.push(i as u32);
         }
-    };
-    let mut out = Vec::new();
-    if w == 0 || h == 0 {
-        return out;
     }
+    /// 4 邻接洪泛栈里的点，逐点交给 `visit(下标, x, y)`。
+    fn flood(w: usize, h: usize, blocked: &mut [u8], stack: &mut Vec<u32>, mut visit: impl FnMut(usize, usize, usize)) {
+        while let Some(cur) = stack.pop() {
+            let cur = cur as usize;
+            let (y, x) = (cur / w, cur % w);
+            visit(cur, x, y);
+            if x > 0 {
+                push(cur - 1, blocked, stack);
+            }
+            if x + 1 < w {
+                push(cur + 1, blocked, stack);
+            }
+            if y > 0 {
+                push(cur - w, blocked, stack);
+            }
+            if y + 1 < h {
+                push(cur + w, blocked, stack);
+            }
+        }
+    }
+    let mut blocked: Vec<u8> = data.iter().map(|&v| (v != 0) as u8).collect();
+    let mut stack: Vec<u32> = Vec::new();
     for x in 0..w {
         push(x, &mut blocked, &mut stack);
         push((h - 1) * w + x, &mut blocked, &mut stack);
@@ -121,58 +163,31 @@ pub fn find_holes_area(data: &[u8], w: usize, h: usize, min_area: u32) -> Vec<i3
         push(y * w, &mut blocked, &mut stack);
         push(y * w + w - 1, &mut blocked, &mut stack);
     }
-    while let Some(cur) = stack.pop() {
-        let cur = cur as usize;
-        let (y, x) = (cur / w, cur % w);
-        if x > 0 {
-            push(cur - 1, &mut blocked, &mut stack);
-        }
-        if x + 1 < w {
-            push(cur + 1, &mut blocked, &mut stack);
-        }
-        if y > 0 {
-            push(cur - w, &mut blocked, &mut stack);
-        }
-        if y + 1 < h {
-            push(cur + w, &mut blocked, &mut stack);
-        }
-    }
+    flood(w, h, &mut blocked, &mut stack, |_, _, _| {});
+    let mut px: Vec<usize> = Vec::new();
     for y0 in 0..h {
         for x0 in 0..w {
             let i = y0 * w + x0;
             if blocked[i] != 0 {
                 continue;
             }
-            let (mut min_x, mut max_x, mut min_y, mut max_y, mut area) = (x0, x0, y0, y0, 0u32);
+            let (mut min_x, mut max_x, mut min_y, mut max_y, mut area) = (x0, x0, y0, y0, 0usize);
+            px.clear();
             blocked[i] = 1;
             stack.push(i as u32);
-            while let Some(cur) = stack.pop() {
-                let cur = cur as usize;
-                let (y, x) = (cur / w, cur % w);
+            flood(w, h, &mut blocked, &mut stack, |cur, x, y| {
+                if area < px_cap {
+                    px.push(cur);
+                }
                 area += 1;
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
                 min_y = min_y.min(y);
                 max_y = max_y.max(y);
-                if x > 0 {
-                    push(cur - 1, &mut blocked, &mut stack);
-                }
-                if x + 1 < w {
-                    push(cur + 1, &mut blocked, &mut stack);
-                }
-                if y > 0 {
-                    push(cur - w, &mut blocked, &mut stack);
-                }
-                if y + 1 < h {
-                    push(cur + w, &mut blocked, &mut stack);
-                }
-            }
-            if area >= min_area {
-                out.extend_from_slice(&[min_x as i32, min_y as i32, (max_x - min_x + 1) as i32, (max_y - min_y + 1) as i32, area as i32]);
-            }
+            });
+            f(&Hole { x0: min_x, y0: min_y, x1: max_x, y1: max_y, area, px: &px });
         }
     }
-    out
 }
 
 /// 孔的凸度：从盒里离盒心最近的白点洪泛（4 邻接），面积 / 逐行白段两端点的凸包面积。

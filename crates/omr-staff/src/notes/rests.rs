@@ -8,6 +8,7 @@ use super::heads::{band, POS_MAX, POS_MIN, SEED_FILL, SEED_H, SEED_W};
 use crate::frame::ink::LINE;
 use crate::page::PageFrame;
 use dolce_omr_core::image::Rect;
+use dolce_omr_core::pixel::contour::for_each_hole;
 use dolce_omr_core::sheet::prims::VSeg;
 use dolce_omr_core::sheet::score::NoteType;
 use dolce_omr_core::sheet::Staff;
@@ -164,10 +165,6 @@ impl Mask {
         Mask { w, h, d }
     }
 
-    fn at(&self, x: i64, y: i64) -> bool {
-        x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h && self.d[y as usize * self.w + x as usize]
-    }
-
     /// 框 [x0, x1) × [y0, y1) 里的墨占比。
     fn fill(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> f64 {
         let n = (y0..y1).map(|y| (x0..x1).filter(|&x| self.d[y * self.w + x]).count()).sum::<usize>();
@@ -189,38 +186,10 @@ impl Mask {
 
     /// 有没有孔（从包围盒外灌不到的底，面积不小于 `min_area`）。
     fn has_hole(&self, min_area: usize) -> bool {
-        let (w, h) = (self.w + 2, self.h + 2);
-        let mut seen = vec![false; w * h];
-        let bg = |x: usize, y: usize| !self.at(x as i64 - 1, y as i64 - 1);
-        let flood = |seen: &mut Vec<bool>, sx: usize, sy: usize| -> usize {
-            let mut stack = vec![(sx, sy)];
-            seen[sy * w + sx] = true;
-            let mut n = 0;
-            while let Some((x, y)) = stack.pop() {
-                n += 1;
-                for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h {
-                        continue;
-                    }
-                    let (nx, ny) = (nx as usize, ny as usize);
-                    if !seen[ny * w + nx] && bg(nx, ny) {
-                        seen[ny * w + nx] = true;
-                        stack.push((nx, ny));
-                    }
-                }
-            }
-            n
-        };
-        flood(&mut seen, 0, 0);
-        for y in 1..h - 1 {
-            for x in 1..w - 1 {
-                if !seen[y * w + x] && bg(x, y) && flood(&mut seen, x, y) >= min_area {
-                    return true;
-                }
-            }
-        }
-        false
+        let data: Vec<u8> = self.d.iter().map(|&v| v as u8).collect();
+        let mut any = false;
+        for_each_hole(&data, self.w, self.h, 0, |o| any |= o.area >= min_area);
+        any
     }
 
     /// 第 `y` 行的各段墨（左右端，含）。

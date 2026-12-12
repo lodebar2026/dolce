@@ -1,4 +1,4 @@
-//! 纹理与去网：网点占比（`halftoneRatio`）、针孔占比（`pinholeRatio`）、去小斑（`dropSpecks`）与横向并块（`mergeHorizontal`）。
+//! 纹理与去网：网点占比（`halftoneRatio`）、针孔占比（`pinholeRatio`）与补针孔、去小斑（`dropSpecks`）与横向并块（`mergeHorizontal`）。
 //! 取图时整页逐像素量网点、针孔、孤点与补淡谱线；判据（门槛、取舍）在调用方，这里只数数、只按给定参数改像素。
 
 /// 孤立墨点数与墨点数：3×3 窗口（越界截掉）里墨不过 3 个（含自己）算孤立。
@@ -33,6 +33,13 @@ pub fn halftone_counts(data: &[u8], w: usize, h: usize, rows: &[u8], on_line: &[
     (ink, lone)
 }
 
+/// 白点 `i`（不在页边）四邻与八邻里的墨数 `(n4, n8)`。
+#[inline]
+fn neighbors(data: &[u8], w: usize, i: usize) -> (u32, u32) {
+    let n4 = data[i - w] as u32 + data[i - 1] as u32 + data[i + 1] as u32 + data[i + w] as u32;
+    (n4, n4 + data[i - w - 1] as u32 + data[i - w + 1] as u32 + data[i + w - 1] as u32 + data[i + w + 1] as u32)
+}
+
 /// 墨点数与针孔数（八邻域至少六个是墨的白点），只看 1..h-1 × 1..w-1；`rows` 同上。
 pub fn pinhole_counts(data: &[u8], w: usize, h: usize, rows: &[u8]) -> (u64, u64) {
     let (mut ink, mut holes) = (0u64, 0u64);
@@ -49,16 +56,41 @@ pub fn pinhole_counts(data: &[u8], w: usize, h: usize, rows: &[u8]) -> (u64, u64
                 ink += 1;
                 continue;
             }
-            let n = data[i - w - 1] as u32 + data[i - w] as u32 + data[i - w + 1] as u32 + data[i - 1] as u32 + data[i + 1] as u32
-                + data[i + w - 1] as u32
-                + data[i + w] as u32
-                + data[i + w + 1] as u32;
-            if n >= 6 {
+            if neighbors(data, w, i).1 >= 6 {
                 holes += 1;
             }
         }
     }
     (ink, holes)
+}
+
+/// 补针孔（就地改）：八邻域里至少六个是墨（同 [`pinhole_counts`] 的针孔）、或上下左右四邻全是墨（棋盘格抖动）的白点补成墨，
+/// 补两遍（一遍里先找齐再一起补，补上的点不影响同一遍的判断）。
+pub fn fill_pinholes(data: &mut [u8], w: usize, h: usize) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    for _ in 0..2 {
+        let mut add = Vec::new();
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x;
+                if data[i] != 0 {
+                    continue;
+                }
+                let (n4, n) = neighbors(data, w, i);
+                if n >= 6 || n4 == 4 {
+                    add.push(i);
+                }
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        for i in add {
+            data[i] = 1;
+        }
+    }
 }
 
 fn isolated(data: &[u8], w: usize, x: usize, y: usize) -> bool {

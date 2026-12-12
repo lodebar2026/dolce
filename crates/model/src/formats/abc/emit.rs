@@ -614,10 +614,6 @@ fn abc_fixed_tuplet(actual: f64) -> Option<f64> {
 /// 写出端固定的默认音长：八分音符（ABC / Muse）
 const UNIT: f64 = SIMPLE_DIVISIONS / 2.0;
 
-fn gcd(a: f64, b: f64) -> f64 {
-    if b == 0.0 { a } else { gcd(b, a % b) }
-}
-
 /// divisions → 相对 `L:1/8` 的时值后缀：`""`(=1) / `2` / `/2` / `3/2`
 fn length_suffix(divisions: f64) -> String {
     if divisions <= 0.0 || divisions.is_nan() {
@@ -625,7 +621,7 @@ fn length_suffix(divisions: f64) -> String {
     }
     let mut num = divisions;
     let mut den = UNIT;
-    let g0 = gcd(num, den);
+    let g0 = crate::base::fraction::gcd(num, den);
     let g = if g0 == 0.0 || g0.is_nan() { 1.0 } else { g0 };
     num /= g;
     den /= g;

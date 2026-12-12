@@ -18,6 +18,7 @@ use crate::base::js;
 use crate::base::msg::Msg;
 use crate::base::text::SourceSpan;
 use crate::helpers::{empty_doc, empty_song, IdGen, ZERO_SPAN};
+use crate::jppitch::tonic_fifths;
 use crate::marknames::DYNAMIC_NAMES;
 use crate::*;
 use serde::Serialize;
@@ -969,28 +970,6 @@ pub struct JlyParse {
     pub unknown: Vec<String>,
 }
 
-/// 大调主音名 → `fifths`
-fn fifths_of(tonic: &str) -> Option<f64> {
-    Some(match tonic {
-        "Cb" => -7.0,
-        "Gb" => -6.0,
-        "Db" => -5.0,
-        "Ab" => -4.0,
-        "Eb" => -3.0,
-        "Bb" => -2.0,
-        "F" => -1.0,
-        "C" => 0.0,
-        "G" => 1.0,
-        "D" => 2.0,
-        "A" => 3.0,
-        "E" => 4.0,
-        "B" => 5.0,
-        "F#" => 6.0,
-        "C#" => 7.0,
-        _ => return None,
-    })
-}
-
 const CREDIT_KEYS: &[&str] = &["composer", "poet", "lyricist", "arranger", "copyright", "opus"];
 
 fn dot_factor(dots: f64) -> f64 {
@@ -1441,7 +1420,7 @@ pub fn parse_jly(text: &str) -> JlyParse {
         if let Some(tonic) = key_line(&line) {
             let mut up = tonic.to_string();
             up.replace_range(..1, &tonic[..1].to_ascii_uppercase());
-            match fifths_of(tonic).or_else(|| fifths_of(&up)) {
+            match tonic_fifths(tonic).or_else(|| tonic_fifths(&up)) {
                 None => st.loss.add(Msg::new("diag.jly.key").arg("v", line.as_str()), &line, Some(span_of(0, line16.len()))),
                 Some(fifths) => {
                     st.song().key = Some(Key { fifths, spelling: Some(tonic.into()), mode: None, tonic_degree: None, display: None, explicit_accidentals: None, cancel: None })

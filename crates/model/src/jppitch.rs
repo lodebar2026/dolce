@@ -96,7 +96,28 @@ pub fn key_name_to_fifth(n: &str) -> f64 {
     } else {
         n
     };
-    KEYS.iter().position(|k| *k == nn).map_or(-1.0, |i| i as f64) - 7.0
+    fifths_of_key_name(nn).unwrap_or(-8.0)
+}
+
+/// 简谱写法的调名（升降在前，[`KEYS`] 里的）→ fifths；只认这种写法，认不出 None。
+pub fn fifths_of_key_name(n: &str) -> Option<f64> {
+    KEYS.iter().position(|k| *k == n).map(|i| i as f64 - 7.0)
+}
+
+/// 大调主音名，字母在前（`Bb`、`F#`：ABC、jianpu-ly 与识别输出的写法），下标 = fifths + 7。与 [`KEYS`] 同序，只是升降写在后。
+pub const TONICS: [&str; 15] = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
+
+/// 大调主音名（[`TONICS`] 的写法）→ fifths；认不出 None。
+pub fn tonic_fifths(t: &str) -> Option<f64> {
+    TONICS.iter().position(|k| *k == t).map(|i| i as f64 - 7.0)
+}
+
+/// fifths → 大调主音名（[`TONICS`] 的写法）；不是 -7..=7 的整数（含 NaN）回 None。
+pub fn tonic_name(fifths: f64) -> Option<&'static str> {
+    if fifths.fract() != 0.0 || !(-7.0..=7.0).contains(&fifths) {
+        return None;
+    }
+    Some(TONICS[(fifths + 7.0) as usize])
 }
 
 // ───────────────────────── 简谱数字落成 MIDI 音高（`applyJpPitch`） ─────────────────────────

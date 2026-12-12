@@ -5,7 +5,7 @@
 use dolce_omr_core::image::{Binary, Rect};
 use dolce_omr_core::pixel::ccl::connected_components;
 use dolce_omr_core::pixel::preprocess::sauvola_multi;
-use dolce_omr_core::ocr::surface::{resize, Gray};
+use dolce_omr_core::ocr::surface::{resize, stack, Gray};
 use dolce_omr_core::source::raster::{fix_polarity, SourceImage};
 
 /// 工作图宽上限。
@@ -41,16 +41,11 @@ pub struct RasterInk {
 
 impl RasterInk {
     pub fn load(srcs: &[SourceImage]) -> Option<RasterInk> {
-        let w = srcs.iter().map(|s| s.w).max()?;
-        let h: usize = srcs.iter().map(|s| s.h).sum();
-        let mut gray = Gray::new(w, h, 255);
-        let mut y0 = 0;
-        for s in srcs {
-            for y in 0..s.h {
-                gray.data[(y0 + y) * w..(y0 + y) * w + s.w].copy_from_slice(&s.gray[y * s.w..(y + 1) * s.w]);
-            }
-            y0 += s.h;
+        if srcs.is_empty() {
+            return None;
         }
+        let mut gray = stack(srcs.iter().map(|s| (&s.gray[..], s.w, s.h)));
+        let (w, h) = (gray.w, gray.h);
         if w > MAX_W {
             let hh = ((h as f64 * MAX_W as f64 / w as f64).round() as usize).max(1);
             gray = resize(&gray, MAX_W, hh);

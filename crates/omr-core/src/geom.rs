@@ -12,6 +12,23 @@ pub fn median(xs: &[f64], fallback: f64) -> f64 {
     s[s.len() >> 1]
 }
 
+/// 众数：`key(值, 票数)` 最大的那个值与票数；`key` 相同取先出现的（调用方要别的取舍就把输入排好序或倒过来再给）。
+pub fn mode_by<T: PartialEq, K: Ord>(v: impl IntoIterator<Item = T>, key: impl Fn(&T, usize) -> K) -> Option<(T, usize)> {
+    let mut c: Vec<(T, usize)> = Vec::new();
+    for x in v {
+        match c.iter_mut().find(|e| e.0 == x) {
+            Some(e) => e.1 += 1,
+            None => c.push((x, 1)),
+        }
+    }
+    c.into_iter().rev().max_by_key(|e| key(&e.0, e.1))
+}
+
+/// 众数（票数最多的值与票数），票数相同取先出现的。
+pub fn mode<T: PartialEq>(v: impl IntoIterator<Item = T>) -> Option<(T, usize)> {
+    mode_by(v, |_, n| n)
+}
+
 /// `p` 分位：排序后取下标 `min(n-1, floor(n*p))`；空序列回 0。
 pub fn quantile(xs: &[f64], p: f64) -> f64 {
     if xs.is_empty() {
