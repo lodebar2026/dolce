@@ -94,7 +94,7 @@ pub struct MixedOptions {
     pub header_fonts: HeaderFonts,
     pub staff_size_mm: Option<f64>,
     pub lyric_pt: Option<f64>,
-    /// 自动段号（样式键 `verse-numbers`，与简谱同一键、同一口径；issue 24）。歌本缺省 `never`，照书里原样。
+    /// 自动段号（样式键 `verse-numbers`，与简谱同一键；`auto` 档开关同一口径，补法见 `read::auto_verse_numbers`；issue 24）。歌本缺省 `never`，照书里原样。
     pub verse_numbers: String,
     pub verse_number_auto_min: f64,
     /// 段号按墨迹摆：右缘离首字左缘 0.3 字号。歌本关掉，照 musicpp 的固定偏移（对齐原 C++ 工程成品）。

@@ -2395,16 +2395,18 @@ pub fn layout_staff<'d>(
     score
 }
 
-/// **自动段号**（样式键 `verse-numbers`，与简谱同一键；issue 24）：一个声部唱两段以上
-/// （`auto` 档多于 `verseNumberAutoMin` 段）时，每段第一个字前印「1.」「2.」…（`LyricLayout.autoPrefix`）。
+/// **自动段号**（样式键 `verse-numbers`，与简谱同一键；issue 24）：一个声部唱两段以上时，
+/// 每段第一个字前印「1.」「2.」…（`LyricLayout.autoPrefix`）。
 /// 照诗歌本惯例只印一次，不像简谱逐行补。源里任一段首字带了段号（`1.圣`）的声部整个不补；副歌与非数字段号不标。
-/// 与简谱（`dolce_layout_jianpu` 的 `place::song::auto_verse_numbers`）**不是同一判据**，两边各按自己的单位算，没抽成一份：
-/// - 计数单位：这里按整个声部数不同的段（剔副歌、非数字段号），段号按段序压成 1、2、3…；简谱按每一行里有字的歌词行数，段号就是行序。
-/// - `auto` 档的门槛：这里逐声部看本声部够不够段；简谱先看全曲最多的那一声部够不够，够了再逐行补（只要该行有两段），
-///   所以一首里一个声部四段、另一个声部两段时，简谱两个声部都补，这里只补四段的那个。
-/// - `always` 档两边都是「两段起才补」，只是这里数整个声部、简谱数这一行。
 ///
-/// `verseNumberAutoMin` 目前没有样式键可改，两边都是缺省 3。
+/// 与简谱（`dolce_layout_jianpu` 的 `place::song::auto_verse_numbers`）**开关同一口径、补法各按各的单位**：
+/// - `auto` 档开不开看**全曲**：各声部数出的段数取最多的那个，多于 `verseNumberAutoMin`（缺省 3，没有样式键）才开；
+///   源里自带段号的声部也算段数（简谱同样算进去），只是自己不补。
+///   段数是整首歌的属性——女高四段、女低两段时两个声部都补；从前逐声部看，混排里同一首简谱标了、五线谱没标。
+/// - 开了以后（以及 `always` 档）逐声部补，本声部够两段才补。
+/// - 补法不统一（谱种惯例不同）：这里按整个声部数不同的段（剔副歌、非数字段号），段号按段序压成 1、2、3…，只印一次；
+///   简谱按每一行里有字的歌词行数、段号就是行序，逐行补（某行空着一段时下面的段号不错位）。
+///
 /// 源里的段号（`Lyric.verseLabel`：123 `<1.>`、ABC `1.~`、MusicXML 首字里的 `1.`）照源印，与补的同一种画法（`LyricLayout::prefix`）。
 /// 识别结果、123/ABC 转来的谱都不带印刷段号，从前五线谱一个也不印。歌本（`songbook.rs`）缺省 `never`，照书里原样。
 fn auto_verse_numbers(score: &mut StaffLayout) {
@@ -2412,7 +2414,7 @@ fn auto_verse_numbers(score: &mut StaffLayout) {
     if mode == "never" {
         return;
     }
-    let min = if mode == "auto" { score.options.verse_number_auto_min + 1.0 } else { 2.0 };
+    let mut parts: Vec<(bool, Vec<(f64, LyricId)>)> = Vec::new();
     for p in 0..score.parts.len() {
         let mut firsts: Vec<(f64, LyricId)> = Vec::new();
         let mut printed = false;
@@ -2437,7 +2439,16 @@ fn auto_verse_numbers(score: &mut StaffLayout) {
                 }
             }
         }
-        if printed || (firsts.len() as f64) < min {
+        parts.push((printed, firsts));
+    }
+    if mode == "auto" {
+        let verses = parts.iter().map(|(_, f)| f.len()).max().unwrap_or(0) as f64;
+        if verses <= score.options.verse_number_auto_min {
+            return;
+        }
+    }
+    for (printed, mut firsts) in parts {
+        if printed || firsts.len() < 2 {
             continue;
         }
         js::sort_by(&mut firsts, |a, b| a.0 - b.0);

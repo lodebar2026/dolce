@@ -546,8 +546,8 @@ fn printed(l: &dolce_model::view::ast::LyricLine) -> bool {
 }
 
 /// 自动段号（样式键 `verse-numbers`）。只改行视图。逐行补：`auto` 档先看全曲最多的声部够不够 `verse-number-auto-min` 段，
-/// 再逐行给有两段以上字的声部按行序补；五线谱那份（`dolce_layout_staff` 的 `read::auto_verse_numbers`）按声部只补一次、
-/// 门槛也逐声部看，两边的差别写在那边。
+/// 再逐行给有两段以上字的声部按行序补。`auto` 开关与五线谱那份（`dolce_layout_staff` 的 `read::auto_verse_numbers`）同一口径（看全曲），
+/// 补法各按各的单位（那边按声部只补一次），差别写在那边。
 fn auto_verse_numbers(pages: &mut [Vec<LGroup>], m: &JianpuGrid) {
     let mode = m.style.look.verse_numbers.as_str();
     if mode == "never" {
