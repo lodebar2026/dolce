@@ -10,7 +10,7 @@ import { redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { Chord, ElementId, Part, ScoreDoc, Song } from "../../model/doc";
-import { type BeatIssue, beatTag, checkMeasureDurations, describeBeatIssue } from "../../model/beatcheck";
+import { describeBeatIssue } from "../../model/beatcheck";
 import { GlyphCodes } from "../../smufl/smufl";
 import type { BreakMark, SyncEntry, SyncIndex } from "../sync";
 import { deleteBreak, insertBreak } from "./breaks";
@@ -36,13 +36,16 @@ import { type InlineDone, inlineEditing, openInlineEditor } from "./inline";
 import { measureEdit } from "./measureops";
 import { directionModel, harmonyModel, insertAtSourceModel, lyricModel, moveSelected, pasteModel, runModelAction, transposeModel, type ModelActionCtx } from "./modelops";
 import {
-  type Box, boxInPage, charIndexAt, clientBoxOf, inkBoxInPage, clearDragHints, clearOverlay, drawBlock, drawBreak, caretWidth, drawCaret, drawDragHint, hitThroughOverlay, musicBox, rightEdgeInBand,
-  sameRow, setBeatIssues, textCaretInPage,
+  type Box, boxInPage, charIndexAt, clientBoxOf, inkBoxInPage, clearDragHints, clearOverlay, drawBlock, drawBreak, caretWidth, drawCaret, drawDragHint, hitThroughOverlay, rightEdgeInBand,
+  sameRow, textCaretInPage,
 } from "./overlay";
 import { t as tr } from "../../i18n";
 import { FIXED_C_PRESET_ID, loadTranscriptionSettings, runTranscription, type TranscriptionPreset } from "../transcription";
 import type { DocFormatId } from "../formats";
 import { diffRegion } from "../../common/lines";
+import { escapeXml, textsOf, unescapeXml } from "./xmltext";
+import { CaretGeom, union } from "./caretgeom";
+import { BeatNav, type BeatMark } from "./beatnav";
 
 /** 键盘上这几样交给浏览器的剪贴板事件（`onClipboardEvent`）：那里拿得到系统剪贴板的字 */
 const CLIPBOARD_ACTIONS = new Set(["edit.copy", "edit.cut", "edit.paste"]);
@@ -115,20 +118,6 @@ export interface VisualHost {
   doubtStops?(): { at: number; go(): void }[];
 }
 
-const XML_ENT: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
-function unescapeXml(s: string): string {
-  return s.replace(/&(amp|lt|gt|quot|apos);|&#(\d+);|&#x([0-9a-f]+);/gi, (m, _n, dec, hex) =>
-    dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : XML_ENT[m] ?? m);
-}
-function escapeXml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** 元素里的 `<text>`：简谱那一路是一个 `<g>` 里收着字，五线谱的歌词字本身就是 `<text>`。 */
-function textsOf(el: Element): SVGTextElement[] {
-  return el instanceof SVGTextElement ? [el] : [...el.querySelectorAll("text")];
-}
-
 /** 方向键能停的条目：音符、增时线、小节线、原文里有符号的换行 */
 const NAVIGABLE = new Set<SyncEntry["kind"]>(["note", "sustain", "barline", "break"]);
 
@@ -161,15 +150,12 @@ export class VisualEditController {
   preview: { play(midi: number): unknown } = new NotePreview();
   /** 小节时值自检：拍数对不上的小节标红。持久化。 */
   beatCheck = true;
-  private beatIssues: BeatIssue[] = [];
-  /** 原文里的空小节 `| |`（整小节的音删光了）。模型里没有它（解析时空小节不成小节），小节时值自检看不见，另从原文认 */
-  private emptyBars: { from: number; to: number }[] = [];
-  /** 打开时首小节就不满（弱起）的声部 `songIndex:partIndex`；null = 刚打开、还没查过（`documentLoaded`） */
-  private pickups: Set<string> | null = null;
+  /** 小节时值自检的查、排、画（`beatnav.ts`） */
+  private readonly beat: BeatNav;
+  /** 条目图元与光标框几何（`caretgeom.ts`） */
+  private readonly geom: CaretGeom;
   private beatBtn: HTMLButtonElement | null = null;
   private beatEl: HTMLElement | null = null;
-  /** 计数标签点一下跳到下一处：上次跳到第几处 */
-  private beatCursor = -1;
   /** 记号面板：显示与否持久化 */
   showPalette = false;
   /** “转记…”里的用户预设与上次使用项。 */
@@ -200,7 +186,10 @@ export class VisualEditController {
   /** Alt+点击单独选中的和弦音（从低到高第几个）；`sel` 是选中时的选区，选区一动就作废 */
   private pickedNote: { id: ElementId; index: number; from: number; to: number } | null = null;
 
-  constructor(private host: VisualHost) {}
+  constructor(private host: VisualHost) {
+    this.beat = new BeatNav(host);
+    this.geom = new CaretGeom(host, () => this.navigable());
+  }
 
   // ---------------- 装配 ----------------
 
@@ -319,29 +308,14 @@ export class VisualEditController {
     this.afterRebuild();
   }
 
-  /** 拍数不对的小节与空小节，按原文顺序（计数标签逐个跳）。 */
-  private beatMarks(): ({ at: number; issue: BeatIssue } | { at: number; empty: { from: number; to: number } })[] {
-    const out: ({ at: number; issue: BeatIssue } | { at: number; empty: { from: number; to: number } })[] = [];
-    for (const issue of this.beatIssues) {
-      const first = this.host.sync.ordered().find((e) => e.kind === "note" && issue.ids.includes(e.id));
-      out.push({ at: first?.from ?? issue.source?.offset ?? 0, issue });
-    }
-    for (const empty of this.emptyBars) out.push({ at: empty.from, empty });
-    return out.sort((a, b) => a.at - b.at);
-  }
-
   /** 计数标签：选中下一处拍数不对的小节的第一个音；空小节把插入光标放进两条小节线中间。 */
   private nextBeatIssue(dir: 1 | -1 = 1): void {
-    const marks = this.beatMarks();
-    if (marks.length === 0) {
-      this.host.setStatus(tr("issue.none"));
-      return;
-    }
-    this.beatCursor = ((this.beatCursor < 0 && dir < 0 ? 0 : this.beatCursor) + dir + marks.length) % marks.length;
-    this.goBeat(marks[this.beatCursor]!);
+    const m = this.beat.step(dir);
+    if (m) this.goBeat(m);
+    else this.host.setStatus(tr("issue.none"));
   }
 
-  private goBeat(m: ReturnType<VisualEditController["beatMarks"]>[number]): void {
+  private goBeat(m: BeatMark): void {
     if ("empty" in m) {
       this.select(m.empty.from + 1, m.empty.from + 1);
       this.host.setStatus(tr("beat.emptyCursor"));
@@ -353,20 +327,6 @@ export class VisualEditController {
       this.select(span.from, span.to);
     }
     this.host.setStatus(tr("beat.measure", { n: m.issue.measureIndex + 1, issue: describeBeatIssue(m.issue) }));
-  }
-
-  /** 原文里的空小节：同一行里两条小节线之间只有空白，且这一行是曲谱行（行里有音符）。 */
-  private findEmptyBars(): { from: number; to: number }[] {
-    const doc = this.host.view.state.doc;
-    const text = doc.toString();
-    const musicLines = new Set(this.host.sync.ordered().filter((e) => e.kind === "note").map((e) => doc.lineAt(e.from).number));
-    const out: { from: number; to: number }[] = [];
-    for (const m of text.matchAll(/\|(?=([ \t]+)\|)/g)) {
-      const from = m.index!;
-      if (!musicLines.has(doc.lineAt(from).number)) continue;
-      out.push({ from, to: from + 1 + m[1]!.length + 1 });
-    }
-    return out;
   }
 
   toggleFormatMarks(): void {
@@ -394,7 +354,7 @@ export class VisualEditController {
 
   /** 换了一份文档（打开、导入、识别落地）：弱起重新认。 */
   documentLoaded(): void {
-    this.pickups = null;
+    this.beat.reset();
     this.curVoice = null;
     this.bridgeAsked = false;
   }
@@ -402,22 +362,7 @@ export class VisualEditController {
   /** 重排之后（索引重建了）：把换行符号的原文位置交给代码区，再重画谱面叠加层。 */
   afterRebuild(): void {
     const spans = this.host.sync.breaks().flatMap((b) => (b.span ? [b.span] : []));
-    const doc = this.host.syncDoc();
-    if (doc && this.pickups === null) {
-      // 打开后第一次查：不放过弱起查一遍，首小节不满的声部才认它是弱起。之后改谱把首小节改短了照样报
-      const strict = checkMeasureDurations(doc, { pickup: () => false });
-      this.pickups = new Set(strict.filter((i) => i.measureIndex === 0 && i.got < i.want).map((i) => `${i.songIndex}:${i.partIndex}`));
-    }
-    const pickups = this.pickups;
-    this.beatIssues = this.beatCheck && doc && this.host.visualEnabled()
-      ? checkMeasureDurations(doc, { pickup: (s, p) => pickups?.has(`${s}:${p}`) ?? true })
-      : [];
-    this.emptyBars = this.beatCheck && doc && this.host.visualEnabled() ? this.findEmptyBars() : [];
-    this.beatCursor = -1;
-    const beatSpans = [
-      ...this.beatIssues.flatMap((i) => (i.source ? [{ from: i.source.offset, to: i.source.offset + i.source.length }] : [])),
-      ...this.emptyBars,
-    ].sort((a, b) => a.from - b.from);
+    const beatSpans = this.beat.recompute(this.host.syncDoc(), this.beatCheck && this.host.visualEnabled());
     this.host.view.dispatch({
       effects: [setBreakSpans.of(this.showFormatMarks ? spans : []), setBeatSpans.of(beatSpans)],
     });
@@ -447,11 +392,11 @@ export class VisualEditController {
       this.paletteRefresh?.();
     }
     if (this.beatEl) {
-      const n = on ? this.beatIssues.length + this.emptyBars.length : 0;
+      const n = on ? this.beat.count : 0;
       this.beatEl.hidden = n === 0;
       this.beatEl.textContent = tr("beat.count", { n });
     }
-    this.drawBeatIssues(on ? this.beatIssues : [], on ? this.emptyBars : []);
+    this.beat.draw(this.pages, this.geom, on);
     if (!on) return;
     const sel = this.host.view.state.selection.main;
     if (this.pickedBreak && (!sel.empty || sel.head !== this.pickedBreak.sel)) this.pickedBreak = null;
@@ -463,108 +408,16 @@ export class VisualEditController {
     } else if (focused) this.drawEditBlock(sel.from, sel.to);
   }
 
-  /** 一个条目在谱面上的 `<g>`。小节线与增时线有自己的（它们在模型里不按自己的 id 定位，
-   *  见 `VisualHost.barlineEl` / `sustainEl`）；取不到就退回宿主音符那个（旧行为）。 */
-  private elOf(entry: SyncEntry): SVGGraphicsElement | null {
-    return this.ownEl(entry) ?? this.host.entryEl(entry);
-  }
-
   /** 条目在谱面上的元素（给弹出框定位）。 */
   elOfEntry(e: SyncEntry): SVGGraphicsElement | null {
-    return this.elOf(e);
-  }
-
-  /** 条目**自己**那个图元（没有就 null，不退回宿主音符）：小节线、增时线、弧。 */
-  private ownEl(entry: SyncEntry): SVGGraphicsElement | null {
-    if (entry.kind === "barline") return this.host.barlineEl(entry);
-    if (entry.kind === "sustain") return this.host.sustainEl(entry);
-    if (entry.kind === "mark" && entry.markKind === "slur") return this.host.slurEl(entry);
-    return null;
-  }
-
-  private boxOf(entry: SyncEntry): { svg: SVGSVGElement; box: Box } | null {
-    const el = this.elOf(entry);
-    return el ? this.elBox(el) : null;
-  }
-
-  /** 元素的框：简谱取音乐那部分（`musicBox`）；五线谱的和弦组没有「数字 + 歌词」那种结构，
-   *  整组就是音乐部分，而 Bravura 字形要按墨迹量（`inkBoxInPage`）。 */
-  private elBox(el: SVGGraphicsElement): { svg: SVGSVGElement; box: Box } | null {
-    return this.host.surfaceKind() === "staff" ? inkBoxInPage(el) : musicBox(el);
-  }
-
-  /** 光标竖线要罩的那一带：五线谱 / 识别核对取谱表带（横向仍按元素框），简谱取本行音符数字的字框（`digitBand`）。 */
-  private caretBox(entry: SyncEntry, hit: { svg: SVGSVGElement; box: Box }): Box {
-    const band = this.host.caretBand(entry) ?? (this.host.surfaceKind() === "jianpu" ? this.digitBand(entry, hit) : null);
-    return band && band.svg === hit.svg ? { x: hit.box.x, y: band.y, w: hit.box.w, h: band.h } : hit.box;
-  }
-
-  /** 简谱：离这个条目最近、同一行的音符的数字字框（音符 `<g>` 的第一个子元素）。同字号的数字字框等高、同基线，
-   *  光标在一行音符里走就不再随和弦、八度点、小节线的框忽高忽低。 */
-  private digitBand(entry: SyncEntry, hit: { svg: SVGSVGElement; box: Box }): { svg: SVGSVGElement; y: number; h: number } | null {
-    const nav = this.navigable();
-    const k = nav.indexOf(entry);
-    if (k < 0) return null;
-    for (let d = 0; d < 8; d++) {
-      for (const e of d === 0 ? [nav[k]] : [nav[k - d], nav[k + d]]) {
-        if (e?.kind !== "note") continue;
-        const digit = this.host.entryEl(e)?.firstElementChild;
-        const b = digit instanceof SVGGraphicsElement ? boxInPage(digit) : null;
-        if (b && b.svg === hit.svg && b.box.h > 0 && sameRow(b.box, hit.box)) return { svg: b.svg, y: b.box.y, h: b.box.h };
-      }
-    }
-    return null;
-  }
-
-  /** 拍数不对的小节：它的音符按行各圈一个淡红底；空小节圈前后两个音之间的空当。 */
-  private drawBeatIssues(issues: readonly BeatIssue[], empties: readonly { from: number; to: number }[]): void {
-    const perPage = new Map<SVGSVGElement, { box: Box; title: string; tag?: string }[]>(this.pages.map((p) => [p, []]));
-    for (const issue of issues) {
-      const boxes: { svg: SVGSVGElement; box: Box }[] = [];
-      for (const id of issue.ids) {
-        // 整个和弦框进来（只框第一个音，差额标签就抬到和弦上音的音名上去了）
-        const one = this.host.noteEl(id);
-        let hit: { svg: SVGSVGElement; box: Box } | null = null;
-        for (const el of this.host.chordEls?.(id) ?? (one ? [one] : [])) {
-          const h = this.elBox(el);
-          if (h) hit = hit && hit.svg === h.svg ? { svg: hit.svg, box: union(hit.box, h.box) } : hit ?? h;
-        }
-        if (!hit) continue;
-        const same = boxes.find((b) => b.svg === hit.svg && sameRow(b.box, hit.box));
-        if (same) same.box = union(same.box, hit.box);
-        else boxes.push(hit);
-      }
-      const title = tr("beat.measure", { n: issue.measureIndex + 1, issue: describeBeatIssue(issue) });
-      const tag = beatTag(issue);
-      // 一小节跨了几处（换行、几行谱）只在第一处标差额
-      boxes.forEach((b, k) => perPage.get(b.svg)?.push({ box: b.box, title, ...(k === 0 ? { tag } : {}) }));
-    }
-    // 空小节：谱面上没有它的音符，框住前后两个音之间的空当（前后不在同一行就在前一个音后面留一格）
-    const notes = empties.length ? this.host.sync.ordered().filter((e) => e.kind === "note") : [];
-    for (const empty of empties) {
-      const prev = [...notes].reverse().find((e) => e.to <= empty.from);
-      const next = notes.find((e) => e.from >= empty.to);
-      const pb = prev ? this.boxOf(prev) : null;
-      const nb = next ? this.boxOf(next) : null;
-      const ref = pb ?? nb;
-      if (!ref) continue;
-      const h = ref.box.h;
-      let x0 = pb ? pb.box.x + pb.box.w + h * 0.6 : nb!.box.x - h * 1.8;
-      let x1 = x0 + h * 1.2;
-      if (pb && nb && nb.svg === pb.svg && sameRow(pb.box, nb.box)) {
-        x0 = pb.box.x + pb.box.w + h * 0.4;
-        x1 = Math.max(x0 + h * 0.6, nb.box.x - h * 0.4);
-      }
-      perPage.get(ref.svg)?.push({ box: { x: x0, y: ref.box.y, w: x1 - x0, h }, title: tr("beat.empty") });
-    }
-    for (const [svg, items] of perPage) setBeatIssues(svg, items);
+    return this.geom.elOf(e);
   }
 
   private drawBreaks(selFrom: number, selTo: number): void {
     const cache = new Map<SVGSVGElement, Box[]>();
     for (const b of this.host.sync.breaks()) {
       const el = this.host.noteEl(b.after);
-      const hit = el && this.elBox(el);
+      const hit = el && this.geom.elBox(el);
       if (!hit) continue;
       const selected = b.span
         ? b.span.from >= selFrom && b.span.to <= selTo && selTo > selFrom
@@ -589,13 +442,13 @@ export class VisualEditController {
         break;
       }
     }
-    let pb = prev && prev.kind !== "break" ? this.boxOf(prev) : null;
-    const nb = next && next.kind !== "break" ? this.boxOf(next) : null;
+    let pb = prev && prev.kind !== "break" ? this.geom.boxOf(prev) : null;
+    const nb = next && next.kind !== "break" ? this.geom.boxOf(next) : null;
     // 前一项在谱面上没有框（识别核对里的小节线），后一项也没有：退到再往前最近一个有框的，别让光标消失
     if (prev && !pb && !nb && prev.kind !== "break") {
       for (let k = nav.indexOf(prev) - 1; k >= 0 && !pb; k--) {
         if (nav[k]!.kind === "break") break;
-        pb = this.boxOf(nav[k]!);
+        pb = this.geom.boxOf(nav[k]!);
         if (pb) prev = nav[k]!;
       }
     }
@@ -604,15 +457,15 @@ export class VisualEditController {
     const staff = this.host.surfaceKind() !== "jianpu";
     // 五线谱 / 识别核对：同一行的两个音之间，光标画在正中（贴着符头右缘会压在符干、符尾上；核对框又紧）
     if (staff && pb && nb && !brokeBetween && nb.svg === pb.svg && sameRow(pb.box, nb.box) && nb.box.x > pb.box.x) {
-      drawCaret(pb.svg, (pb.box.x + pb.box.w + nb.box.x) / 2, this.caretBox(prev!, pb));
+      drawCaret(pb.svg, (pb.box.x + pb.box.w + nb.box.x) / 2, this.geom.caretBox(prev!, pb));
       return;
     }
     if (pb && !brokeBetween && (!nb || nb.svg !== pb.svg || sameRow(pb.box, nb.box))) {
-      drawCaret(pb.svg, pb.box.x + pb.box.w + gap(pb.box), this.caretBox(prev!, pb));
+      drawCaret(pb.svg, pb.box.x + pb.box.w + gap(pb.box), this.geom.caretBox(prev!, pb));
     } else if (nb) {
-      drawCaret(nb.svg, nb.box.x - gap(nb.box), this.caretBox(next!, nb));
+      drawCaret(nb.svg, nb.box.x - gap(nb.box), this.geom.caretBox(next!, nb));
     } else if (pb) {
-      drawCaret(pb.svg, pb.box.x + pb.box.w + gap(pb.box), this.caretBox(prev!, pb));
+      drawCaret(pb.svg, pb.box.x + pb.box.w + gap(pb.box), this.geom.caretBox(prev!, pb));
     }
   }
 
@@ -647,8 +500,8 @@ export class VisualEditController {
   private textCaretStyle(svg: SVGSVGElement): { width?: number; live: boolean } {
     for (const e of this.navigable()) {
       if (e.kind !== "note") continue;
-      const hit = this.boxOf(e);
-      if (hit?.svg === svg) return { width: caretWidth(this.caretBox(e, hit).h), live: this.textEditing };
+      const hit = this.geom.boxOf(e);
+      if (hit?.svg === svg) return { width: caretWidth(this.geom.caretBox(e, hit).h), live: this.textEditing };
     }
     return { live: this.textEditing };
   }
@@ -683,7 +536,7 @@ export class VisualEditController {
     const inline = this.pickedInlineSustain();
     if (inline) {
       const el = this.host.inlineSustainEls(inline.note.id)[inline.index];
-      const hit = el && this.elBox(el);
+      const hit = el && this.geom.elBox(el);
       if (hit) {
         drawBlock(hit.svg, hit.box);
         return;
@@ -719,10 +572,10 @@ export class VisualEditController {
         }
         continue;
       }
-      const el = this.elOf(e);
+      const el = this.geom.elOf(e);
       if (!el || seen.has(el)) continue;
       seen.add(el);
-      const hit = this.elBox(el);
+      const hit = this.geom.elBox(el);
       if (!hit) continue;
       add(thin(e) ? { svg: hit.svg, box: plump(hit.box) } : hit);
     }
@@ -1052,7 +905,7 @@ export class VisualEditController {
       setTimeout(() => (this.swallowClick = false), 0); // 松开在别处时不会补发 click，别让标志留到下一次
       const inside = this.navigable().filter((e) => {
         if (e.kind === "break") return false;
-        const el = this.elOf(e);
+        const el = this.geom.elOf(e);
         const b = clientBoxOf(el);
         if (!b || (b.width === 0 && b.height === 0)) return false;
         const cx = (b.left + b.right) / 2;
@@ -1096,7 +949,7 @@ export class VisualEditController {
       let bd = Infinity;
       for (const e of this.host.sync.ordered()) {
         if (e.kind !== "note") continue;
-        const b = this.boxOf(e);
+        const b = this.geom.boxOf(e);
         if (!b || b.svg !== under) continue;
         const c = center(b.box);
         const d = Math.abs(c.x - p.x) + 3 * Math.max(0, Math.abs(c.y - p.y) - b.box.h);
@@ -1112,7 +965,7 @@ export class VisualEditController {
       let e = this.host.entryAtTarget(hitThroughOverlay(ev));
       const cur = this.host.sync.ordered().find((x) => x.from === sel.from && x.to === sel.to && movable(x));
       if (cur && e !== cur) {
-        const r = clientBoxOf(cur.kind === "mark" && cur.markKind === "slur" ? this.host.slurEl(cur) : null) ?? clientBoxOf(this.elOf(cur));
+        const r = clientBoxOf(cur.kind === "mark" && cur.markKind === "slur" ? this.host.slurEl(cur) : null) ?? clientBoxOf(this.geom.elOf(cur));
         const pad = r ? Math.max(r.height, 6) * 0.3 : 0;
         if (r && ev.clientX >= r.left - pad && ev.clientX <= r.right + pad && ev.clientY >= r.top - pad && ev.clientY <= r.bottom + pad) e = cur;
       }
@@ -1123,12 +976,12 @@ export class VisualEditController {
       let anchor = e.id;
       if (e.kind === "mark" && e.markKind === "slur" && e.end !== undefined) {
         // 按在弧的右半边拖终点、左半边拖起点（短弧两头的音挨得近，按离哪个音近判会判反）
-        const r = clientBoxOf(this.host.slurEl(e) ?? this.elOf(e));
+        const r = clientBoxOf(this.host.slurEl(e) ?? this.geom.elOf(e));
         which = !r || ev.clientX >= r.left + r.width / 2 ? "end" : "start";
         anchor = which === "end" ? e.end : e.id;
       }
       ev.stopImmediatePropagation();
-      const own = this.boxOf(e);
+      const own = this.geom.boxOf(e);
       drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, entry: e, which, anchor, from: own ? { svg: own.svg, ...center(own.box) } : null, target: null, moving: false };
     });
     pane.addEventListener("pointermove", (ev) => {
@@ -1323,7 +1176,7 @@ export class VisualEditController {
     for (const e of this.host.sync.ordered()) {
       if (!thin(e)) continue;
       // 只认它自己的 `<g>`：取不到时 `elOf` 会退回宿主音符，那个框大得会乱抢点击
-      const el = this.ownEl(e);
+      const el = this.geom.ownEl(e);
       if (!el) continue;
       const r = clientBoxOf(el);
       if (!r) continue;
@@ -2362,12 +2215,12 @@ export class VisualEditController {
     let i = nav.findIndex((e) => e.to > sel.from);
     if (i < 0) i = nav.length - 1;
     if (i < 0) return false;
-    const cur = this.boxOf(nav[i]!);
+    const cur = this.geom.boxOf(nav[i]!);
     if (!cur) return false;
     let j = i;
     for (;;) {
       const k = j + dir;
-      const nb = nav[k] && this.boxOf(nav[k]!);
+      const nb = nav[k] && this.geom.boxOf(nav[k]!);
       if (!nb || nb.svg !== cur.svg || !sameRow(nb.box, cur.box)) break;
       j = k;
     }
@@ -2680,13 +2533,13 @@ export class VisualEditController {
    */
   private nextIssue(dir: 1 | -1): boolean {
     // 按跳过去之后选区落在哪儿比（空小节光标落在小节线后一格、音符只罩音头），否则往回找会一直找到同一处
-    const land = (m: ReturnType<VisualEditController["beatMarks"]>[number]): number => {
+    const land = (m: BeatMark): number => {
       if ("empty" in m) return m.empty.from + 1;
       const first = this.host.sync.ordered().find((e) => e.kind === "note" && m.issue.ids.includes(e.id));
       return first ? this.noteSel(first).from : m.at;
     };
     const stops: { at: number; go(): void }[] = [
-      ...this.beatMarks().map((m) => ({ at: land(m), go: () => this.goBeat(m) })),
+      ...this.beat.marks().map((m) => ({ at: land(m), go: () => this.goBeat(m) })),
       // 可疑项给的是 token 起点：点中后选区只罩音头，同样换成落点
       ...(this.host.doubtStops?.() ?? []).map((x) => {
         const e = this.host.sync.at(x.at);
@@ -2823,12 +2676,6 @@ const ACCIDENTAL_SPELLINGS: ReadonlyMap<string, readonly string[]> = new Map<str
   ...[GlyphCodes.csymAccidentalNatural, GlyphCodes.accidentalNatural, "♮"].map((g) => [g, ["n", "♮"]] as [string, string[]]),
 ]);
 
-
-function union(a: Box, b: Box): Box {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
-}
 
 /** 插入模式的当前时值怎么叫（模式标签上显示）。 */
 function durName(d: NoteDuration): string {
