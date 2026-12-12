@@ -3,6 +3,7 @@
 
 mod book;
 mod formats;
+mod jianpu;
 mod layout;
 mod model;
 mod omr;

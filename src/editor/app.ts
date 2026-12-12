@@ -4,7 +4,7 @@
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { Compartment, EditorState, MapMode, Prec } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, insertTab } from "@codemirror/commands";
-import { sniffDialect, type Dialect } from "../fanqie";
+import { sniffDialect, type Dialect } from "../fanqie/dialect";
 import type { Diagnostic, ElementId, LayoutSpec, ScoreDoc } from "../model/doc";
 import { applyBreaks } from "../model/breaks";
 import { JpwFile, LayoutSection } from "../jpword/jpwfile";

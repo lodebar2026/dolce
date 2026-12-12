@@ -7,7 +7,6 @@
 export * from "../style/sheet";
 export * from "../style/cascade";
 export * from "../style/ss";
-export * from "../style/template";
 export * from "../style/themes";
 export * from "./book"; // 成书样式与标点挤压（实现在 Rust，经 dolce-wasm）
 export type * from "../style/bookstyle";

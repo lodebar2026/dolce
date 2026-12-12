@@ -97,7 +97,7 @@
 ### 无点「1」的绝对音高
 
 落在 **B3(59) … A4(69)** 这一个八度里；**只有主音字母是 B 的调（B / bB）整体降一个八度**，A / bA 不降。
-依据是《简谱通用规范》第 23–24 页。判据在 `crates/model/src/jppitch.rs::jp_tonic_octave_shift`（TS 侧同口径的另一份在 `src/score/jppitch.ts`：`MusicCommon.getBasePitch` 与 `jpTonicOctaveShift`），
+依据是《简谱通用规范》第 23–24 页。判据在 `crates/model/src/jppitch.rs::jp_tonic_octave_shift`（TS `src/score/jppitch.ts` 的 `jpTonicOctaveShift` 是它的门面；只剩无头校验用的 `MusicCommon.getBasePitch` 是同口径的另一份），
 **必须同源**。
 
 ## 5. `.Words`：歌词

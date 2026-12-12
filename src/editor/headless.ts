@@ -20,7 +20,7 @@ import { LONG_IMAGE_WIDTH } from "../style/themes";
 import { scoreDocToMusicXml } from "../model/toxml";
 import { carryPlayOrder } from "../model/sections";
 import { normalizeEol } from "../common/lines";
-import { sniffDialect } from "../fanqie";
+import { sniffDialect } from "../fanqie/dialect";
 import { JpwFile, LayoutSection } from "../jpword/jpwfile";
 import { jpwToScoreDoc } from "../model/fromjpw";
 import { formatOf, musicXmlFormat, type DocFormatId, type FormatAdapter } from "./formats";

@@ -4,7 +4,7 @@
 > + **装页**（新页/接排/半页起排、目录）。机制与级联见 [../样式机制.md](../样式机制.md)；
 > 数据项（`SongMeta`）见 [../模块/模型.md](../模块/模型.md)。
 >
-> 状态：解析/写出（`src/style/ss.ts`）、模板排版（`src/style/template.ts`）、`hymn500` 与 `kl2020` 两份歌本已落地；
+> 状态：解析（`crates/engrave/src/style/ss.rs`，TS 门面与写出 `src/style/ss.ts`）、模板排版（`crates/engrave/src/style/template.rs`）、`hymn500` 与 `kl2020` 两份歌本已落地；
 > 编辑器按 `I:style` / 手动选 / 自动查找装诗集样式表，
 > 只取字体、页眉字号、纸与配色（见 [../模块/样式与设置.md](../模块/样式与设置.md)）。
 > **认不出的名字一律解析期报 `行:列`**：规则、区域名、区域/行/格属性、各块的键、角色、过滤器、组件，不静默丢弃。
@@ -219,7 +219,7 @@ right { content: "{creators.* | lines-trim | label-by-type}"; role: credit; dx: 
 格属性：`content`、`role`、`at`（绝对 x）、`dx`、`dy`、`line-height`、`avoid`，写别的报 `行:列`。
 
 `avoid: 角色… [gap 数] [scan 数]`（避让）：往上抬，直到让开这些角色的墨迹，再留 `gap` 净距；只看基线下方 `scan` 高的一带
-（缺省不限）。形状在解析期查（`ss.ts::parseAvoid` / `crates/engrave/src/style/ss.rs::parse_avoid`，成书 `crates/layout/src/book/template.rs` 排版时也用它取值），角色名认不出、`gap`/`scan` 后面不是数都报错。
+（缺省不限）。形状在解析期查（`crates/engrave/src/style/ss.rs::parse_avoid`，成书 `crates/layout/src/book/template.rs` 排版时也用它取值），角色名认不出、`gap`/`scan` 后面不是数都报错。
 
 **行距只有 `line-height` 这一个词**：值是长度，倍数写成 `em`（= 该行角色的字号）。原先 fixed 用 `line-gap`（绝对长度）、
 block 用 `line-height`（倍数）那两套已经合并——同一件事分两个词，写在哪一档要先想一下，得不偿失。
@@ -230,7 +230,7 @@ block 用 `line-height`（倍数）那两套已经合并——同一件事分两
 
 `"前缀{字段路径 | 过滤器 | …}后缀"`。
 
-**空值折叠**（`template.ts::expandText`）：
+**空值折叠**（`crates/engrave/src/style/template.rs::expand_text`）：
 
 - 一行里所有插值字段（过完过滤器后）都为空时，整行（连同前后缀文字）不输出；一个 row 所有槽位都空时，这个 row 不占高。
   （原 C++ 工程的「非空才加一行」和 rebuild `put()` 的 `if (!text) return` 是同一个意思。）

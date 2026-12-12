@@ -100,7 +100,7 @@ const PRINT_JIANPU: Record<string, Length | boolean> = {
 
 /** 每首末页底下的页脚（文本谱的 BL / BC / BR）：BL 单独一行 `-` 画横贯版心的分隔线（排版端认，同 Rust `themes.rs`）；BC / BR 的 `-` 是占位、视为空。区域顶在本曲末页最低一行之下
  *  一个歌词字高处，字号按 `as 角色` 取（`header` 与 TL/TR 同档）。现在只有简谱引擎印。语法见 docs/格式/ss.md。 */
-const PRINT_FOOT = parseSs(`
+const PRINT_FOOT_SS = `
 @template song-foot {
   flow: block;
   align-x: content;
@@ -109,12 +109,14 @@ const PRINT_FOOT = parseSs(`
   row(gap-before: 4) { center: "{pageText.bottomCenter | dash-empty | lines-trim}" as header; }
   row(gap-before: 4) { right: "{pageText.bottomRight | dash-empty | lines-trim}" as header; }
 }
-`).rules;
+`;
 
 const INK = 0xff000000;
 const PAPER_WHITE = 0xffffffff;
 
 export type ThemeId = "projection" | "print" | "book" | "staff";
+
+let printLayer: StyleLayer | undefined;
 
 export const THEMES: Record<ThemeId, StyleLayer> = {
   projection: [
@@ -126,16 +128,19 @@ export const THEMES: Record<ThemeId, StyleLayer> = {
       },
     },
   ],
-  print: [
-    {
-      set: {
-        page: { paper: PAPER_DEFAULT, ink: INK, background: PAPER_WHITE },
-        roles: { note: { size: ORIGINAL_NOTE_SIZE }, ...PRINT_ROLES },
-        jianpu: { preset: "original", overrides: PRINT_JIANPU },
+  // 用时才建（只建一次、之后同一份）：页脚模板的解析在 dolce-wasm 里，模块求值时 wasm 可能还没载完
+  get print(): StyleLayer {
+    return (printLayer ??= [
+      {
+        set: {
+          page: { paper: PAPER_DEFAULT, ink: INK, background: PAPER_WHITE },
+          roles: { note: { size: ORIGINAL_NOTE_SIZE }, ...PRINT_ROLES },
+          jianpu: { preset: "original", overrides: PRINT_JIANPU },
+        },
       },
-    },
-    ...PRINT_FOOT,
-  ],
+      ...parseSs(PRINT_FOOT_SS).rules,
+    ]);
+  },
   // 成书的其余一切在 `book` 块（由歌本样式表算出的 BookStyle，见 Rust style/bookss.rs），由调用方作为第二层叠上
   book: [{ set: { jianpu: { preset: "book" } } }],
   staff: [{ set: { page: { paper: STAFF_PAPER_DEFAULT }, staff: { preset: "musicpp" } } }],

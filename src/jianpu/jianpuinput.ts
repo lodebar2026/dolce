@@ -6,6 +6,9 @@
 // 判据是**谱面**：三个分支各照原先那条路的口径（从 mp/score 移植、多年验过的口径），
 // 分歧都写成分支里明写的一条，不悄悄统一——统一观感只动绘制层，不在输入这一层抹平。
 // 每个和弦带元素 id：点选、试听高亮、断句量宽都按它认。
+//
+// **只剩无头校验用**（`window.__j123`、`out/cli`）：编辑器排版走 Rust 引擎（输入在 `crates/layout-jianpu`），
+// 编辑器代码不要 import 它（文本谱桶导出 `fanqie/index.ts` 也只给无头入口用，编辑器直接引 `fanqie/parse`、`fanqie/dialect`）。
 
 import { Fraction } from "../common/fraction";
 import { BARLINE_MARKS, DYNAMICS } from "./marks";

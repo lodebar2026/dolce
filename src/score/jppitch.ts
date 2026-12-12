@@ -1,56 +1,36 @@
-// 简谱数字 → 五线谱音高拼写（step/alter/octave）。原本内联在简谱识别的 MusicXML 直出里，
-// 因 MusicXML 导出（model/xmlproject.ts，原先还有 model/fromscore.ts）也要用同一套换算而提出来共享——
-// 两份实现一旦漂移，导出→导入的往返数字就会错，故只留这一处。
+// 简谱数字 → 五线谱音高拼写（step/alter/octave）的门面。两份实现一旦漂移，导出→导入的往返数字就会错。
 //
-// 可动 do：数字 1=主音，按调号求该音级的升降。与导入器 score.ts::Note.init 严格互逆。
+// 可动 do：数字 1=主音，按调号求该音级的升降。
+//
+// 换算口径只在 Rust 一份；`MusicCommon` / `applyJpPitch` 只剩无头校验（`jianpu/jianpuinput.ts`、`model/keyshift.ts`）用。
 
+import { dolce } from "../common/dolce";
 
 /** C 大调音名表（fifths=0 时 1..7 对应 C D E F G A B）。 */
 export const STEPS = ["C", "D", "E", "F", "G", "A", "B"];
 
-/** fifths→主音音级索引(0=C，CDEFGAB 顺序)。与 score.ts::Note.init 的 b=(4f+28)%7 一致，
- *  保证导出→导入数字往返一致。 */
+// 下面四个是门面：口径在 Rust `crates/model/src/jppitch.rs`（判据与《简谱通用规范》依据写在那边），经 dolce-wasm 调用。
+
+/** fifths→主音音级索引(0=C，CDEFGAB 顺序)。 */
 export function tonicStep(fifths: number): number {
-  return (((4 * fifths + 28) % 7) + 7) % 7;
+  return dolce().jpTonicStep(fifths);
 }
 
-// 调号升降：升序 F C G D A E B、降序 B E A D G C F（与 score.ts::getAlter/fifthCircle 同）。
-const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6];
-const FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3];
-
+/** 调号下某音级（C=0…B=6）的固定升降。 */
 export function keyAlter(stepIdx: number, fifths: number): number {
-  if (fifths > 0) return SHARP_ORDER.slice(0, fifths).includes(stepIdx) ? 1 : 0;
-  if (fifths < 0) return FLAT_ORDER.slice(0, -fifths).includes(stepIdx) ? -1 : 0;
-  return 0;
+  return dolce().jpKeyAlter(stepIdx, fifths);
 }
 
-/**
- * 无点的「1」落在 **B3(59) … A4(69)** 这一个八度里，按调号依次往上：
- * C4=60, D4=62, E4=64, F4=65, G4=67, A4=69，到 B 就翻回下面的 B3=59
- * （升降号在此基础上 ±1 半音：bB=58, bA=68, #C=61, bD=61, #F=bG=66, bE=63, bC=59）。
- * 依据是《简谱通用规范》第 23-24 页的各调音域对照表（各调都画满 C2..C6 的五线谱—简谱
- * 对照，逐行看无点的 1 落在哪个音）。
- *
- * 所以只有**主音字母是 B** 的调（B / bB）整体降一个八度 —— A / bA 不降。
- * 曾经两处口径都不对且互不一致：`getBasePitch` 按字母 `"AB"` 判（把 A/bA 也压到 A3），
- * `Note.init` 写死 fifths ∈ {3,5,-2}（含 A、又漏 bA），同一首 bA 调的谱走 .jpwabc
- * 与走 MusicXML 进来能差一个八度。
- */
+/** 主音字母为 B 的调（B / bB）整体降一个八度（无点的「1」落在 B3…A4）。 */
 export function jpTonicOctaveShift(fifths: number): number {
-  return tonicStep(fifths) === 6 /* B */ ? 1 : 0;
+  return dolce().jpTonicOctaveShift(fifths);
 }
 
 /** 数字音符 → {step, alter, octave(科学记号)}。digit 1-7，octave 为简谱八度点偏移。 */
 export function jpPitch(digit: number, jpOctave: number, fifths: number): {
   step: string; alter: number; octave: number;
 } {
-  const tonic = tonicStep(fifths);
-  const degree = Math.max(1, Math.min(7, digit)) - 1; // 0-based
-  const stepIdx = (tonic + degree) % 7;
-  const wrap = Math.floor((tonic + degree) / 7);
-  // 导入器对主音字母 B 的调会把 jpOctave +1，导出端预先 -1 抵消以保往返。
-  const octave = 4 + jpOctave + wrap - jpTonicOctaveShift(fifths);
-  return { step: STEPS[stepIdx], alter: keyAlter(stepIdx, fifths), octave };
+  return JSON.parse(dolce().jpPitch(digit, jpOctave, fifths)) as { step: string; alter: number; octave: number };
 }
 
 // ---------------- 简谱表述 → Note.pitch（导入侧） ----------------

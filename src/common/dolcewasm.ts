@@ -27,6 +27,14 @@ export interface DolceLayoutWasm {
   free(): void;
 }
 
+/** 小节内按唱名延续的临时记号状态（`crates/wasm/src/jianpu.rs::JpAccidentalCarry`），入参回值都是 JSON。 */
+export interface JpAccidentalCarryWasm {
+  mark(pitch: string, key: string): string | undefined;
+  repair(degree: string, actual: string, key: string): string | undefined;
+  pitch(degree: string, key: string): string;
+  free(): void;
+}
+
 /** 交给 wasm 的量字适配器（`layout/rustlayout.ts::wasmMeasure`）：结果一律是数组。 */
 export interface WasmMeasure {
   /** `[advance, l, t, r, b]` */
@@ -135,6 +143,23 @@ export interface DolceWasm {
   modelCarryPlayOrder(from: string, to: string): string;
   /** 排版行视图（`jianpu/slots.ts`）：id 化的 `DocView` JSON（`refs` 存下标，投影改过曲子的另带 `song`）；`source` 空串 = 用 `doc.source` */
   modelDocView(doc: string, source: string): string;
+  // 简谱语义层（crates/wasm/src/jianpu.rs，门面 `model/jianpu.ts`、`score/jppitch.ts`）：入参是对象的 JSON
+  /** 逐和弦音的度数 JSON（没有音高的为 null） */
+  jianpuAssignDegrees(part: string, key: string): string;
+  /** 逐和弦音补出的度数 JSON（本来就有或没有音高的为 null） */
+  jianpuFillDegrees(song: string): string;
+  jianpuDegreeFromPitch(pitch: string, key: string, accidental: string | undefined): string;
+  /** 休止回 undefined */
+  jianpuPitchFromDegree(degree: string, key: string): string | undefined;
+  jianpuKeySpelling(key: string, modeTonic: boolean): string;
+  harmonyText(harmony: string, unicode: boolean): string;
+  JpAccidentalCarry: new () => JpAccidentalCarryWasm;
+  jpPitch(digit: number, jpOctave: number, fifths: number): string;
+  jpKeyAlter(stepIdx: number, fifths: number): number;
+  jpTonicStep(fifths: number): number;
+  jpTonicOctaveShift(fifths: number): number;
+  /** `.ss` → `StyleRule[]` 的 JSON；写错抛 `Error`（`message` 是 `行:列 说明`） */
+  ssParse(src: string): string;
   /** 由 `ScoreDoc` 拼试听输入（crates/model/src/view，门面 `score/play.ts`）：回 `{source: PlaySource, playData: PlayData}`，没有曲行回 `"null"` */
   modelPlaySource(doc: string, song: number, forExpanded: boolean): string;
   modelPlaySourceOfDoc(song: string, melodyOnly: boolean): string;
