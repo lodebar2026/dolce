@@ -26,28 +26,18 @@ import type { DocFormatId } from "./formats";
 import { confirmDiscardEdits, type FormatOption, type FormatSource, type FormatSwitch } from "./formatswitch";
 import { harmonyPlacesOf, reprojectRecognized, type Reprojected } from "../omr/reproject";
 import { doubtBox, doubtItems, doubtTitle } from "../omr/overlay";
-import { baseImage } from "../omr/svgkit";
 import type { ProjectKind, ProjectSnapshot } from "./omrproject";
 import { t } from "../i18n";
 import { COMPARE_VALUES, type CompareValue } from "./comparemode";
 import type { StaffReviewResult } from "../omr/review";
 import { carryIds, COVERED, markEntryKey, pitchAt, stampXmlIds, StaffLinks, surfaceIds, textView, xmlShape, type StaffView } from "./omrlinks";
-import { isCancelled, omrEngine, renderPageUrl, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
+import { isCancelled, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
 import { reviewFromRust, type RustReviewResult, type RustSessionOp } from "../omrrust/adapter";
 import { attachPinchZoom } from "./pinchzoom";
+import { OriginalCache, plainPages, sidePage, staffPageViews, wholePageView } from "./omrside";
 import { chordSig, pageNoteMarks, semanticSig, staffBaseFrom, staffDiff, type StaffBase } from "./staffdiff";
 
 /** 一份识别输入（拖进来、选进来的图片或 PDF）。 */
-/** 一张整页原图：图的地址与它在识别位图坐标里的位置 */
-type PageTile = { url: string; x: number; y: number; w: number; h: number };
-/** 并排原图一页的底图：显示范围（识别位图坐标，可伸出位图）与铺在上面的整页原图（简谱几张图拼的有几张）；画不出为 null */
-type PageView = { x: number; y: number; w: number; h: number; tiles: PageTile[] } | null;
-/** 原图一页：尺寸（PDF 是点，图片是像素）与整页渲染图（画不出为 null） */
-type OriginalPage = { w: number; h: number; rendered: Promise<{ url: string; w: number; h: number } | null> };
-/** 并排原图整页渲染的目标宽（像素）与每点至多几像素 */
-const ORIGINAL_W = 2400;
-const ORIGINAL_MAX_SCALE = 4;
-
 export interface RecogInput {
   bytes: Uint8Array;
   mime?: string;
@@ -329,7 +319,7 @@ export class OmrController implements FormatSource {
     let doc: OmrDocHandle;
     let r: RecognizeResult;
     try {
-      doc = await this.prerenderOriginals(files).doc;
+      doc = await this.originals.of(files).doc;
       if (g !== this.gen) return false;
       this.recDoc = doc;
       const title = files.length === 1 && files[0]!.name ? baseTitle(files[0]!.name) : undefined;
@@ -462,7 +452,7 @@ export class OmrController implements FormatSource {
     if ((s.kind === "staff" || s.kind === "vector") && this.lastInputs.length) {
       if (this.btnEl) this.btnEl.textContent = t("omr.compare");
       this.host.setContextControl(this.btnEl, true);
-      if (s.kind === "staff") this.prerenderOriginals(this.lastInputs); // 并排原图的原样底图先画起来，不等补对照数据
+      if (s.kind === "staff") this.originals.of(this.lastInputs); // 并排原图的原样底图先画起来，不等补对照数据
       // 对照方式同刚识别完；档位不动（还没补回对照数据，不知道是不是简线混排谱）。对照数据由并排 / 叠加视图自己从原图补
       await this.enterAfterRecognize(null);
     }
@@ -494,7 +484,7 @@ export class OmrController implements FormatSource {
     // 重跑一遍识别拿框与会话（不动原文）；补的途中打开了别的文档，补回来的不能挂到新文档上
     this.progress(t("omr.loadingImg"));
     try {
-      const doc = await this.prerenderOriginals(this.lastInputs).doc;
+      const doc = await this.originals.of(this.lastInputs).doc;
       // 与第一次识别同口径（关联表重建出的 MusicXML 要有曲名）
       const title = this.lastInputs.length === 1 && this.lastInputs[0]!.name ? baseTitle(this.lastInputs[0]!.name) : undefined;
       const r = await doc.recognize({ kind: "staff", title }, (p) => {
@@ -614,7 +604,7 @@ export class OmrController implements FormatSource {
       this.syncSide(null);
     }
     // 占位的页数与比例按原图（PDF 各页先量大小，图片读自然大小），不等识别
-    const sizes = [...((await this.prerenderOriginals(files).doc.catch(() => null))?.sizes ?? [])];
+    const sizes = [...((await this.originals.of(files).doc.catch(() => null))?.sizes ?? [])];
     const pend = this.pending;
     if (!pend || pend.g !== g || g !== this.gen || !sizes.length) return;
     const NS = "http://www.w3.org/2000/svg";
@@ -829,7 +819,7 @@ export class OmrController implements FormatSource {
       if (this.sideKey === "plain") return;
       this.sideKey = "plain";
       this.setSideZoom(1); // 新的一份识别：原图从铺满栏宽看起
-      const pages = await this.plainOriginalPages();
+      const pages = await plainPages(this.originals.of(this.lastInputs));
       if (this.sideKey === "plain" && this.pending) box.replaceChildren(...pages);
       return;
     }
@@ -838,7 +828,7 @@ export class OmrController implements FormatSource {
       // 补的途中先放原图（不带框），别让面板黑着等几十秒
       if (this.sessionKind === "staff" && this.sideKey !== "plain") {
         this.sideKey = "plain";
-        const pages = await this.plainOriginalPages();
+        const pages = await plainPages(this.originals.of(this.lastInputs));
         if (this.sideKey === "plain" && !this.staffResult) box.replaceChildren(...pages);
         this.setSideZoom(1);
       }
@@ -863,52 +853,12 @@ export class OmrController implements FormatSource {
 
   /** 并排面板的各页：原图 + 每个音一个框（`data-id` = 排版稿里的元素 id）。 */
   private async sidePages(doc: ScoreDoc | null): Promise<SVGSVGElement[]> {
-    const page = (bin: Binary, boxes: { id: ElementId; x: number; y: number; w: number; h: number }[], view?: Promise<PageView>): SVGSVGElement => {
-      const NS = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(NS, "svg");
-      svg.setAttribute("class", "omr-side-page");
-      svg.setAttribute("viewBox", `0 0 ${bin.w} ${bin.h}`);
-      if (view) {
-        // 整页原图画好之前先铺白纸（不然面板黑着），画好了铺上（白纸留着垫几张图宽窄不齐的空当）：框仍按位图坐标，viewBox 把页面伸出去的那截框进来
-        const paper = document.createElementNS(NS, "rect");
-        for (const [k, v] of [["x", 0], ["y", 0], ["width", bin.w], ["height", bin.h]] as const) paper.setAttribute(k, String(v));
-        paper.setAttribute("fill", "#fff");
-        svg.appendChild(paper);
-        void view.then((v) => {
-          if (!v) return void paper.replaceWith(baseImage(bin));
-          svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
-          paper.after(...v.tiles.map((tl) => {
-            const img = document.createElementNS(NS, "image");
-            for (const [k, n] of [["x", tl.x], ["y", tl.y], ["width", tl.w], ["height", tl.h]] as const) img.setAttribute(k, String(n));
-            img.setAttribute("href", tl.url);
-            img.setAttribute("preserveAspectRatio", "none");
-            img.style.setProperty("image-orientation", "none"); // 识别时 JPEG 原样包进 PDF、不认 EXIF 方向，底图也不转
-            return img;
-          }));
-        });
-      } else {
-        svg.appendChild(baseImage(bin));
-      }
-      for (const b of boxes) {
-        const pad = Math.max(3, b.h * 0.25);
-        const r = document.createElementNS(NS, "rect");
-        r.setAttribute("class", "omr-side-hit");
-        r.dataset.id = String(b.id);
-        r.setAttribute("x", String(b.x - pad));
-        r.setAttribute("y", String(b.y - pad));
-        r.setAttribute("width", String(b.w + pad * 2));
-        r.setAttribute("height", String(b.h + pad * 2));
-        r.setAttribute("rx", String(pad));
-        svg.appendChild(r);
-      }
-      return svg;
-    };
     if (this.staffResult) {
       const res = this.staffResult;
       const ids = await this.staffIds(doc);
       const byOmr = new Map([...ids].map(([k, v]) => [v, k]));
-      const views = this.staffPageViews(res);
-      return res.pages.map((p, i) => page(p.result.raster!.bin, [...res.noteBoxes].filter(([oid, b]) => b.page === i && byOmr.has(oid))
+      const views = staffPageViews(this.originals.of(this.lastInputs), res, this.rustPlace, this.rustPages);
+      return res.pages.map((p, i) => sidePage(p.result.raster!.bin, [...res.noteBoxes].filter(([oid, b]) => b.page === i && byOmr.has(oid))
         .map(([oid, b]) => ({ id: byOmr.get(oid)!, x: b.box.left, y: b.box.top, w: b.box.right - b.box.left, h: b.box.bottom - b.box.top })), views[i]));
     }
     if (!this.bin || !this.score) return [];
@@ -920,98 +870,11 @@ export class OmrController implements FormatSource {
       return id !== undefined && b ? [{ id, x: b.x, y: b.y, w: b.w, h: b.h }] : [];
     }) : [];
     // 简谱的位图就是各张原图上下拼起、等比缩放来的、没纠斜：各张按拼的位置铺上就对得上
-    return [page(bin, boxes, this.wholePageView(bin))];
+    return [sidePage(bin, boxes, wholePageView(this.originals.of(this.lastInputs), bin))];
   }
 
-  /** 原图（各份按次序接成一份 Rust 文档，`omrrust/engine.ts`）与各页的整页渲染图，按输入列表缓存：开始识别时就画起来，不等识别；
-   *  识别、补对照数据、会话都用这同一份文档。 */
-  private originals: { inputs: readonly RecogInput[]; doc: Promise<OmrDocHandle>; pages: Promise<OriginalPage[]> } | null = null;
-  private prerenderOriginals(inputs: readonly RecogInput[]): NonNullable<OmrController["originals"]> {
-    const cur = this.originals;
-    if (cur && cur.inputs.length === inputs.length && cur.inputs.every((x, i) => x.bytes === inputs[i]!.bytes)) return cur;
-    this.releaseOriginals();
-    const doc = omrEngine().then((e) => e.open(inputs.map((f) => f.bytes)));
-    // 一页一页接着画（渲染与识别同一份文档，几页同时画只会排队）
-    const pages = doc.then((d) => {
-      let prev: Promise<unknown> = Promise.resolve();
-      return d.sizes.map((sz, i): OriginalPage => {
-        const rendered = prev.then(() => renderPageUrl(d, i, Math.min(ORIGINAL_MAX_SCALE, ORIGINAL_W / sz.w))).catch(() => null);
-        prev = rendered;
-        return { ...sz, rendered };
-      });
-    });
-    this.originals = { inputs: [...inputs], doc, pages };
-    return this.originals;
-  }
-
-  private releaseOriginals(): void {
-    const o = this.originals;
-    this.originals = null;
-    if (!o) return;
-    void o.pages.then((ps) => ps.forEach((p) => void p.rendered.then((r) => r && URL.revokeObjectURL(r.url)))).catch(() => undefined);
-    void o.doc.then((d) => d.close()).catch(() => undefined);
-  }
-
-  /** 还没有对照数据时（项目重开、正从原图补）并排面板先放的原图：不带框，按页序，画好一页换上一页（之前铺白纸）。 */
-  private async plainOriginalPages(): Promise<Element[]> {
-    const NS = "http://www.w3.org/2000/svg";
-    const pages = await this.prerenderOriginals(this.lastInputs).pages.catch(() => [] as OriginalPage[]);
-    return pages.map((pg) => {
-      const svg = document.createElementNS(NS, "svg");
-      svg.setAttribute("class", "omr-side-page");
-      svg.setAttribute("viewBox", `0 0 ${pg.w} ${pg.h}`);
-      void pg.rendered.then((r) => {
-        if (!r) return;
-        const img = document.createElementNS(NS, "image");
-        for (const [k, v] of [["x", 0], ["y", 0], ["width", pg.w], ["height", pg.h]] as const) img.setAttribute(k, String(v));
-        img.setAttribute("href", r.url);
-        img.setAttribute("preserveAspectRatio", "none");
-        svg.appendChild(img);
-      });
-      return svg;
-    });
-  }
-
-  /** 简谱：各张原图按识别时的拼法铺到位图 `bin` 上（Rust `RasterInk::load`：左对齐、上下接着、不留缝，整体过宽才统一缩）；
-   *  PDF 的转曲矢量页（Rust `stack`：各页整页按同一缩放渲出、同样拼起）也这样铺。位图取页里内嵌图的 PDF 底图框不住整页，
-   *  与整页拼图宽高比对不上（跳过的空白页同此），不铺；哪张没画出来也不画，为 null */
-  private async wholePageView(bin: Binary): Promise<PageView> {
-    const o = this.prerenderOriginals(this.lastInputs);
-    const d = await o.doc.catch(() => null);
-    if (!d || !d.sizes.length) return null;
-    const maxW = Math.max(...d.sizes.map((s) => s.w));
-    const sumH = d.sizes.reduce((n, s) => n + s.h, 0);
-    // 各页渲图取整，几页累下来差几个像素；差到 0.5% 就不是同一种拼法
-    if (d.pdf && Math.abs((bin.h / bin.w) / (sumH / maxW) - 1) > 0.005) return null;
-    const rendered = await Promise.all((await o.pages.catch(() => [] as OriginalPage[])).map((p) => p.rendered));
-    if (rendered.length !== d.sizes.length || rendered.some((r) => !r)) return null;
-    const sx = bin.w / maxW;
-    const sy = bin.h / sumH;
-    let y = 0;
-    const tiles = d.sizes.map((s, i): PageTile => {
-      const tl = { url: rendered[i]!.url, x: 0, y: y * sy, w: s.w * sx, h: s.h * sy };
-      y += s.h;
-      return tl;
-    });
-    return { x: 0, y: 0, w: bin.w, h: bin.h, tiles };
-  }
-
-  /** 并排原图各页的整页底图：整页渲染图按底图在页上的位置（Rust `staff_binary` 交来的）摆到底图坐标里。逐页一个 promise，画好一页先给一页；
-   *  取不到的页为 null（照旧画底图）。 */
-  private staffPageViews(res: StaffReviewResult): Promise<PageView>[] {
-    const o = this.prerenderOriginals(this.lastInputs);
-    return res.pages.map(async (p, i): Promise<PageView> => {
-      const bin = p.result.raster?.bin;
-      const place = this.rustPlace[i];
-      const dp = this.rustPages[i];
-      if (!bin || !place || dp === undefined) return null;
-      const r = await ((await o.pages.catch(() => [] as OriginalPage[]))[dp]?.rendered ?? Promise.resolve(null));
-      if (!r) return null;
-      const sx = bin.w / place.rect.w, sy = bin.h / place.rect.h;
-      const tile = { url: r.url, x: -place.rect.x * sx, y: -place.rect.y * sy, w: place.pageW * sx, h: place.pageH * sy };
-      return { ...tile, tiles: [tile] };
-    });
-  }
+  /** 原图与各页整页渲染图（按输入列表缓存，`omrside.ts`） */
+  private originals = new OriginalCache();
 
   /** 五线谱：模型和弦 id → 识别时写进 `<note id>` 的编号（按当前原文读，改过的谱也认得回来）。 */
   private async staffIds(doc: ScoreDoc | null): Promise<Map<ElementId, string>> {
