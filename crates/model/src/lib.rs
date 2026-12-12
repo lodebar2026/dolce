@@ -4,7 +4,8 @@
 //! ## 模块
 //!
 //! - **语义模型与 MusicXML**：[`doc`]（`ScoreDoc` 本体）、[`fromxml`]（MusicXML 读入）、[`toxml`]（唯一 MusicXML 写出端）、
-//!   [`xmlsurface`]（表层旁表，往返不丢）、[`xmlproject`] / [`jianpuproject`]（投影）、[`edit`]（编辑）。
+//!   [`xmlsurface`]（表层旁表，往返不丢）、[`xmlproject`] / [`jianpuproject`]（投影）、[`edit`]（编辑）；
+//!   格式无关的乐理口径 [`jppitch`]（简谱数字 ↔ 音高拼写）、[`tempo`]（`Q:` 速度读法）也在模型根，[`formats`] / [`play`] / [`view`] 往下引用，模型根不反向引用它们。
 //! - **源格式读写**（[`formats`]）：123 / ABC / jcx（[`formats::abc`]）、文本谱（[`formats::fanqie`]）、
 //!   `.jpwabc`（[`formats::jpw`]）、jianpu-ly（[`formats::jly`]）、MIDI 读入（[`formats::midi`]），格式能力与输出表（[`formats::capability`]、[`formats::targets`]）。
 //! - **试听与时间轴**（[`play`]）：演唱顺序展开、断句、时间轴与标准 MIDI 文件写出（[`play::midi::to_midi`]）。
@@ -68,6 +69,7 @@ pub mod helpers;
 pub mod innervoice;
 pub mod jianpu;
 pub mod jianpuproject;
+pub mod jppitch;
 pub mod keyshift;
 pub mod layouts;
 pub mod marknames;
@@ -81,6 +83,7 @@ pub mod staves;
 pub mod tabedit;
 pub mod tabproject;
 pub mod tabxml;
+pub mod tempo;
 pub mod timeaxis;
 pub mod transcribe;
 pub mod toxml;

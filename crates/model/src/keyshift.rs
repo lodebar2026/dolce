@@ -2,7 +2,7 @@
 
 use crate::doc::{Key, Song};
 use crate::base::js;
-use crate::play::jppitch::{key_name, key_name_to_fifth, whole_fifths};
+use crate::jppitch::{key_name, key_name_to_fifth, whole_fifths};
 
 /// 各级（1..7）相对主音的五度数
 const DEGREE_FIFTHS: [f64; 7] = [0.0, 2.0, 4.0, -1.0, 1.0, 3.0, 5.0];

@@ -35,7 +35,7 @@
 
 use crate::breaks::{apply_breaks, drop_empty_print, ApplyBreaksOptions, LineStart, MidMode, PageMode};
 use crate::deconames::{deco_key, notehead_of, rehearsal_of, tempo_of, tremolo_strokes};
-use crate::formats::abc::fields::{parse_tempo, parse_tempo_beat, TempoPart};
+use crate::tempo::{parse_tempo, parse_tempo_beat, TempoPart};
 use crate::doc::*;
 use crate::helpers::{clear_oids, distinct_numbers, inline_break_of};
 use crate::innervoice::layers_to_voices;

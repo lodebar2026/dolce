@@ -13,7 +13,7 @@ use dolce_model::harmony::stacked_harmony;
 use dolce_model::helpers::{empty_doc, IdGen};
 use dolce_model::metakeys::creator_of;
 use crate::sheet::jianpu::{JpNum, RecognizedScore, StaffRow, RHYTHM_DIGIT};
-use dolce_model::play::jppitch::jp_pitch;
+use dolce_model::jppitch::jp_pitch;
 use std::collections::{HashMap, HashSet};
 
 const Q: f64 = SIMPLE_DIVISIONS;

@@ -9,7 +9,7 @@ use crate::breaks::breaks_of;
 use crate::jianpu::top_note;
 use crate::xmlproject::is_xml_shaped;
 use crate::{BarLocation, Barline, Chord, Element, ElementId, MarkType, Measure, Note, ScoreDoc, Song};
-use crate::play::jppitch::key_name;
+use crate::jppitch::key_name;
 use crate::view::phrasedoc::divisions_of;
 use crate::view::phrasesong::{jp_alter_of_accidental, ChordOut, SeqItem};
 use crate::view::playdata::PlayData;

@@ -18,7 +18,7 @@ use crate::keyshift::{fifths_of_spelling, is_minor_key, key_fifths};
 use crate::timeaxis::axis_of_song;
 use crate::xmlproject::{has_tie_syntax, has_voice_overlay, is_xml_shaped, project_for_music_xml, ProjectOptions};
 use crate::{Element, ElementId, Part, PlayPass, ScoreDoc, Song, SourceFormat, Tempo};
-use crate::play::jppitch::{key_name_to_fifth, JpKeyState};
+use crate::jppitch::{key_name_to_fifth, JpKeyState};
 use crate::play::playorder::{
     play_order_by_verses, play_order_from_spec, play_order_of, section_play_order, sing_play_order, PlaySpecKind, RepeatSpecItem, SectionMark, TimePosition,
 };

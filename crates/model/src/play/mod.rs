@@ -14,7 +14,6 @@
 //! 坏输入（没有和弦的小节取时值、越界取小节）回 `Err`，门面（`src/score/play.ts`）照样抛出。
 
 pub mod applybreaks;
-pub mod jppitch;
 pub mod midi;
 pub mod phrase;
 pub mod phraseinput;

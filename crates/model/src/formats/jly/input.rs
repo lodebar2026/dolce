@@ -13,7 +13,7 @@ use crate::base::{js, Fraction};
 use crate::keyshift::fifths_of_spelling;
 use crate::marknames::{is_dynamic_name, term_text};
 use crate::{BarLocation, BreakKind, Element, MarkType as DocMarkType, Measure as DocMeasure, NoteType, RepeatDir, ScoreDoc, Song};
-use crate::play::jppitch::key_name_to_fifth;
+use crate::jppitch::key_name_to_fifth;
 use crate::view::ast::{BarlineType, LyricLine, Mark, MarkType, MusicElement, NoteElement, Sound};
 use crate::view::phrasesong::{dedup, digit_runs, edge_at, jp_alter_of, jp_alter_of_accidental, lines_of_voice, marks_at, next_syllables, takes_lyric, view_song, voice_numbers};
 use crate::view::playsong::{play_data_of_song, PlaySongOptions};

@@ -118,7 +118,7 @@ pub fn beat_char(num: f64, den: f64) -> &'static str {
 
 /// `Q:` 的值 `1/4=132` → 谱面上印的 `♩=132`；没有速度数字的（只有文字）返回 None
 pub fn tempo_text(q: &str) -> Option<String> {
-    use crate::formats::abc::fields::{parse_tempo, parse_tempo_beat, TempoPart};
+    use crate::tempo::{parse_tempo, parse_tempo_beat, TempoPart};
     let n = parse_tempo(q).into_iter().find_map(|p| match p {
         TempoPart::Num(n) if n > 0.0 => Some(n),
         _ => None,

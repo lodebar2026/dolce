@@ -21,7 +21,7 @@ use crate::edit::respell_measure;
 use crate::helpers::{empty_doc, empty_song, IdGen};
 use crate::jianpu::assign_degrees;
 use crate::*;
-use crate::play::jppitch::key_alter;
+use crate::jppitch::key_alter;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 

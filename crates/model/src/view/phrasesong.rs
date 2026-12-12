@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use crate::base::{js, Fraction};
 use crate::helpers::section_mark_of;
 use crate::{Accidental, BarLocation, ElementId, Part, ScoreDoc, Song};
-use crate::play::jppitch::{apply_jp_pitch, JpKeyState};
+use crate::jppitch::{apply_jp_pitch, JpKeyState};
 use crate::play::phraseinput::{PhraseChord, PhraseLyric, PhraseMeasure, PhraseNote, PhrasePart};
 use crate::play::timeline::{TimeSig, TimelineKey};
 use crate::play::PlayError;

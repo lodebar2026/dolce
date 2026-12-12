@@ -2,7 +2,7 @@
 //! 读：音名 + 面上的记号 → 实际音高（`resolve_abc_pitches`），度数再由 `assign_degrees` 从音高推。
 //! 写：简谱形状的来源（123 / 文本谱 / `.jpwabc`，只有度数）由 `with_abc_pitches` 在克隆上补实际音高、按 ABC 规则重定记号；
 //! MusicXML 来源的面上记号按读回的文字次序重定（`with_abc_accidentals`：`&` 后一段的同名音不被前一段的记号带偏）。
-//! 简谱的记号相对调号、按唱名延续（`jianpu::AccidentalCarry`），两边口径不同，换算只在这里；八度口径与 `play::jppitch` 同源，不另写一份。
+//! 简谱的记号相对调号、按唱名延续（`jianpu::AccidentalCarry`），两边口径不同，换算只在这里；八度口径与 `jppitch` 同源，不另写一份。
 
 use crate::base::js::num_to_string;
 use crate::edit::key_alter;

@@ -19,7 +19,7 @@ pub struct KeyName {
 
 /// 调号的五度数 → 调名（`MusicCommon.keys`）。
 pub fn key_name_of_fifths(fifths: f64) -> KeyName {
-    let s = dolce_model::play::jppitch::key_name(fifths).unwrap_or("C");
+    let s = dolce_model::jppitch::key_name(fifths).unwrap_or("C");
     key_name_of(s).unwrap_or(KeyName { letter: 'C', alter: 0 })
 }
 

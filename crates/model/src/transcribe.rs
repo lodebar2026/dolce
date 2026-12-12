@@ -110,7 +110,7 @@ fn spell_transcribed_midi(midi: f64, fifths: f64, sign: f64) -> Pitch {
     const SEMI: [f64; 7] = [0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0];
     for offset in [0.0, sign] {
         for (i, step) in STEPS.iter().enumerate() {
-            let alter = crate::play::jppitch::key_alter(i as f64, fifths) + offset;
+            let alter = crate::jppitch::key_alter(i as f64, fifths) + offset;
             if (SEMI[i] + alter + 12.0) % 12.0 != (midi % 12.0 + 12.0) % 12.0 {
                 continue;
             }

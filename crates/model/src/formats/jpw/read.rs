@@ -29,7 +29,7 @@ use crate::base::Msg;
 use crate::helpers::{breaks_after_to_start, empty_doc, empty_song, IdGen};
 use crate::metakeys::creator_type_of;
 use crate::*;
-use crate::play::jppitch::{self, base_pitch_of_key, key_name_to_fifth, JpKeyState};
+use crate::jppitch::{self, base_pitch_of_key, key_name_to_fifth, JpKeyState};
 use serde::Serialize;
 use std::collections::HashMap;
 

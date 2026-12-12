@@ -26,7 +26,7 @@ use crate::keyshift::{degree_of_key, song_fifths, tonic_spelling};
 use crate::marknames::{DYNAMIC_NAMES, TERMS};
 use crate::timeaxis::axis_of_song;
 use crate::*;
-use crate::play::jppitch::{key_alter, tonic_step, STEPS};
+use crate::jppitch::{key_alter, tonic_step, STEPS};
 use std::collections::{HashMap, HashSet};
 
 const INF: usize = usize::MAX;

@@ -25,7 +25,7 @@
 use crate::doc::*;
 use crate::harmony::harmony_to_text;
 use crate::base::js::{self, NumKey};
-use crate::play::jppitch::{jp_pitch, jp_tonic_octave_shift, key_alter, step_index, tonic_step, whole_fifths, STEPS};
+use crate::jppitch::{jp_pitch, jp_tonic_octave_shift, key_alter, step_index, tonic_step, whole_fifths, STEPS};
 use std::collections::HashMap;
 
 fn step_of(s: Option<&str>) -> Step {
