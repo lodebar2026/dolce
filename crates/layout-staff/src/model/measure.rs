@@ -182,7 +182,7 @@ impl<'d> StaffLayout<'d> {
     pub fn pm_new_upper_harmony(&mut self, host: HarmId, src: &'d DocHarmony) -> HarmId {
         let id = HarmId(self.harmonies.len());
         let mut hl = HarmonyLayout::new(self.harmonies[host.0].measure, src);
-        hl.offset = self.harmonies[host.0].offset.clone();
+        hl.offset = self.harmonies[host.0].offset;
         self.harmonies.push(hl);
         self.harmonies[host.0].upper = Some(id);
         id

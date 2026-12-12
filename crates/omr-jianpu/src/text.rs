@@ -1473,7 +1473,7 @@ fn stanzas(ink: &Ink, claims: &Claims, rows: &[RowFrame], notes: &mut [RowNotes]
         for (k, text) in place {
             let Some(&(ri, ni, _)) = base_syls.get(k) else { break };
             let num = &mut notes[ri].nums[ni];
-            if num.lyrics.len() <= v - 1 {
+            if num.lyrics.len() < v {
                 num.lyrics.resize(v, String::new());
             }
             num.lyrics[v - 1].push_str(&text);

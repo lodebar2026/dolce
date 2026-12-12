@@ -587,7 +587,7 @@ fn settle_high_dashes(rows: &mut [RowFrame]) {
     let rel = |r: &RowFrame, c: &Cell| ((c.y0 + c.y1) as f64 / 2.0 - r.band.top(c.cx())) / r.h();
     let dash_shape = |r: &RowFrame, c: &Cell| {
         let h = r.h();
-        c.kind == CellKind::Other && c.h() as f64 <= h * 0.3 && c.w() as f64 >= h * 0.28 && c.w() as f64 >= c.h() as f64 * DASH_FLAT && (0.0..=0.25).contains(&rel(r, c))
+        c.kind == CellKind::Other && c.h() <= h * 0.3 && c.w() >= h * 0.28 && c.w() >= c.h() * DASH_FLAT && (0.0..=0.25).contains(&rel(r, c))
     };
     let rels: Vec<f64> = rows.iter().flat_map(|r| r.cells.iter().filter(|c| dash_shape(r, c)).map(|c| rel(r, c))).collect();
     if rels.len() < HIGH_DASH_MIN {
@@ -607,7 +607,7 @@ fn settle_high_dashes(rows: &mut [RowFrame]) {
             if c.kind != CellKind::Other {
                 continue;
             }
-            let (cw, ch, q) = (c.w() as f64, c.h() as f64, rel_of(c));
+            let (cw, ch, q) = (c.w(), c.h(), rel_of(c));
             if ch <= h * 0.3 && cw >= h * 0.28 && cw >= ch * DASH_FLAT && (q - mid).abs() <= HIGH_DASH_SPREAD {
                 c.kind = CellKind::Dash;
             } else if cw <= h * 0.42 && ch <= h * 0.42 && cw >= h * 0.08 && ch >= h * 0.08 && cw <= ch * 1.6 && ch <= cw * 1.6 && (q - mid).abs() <= HIGH_DASH_SPREAD {

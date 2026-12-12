@@ -85,8 +85,8 @@ pub(super) fn merge(parts: Vec<Part>, pairs: &[usize], cross: &[super::spans::Cr
                         m.right = m.right.or(low.right);
                         m.repeat_end |= low.repeat_end;
                         m.repeat_start |= low.repeat_start;
-                        m.ending_start = m.ending_start.take().or(low.ending_start.clone());
-                        m.ending_stop = m.ending_stop.take().or(low.ending_stop.clone());
+                        m.ending_start = m.ending_start.take().or(low.ending_start);
+                        m.ending_stop = m.ending_stop.take().or(low.ending_stop);
                         m.multi_rest = low.multi_rest;
                     }
                     // 调号、拍号两谱表共用：上面那行没读出、下面那行读出了的取下面的（不然合成大谱表后丢了）
@@ -94,7 +94,7 @@ pub(super) fn merge(parts: Vec<Part>, pairs: &[usize], cross: &[super::spans::Cr
                     m.attrs.time = m.attrs.time.or(low.attrs.time);
                     // 下谱表自己读到的调号、拍号也记一份（写出端只取谱号；分谱合订切开时按谱表各自跟，见 `partbook::one_staff`）
                     if low.attrs.clef.is_some() || low.attrs.key.is_some() || low.attrs.time.is_some() {
-                        m.staff_attrs.push(Attrs { clef: low.attrs.clef, key: low.attrs.key, time: low.attrs.time, staff: 2, ..Attrs::default() });
+                        m.staff_attrs.push(Attrs { clef: low.attrs.clef, key: low.attrs.key, time: low.attrs.time, staff: 2 });
                     }
                     m.mid.extend(low.mid.into_iter().filter_map(|a| a.clef.map(|c| Attrs { clef: Some(c), staff: 2, ..Attrs::default() })));
                     m.events.extend(low.events.into_iter().map(|mut e| {

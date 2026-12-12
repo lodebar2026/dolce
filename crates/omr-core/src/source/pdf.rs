@@ -487,7 +487,7 @@ const PAGEOBJ_TEXT: c_int = 1;
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn obj_size(l: &Lib, obj: FPDF_PAGEOBJECT) -> Option<(f64, f64)> {
     let (mut x0, mut y0, mut x1, mut y1) = (0 as c_float, 0 as c_float, 0 as c_float, 0 as c_float);
-    (l.b.FPDFPageObj_GetBounds(obj, &mut x0, &mut y0, &mut x1, &mut y1) != 0).then(|| ((x1 - x0) as f64, (y1 - y0) as f64))
+    (l.b.FPDFPageObj_GetBounds(obj, &mut x0, &mut y0, &mut x1, &mut y1) != 0).then_some(((x1 - x0) as f64, (y1 - y0) as f64))
 }
 
 /// wasm 下直接调（见 `pdfium_wasm`）。

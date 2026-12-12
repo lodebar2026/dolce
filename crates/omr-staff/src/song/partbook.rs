@@ -158,7 +158,7 @@ fn one_staff(all: &[Measure], lo: usize, is_lower: impl Fn(usize) -> bool) -> Ve
         let start_low = step(low, m.staff_attrs.iter().find(|a| a.staff == 2));
         // 拍号拼接时是全曲一个现行值（只在变了时记、哪个槽位记都行），上下谱表合起来跟
         let time_start = m.attrs.time.or(m.staff_attrs.iter().find_map(|a| a.time)).or(time_now);
-        time_now = m.mid.iter().filter_map(|a| a.time).last().or(time_start);
+        time_now = m.mid.iter().filter_map(|a| a.time).next_back().or(time_start);
         up = m.mid.iter().filter(|a| a.staff <= 1).fold(start_up, |n, a| step(n, Some(a)));
         low = m.mid.iter().filter(|a| a.staff == 2).fold(start_low, |n, a| step(n, Some(a)));
         if i < lo {
@@ -228,7 +228,7 @@ fn carry_attrs(before: &[Measure], first: &mut Measure, grand: bool) {
         }
         for a in m.staff_attrs.iter().chain(m.mid.iter().filter(|a| a.staff == 2)) {
             if a.clef.is_some() {
-                lower = Some(a.clone());
+                lower = Some(*a);
             }
         }
     }

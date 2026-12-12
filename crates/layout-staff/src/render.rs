@@ -1135,7 +1135,7 @@ pub fn draw_harmony(score: &StaffLayout, container: &mut Node, data: PmId, sub_s
         }
         let mixed_offset_for_rest = if measure_rest && hl.offset.compare_to(&Fraction::int(0.0)) == 0 { 15.0 } else { 0.0 };
         // 双排和弦：上排与本条同一横坐标；只有上排的主和弦（空串）不画
-        for (k, y) in [(Some(h).filter(|_| !hl.blank()), hl.y), (hl.upper, hl.upper.map_or(0.0, |u| score[u].y))] {
+        for (k, y) in [((!hl.blank()).then_some(h), hl.y), (hl.upper, hl.upper.map_or(0.0, |u| score[u].y))] {
             let Some(k) = k else { continue };
             let segs = harmony_segs(score, k);
             let width = harmony_width(&segs, &word_font, &music_font, env);
