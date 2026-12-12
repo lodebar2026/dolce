@@ -158,6 +158,19 @@ fn size_key(size: f64) -> String {
     dolce_model::base::js::num_to_string(size)
 }
 
+/// 单张缓存表的条数上限：长时间开着的编辑器（网页 wasm 宿主、桌面排版线程）一直往里添，到这么多就整表清掉重来。
+/// 量字结果只取决于键，清掉只多量几次、不改输出；条数按「一本几百页的歌本量一遍也碰不到」取。
+const CACHE_CAP: usize = 1 << 18;
+
+/// 满了先清再插（见 [`CACHE_CAP`]）。
+fn cache_put<V>(map: &RefCell<HashMap<String, V>>, key: String, v: V) {
+    let mut m = map.borrow_mut();
+    if m.len() >= CACHE_CAP {
+        m.clear();
+    }
+    m.insert(key, v);
+}
+
 /// 一次排版的量字上下文：后端 + 按键缓存。
 pub struct MeasureCtx<'a> {
     backend: &'a dyn TextMeasurer,
@@ -207,7 +220,7 @@ impl<'a> MeasureCtx<'a> {
             None => None,
         };
         let m = m.unwrap_or_else(|| self.backend.glyph(text, family, size, weight, features, style));
-        self.text_cache.borrow_mut().insert(key, m);
+        cache_put(&self.text_cache, key, m);
         m
     }
 
@@ -230,7 +243,7 @@ impl<'a> MeasureCtx<'a> {
             return *r;
         }
         let r = self.backend.path_bounds(d);
-        self.path_cache.borrow_mut().insert(d.to_string(), r);
+        cache_put(&self.path_cache, d.to_string(), r);
         r
     }
 
@@ -244,7 +257,7 @@ impl<'a> MeasureCtx<'a> {
             Some((face, _)) => face.font_metrics(size),
             None => self.backend.font_metrics(family, size, weight, style),
         };
-        self.metrics_cache.borrow_mut().insert(key, m);
+        cache_put(&self.metrics_cache, key, m);
         m
     }
 
@@ -267,7 +280,7 @@ impl<'a> MeasureCtx<'a> {
         let on = self.glyph_text(sample, family, size, Weight::Normal, &[feature.to_string()], FontStyle::Normal).width;
         let off = self.glyph_text(sample, family, size, Weight::Normal, &[], FontStyle::Normal).width;
         let res = (on - off).abs() > 0.01;
-        self.feature_cache.borrow_mut().insert(key, res);
+        cache_put(&self.feature_cache, key, res);
         res
     }
 

@@ -22,6 +22,10 @@ use tauri::Manager;
 /// 原生缓存的表层份数（按最近用到的淘汰）
 const SURFACE_KEEP: usize = 8;
 
+/// 排好的结果最多留几份：正常由 TS 侧用完调 `layout_free` 放掉；漏放的（异常路径）到这么多就按句柄从旧到新淘汰，
+/// 不让开着的编辑器一直攒。编辑器同时拿着的结果远少于此。
+const LAID_KEEP: usize = 64;
+
 struct Host {
     mc: MeasureCtx<'static>,
     meta: MetaData,
@@ -138,6 +142,10 @@ pub async fn layout_run(kind: String, doc: String, surface: u32, req: String) ->
         let id = host.next;
         let body = json!({ "id": id, "info": laid.info(), "svgs": svgs, "hits": hits });
         host.laid.insert(id, laid);
+        while host.laid.len() > LAID_KEEP {
+            let Some(&old) = host.laid.keys().min() else { break };
+            host.laid.remove(&old);
+        }
         Ok(Response::new(serde_json::to_vec(&body).map_err(|e| e.to_string())?))
     })
     .await

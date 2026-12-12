@@ -82,6 +82,7 @@ fn host() -> Result<&'static Host, JsValue> {
 }
 
 /// 设排版宿主：量字适配器与 SMuFL 元数据（`bravura_metadata.json` 原文；空串 = 没有，用到 SMuFL 盒的记号时报错）。
+/// 每设一次漏掉上一份宿主（`'static` 引用换 panic 安全，见 `HOST`）：只在开机与换量字后端时调，次数有界，不值得为它上引用计数。
 #[wasm_bindgen(js_name = setLayoutHost)]
 pub fn set_layout_host(measure: JsMeasure, smufl: &str) -> Result<(), JsValue> {
     let meta = if smufl.is_empty() { None } else { Some(MetaData::from_json(smufl).map_err(|e| crate::js_sys_error(&format!("SMuFL 元数据：{e}")))?) };

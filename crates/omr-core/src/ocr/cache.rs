@@ -25,6 +25,10 @@ pub fn content_key(tag: &str, g: &Gray, extra: &str) -> String {
     format!("{tag}{}x{}-{h:016x}{extra}", g.w, g.h)
 }
 
+/// 纯内存缓存（网页 wasm 的全局 OCR、桌面版）的条数上限：开着的进程一直认谱会一直添，到这么多就整表清掉重来。
+/// 一页的条目远少于此，分轮预取刚填进去的条目被清掉也只是下一轮再认一次。落盘的缓存（回归用）不设上限。
+const MEMORY_CAP: usize = 1 << 16;
+
 /// 一份缓存（一个 JSON 文件）。多线程共用，`save` 时整份写回（先写临时文件再改名）。
 pub struct OcrCache {
     path: Option<PathBuf>,
@@ -49,6 +53,9 @@ impl OcrCache {
 
     pub fn put<T: Serialize>(&self, key: String, v: &T) {
         if let (Ok(mut m), Ok(val)) = (self.map.lock(), serde_json::to_value(v)) {
+            if self.path.is_none() && m.len() >= MEMORY_CAP {
+                m.clear();
+            }
             m.insert(key, val);
             if let Ok(mut d) = self.dirty.lock() {
                 *d = true;
