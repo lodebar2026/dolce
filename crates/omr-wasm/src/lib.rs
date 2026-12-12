@@ -131,7 +131,7 @@ fn with_hook<R>(progress: &js_sys::Function, f: impl FnOnce(&Hook) -> R) -> R {
 #[wasm_bindgen]
 pub fn ocr_exec(job: &[u8]) -> Result<String, JsError> {
     let reqs = decode_reqs(job).ok_or_else(|| err("OCR 活的字节坏了".into()))?;
-    let o = ocr().map_err(err)?.ocr.as_ref().ok_or_else(|| err("没有 OCR".into()))?;
+    let o = ocr().map_err(err)?.ocr().ok_or_else(|| err("没有 OCR".into()))?;
     serde_json::to_string(&exec(o, &reqs).map_err(err)?).map_err(|e| err(e.to_string()))
 }
 
@@ -147,7 +147,7 @@ pub fn ocr_put(results: &str) -> Result<(), JsError> {
 #[wasm_bindgen]
 pub fn ocr_read_line(gray: &[u8], w: usize, h: usize) -> Result<String, JsError> {
     let g = probe_gray(gray, w, h)?;
-    let o = ocr().map_err(err)?.ocr.as_ref().ok_or_else(|| err("没有 OCR".into()))?;
+    let o = ocr().map_err(err)?.ocr().ok_or_else(|| err("没有 OCR".into()))?;
     let r = o.read_lines(std::slice::from_ref(&g)).map_err(err)?;
     Ok(r.first().map(|r| r.iter().map(|c| c.ch.as_str()).collect()).unwrap_or_default())
 }
@@ -156,7 +156,7 @@ pub fn ocr_read_line(gray: &[u8], w: usize, h: usize) -> Result<String, JsError>
 #[wasm_bindgen]
 pub fn ocr_detect(gray: &[u8], w: usize, h: usize) -> Result<usize, JsError> {
     let g = probe_gray(gray, w, h)?;
-    let o = ocr().map_err(err)?.ocr.as_ref().ok_or_else(|| err("没有 OCR".into()))?;
+    let o = ocr().map_err(err)?.ocr().ok_or_else(|| err("没有 OCR".into()))?;
     Ok(o.detect(&g, Rect::new(0.0, 0.0, w as f64, h as f64)).map_err(err)?.len())
 }
 

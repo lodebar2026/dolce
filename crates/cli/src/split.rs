@@ -128,7 +128,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let ocr = open_ocr(cache.as_deref(), false)?;
     let scan_tick = ticker("扫描");
     let plan = plan_book(&src, &ocr, &PlanOptions { toc_pages, on_progress: Some(&scan_tick) });
-    ocr.cache.save()?;
+    ocr.cache().save()?;
     let plan = plan?;
     let names = song_file_names(&plan.songs);
     let rep = check_against_toc(&plan, &names, &|i| src.name(i));
@@ -141,7 +141,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         write_songs(&src, &plan.layouts, &names, out, &WriteOpts { quality: o.quality as u8, dpi: o.dpi, on_progress: Some(&write_tick) })?;
         if o.recognize {
             (rec_ok, rec_failed) = recognize_songs(&src, &plan, &names, out, &ocr, o.format);
-            ocr.cache.save()?;
+            ocr.cache().save()?;
             let mut l = vec![format!("识别（{}，取原书矢量）：成功 {rec_ok} 首{}", o.format.id(), if rec_failed.is_empty() { " ✓".to_string() } else { format!("，失败 {} 首", rec_failed.len()) })];
             l.extend(rec_failed.iter().map(|(n, r)| format!("  {n}：{r}")));
             rec_text = l.join("\n") + "\n";

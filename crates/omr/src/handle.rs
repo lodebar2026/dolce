@@ -127,7 +127,7 @@ impl Handle {
         };
         let h = Hook { on: Some(&fwd), cancel: hook.cancel };
         ocr.rounds(
-            || self.recognize(ocr, opts, &h),
+            |o| self.recognize(o, opts, &h),
             |o, reqs| {
                 if hook.cancelled() {
                     return Err(CANCELLED.into());
@@ -139,9 +139,7 @@ impl Handle {
 
     /// 分轮预取的一轮（网页版：推理分给几个 Worker，由页面驱动各轮）：缺 OCR 回 `Err(请求)`，不缺回识别结果。
     pub fn recognize_round(&self, ocr: &CachedOcr, opts: &Opts, hook: &Hook) -> Result<Result<Value, Vec<OcrReq>>, String> {
-        ocr.begin_defer();
-        let r = self.recognize(ocr, opts, hook);
-        let reqs = ocr.end_defer();
+        let (r, reqs) = ocr.with_defer(|o| self.recognize(o, opts, hook));
         if !reqs.is_empty() && !hook.cancelled() {
             return Ok(Err(reqs));
         }

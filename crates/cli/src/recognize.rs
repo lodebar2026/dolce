@@ -87,7 +87,7 @@ fn one_staff(file: &str, out: &str) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let srcs = sources(Path::new(file))?;
     let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(&ocr))).collect();
-    ocr.cache.save()?;
+    ocr.cache().save()?;
     if pages.is_empty() {
         return Err("没有找到谱表".into());
     }
@@ -135,7 +135,7 @@ pub fn one(args: &[String]) -> Result<(), String> {
             dolce_omr_jianpu::recognize(&srcs, &ocr)?
         }
     };
-    ocr.cache.save()?;
+    ocr.cache().save()?;
     let rows = score.rows.len();
     let notes: usize = score.rows.iter().map(|r| r.nums.len()).sum();
     let bars: usize = score.rows.iter().map(|r| r.barline_xs.len()).sum();
@@ -166,7 +166,7 @@ pub fn session(args: &[String]) -> Result<(), String> {
     let ocr = open_ocr(Some(&crate::omr_data("ocr-cache/session.json")), true)?;
     let srcs = sources(Path::new(file))?;
     let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(&ocr))).collect();
-    ocr.cache.save()?;
+    ocr.cache().save()?;
     if pages.is_empty() {
         return Err("没有找到谱表".into());
     }

@@ -95,7 +95,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
             r.err().map(|e| (s.key.clone(), e))
         })
         .collect();
-    ocr.cache.save()?;
+    ocr.cache().save()?;
     println!("识别 {:.1} s，失败 {} 首", t0.elapsed().as_secs_f64(), fails.len());
     for (k, e) in fails.iter().take(5) {
         println!("  ✗ {k}：{e}");

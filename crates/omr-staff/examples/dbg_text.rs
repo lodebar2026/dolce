@@ -37,6 +37,6 @@ fn main() {
         for c in &page.text.credits {
             println!("  页眉 {:?} {:?} {:.1}pt：{}", c.kind, c.justify, c.size, c.text);
         }
-        println!("  文字 {} ms，OCR {} 条", t.elapsed().as_millis(), ocr.cache.len());
+        println!("  文字 {} ms，OCR {} 条", t.elapsed().as_millis(), ocr.cache().len());
     });
 }

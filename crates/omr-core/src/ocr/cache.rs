@@ -217,16 +217,41 @@ pub const DEFERRED: &str = "OCR 待批量推理";
 const MAX_ROUNDS: usize = 40;
 
 /// OCR + 缓存：先查缓存，未命中再推理并记下；没有模型（只读缓存）时未命中报错。
+///
+/// 模型与缓存经 `Arc` 共享；攒请求的状态（`pending`）每份各一：分轮预取（[`CachedOcr::rounds`]、
+/// [`CachedOcr::with_defer`]）都先 [`CachedOcr::fork`] 出一份再攒，同一进程里几份文档同时识别、或识别中途框选重认，
+/// 互不清掉对方攒的请求（原先挂在共享的一份上，后开始的 `begin_defer` 会把先开始的那份攒的请求清掉，结果悄悄带着 [`DEFERRED`] 失败）。
 pub struct CachedOcr {
-    pub ocr: Option<Ocr>,
-    pub cache: OcrCache,
+    shared: std::sync::Arc<(Option<Ocr>, OcrCache)>,
     /// 攒请求中（分轮预取的一轮里）：未命中记在这里、回 [`DEFERRED`]
     pending: Mutex<Option<Vec<OcrReq>>>,
 }
 
 impl CachedOcr {
     pub fn new(ocr: Option<Ocr>, cache: OcrCache) -> Self {
-        CachedOcr { ocr, cache, pending: Mutex::new(None) }
+        CachedOcr { shared: std::sync::Arc::new((ocr, cache)), pending: Mutex::new(None) }
+    }
+
+    /// 模型（只读缓存的回归没有）。
+    pub fn ocr(&self) -> Option<&Ocr> {
+        self.shared.0.as_ref()
+    }
+
+    pub fn cache(&self) -> &OcrCache {
+        &self.shared.1
+    }
+
+    /// 同一套模型与缓存、自己一份攒请求状态（不在攒）。
+    pub fn fork(&self) -> CachedOcr {
+        CachedOcr { shared: self.shared.clone(), pending: Mutex::new(None) }
+    }
+
+    /// 攒请求跑一趟 `f`（在分叉出的一份上）：回 `f` 的结果与这一趟缺的请求（按主键去重）。
+    pub fn with_defer<R>(&self, f: impl FnOnce(&CachedOcr) -> R) -> (R, Vec<OcrReq>) {
+        let o = self.fork();
+        o.begin_defer();
+        let r = f(&o);
+        (r, o.end_defer())
     }
 
     /// 未命中：攒请求中就记下回 [`DEFERRED`]；否则就地推理写进缓存。
@@ -237,23 +262,23 @@ impl CachedOcr {
                 return Err(DEFERRED.into());
             }
         }
-        let ocr = self.ocr.as_ref().ok_or_else(|| format!("OCR 缓存未命中（{}），且没有加载模型", req.key()))?;
+        let ocr = self.ocr().ok_or_else(|| format!("OCR 缓存未命中（{}），且没有加载模型", req.key()))?;
         self.put_all(exec(ocr, std::slice::from_ref(&req))?);
         Ok(())
     }
 
     fn through<T: DeserializeOwned>(&self, key: String, req: impl FnOnce() -> OcrReq) -> Result<T, String> {
-        if let Some(v) = self.cache.get(&key) {
+        if let Some(v) = self.cache().get(&key) {
             return Ok(v);
         }
         self.miss(req())?;
-        self.cache.get(&key).ok_or_else(|| format!("OCR 结果没写进缓存（{key}）"))
+        self.cache().get(&key).ok_or_else(|| format!("OCR 结果没写进缓存（{key}）"))
     }
 
     /// 推理结果写进缓存。
     pub fn put_all(&self, got: Vec<(String, serde_json::Value)>) {
         for (k, v) in got {
-            self.cache.put(k, &v);
+            self.cache().put(k, &v);
         }
     }
 
@@ -264,11 +289,11 @@ impl CachedOcr {
     /// 同一条的贪心解码与逐字前 `k` 名（两样都缺时只推理一次）。
     pub fn read_line_ranked(&self, strip: &Gray, k: usize) -> Result<(Vec<CharPos>, Vec<RankedChar>), String> {
         let (lk, rk) = (content_key("L", strip, ""), content_key("R", strip, &format!("k{k}")));
-        if let (Some(l), Some(r)) = (self.cache.get(&lk), self.cache.get(&rk)) {
+        if let (Some(l), Some(r)) = (self.cache().get(&lk), self.cache().get(&rk)) {
             return Ok((l, r));
         }
         self.miss(OcrReq::LineRank(strip.clone(), k))?;
-        Ok((self.cache.get(&lk).ok_or("OCR 结果没写进缓存")?, self.cache.get(&rk).ok_or("OCR 结果没写进缓存")?))
+        Ok((self.cache().get(&lk).ok_or("OCR 结果没写进缓存")?, self.cache().get(&rk).ok_or("OCR 结果没写进缓存")?))
     }
 
     pub fn read_cell(&self, cell: &Gray) -> Result<String, String> {
@@ -278,7 +303,7 @@ impl CachedOcr {
     /// 数字格批量：命中的直接取，未命中的一批送检。
     pub fn read_cells(&self, cells: &[Gray]) -> Result<Vec<String>, String> {
         let keys: Vec<String> = cells.iter().map(|c| content_key("D", c, "")).collect();
-        let mut out: Vec<Option<String>> = keys.iter().map(|k| self.cache.get(k)).collect();
+        let mut out: Vec<Option<String>> = keys.iter().map(|k| self.cache().get(k)).collect();
         let miss: Vec<usize> = (0..cells.len()).filter(|&i| out[i].is_none()).collect();
         if !miss.is_empty() {
             let reqs: Vec<OcrReq> = miss.iter().map(|&i| OcrReq::Cell(cells[i].clone())).collect();
@@ -288,10 +313,10 @@ impl CachedOcr {
                     return Err(DEFERRED.into());
                 }
             }
-            let ocr = self.ocr.as_ref().ok_or_else(|| format!("OCR 缓存未命中 {} 格，且没有加载模型", miss.len()))?;
+            let ocr = self.ocr().ok_or_else(|| format!("OCR 缓存未命中 {} 格，且没有加载模型", miss.len()))?;
             self.put_all(exec(ocr, &reqs)?);
             for &i in &miss {
-                out[i] = self.cache.get(&keys[i]);
+                out[i] = self.cache().get(&keys[i]);
             }
         }
         Ok(out.into_iter().map(Option::unwrap_or_default).collect())
@@ -325,15 +350,15 @@ impl CachedOcr {
         }
     }
 
-    /// 开始攒请求：此后未命中不推理，记下来回 [`DEFERRED`]。
-    pub fn begin_defer(&self) {
+    /// 开始攒请求：此后未命中不推理，记下来回 [`DEFERRED`]。外面用 [`CachedOcr::with_defer`]。
+    fn begin_defer(&self) {
         if let Ok(mut p) = self.pending.lock() {
             *p = Some(Vec::new());
         }
     }
 
     /// 停止攒请求，交出攒下的（按主键去重）。
-    pub fn end_defer(&self) -> Vec<OcrReq> {
+    fn end_defer(&self) -> Vec<OcrReq> {
         let v = self.pending.lock().ok().and_then(|mut p| p.take()).unwrap_or_default();
         let mut seen = std::collections::HashSet::new();
         v.into_iter().filter(|r| seen.insert(r.key())).collect()
@@ -347,17 +372,15 @@ impl CachedOcr {
     /// 试过、不留的提速（都拿精度换速度，或者根本不快）：文本条张量宽按内容宽、不补到 320（回归退步）；常规宽文本条几条并一个张量推理
     /// （各配置都更慢）；和弦带各段压掉段间空当拼成一条读（孤立短段读丢、CTC 字位不准使和弦挂错音，也不快）；带候选的歌词条按几档宽定形、
     /// 拿不准再补 320 重读（原先顺手命中的 320 读数得重推、多等一轮，几乎不快）；全部补窄（短条整行丢、`G7` 读成 `G70`）。
-    pub fn rounds<R>(&self, mut f: impl FnMut() -> R, mut fill: impl FnMut(&CachedOcr, Vec<OcrReq>) -> Result<(), String>) -> R {
+    pub fn rounds<R>(&self, mut f: impl FnMut(&CachedOcr) -> R, mut fill: impl FnMut(&CachedOcr, Vec<OcrReq>) -> Result<(), String>) -> R {
         // `OMR_OCR_SEQ`：不分轮、逐条推理（对照用）
-        if self.ocr.is_none() || std::env::var("OMR_OCR_SEQ").is_ok() {
-            return f();
+        if self.ocr().is_none() || std::env::var("OMR_OCR_SEQ").is_ok() {
+            return f(self);
         }
         let dbg = std::env::var("OMR_OCR_ROUNDS").is_ok();
         for i in 0..MAX_ROUNDS {
             let t0 = std::time::Instant::now();
-            self.begin_defer();
-            let r = f();
-            let reqs = self.end_defer();
+            let (r, reqs) = self.with_defer(&mut f);
             let t1 = std::time::Instant::now();
             if reqs.is_empty() {
                 if dbg {
@@ -374,12 +397,12 @@ impl CachedOcr {
                 break;
             }
         }
-        f()
+        f(self)
     }
 
     /// 本机推理一批请求：分给 `threads` 个线程（各后端自己管会话池），结果写进缓存。
     pub fn fill_local(&self, reqs: Vec<OcrReq>, threads: usize) -> Result<(), String> {
-        let ocr = self.ocr.as_ref().ok_or("没有加载模型")?;
+        let ocr = self.ocr().ok_or("没有加载模型")?;
         let jobs = jobs(reqs);
         #[cfg(not(target_arch = "wasm32"))]
         if threads > 1 && jobs.len() > 1 {
@@ -456,7 +479,26 @@ mod tests {
         assert_ne!(content_key("L", &a, ""), content_key("L", &b, ""));
         let c = CachedOcr::new(None, OcrCache::memory());
         assert!(c.read_line(&a).is_err());
-        c.cache.put(content_key("L", &a, ""), &vec![CharPos { ch: "主".into(), x0: 0.1, x1: 0.4 }]);
+        c.cache().put(content_key("L", &a, ""), &vec![CharPos { ch: "主".into(), x0: 0.1, x1: 0.4 }]);
         assert_eq!(c.read_line(&a).unwrap()[0].ch, "主");
+    }
+
+    /// 两趟攒请求交错进行（两份文档同时识别）：各攒各的，后开始的不清掉先开始的；缓存两边共享。
+    #[test]
+    fn defer_is_per_call() {
+        let (a, b) = (Gray::new(3, 2, 255), Gray::new(4, 2, 255));
+        let c = CachedOcr::new(None, OcrCache::memory());
+        let (((_, inner), ()), outer) = c.with_defer(|x| {
+            assert_eq!(x.read_line(&a).unwrap_err(), DEFERRED);
+            let r = c.with_defer(|y| y.read_line(&b).unwrap_err());
+            assert!(x.stalled());
+            (r, ())
+        });
+        assert_eq!(inner.len(), 1);
+        assert_eq!(outer.len(), 1);
+        assert_ne!(inner[0].key(), outer[0].key());
+        assert!(!c.stalled());
+        c.fork().cache().put(content_key("L", &a, ""), &Vec::<CharPos>::new());
+        assert!(c.read_line(&a).is_ok());
     }
 }
