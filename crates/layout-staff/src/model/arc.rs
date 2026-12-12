@@ -288,8 +288,11 @@ impl<'d> StaffLayout<'d> {
         let chl = if has_prev { None } else { Some(self.slur_start_chord(slur)) };
         let chr = if has_next { None } else { Some(self.slur_end_chord(slur)) };
 
-        // 两端都不在本系统（跨三个以上系统的长弧，本系统是中段）：没有本系统的音可定记法与高低，中段不画（原先 expect panic）
-        let ref_ch = chl.or(chr)?;
+        // 两端都不在本系统（跨三个以上系统的长弧，本系统是中段）：记法、声部照起音那个和弦；高低拿两端的音估
+        // （端点坐标相对本系统，横向下面一律改成本系统数据区两头），跨度里本系统的音照常当障碍把整条推开
+        let middle = chl.is_none() && chr.is_none();
+        let ref_ch = chl.or(chr).unwrap_or_else(|| self.slur_start_chord(slur));
+        let (pos_l, pos_r) = if middle { (Some(self.slur_start_chord(slur)), Some(self.slur_end_chord(slur))) } else { (chl, chr) };
         let mut nota = self.note_part_staff(self[ref_ch].notes[0]).get_notation(&self.chord_tick(ref_ch));
         if let Some(f) = force_nota {
             nota = f;
@@ -304,7 +307,7 @@ impl<'d> StaffLayout<'d> {
         if nota == Notation::JianPu {
             above = true; // 简谱层 slur 一律朝上（render.cpp::drawSlur）
             // 简谱弧跨系统两截都画：起头那一系统画到系统末、收尾那一系统从系统开头起弧（敞口那端在下面补）
-            let (pl, pr) = self.slur_tied_pos_for_jp(chl, chr);
+            let (pl, pr) = self.slur_tied_pos_for_jp(pos_l, pos_r);
             plx = pl.x;
             ply = pl.y;
             prx = pr.x;
@@ -345,7 +348,7 @@ impl<'d> StaffLayout<'d> {
             ply += shift;
             pry += shift;
         } else {
-            let (pl, pr) = self.slur_tied_pos(chl, chr, above);
+            let (pl, pr) = self.slur_tied_pos(pos_l, pos_r, above);
             plx = pl.x;
             ply = pl.y;
             prx = pr.x;

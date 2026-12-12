@@ -6,8 +6,9 @@ use dolce_omr_core::source::{ContentOpts, PdfDoc};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// 仓库外的开发目录：同 `dolce` 命令行，环境变量 `DOLCE_DEV_ROOT`，缺省与本检出同级的 `dev`。
 pub fn dev() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../dev"))
+    std::env::var_os("DOLCE_DEV_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../dev")))
 }
 
 /// 只取标准档（不按谱表调整）：对比成像策略用。
