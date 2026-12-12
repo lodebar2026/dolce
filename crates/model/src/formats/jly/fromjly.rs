@@ -1283,116 +1283,114 @@ impl St {
     }
 }
 
-/// jianpu-ly 文本 → `ScoreDoc`（带位置信息与诊断）
-pub fn parse_jly(text: &str) -> JlyParse {
-    let mut doc = empty_doc(SourceFormat::Jly);
-    doc.songs.push(empty_song());
-    doc.songs[0].parts.push(Part { id: "P1".into(), ..Default::default() });
-    let mut st = St {
-        loss: JlyLosses::new(),
-        unknown: vec![],
-        doc,
-        ids: IdGen::new(),
-        cur: false,
-        prev_chord: None,
-        open_tuplet: None,
-        pending_tie: false,
-        auto_verse: 0.0,
-        percent_stack: vec![],
-        percent_ranges: vec![],
-        pending_break: None,
-        chord_tokens: vec![],
-        repeats: vec![],
-        slots: vec![],
-        melisma_open: 0,
-        pending_melisma: 0,
-        open_slurs: vec![],
-        verses: vec![],
-    };
+/// 一行在原文里的位置：行号、行首偏移、缩进；`at(col, len)` 给行内（去掉缩进后）一段的位置。
+#[derive(Clone, Copy)]
+struct LineAt {
+    line: u32,
+    offset: u32,
+    indent: u32,
+}
 
-    let mut line_no: u32 = 0;
-    let mut line_offset: u32 = 0;
-    let rows = split_rows(&u16s::enc(text));
-    let mut li = 0;
-    while li < rows.len() {
-        let Row { raw, sep } = &rows[li];
-        let lead = raw.iter().take_while(|&&u| u16s::space(u)).count();
-        let trail = raw[lead..].iter().rev().take_while(|&&u| u16s::space(u)).count();
-        let indent = lead as u32;
-        let line16 = &raw[lead..raw.len() - trail];
-        let (ln, lo) = (line_no, line_offset);
-        let span_of = move |col: usize, len: usize| SourceSpan { line: ln, column: indent + col as u32, offset: lo + indent + col as u32, length: len as u32 };
-        let advance_by = (raw.len() + sep.len()) as u32;
-        let line = u16s::text(line16);
+impl LineAt {
+    fn at(self, col: usize, len: usize) -> SourceSpan {
+        SourceSpan { line: self.line, column: self.indent + col as u32, offset: self.offset + self.indent + col as u32, length: len as u32 }
+    }
+}
 
-        if line.is_empty() || line.starts_with('%') {
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+/// 逐行读的游标：第几行（`rows` 下标）、行号、偏移。
+struct Cursor {
+    li: usize,
+    line_no: u32,
+    line_offset: u32,
+}
+
+impl Cursor {
+    /// `L:` / `chords=` 之后正文为空时，正文写在后面几行、以空行（或注释行）结束：收进来，游标停在最后一行上
+    fn continuation(&mut self, rows: &[Row]) -> String {
+        let mut parts: Vec<String> = vec![];
+        while self.li + 1 < rows.len() {
+            let nxt = &rows[self.li + 1];
+            let s = u16s::text(&nxt.raw);
+            let t = js::trim(&s);
+            if t.is_empty() || t.starts_with('%') {
+                break;
+            }
+            parts.push(t.into());
+            self.li += 1;
+            self.line_no += 1;
+            self.line_offset += (nxt.raw.len() + nxt.sep.len()) as u32;
         }
+        parts.join(" ")
+    }
+}
 
-        // 歌词行（`^([LH]):\s*(.*)$`）。正文可以 `L:` 之后换行分几行写、以空行结束
-        let lyric = (line.starts_with("L:") || line.starts_with("H:")).then(|| skip_space(&line[2..])).filter(|b| no_lt(b));
-        if let Some(body0) = lyric {
-            let han = line.starts_with('H');
-            let head = span_of(indent as usize, line16.len());
-            let mut body = body0.to_string();
-            if body.is_empty() {
-                let mut parts: Vec<String> = vec![];
-                while li + 1 < rows.len() {
-                    let nxt = &rows[li + 1];
-                    let s = u16s::text(&nxt.raw);
-                    let t = js::trim(&s);
-                    if t.is_empty() || t.starts_with('%') {
-                        break;
-                    }
-                    parts.push(t.into());
-                    li += 1;
-                    line_no += 1;
-                    line_offset += (nxt.raw.len() + nxt.sep.len()) as u32;
-                }
-                body = parts.join(" ");
-            }
-            // `^(\d+)\.\s*(.*)$`：写了段号
-            let verse_head = {
-                let b = body.as_bytes();
-                let e = digits_end(b, 0);
-                (e > 0 && b.get(e) == Some(&b'.')).then(|| (body[..e].to_string(), skip_space(&body[e + 1..]).to_string())).filter(|(_, rest)| no_lt(rest))
-            };
-            let verse = match verse_head {
-                Some((v, rest)) => {
-                    body = rest;
-                    st.auto_verse = js::max(st.auto_verse, js::number(&v));
-                    v
-                }
-                None => {
-                    st.auto_verse += 1.0;
-                    js::num_to_string(st.auto_verse)
-                }
-            };
-            let key = format!("{verse}{}", if han { "H" } else { "L" });
-            let syls = syllables_of(&body, han);
-            if !han && syls.iter().flatten().any(|s| s.text.chars().filter(|c| ('\u{3400}'..='\u{9fff}').contains(c)).count() > 1) {
-                st.loss.add(Msg::new("diag.jly.hanInL"), &body, Some(head));
-            }
-            match st.verses.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, v)) => v.syllables.extend(syls),
-                None => st.verses.push((key, VerseSlot { syllables: syls, span: head })),
-            }
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+impl St {
+    fn new() -> St {
+        let mut doc = empty_doc(SourceFormat::Jly);
+        doc.songs.push(empty_song());
+        doc.songs[0].parts.push(Part { id: "P1".into(), ..Default::default() });
+        St {
+            loss: JlyLosses::new(),
+            unknown: vec![],
+            doc,
+            ids: IdGen::new(),
+            cur: false,
+            prev_chord: None,
+            open_tuplet: None,
+            pending_tie: false,
+            auto_verse: 0.0,
+            percent_stack: vec![],
+            percent_ranges: vec![],
+            pending_break: None,
+            chord_tokens: vec![],
+            repeats: vec![],
+            slots: vec![],
+            melisma_open: 0,
+            pending_melisma: 0,
+            open_slurs: vec![],
+            verses: vec![],
         }
+    }
 
+    /// 歌词行 `L:` / `H:`（`H` 按汉字逐字切）：段号写了就用、没写按出现次序自动编；同一段分几行写的接在后面
+    fn lyric_line(&mut self, han: bool, mut body: String, head: SourceSpan) {
+        // `^(\d+)\.\s*(.*)$`：写了段号
+        let verse_head = {
+            let b = body.as_bytes();
+            let e = digits_end(b, 0);
+            (e > 0 && b.get(e) == Some(&b'.')).then(|| (body[..e].to_string(), skip_space(&body[e + 1..]).to_string())).filter(|(_, rest)| no_lt(rest))
+        };
+        let verse = match verse_head {
+            Some((v, rest)) => {
+                body = rest;
+                self.auto_verse = js::max(self.auto_verse, js::number(&v));
+                v
+            }
+            None => {
+                self.auto_verse += 1.0;
+                js::num_to_string(self.auto_verse)
+            }
+        };
+        let key = format!("{verse}{}", if han { "H" } else { "L" });
+        let syls = syllables_of(&body, han);
+        if !han && syls.iter().flatten().any(|s| s.text.chars().filter(|c| ('\u{3400}'..='\u{9fff}').contains(c)).count() > 1) {
+            self.loss.add(Msg::new("diag.jly.hanInL"), &body, Some(head));
+        }
+        match self.verses.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, v)) => v.syllables.extend(syls),
+            None => self.verses.push((key, VerseSlot { syllables: syls, span: head })),
+        }
+    }
+
+    /// 页头字段、拍号行、调号行、速度行；是这几种就读进来回 true
+    fn meta_line(&mut self, line: &str, whole: SourceSpan) -> bool {
         // 页头字段（`chords=` 长得也像，先排除）
         let is_chord_row = line.get(..6).is_some_and(|h| h.eq_ignore_ascii_case("chords")) && skip_space(&line[6..]).starts_with('=');
-        let head = if is_chord_row { None } else { head_field(&line).filter(|(_, v)| no_lt(v)) };
+        let head = if is_chord_row { None } else { head_field(line).filter(|(_, v)| no_lt(v)) };
         if let Some((k, v)) = head {
             let key = k.to_ascii_lowercase();
             let value = js::trim(v).to_string();
-            let song = st.song();
+            let song = self.song();
             if key == "title" || key == "movement-title" {
                 song.work.title = Some(value);
             } else if key == "subtitle" {
@@ -1400,473 +1398,496 @@ pub fn parse_jly(text: &str) -> JlyParse {
             } else if CREDIT_KEYS.contains(&key.as_str()) {
                 song.credits.get_or_insert_with(Vec::new).push(Credit { kind: Some(key), text: value, ..Default::default() });
             } else {
-                st.loss.add(Msg::new("diag.jly.header").arg("key", key.as_str()), &line, Some(span_of(0, line16.len())));
+                self.loss.add(Msg::new("diag.jly.header").arg("key", key.as_str()), line, Some(whole));
             }
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+            return true;
         }
-        if let Some((beats, beat_type, anac)) = time_line(&line) {
-            st.song().time = Some(Time { beats, beat_type, symbol: None, parenthesized: None });
+        if let Some((beats, beat_type, anac)) = time_line(line) {
+            self.song().time = Some(Time { beats, beat_type, symbol: None, parenthesized: None });
             if anac {
-                st.loss.add(Msg::new("diag.jly.anacrusis"), &line, Some(span_of(0, line16.len())));
+                self.loss.add(Msg::new("diag.jly.anacrusis"), line, Some(whole));
             }
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+            return true;
         }
-        if let Some(tonic) = key_line(&line) {
+        if let Some(tonic) = key_line(line) {
             let mut up = tonic.to_string();
             up.replace_range(..1, &tonic[..1].to_ascii_uppercase());
             match tonic_fifths(tonic).or_else(|| tonic_fifths(&up)) {
-                None => st.loss.add(Msg::new("diag.jly.key").arg("v", line.as_str()), &line, Some(span_of(0, line16.len()))),
+                None => self.loss.add(Msg::new("diag.jly.key").arg("v", line), line, Some(whole)),
                 Some(fifths) => {
-                    st.song().key = Some(Key { fifths, spelling: Some(tonic.into()), mode: None, tonic_degree: None, display: None, explicit_accidentals: None, cancel: None })
+                    self.song().key = Some(Key { fifths, spelling: Some(tonic.into()), mode: None, tonic_degree: None, display: None, explicit_accidentals: None, cancel: None })
                 }
             }
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+            return true;
         }
-        if let Some(bpm) = tempo_line(&line) {
-            st.song().tempos = Some(vec![Tempo::Bpm(js::number(bpm))]);
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+        if let Some(bpm) = tempo_line(line) {
+            self.song().tempos = Some(vec![Tempo::Bpm(js::number(bpm))]);
+            return true;
         }
+        false
+    }
 
-        // 和弦符号行 `chords=c2. g:7 c`（LilyPond 和弦语法）
-        if let Some(Some(body0)) = chords_row(&line) {
-            let head = span_of(indent as usize, line16.len());
-            let mut body = body0.to_string();
-            if body.is_empty() {
-                let mut parts: Vec<String> = vec![];
-                while li + 1 < rows.len() {
-                    let nxt = &rows[li + 1];
-                    let s = u16s::text(&nxt.raw);
-                    let t = js::trim(&s);
-                    if t.is_empty() || t.starts_with('%') {
-                        break;
-                    }
-                    parts.push(t.into());
-                    li += 1;
-                    line_no += 1;
-                    line_offset += (nxt.raw.len() + nxt.sep.len()) as u32;
-                }
-                body = parts.join(" ");
-            }
-            for tok in split_ws(&body) {
-                let Some(parsed) = parse_chord_token(&tok) else {
-                    st.loss.add(Msg::new("diag.jly.chordToken"), &tok, Some(head));
-                    continue;
-                };
-                let Some(root) = ly_pitch_to_text(&parsed.pitch) else {
-                    st.loss.add(Msg::new("diag.jly.chordPitch"), &tok, Some(head));
-                    continue;
-                };
-                let bass = parsed.bass.as_deref().and_then(ly_pitch_to_text);
-                let song = st.doc.songs.len() - 1;
-                st.chord_tokens.push(ChordTok {
-                    song,
-                    text: format!("{root}{}{}", ly_suffix_to_text(&parsed.suffix), bass.map(|b| format!("/{b}")).unwrap_or_default()),
-                    whole: parsed.whole,
-                });
-            }
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
+    /// 和弦符号行 `chords=c2. g:7 c`（LilyPond 和弦语法）：先记下，曲末按时间线落到音上（见 `finish_song`）
+    fn chords_line(&mut self, body: &str, head: SourceSpan) {
+        for tok in split_ws(body) {
+            let Some(parsed) = parse_chord_token(&tok) else {
+                self.loss.add(Msg::new("diag.jly.chordToken"), &tok, Some(head));
+                continue;
+            };
+            let Some(root) = ly_pitch_to_text(&parsed.pitch) else {
+                self.loss.add(Msg::new("diag.jly.chordPitch"), &tok, Some(head));
+                continue;
+            };
+            let bass = parsed.bass.as_deref().and_then(ly_pitch_to_text);
+            let song = self.doc.songs.len() - 1;
+            self.chord_tokens.push(ChordTok {
+                song,
+                text: format!("{root}{}{}", ly_suffix_to_text(&parsed.suffix), bass.map(|b| format!("/{b}")).unwrap_or_default()),
+                whole: parsed.whole,
+            });
         }
+    }
 
-        if line == "NextScore" {
-            st.finish_song();
-            st.doc.songs.push(empty_song());
-            st.song().parts.push(Part { id: "P1".into(), ..Default::default() });
-            st.cur = false;
-            st.prev_chord = None;
-            st.slots.clear();
-            st.melisma_open = 0;
-            st.pending_melisma = 0;
-            st.auto_verse = 0.0;
-            st.drop_open_slurs();
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
-        }
-        if line == "NextPart" {
-            let n = st.song().parts.len();
-            st.song().parts.push(Part { id: format!("P{}", n + 1), ..Default::default() });
-            st.cur = false;
-            st.prev_chord = None;
-            st.drop_open_slurs();
-            line_no += 1;
-            line_offset += advance_by;
-            li += 1;
-            continue;
-        }
+    /// `NextScore`：收尾本曲，另起一首
+    fn next_score(&mut self) {
+        self.finish_song();
+        self.doc.songs.push(empty_song());
+        self.song().parts.push(Part { id: "P1".into(), ..Default::default() });
+        self.cur = false;
+        self.prev_chord = None;
+        self.slots.clear();
+        self.melisma_open = 0;
+        self.pending_melisma = 0;
+        self.auto_verse = 0.0;
+        self.drop_open_slurs();
+    }
 
-        // 曲行
-        let ml = scan_music_line(line16, &mut st.loss, Some(&span_of));
-        st.unknown.extend(ml.unknown.iter().cloned());
+    /// `NextPart`：本曲另起一个声部
+    fn next_part(&mut self) {
+        let n = self.song().parts.len();
+        self.song().parts.push(Part { id: format!("P{}", n + 1), ..Default::default() });
+        self.cur = false;
+        self.prev_chord = None;
+        self.drop_open_slurs();
+    }
+
+    /// 曲行：切成记号逐个读进来
+    fn music_line(&mut self, line16: &[u16], span_of: &dyn Fn(usize, usize) -> SourceSpan) {
+        let ml = scan_music_line(line16, &mut self.loss, Some(span_of));
+        self.unknown.extend(ml.unknown.iter().cloned());
         let span_at = |i: usize| span_of(ml.pos.get(i).map_or(0, |p| p.col), ml.pos.get(i).map_or(0, |p| p.len));
         for (i, tk) in ml.tokens.iter().enumerate() {
-            match tk {
-                JlyToken::Loss { .. } => {}
-                JlyToken::Text { value, .. } => match st.last_chord() {
-                    Some(host) => {
-                        host.section_word = Some(match &host.section_word {
-                            Some(w) if !w.is_empty() => format!("{w} {value}"),
-                            _ => value.clone(),
-                        })
-                    }
-                    None => st.loss.add(Msg::new("diag.jly.textNoNote"), value, Some(span_at(i))),
-                },
-                JlyToken::Dynamic { name } => match st.last_chord() {
-                    Some(host) => host.notations.get_or_insert_with(Default::default).articulations.get_or_insert_with(Vec::new).push(name.clone()),
-                    None => st.loss.add(Msg::new("diag.jly.dynNoNote"), name, Some(span_at(i))),
-                },
-                JlyToken::Fermata => match st.last_chord() {
-                    Some(host) => host.notations.get_or_insert_with(Default::default).fermata = Some(true),
-                    None => st.loss.add(Msg::new("diag.jly.fermataNoNote"), "\\fermata", Some(span_at(i))),
-                },
-                JlyToken::Jump { text } => {
-                    let short = jump_short(text);
-                    let src = span_at(i);
-                    match st.last_measure() {
-                        None => st.loss.add(Msg::new("diag.jly.jumpNoBar"), short, Some(src)),
-                        Some(host) => {
-                            let lines = host.barlines.get_or_insert_with(Vec::new);
-                            let orn = SourceOrnament { name: short.into(), level: 0.0, below: None };
-                            if let Some(right) = lines.iter_mut().find(|b| b.location == BarLocation::Right) {
-                                right.ornaments.get_or_insert_with(Vec::new).push(orn);
-                            } else {
-                                lines.push(Barline { ornaments: Some(vec![orn]), ..barline(BarLocation::Right, None, Some(src)) });
-                            }
-                        }
-                    }
+            let after_note = i > 0 && matches!(ml.tokens[i - 1], JlyToken::Note(_));
+            self.token(tk, span_at(i), after_note);
+        }
+    }
+
+    /// 曲行里的一个记号。`after_note`：紧跟在音符记号之后（开弧挂到那个音上）
+    fn token(&mut self, tk: &JlyToken, src: SourceSpan, after_note: bool) {
+        match tk {
+            JlyToken::Loss { .. } => {}
+            JlyToken::Text { value, .. } => match self.last_chord() {
+                Some(host) => {
+                    host.section_word = Some(match &host.section_word {
+                        Some(w) if !w.is_empty() => format!("{w} {value}"),
+                        _ => value.clone(),
+                    })
                 }
-                JlyToken::Break { page } => {
-                    let kind = if *page { BreakKind::Page } else { BreakKind::System };
-                    if st.last_measure().is_none() {
-                        st.loss.add(Msg::new("diag.jly.breakNoBar"), if *page { "\\pageBreak" } else { "\\break" }, Some(span_at(i)));
-                    } else if st.cur_nonempty() {
-                        st.last_chord().unwrap().line_break_after = Some(kind);
+                None => self.loss.add(Msg::new("diag.jly.textNoNote"), value, Some(src)),
+            },
+            JlyToken::Dynamic { name } => match self.last_chord() {
+                Some(host) => host.notations.get_or_insert_with(Default::default).articulations.get_or_insert_with(Vec::new).push(name.clone()),
+                None => self.loss.add(Msg::new("diag.jly.dynNoNote"), name, Some(src)),
+            },
+            JlyToken::Fermata => match self.last_chord() {
+                Some(host) => host.notations.get_or_insert_with(Default::default).fermata = Some(true),
+                None => self.loss.add(Msg::new("diag.jly.fermataNoNote"), "\\fermata", Some(src)),
+            },
+            JlyToken::Jump { text } => self.jump(text, src),
+            JlyToken::Break { page } => {
+                let kind = if *page { BreakKind::Page } else { BreakKind::System };
+                if self.last_measure().is_none() {
+                    self.loss.add(Msg::new("diag.jly.breakNoBar"), if *page { "\\pageBreak" } else { "\\break" }, Some(src));
+                } else if self.cur_nonempty() {
+                    self.last_chord().unwrap().line_break_after = Some(kind);
+                } else {
+                    self.pending_break = Some(kind);
+                }
+            }
+            JlyToken::Barstyle { style } => self.barstyle(style, src),
+            JlyToken::Multirest { n } => self.multirest(*n, src),
+            JlyToken::RepeatOpen => {
+                self.ensure_cur(src);
+                let m = self.last_measure().unwrap();
+                let lines = m.barlines.get_or_insert_with(Vec::new);
+                if let Some(left) = lines.iter_mut().find(|b| b.location == BarLocation::Left) {
+                    left.repeat = Some(RepeatDir::Forward);
+                } else {
+                    lines.insert(0, Barline { repeat: Some(RepeatDir::Forward), ..barline(BarLocation::Left, Some(BarStyle::HeavyLight), Some(src)) });
+                }
+                self.repeats.push(Repeat { r_end: -1, a_start: -1, a_end: -1 });
+            }
+            JlyToken::AltOpen => {
+                if self.repeats.last().is_none_or(|r| r.r_end < 0) {
+                    self.loss.add(Msg::new("diag.jly.altNoClose"), "A{", Some(src));
+                    return;
+                }
+                self.ensure_cur(src);
+                let n = self.n_measures() as i64;
+                self.repeats.last_mut().unwrap().a_start = n - 1;
+            }
+            JlyToken::PercentOpen { times } => {
+                let n = self.n_measures();
+                self.percent_stack.push((n, *times));
+            }
+            JlyToken::RepeatClose => self.repeat_close(src),
+            JlyToken::Grace { notes } => self.grace(notes, src),
+            JlyToken::Bar => {
+                if self.cur_nonempty() {
+                    self.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
+                    self.cur = false;
+                } else {
+                    self.ensure_cur(src);
+                    self.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Left, Some(BarStyle::Regular), Some(src)));
+                }
+            }
+            JlyToken::SlurOpen { melisma } => {
+                let after_note = after_note && self.prev_chord.is_some();
+                if *melisma {
+                    if after_note {
+                        self.melisma_open += 1;
                     } else {
-                        st.pending_break = Some(kind);
+                        self.pending_melisma += 1;
                     }
                 }
-                JlyToken::Barstyle { style } => {
-                    let s = js::trim(style).to_string();
-                    let left = s.starts_with('.') && s.contains(':');
-                    let src = span_at(i);
-                    if left {
-                        st.ensure_cur(src);
-                    }
-                    let loc = if left { BarLocation::Left } else { BarLocation::Right };
-                    let Some(host) = st.last_measure() else {
-                        st.loss.add(Msg::new("diag.jly.barStyleNoBar"), &s, Some(src));
-                        continue;
-                    };
-                    let lines = host.barlines.get_or_insert_with(Vec::new);
-                    let k = match lines.iter().position(|b| b.location == loc) {
-                        Some(k) => k,
-                        None => {
-                            lines.push(barline(loc, None, Some(src)));
-                            lines.len() - 1
-                        }
-                    };
-                    let hit: Option<(Option<BarStyle>, Option<RepeatDir>)> = match s.as_str() {
-                        ".|:" => Some((Some(BarStyle::HeavyLight), Some(RepeatDir::Forward))),
-                        ".|" => Some((Some(BarStyle::HeavyLight), None)),
-                        ":|." | ":|" => Some((Some(BarStyle::LightHeavy), Some(RepeatDir::Backward))),
-                        ":|:" => Some((Some(BarStyle::LightLight), Some(RepeatDir::Backward))),
-                        "|." => Some((Some(BarStyle::LightHeavy), None)),
-                        "||" => Some((Some(BarStyle::LightLight), None)),
-                        "|" => Some((Some(BarStyle::Regular), None)),
-                        _ if is_proto_key(&s) => Some((None, None)),
-                        _ => None,
-                    };
-                    let Some((style, repeat)) = hit else {
-                        st.loss.add(Msg::new("diag.jly.barStyle"), &s, Some(src));
-                        continue;
-                    };
-                    let bl = &mut lines[k];
-                    if style.is_some() {
-                        bl.style = style;
-                    }
-                    if repeat.is_some() {
-                        bl.repeat = repeat;
-                    }
-                    if s == ":|:" {
-                        bl.also_forward = Some(true);
-                    }
+                let start = if after_note { self.prev_chord.map(|l| chord_at(self.doc.songs.last_mut().unwrap(), l).id) } else { None };
+                self.open_slurs.push(OpenSlur { start, melisma: *melisma, source: src });
+            }
+            JlyToken::SlurClose { melisma } => self.slur_close(*melisma, src),
+            JlyToken::TupletOpen { n } => self.open_tuplet = Some(*n),
+            JlyToken::TupletClose => self.open_tuplet = None,
+            JlyToken::Tie => self.pending_tie = true,
+            JlyToken::Sustain => {
+                if self.cur_nonempty() {
+                    let id = self.ids.next();
+                    let host = self.last_chord().unwrap();
+                    host.duration.divisions += SIMPLE_DIVISIONS;
+                    host.sustains.get_or_insert_with(Vec::new).push(Sustain {
+                        id,
+                        harmony: None,
+                        notations: None,
+                        ornaments: None,
+                        section_word: None,
+                        lyric_anchor: None,
+                        lyrics: None,
+                        before: None,
+                        line_break_after: None,
+                        attached_sources: None,
+                        source: Some(src),
+                    });
+                } else {
+                    self.unknown.push("-".into());
                 }
-                JlyToken::Multirest { n } => {
-                    let song = st.doc.songs.last().unwrap();
-                    let beats = song.time.as_ref().map_or(4.0, |t| t.beats) * (SIMPLE_DIVISIONS * 4.0 / song.time.as_ref().map_or(4.0, |t| t.beat_type));
-                    let src = span_at(i);
-                    let mut k = 0.0;
-                    while k < *n {
-                        st.open_measure(src);
-                        let id = st.ids.next();
-                        let m = st.last_measure().unwrap();
-                        m.barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
-                        m.elements.push(Element::Chord(Chord {
-                            id,
-                            duration: Duration { divisions: js::round(beats), kind: Some(NoteType::Whole), dots: 0.0, time_mod: None },
-                            rest: Some(RestInfo { measure: Some(true), ..Default::default() }),
-                            voice: 1.0,
-                            staff: 1.0,
-                            source: Some(src),
-                            ..Default::default()
-                        }));
-                        st.cur = false;
-                        k += 1.0;
-                    }
-                }
-                JlyToken::RepeatOpen => {
-                    let src = span_at(i);
-                    st.ensure_cur(src);
-                    let m = st.last_measure().unwrap();
-                    let lines = m.barlines.get_or_insert_with(Vec::new);
-                    if let Some(left) = lines.iter_mut().find(|b| b.location == BarLocation::Left) {
-                        left.repeat = Some(RepeatDir::Forward);
-                    } else {
-                        lines.insert(0, Barline { repeat: Some(RepeatDir::Forward), ..barline(BarLocation::Left, Some(BarStyle::HeavyLight), Some(src)) });
-                    }
-                    st.repeats.push(Repeat { r_end: -1, a_start: -1, a_end: -1 });
-                }
-                JlyToken::AltOpen => {
-                    if st.repeats.last().is_none_or(|r| r.r_end < 0) {
-                        st.loss.add(Msg::new("diag.jly.altNoClose"), "A{", Some(span_at(i)));
-                        continue;
-                    }
-                    st.ensure_cur(span_at(i));
-                    let n = st.n_measures() as i64;
-                    st.repeats.last_mut().unwrap().a_start = n - 1;
-                }
-                JlyToken::PercentOpen { times } => {
-                    let n = st.n_measures();
-                    st.percent_stack.push((n, *times));
-                }
-                JlyToken::RepeatClose => {
-                    if let Some((from, times)) = st.percent_stack.pop() {
-                        if st.cur_nonempty() {
-                            let src = span_at(i);
-                            st.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
-                            st.cur = false;
-                        }
-                        let to = st.n_measures();
-                        st.percent_ranges.push(Percent { from, to, times });
-                        continue;
-                    }
-                    if st.repeats.is_empty() {
-                        st.loss.add(Msg::new("diag.jly.closeNoOpen"), "}", Some(span_at(i)));
-                        continue;
-                    }
-                    if st.cur_nonempty() {
-                        let src = span_at(i);
-                        st.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
-                        st.cur = false;
-                    }
-                    let n = st.n_measures() as i64;
-                    let open = st.repeats.last_mut().unwrap();
-                    if open.a_start >= 0 && open.a_end < 0 {
-                        open.a_end = n - 1;
-                    } else if open.r_end < 0 {
-                        open.r_end = n - 1;
-                    } else {
-                        st.loss.add(Msg::new("diag.jly.closeExtra"), "}", Some(span_at(i)));
-                    }
-                }
-                JlyToken::Grace { notes } => {
-                    let src = span_at(i);
-                    st.ensure_cur(src);
-                    for g in notes {
-                        let mut note = Note { degree: Some(Degree { number: g.degree, octave_shift: g.octave, accidental: None }), ..Default::default() };
-                        if let Some(a) = acc_of(&g.alter) {
-                            note.accidental = Some(a.clone());
-                            note.degree.as_mut().unwrap().accidental = Some(a);
-                        }
-                        let id = st.ids.next();
-                        st.last_measure().unwrap().elements.push(Element::Chord(Chord {
-                            id,
-                            notes: vec![note],
-                            duration: Duration { divisions: 0.0, kind: Some(grace_type_of(g.beams)), dots: g.dots, time_mod: None },
-                            grace: Some(GraceInfo::default()),
-                            voice: 1.0,
-                            staff: 1.0,
-                            source: Some(src),
-                            ..Default::default()
-                        }));
-                    }
-                }
-                JlyToken::Bar => {
-                    let src = span_at(i);
-                    if st.cur_nonempty() {
-                        st.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
-                        st.cur = false;
-                    } else {
-                        st.ensure_cur(src);
-                        st.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Left, Some(BarStyle::Regular), Some(src)));
-                    }
-                }
-                JlyToken::SlurOpen { melisma } => {
-                    let after_note = i > 0 && matches!(ml.tokens[i - 1], JlyToken::Note(_)) && st.prev_chord.is_some();
-                    if *melisma {
-                        if after_note {
-                            st.melisma_open += 1;
-                        } else {
-                            st.pending_melisma += 1;
-                        }
-                    }
-                    let start = if after_note { st.prev_chord.map(|l| chord_at(st.doc.songs.last_mut().unwrap(), l).id) } else { None };
-                    st.open_slurs.push(OpenSlur { start, melisma: *melisma, source: span_at(i) });
-                }
-                JlyToken::SlurClose { melisma } => {
-                    if *melisma {
-                        st.melisma_open = (st.melisma_open - 1).max(0);
-                    }
-                    let open = st.open_slurs.iter().rposition(|s| s.melisma == *melisma).map(|k| st.open_slurs.remove(k));
-                    let end = st.prev_chord.map(|l| chord_at(st.doc.songs.last_mut().unwrap(), l).id);
-                    let ok = match (&open, end) {
-                        (Some(OpenSlur { start: Some(s), .. }), Some(e)) => *s != e,
-                        _ => false,
-                    };
-                    if !ok {
-                        let (m, raw) = if *melisma { ("diag.jly.slurUnpaired", ")") } else { ("diag.jly.phraseUnpaired", "\\)") };
-                        st.loss.add(Msg::new(m), raw, Some(span_at(i)));
-                        continue;
-                    }
-                    let open = open.unwrap();
-                    let level = st.open_slurs.len() as f64;
-                    let mut mark = Mark::new(MarkType::Slur, open.start.unwrap(), end.unwrap());
-                    mark.level = Some(level);
-                    mark.open_source = Some(open.source);
-                    mark.close_source = Some(span_at(i));
-                    st.song().marks.push(mark);
-                }
-                JlyToken::TupletOpen { n } => st.open_tuplet = Some(*n),
-                JlyToken::TupletClose => st.open_tuplet = None,
-                JlyToken::Tie => st.pending_tie = true,
-                JlyToken::Sustain => {
-                    if st.cur_nonempty() {
-                        let id = st.ids.next();
-                        let src = span_at(i);
-                        let host = st.last_chord().unwrap();
-                        host.duration.divisions += SIMPLE_DIVISIONS;
-                        host.sustains.get_or_insert_with(Vec::new).push(Sustain {
-                            id,
-                            harmony: None,
-                            notations: None,
-                            ornaments: None,
-                            section_word: None,
-                            lyric_anchor: None,
-                            lyrics: None,
-                            before: None,
-                            line_break_after: None,
-                            attached_sources: None,
-                            source: Some(src),
-                        });
-                    } else {
-                        st.unknown.push("-".into());
-                    }
-                }
-                JlyToken::Note(tk) => {
-                    let src = span_at(i);
-                    st.ensure_cur(src);
-                    let divisions = js::round(SIMPLE_DIVISIONS * 2f64.powf(-tk.beams) * dot_factor(tk.dots));
-                    let id = st.ids.next();
-                    let mut ch = Chord { id, duration: Duration { divisions, kind: None, dots: tk.dots, time_mod: None }, voice: 1.0, staff: 1.0, source: Some(src), ..Default::default() };
-                    if let Some(n) = st.open_tuplet {
-                        ch.duration.time_mod = Some(TimeMod { actual: n, normal: tuplet_normal(n), normal_type: None });
-                    }
-                    if tk.beams > 0.0 {
-                        ch.beams = Some((0..js::repeat_count(tk.beams)).map(|_| BeamVal::Continue).collect());
-                    }
-                    let mut tie_stop = false;
-                    if tk.degree == 0.0 {
-                        ch.rest = Some(RestInfo::default());
-                    } else {
-                        let mut note = Note { degree: Some(Degree { number: tk.degree, octave_shift: tk.octave, accidental: None }), ..Default::default() };
-                        if let Some(a) = acc_of(&tk.alter) {
-                            note.accidental = Some(a.clone());
-                            note.degree.as_mut().unwrap().accidental = Some(a);
-                        }
-                        if st.pending_tie {
-                            if let Some(loc) = st.prev_chord {
-                                let song = st.doc.songs.last_mut().unwrap();
-                                let prev = chord_at(song, loc);
-                                let prev_id = prev.id;
-                                if let Some(pn) = prev.notes.first_mut() {
-                                    pn.tie.get_or_insert_with(Default::default).start = Some(true);
-                                    let mut m = Mark::new(MarkType::Tied, prev_id, id);
-                                    m.number = Some(1.0);
-                                    song.marks.push(m);
-                                }
-                            }
-                            note.tie.get_or_insert_with(Default::default).stop = Some(true);
-                            tie_stop = true;
-                            st.pending_tie = false;
-                        }
-                        ch.notes.push(note);
-                        for extra in tk.chord.iter().flatten() {
-                            let mut n2 = Note { degree: Some(Degree { number: extra.degree, octave_shift: extra.octave, accidental: None }), ..Default::default() };
-                            if let Some(a) = acc_of(&extra.alter) {
-                                n2.accidental = Some(a.clone());
-                                n2.degree.as_mut().unwrap().accidental = Some(a);
-                            }
-                            ch.notes.push(n2);
-                        }
-                    }
-                    let grace = ch.grace.is_some();
-                    let pi = st.pi();
-                    let m = st.part();
-                    let mi = m.measures.len() - 1;
-                    let ei = m.measures[mi].elements.len();
-                    m.measures[mi].elements.push(Element::Chord(ch));
-                    st.prev_chord = Some((pi, mi, ei));
-                    for s in &mut st.open_slurs {
-                        if s.start.is_none() {
-                            s.start = Some(id);
-                        }
-                    }
-                    if tk.degree != 0.0 && !grace && st.melisma_open == 0 && !tie_stop {
-                        st.slots.push((pi, mi, ei));
-                    }
-                    st.melisma_open += st.pending_melisma;
-                    st.pending_melisma = 0;
+            }
+            JlyToken::Note(tk) => self.note(tk, src),
+        }
+    }
+
+    /// 跳转记号（D.C. / Fine…）：挂在本小节右小节线上
+    fn jump(&mut self, text: &str, src: SourceSpan) {
+        let short = jump_short(text);
+        match self.last_measure() {
+            None => self.loss.add(Msg::new("diag.jly.jumpNoBar"), short, Some(src)),
+            Some(host) => {
+                let lines = host.barlines.get_or_insert_with(Vec::new);
+                let orn = SourceOrnament { name: short.into(), level: 0.0, below: None };
+                if let Some(right) = lines.iter_mut().find(|b| b.location == BarLocation::Right) {
+                    right.ornaments.get_or_insert_with(Vec::new).push(orn);
+                } else {
+                    lines.push(Barline { ornaments: Some(vec![orn]), ..barline(BarLocation::Right, None, Some(src)) });
                 }
             }
         }
-        line_no += 1;
-        line_offset += advance_by;
-        li += 1;
     }
 
-    // 换行 / 换页写在最后一个音之后：挂到最后一个音上
-    if let Some(b) = st.pending_break.take() {
-        match st.last_chord() {
-            Some(c) => c.line_break_after = Some(b),
-            None => st.loss.add(Msg::new("diag.jly.breakNoNote"), if b == BreakKind::Page { "\\pageBreak" } else { "\\break" }, None),
+    /// 小节线样式 `\bar ".|:"` 等：`.` 打头带 `:` 的是左线（开新小节），其余改本小节右线
+    fn barstyle(&mut self, style: &str, src: SourceSpan) {
+        let s = js::trim(style).to_string();
+        let left = s.starts_with('.') && s.contains(':');
+        if left {
+            self.ensure_cur(src);
+        }
+        let loc = if left { BarLocation::Left } else { BarLocation::Right };
+        let Some(host) = self.last_measure() else {
+            self.loss.add(Msg::new("diag.jly.barStyleNoBar"), &s, Some(src));
+            return;
+        };
+        let lines = host.barlines.get_or_insert_with(Vec::new);
+        let k = match lines.iter().position(|b| b.location == loc) {
+            Some(k) => k,
+            None => {
+                lines.push(barline(loc, None, Some(src)));
+                lines.len() - 1
+            }
+        };
+        let hit: Option<(Option<BarStyle>, Option<RepeatDir>)> = match s.as_str() {
+            ".|:" => Some((Some(BarStyle::HeavyLight), Some(RepeatDir::Forward))),
+            ".|" => Some((Some(BarStyle::HeavyLight), None)),
+            ":|." | ":|" => Some((Some(BarStyle::LightHeavy), Some(RepeatDir::Backward))),
+            ":|:" => Some((Some(BarStyle::LightLight), Some(RepeatDir::Backward))),
+            "|." => Some((Some(BarStyle::LightHeavy), None)),
+            "||" => Some((Some(BarStyle::LightLight), None)),
+            "|" => Some((Some(BarStyle::Regular), None)),
+            _ if is_proto_key(&s) => Some((None, None)),
+            _ => None,
+        };
+        let Some((style, repeat)) = hit else {
+            self.loss.add(Msg::new("diag.jly.barStyle"), &s, Some(src));
+            return;
+        };
+        let bl = &mut lines[k];
+        if style.is_some() {
+            bl.style = style;
+        }
+        if repeat.is_some() {
+            bl.repeat = repeat;
+        }
+        if s == ":|:" {
+            bl.also_forward = Some(true);
         }
     }
-    st.drop_open_slurs();
-    st.finish_song();
 
-    st.doc.diagnostics = st.loss.diagnostics();
-    let mut unknown: Vec<String> = vec![];
-    for u in st.unknown {
-        if !unknown.contains(&u) {
-            unknown.push(u);
+    /// 多小节休止 `R*n`：展开成 n 个整小节休止
+    fn multirest(&mut self, n: f64, src: SourceSpan) {
+        let song = self.doc.songs.last().unwrap();
+        let beats = song.time.as_ref().map_or(4.0, |t| t.beats) * (SIMPLE_DIVISIONS * 4.0 / song.time.as_ref().map_or(4.0, |t| t.beat_type));
+        let mut k = 0.0;
+        while k < n {
+            self.open_measure(src);
+            let id = self.ids.next();
+            let m = self.last_measure().unwrap();
+            m.barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
+            m.elements.push(Element::Chord(Chord {
+                id,
+                duration: Duration { divisions: js::round(beats), kind: Some(NoteType::Whole), dots: 0.0, time_mod: None },
+                rest: Some(RestInfo { measure: Some(true), ..Default::default() }),
+                voice: 1.0,
+                staff: 1.0,
+                source: Some(src),
+                ..Default::default()
+            }));
+            self.cur = false;
+            k += 1.0;
         }
     }
-    JlyParse { doc: st.doc, losses: st.loss.list(), unknown }
+
+    /// `}`：先收 `\repeat percent` 的那一组；否则收反复（先收房、再收反复段本身）
+    fn repeat_close(&mut self, src: SourceSpan) {
+        if let Some((from, times)) = self.percent_stack.pop() {
+            if self.cur_nonempty() {
+                self.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
+                self.cur = false;
+            }
+            let to = self.n_measures();
+            self.percent_ranges.push(Percent { from, to, times });
+            return;
+        }
+        if self.repeats.is_empty() {
+            self.loss.add(Msg::new("diag.jly.closeNoOpen"), "}", Some(src));
+            return;
+        }
+        if self.cur_nonempty() {
+            self.last_measure().unwrap().barlines.get_or_insert_with(Vec::new).push(barline(BarLocation::Right, Some(BarStyle::Regular), Some(src)));
+            self.cur = false;
+        }
+        let n = self.n_measures() as i64;
+        let open = self.repeats.last_mut().unwrap();
+        if open.a_start >= 0 && open.a_end < 0 {
+            open.a_end = n - 1;
+        } else if open.r_end < 0 {
+            open.r_end = n - 1;
+        } else {
+            self.loss.add(Msg::new("diag.jly.closeExtra"), "}", Some(src));
+        }
+    }
+
+    /// 倚音组：逐个记成时值为 0 的倚音和弦
+    fn grace(&mut self, notes: &[JlyGraceNote], src: SourceSpan) {
+        self.ensure_cur(src);
+        for g in notes {
+            let mut note = Note { degree: Some(Degree { number: g.degree, octave_shift: g.octave, accidental: None }), ..Default::default() };
+            if let Some(a) = acc_of(&g.alter) {
+                note.accidental = Some(a.clone());
+                note.degree.as_mut().unwrap().accidental = Some(a);
+            }
+            let id = self.ids.next();
+            self.last_measure().unwrap().elements.push(Element::Chord(Chord {
+                id,
+                notes: vec![note],
+                duration: Duration { divisions: 0.0, kind: Some(grace_type_of(g.beams)), dots: g.dots, time_mod: None },
+                grace: Some(GraceInfo::default()),
+                voice: 1.0,
+                staff: 1.0,
+                source: Some(src),
+                ..Default::default()
+            }));
+        }
+    }
+
+    /// 收弧：与最近一个同类（连音弧 `)` / 乐句弧 `\)`）的开弧配对，两端不同音才记
+    fn slur_close(&mut self, melisma: bool, src: SourceSpan) {
+        if melisma {
+            self.melisma_open = (self.melisma_open - 1).max(0);
+        }
+        let open = self.open_slurs.iter().rposition(|s| s.melisma == melisma).map(|k| self.open_slurs.remove(k));
+        let end = self.prev_chord.map(|l| chord_at(self.doc.songs.last_mut().unwrap(), l).id);
+        let ok = match (&open, end) {
+            (Some(OpenSlur { start: Some(s), .. }), Some(e)) => *s != e,
+            _ => false,
+        };
+        if !ok {
+            let (m, raw) = if melisma { ("diag.jly.slurUnpaired", ")") } else { ("diag.jly.phraseUnpaired", "\\)") };
+            self.loss.add(Msg::new(m), raw, Some(src));
+            return;
+        }
+        let open = open.unwrap();
+        let level = self.open_slurs.len() as f64;
+        let mut mark = Mark::new(MarkType::Slur, open.start.unwrap(), end.unwrap());
+        mark.level = Some(level);
+        mark.open_source = Some(open.source);
+        mark.close_source = Some(src);
+        self.song().marks.push(mark);
+    }
+
+    /// 音符 / 休止 / 和弦：接上待接的连线，记进歌词槽（连音弧里、延音线收尾的不占槽）
+    fn note(&mut self, tk: &JlyNote, src: SourceSpan) {
+        self.ensure_cur(src);
+        let divisions = js::round(SIMPLE_DIVISIONS * 2f64.powf(-tk.beams) * dot_factor(tk.dots));
+        let id = self.ids.next();
+        let mut ch = Chord { id, duration: Duration { divisions, kind: None, dots: tk.dots, time_mod: None }, voice: 1.0, staff: 1.0, source: Some(src), ..Default::default() };
+        if let Some(n) = self.open_tuplet {
+            ch.duration.time_mod = Some(TimeMod { actual: n, normal: tuplet_normal(n), normal_type: None });
+        }
+        if tk.beams > 0.0 {
+            ch.beams = Some((0..js::repeat_count(tk.beams)).map(|_| BeamVal::Continue).collect());
+        }
+        let mut tie_stop = false;
+        if tk.degree == 0.0 {
+            ch.rest = Some(RestInfo::default());
+        } else {
+            let mut note = Note { degree: Some(Degree { number: tk.degree, octave_shift: tk.octave, accidental: None }), ..Default::default() };
+            if let Some(a) = acc_of(&tk.alter) {
+                note.accidental = Some(a.clone());
+                note.degree.as_mut().unwrap().accidental = Some(a);
+            }
+            if self.pending_tie {
+                if let Some(loc) = self.prev_chord {
+                    let song = self.doc.songs.last_mut().unwrap();
+                    let prev = chord_at(song, loc);
+                    let prev_id = prev.id;
+                    if let Some(pn) = prev.notes.first_mut() {
+                        pn.tie.get_or_insert_with(Default::default).start = Some(true);
+                        let mut m = Mark::new(MarkType::Tied, prev_id, id);
+                        m.number = Some(1.0);
+                        song.marks.push(m);
+                    }
+                }
+                note.tie.get_or_insert_with(Default::default).stop = Some(true);
+                tie_stop = true;
+                self.pending_tie = false;
+            }
+            ch.notes.push(note);
+            for extra in tk.chord.iter().flatten() {
+                let mut n2 = Note { degree: Some(Degree { number: extra.degree, octave_shift: extra.octave, accidental: None }), ..Default::default() };
+                if let Some(a) = acc_of(&extra.alter) {
+                    n2.accidental = Some(a.clone());
+                    n2.degree.as_mut().unwrap().accidental = Some(a);
+                }
+                ch.notes.push(n2);
+            }
+        }
+        let grace = ch.grace.is_some();
+        let pi = self.pi();
+        let m = self.part();
+        let mi = m.measures.len() - 1;
+        let ei = m.measures[mi].elements.len();
+        m.measures[mi].elements.push(Element::Chord(ch));
+        self.prev_chord = Some((pi, mi, ei));
+        for s in &mut self.open_slurs {
+            if s.start.is_none() {
+                s.start = Some(id);
+            }
+        }
+        if tk.degree != 0.0 && !grace && self.melisma_open == 0 && !tie_stop {
+            self.slots.push((pi, mi, ei));
+        }
+        self.melisma_open += self.pending_melisma;
+        self.pending_melisma = 0;
+    }
+
+    /// 读完全文：挂上悬着的换行、丢掉没收的弧、收尾末一首，整理诊断
+    fn finish(mut self) -> JlyParse {
+        // 换行 / 换页写在最后一个音之后：挂到最后一个音上
+        if let Some(b) = self.pending_break.take() {
+            match self.last_chord() {
+                Some(c) => c.line_break_after = Some(b),
+                None => self.loss.add(Msg::new("diag.jly.breakNoNote"), if b == BreakKind::Page { "\\pageBreak" } else { "\\break" }, None),
+            }
+        }
+        self.drop_open_slurs();
+        self.finish_song();
+
+        self.doc.diagnostics = self.loss.diagnostics();
+        let mut unknown: Vec<String> = vec![];
+        for u in self.unknown {
+            if !unknown.contains(&u) {
+                unknown.push(u);
+            }
+        }
+        JlyParse { doc: self.doc, losses: self.loss.list(), unknown }
+    }
+}
+
+/// jianpu-ly 文本 → `ScoreDoc`（带位置信息与诊断）
+pub fn parse_jly(text: &str) -> JlyParse {
+    let mut st = St::new();
+    let rows = split_rows(&u16s::enc(text));
+    let mut cur = Cursor { li: 0, line_no: 0, line_offset: 0 };
+    while cur.li < rows.len() {
+        let Row { raw, sep } = &rows[cur.li];
+        let lead = raw.iter().take_while(|&&u| u16s::space(u)).count();
+        let trail = raw[lead..].iter().rev().take_while(|&&u| u16s::space(u)).count();
+        let line16 = &raw[lead..raw.len() - trail];
+        let at = LineAt { line: cur.line_no, offset: cur.line_offset, indent: lead as u32 };
+        let advance_by = (raw.len() + sep.len()) as u32;
+        let line = u16s::text(line16);
+        // 行首的位置（含缩进）与整行（去掉缩进）的位置
+        let head = at.at(lead, line16.len());
+        let whole = at.at(0, line16.len());
+
+        if line.is_empty() || line.starts_with('%') {
+            // 空行、注释
+        } else if let Some(body0) = (line.starts_with("L:") || line.starts_with("H:")).then(|| skip_space(&line[2..])).filter(|b| no_lt(b)) {
+            // 歌词行（`^([LH]):\s*(.*)$`）。正文可以 `L:` 之后换行分几行写、以空行结束
+            let body = if body0.is_empty() { cur.continuation(&rows) } else { body0.to_string() };
+            st.lyric_line(line.starts_with('H'), body, head);
+        } else if st.meta_line(&line, whole) {
+            // 页头字段、拍号、调号、速度：已读进
+        } else if let Some(Some(body0)) = chords_row(&line) {
+            let body = if body0.is_empty() { cur.continuation(&rows) } else { body0.to_string() };
+            st.chords_line(&body, head);
+        } else if line == "NextScore" {
+            st.next_score();
+        } else if line == "NextPart" {
+            st.next_part();
+        } else {
+            st.music_line(line16, &move |col, len| at.at(col, len));
+        }
+        cur.line_no += 1;
+        cur.line_offset += advance_by;
+        cur.li += 1;
+    }
+    st.finish()
 }
 
 #[cfg(test)]
