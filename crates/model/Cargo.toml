@@ -24,7 +24,7 @@ encoding_rs = "0.8"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "perf"] }
 ts-rs = { workspace = true, optional = true, features = ["indexmap-impl"] }
 # Guitar Pro（`gp` 特性）：GPX 之外的 .gp 是 zip，解 deflate 用纯 Rust 实现（能编 wasm）
-miniz_oxide = { version = "0.8", optional = true }
+miniz_oxide = { version = "0.9", optional = true }
 crc32fast = { version = "1", optional = true }
 
 [dev-dependencies]
