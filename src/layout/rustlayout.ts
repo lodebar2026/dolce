@@ -7,7 +7,7 @@
 // - SMuFL 元数据：`bravura_metadata.json` 原文交给 wasm（SMuFL 字的紧包围盒）。
 // - 排好的一份留在 wasm（`DolceLayoutWasm` 句柄），按页取 SVG、身份表、场景。
 
-import { dolce } from "../common/dolce";
+import { dolce, onDolceReload } from "../common/dolce";
 import type { DolceLayoutWasm, WasmMeasure } from "../common/dolcewasm";
 import { asBuffer, tauriCore, type TauriCore } from "../common/tauricore";
 import { bindWasmMeasure, type MeasureBackend } from "../common/measure";
@@ -50,14 +50,17 @@ export function wasmMeasure(b: MeasureBackend): WasmMeasure {
  *  之后 TS 换量字后端（`setMeasureBackend`）、清缓存（`clearMeasureCache`）都跟着同步到 wasm。 */
 export function installLayoutHost(smufl: string): void {
   const core = tauriCore();
-  bindWasmMeasure({
+  const sync: Parameters<typeof bindWasmMeasure>[0] = {
     set: (b) => dolce().setLayoutHost(wasmMeasure(b), smufl),
     clear: () => {
       dolce().clearMeasureCache();
       // 桌面版原生那边的量字缓存也清（网页字体载完时；原生量的是系统字体，清了无妨）
       if (core) void core.invoke("layout_clear_measure").catch(() => undefined);
     },
-  });
+  };
+  bindWasmMeasure(sync);
+  // trap 后换了新实例：宿主重新设进去
+  onDolceReload(() => bindWasmMeasure(sync));
 }
 
 // ---------------------------------------------------------------- 排好的一份
