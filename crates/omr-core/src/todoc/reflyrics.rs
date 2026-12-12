@@ -705,26 +705,59 @@ fn rewrite(score: &mut RecognizedScore, n: NoteAt, verse: i64, idx: i64, text: &
 }
 
 /// 参照歌词与识别结果互证：改形近字、补漏字，其余不一致只报告。直接改 `score.rows` 里各音符的 `lyrics`（与叠加框的 text），返回核对结果
+///
+/// 次序：选顺序（谱面 / 演唱顺序展开 / 按参照排路线，[`choose_order`]）→ 逐对分类 → 不一致段（锚定段逐字处理，其余整段报）→
+/// 词组定字 → 逐项汇总 → 逐字判定（报 / 补）→ 形近字按候选改 → 待复查。
 pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricCheck {
     let rf = parse_ref_lyrics(ref_text);
     let bars = locate(&score.rows);
     let held = held_notes(&score.rows);
-    let mut items: Vec<LyricCheckItem> = vec![];
-    let at = |n: NoteAt, mut x: LyricCheckItem| -> LyricCheckItem {
-        x.row = Some(n.0);
-        x.note = Some(n.1);
-        x.bar = Some(bars[n.0][n.1]);
-        x
-    };
+    let mut rep = Report::default();
 
-    let printed = printed_items(score, &held);
-    let expanded = expanded_items(score, &held);
-    let sung = sung_items(score, &held, ref_text);
-    let p_al = align(&printed, &rf);
-    let e_al = expanded.as_ref().map(|e| align(e, &rf));
-    let p_m = matched_of(&printed, &rf, &p_al);
+    let (order, a, pairs, matched) = choose_order(score, &held, ref_text, &rf, &mut rep.items);
+    let ocr_chars = a.iter().filter(|x| x.ch.is_some()).count();
+    let mut result = LyricCheck { order, ref_chars: rf.len(), ocr_chars, matched, items: vec![], unmatched_ref: vec![] };
+    if rf.is_empty() || ocr_chars == 0 || (matched as f64) < ocr_chars as f64 * MIN_MATCH_RATIO {
+        let d = if ocr_chars == 0 {
+            "识别侧没有歌词（谱面无词，或歌词行没认出来），未核对".to_string()
+        } else if rf.is_empty() {
+            "参照里没有汉字歌词，未核对".to_string()
+        } else {
+            format!("同字 {matched} / 识别 {ocr_chars} 字 / 参照 {} 字，词不对题，未做改动", rf.len())
+        };
+        rep.items.push(LyricCheckItem::new(CheckKind::NoMatch).detail(d));
+        result.items = rep.items;
+        return result;
+    }
+
+    let kinds = classify(&a, &rf, &pairs);
+    let mut al = Aligned { rf, bars, a, pairs, kinds, anchored: vec![], run_of: vec![] };
+    let seg_items = al.anchor_runs(score, &mut result);
+    rep.items.extend(seg_items);
+    al.fix_by_phrase(score, &mut rep);
+    let hits = al.collect_hits(score, &held, &mut rep);
+    let fix_reqs = al.judge_hits(score, &hits, &mut rep);
+    al.fix_lookalikes(score, fix_reqs, &mut rep);
+    rep.mark_review();
+
+    let mut items = rep.items;
+    let order2 = |x: &LyricCheckItem| (x.row.map_or(-1, |r| r as i64), x.verse.unwrap_or(-1), x.note.map_or(-1, |n| n as i64));
+    items.sort_by_key(order2);
+    result.items = items;
+    result
+}
+
+/// 三种顺序选一种与参照对齐：谱面印的顺序、按演唱顺序展开、照参照唱法排的路线。回（顺序名，识别侧序列，配对，同字数）。
+/// 展开后反而明显对不好时退回谱面顺序，并往 `items` 里报一条「反复可能认错」。
+fn choose_order(score: &RecognizedScore, held: &[Vec<bool>], ref_text: &str, rf: &[RefToken], items: &mut Vec<LyricCheckItem>) -> (&'static str, Vec<Item>, Vec<Pair>, usize) {
+    let printed = printed_items(score, held);
+    let expanded = expanded_items(score, held);
+    let sung = sung_items(score, held, ref_text);
+    let p_al = align(&printed, rf);
+    let e_al = expanded.as_ref().map(|e| align(e, rf));
+    let p_m = matched_of(&printed, rf, &p_al);
     let e_m = match (&expanded, &e_al) {
-        (Some(e), Some(al)) => matched_of(e, &rf, al) as i64,
+        (Some(e), Some(al)) => matched_of(e, rf, al) as i64,
         _ => -1,
     };
     // 两种顺序按 F1 比（同字 ×2 ÷ 两边字数和）：只比同字数不行——展开错了会把同一段唱出好几遍，同字数照样高，多出来的几百个字却对不上任何参照
@@ -733,9 +766,9 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
     let p_f = f1(p_m as f64, &printed);
     let e_f = expanded.as_ref().map_or(-1.0, |e| f1(e_m as f64, e));
     // 照参照唱法走的那条比谱面默认的演唱顺序对得好，就用它（参照的段序与谱面反复对不上：以参照为准）
-    let s_al = sung.as_ref().map(|e| align(e, &rf));
+    let s_al = sung.as_ref().map(|e| align(e, rf));
     let s_m = match (&sung, &s_al) {
-        (Some(e), Some(al)) => matched_of(e, &rf, al) as i64,
+        (Some(e), Some(al)) => matched_of(e, rf, al) as i64,
         _ => -1,
     };
     let s_f = sung.as_ref().map_or(-1.0, |e| f1(s_m as f64, e));
@@ -744,7 +777,7 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
         _ => (expanded, e_al, e_m, e_f, "expanded"),
     };
     // 按演唱顺序展开是正路；展开后反而明显对得更差 → 反复 / 房号 / 跳转多半认错，退回谱面顺序并报出来
-    let (order, a, pairs, matched) = match (expanded, e_al) {
+    match (expanded, e_al) {
         (Some(e), Some(al)) if p_f <= e_f + 0.1 => (e_order, e, al, e_m as usize),
         (e, _) => {
             if let Some(e) = &e {
@@ -757,39 +790,30 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
             }
             ("printed", printed, p_al, p_m)
         }
-    };
-    let ocr_chars = a.iter().filter(|x| x.ch.is_some()).count();
-    let mut result = LyricCheck { order, ref_chars: rf.len(), ocr_chars, matched, items: vec![], unmatched_ref: vec![] };
-    if rf.is_empty() || ocr_chars == 0 || (matched as f64) < ocr_chars as f64 * MIN_MATCH_RATIO {
-        let d = if ocr_chars == 0 {
-            "识别侧没有歌词（谱面无词，或歌词行没认出来），未核对".to_string()
-        } else if rf.is_empty() {
-            "参照里没有汉字歌词，未核对".to_string()
-        } else {
-            format!("同字 {matched} / 识别 {ocr_chars} 字 / 参照 {} 字，词不对题，未做改动", rf.len())
-        };
-        items.push(LyricCheckItem::new(CheckKind::NoMatch).detail(d));
-        result.items = items;
-        return result;
     }
+}
 
-    // 逐对分类：M 同字 · S 异字 · F 空位对上参照字 · E 空位跳过 · X 识别多出的字 · G 参照多出的字
-    #[derive(Clone, Copy, PartialEq)]
-    enum K {
-        M,
-        S,
-        F,
-        E,
-        X,
-        G,
-    }
-    let ai = |i: i64| &a[i as usize];
-    let kinds: Vec<K> = pairs
+/// 对齐后的一对：M 同字 · S 异字 · F 空位对上参照字 · E 空位跳过 · X 识别多出的字 · G 参照多出的字
+#[derive(Clone, Copy, PartialEq)]
+enum K {
+    M,
+    S,
+    F,
+    E,
+    X,
+    G,
+}
+
+/// 逐对分类（见 [`K`]）。
+fn classify(a: &[Item], rf: &[RefToken], pairs: &[Pair]) -> Vec<K> {
+    pairs
         .iter()
         .map(|&(i, j)| {
             if i < 0 {
-                K::G
-            } else if ai(i).ch.is_none() {
+                return K::G;
+            }
+            let ai = &a[i as usize];
+            if ai.ch.is_none() {
                 if j < 0 {
                     K::E
                 } else {
@@ -797,124 +821,209 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
                 }
             } else if j < 0 {
                 K::X
-            } else if ai(i).norm == Some(rf[j as usize].norm) {
+            } else if ai.norm == Some(rf[j as usize].norm) {
                 K::M
             } else {
                 K::S
             }
         })
-        .collect();
-    let np = pairs.len();
-    // 不一致的「段」= 连续的非同字对（空位夹在中间不断段）。段里至多两处、且两头都贴着同字，才逐字处理（改 / 补 / 报）——
-    // 左右都对上了，中间这一两个字才可信地一一对应；否则是整句对不上（版本不同、识别大错），整段合成一条报告、不改
-    let mut anchored = vec![false; np];
-    // 锚定段编号：一段里改了一个字、却还有别的字对不上，说明歌词在这里本身可能写乱了，改动标「待复查」
-    let mut run_of = vec![-1i64; np];
-    let mut run_n = 0i64;
-    let mut seg_items: Vec<LyricCheckItem> = vec![];
-    let mut seg_keys: HashSet<String> = HashSet::new();
-    let hanzi_of = |t0: usize, t1: usize| pairs[t0..t1].iter().filter(|p| p.0 >= 0).filter_map(|p| ai(p.0).ch).collect::<String>();
-    let ref_of = |t0: usize, t1: usize| pairs[t0..t1].iter().filter(|p| p.1 >= 0).map(|p| rf[p.1 as usize].ch).collect::<String>();
-    let clip = |x: String| if x.chars().count() > 40 { x.chars().take(40).collect::<String>() + "…" } else { x };
-    let mut seen_m = false;
-    let mut t = 0;
-    while t < np {
-        if kinds[t] == K::M || kinds[t] == K::E {
-            if kinds[t] == K::M {
-                seen_m = true;
-            }
-            t += 1;
-            continue;
-        }
-        let mut u = t;
-        while u < np && kinds[u] != K::M {
-            u += 1;
-        }
-        let mut end = u;
-        while end > t && kinds[end - 1] == K::E {
-            end -= 1;
-        }
-        let ks: Vec<K> = kinds[t..end].iter().copied().filter(|&x| x != K::E).collect();
-        if ks.len() <= 2 && seen_m && u < np {
-            for q in t..end {
-                anchored[q] = true;
-                run_of[q] = run_n;
-            }
-            run_n += 1;
-            t = u;
-            continue;
-        }
-        if ks.iter().all(|&x| x == K::G) {
-            let js: Vec<i64> = pairs[t..end].iter().map(|p| p.1).collect();
-            result.unmatched_ref.push(UnmatchedRef { from: js[0] as usize, to: (js[js.len() - 1] + 1) as usize, text: clip(ref_of(t, end)) });
-        } else {
-            let first = pairs[t..end].iter().find(|p| p.0 >= 0);
-            let it = first.map(|p| ai(p.0));
-            let first_ref = pairs[t..end].iter().find(|p| p.1 >= 0);
-            let ocr = clip(hanzi_of(t, end));
-            let rs = clip(ref_of(t, end));
-            let mut x = if ks.iter().all(|&q| q == K::X) {
-                let mut x = LyricCheckItem::new(CheckKind::ExtraChar);
-                x.ocr = Some(ocr.clone());
-                x.detail("识别出参照里没有的一段")
-            } else {
-                let mut x = LyricCheckItem::new(CheckKind::Mismatch);
-                x.ocr = Some(ocr.clone());
-                x.ref_ = Some(rs.clone());
-                x.context = first_ref.map(|p| rf[p.1 as usize].line.clone());
-                x.detail("整句对不上（版本不同或识别错得多），未改")
-            };
-            if let Some(it) = it {
-                x.verse = Some(it.verse);
-                x = at(it.n, x);
-                x.bbox = Some(num(score, it.n).bbox);
-            }
-            let key = format!("{:?}|{:?}|{:?}|{:?}|{ocr}|{rs}", x.kind, x.row, x.verse, x.note);
-            if seg_keys.insert(key) {
-                seg_items.push(x);
-            }
-        }
-        t = u;
-    }
-    items.extend(seg_items);
+        .collect()
+}
 
-    // 同一 (音符, 段, 字) 在展开序列里可出现多次（副歌回唱）：各次对到的参照字汇总后再判；有一次落在整句不对的段里就不逐字处理
-    let key_of = |it: &Item| format!("{}:{}:{}:{}", it.n.0, it.n.1, it.verse, it.idx);
-    struct Hit {
-        it: Item,
-        refs: Vec<i64>,
-        in_seg: bool,
-    }
-    let mut hits: Vec<(String, Hit)> = vec![];
-    let mut hit_at: HashMap<String, usize> = HashMap::new();
+/// 同一 (音符, 段, 字) 各次对到的参照字（副歌回唱时一项出现多次）。
+struct Hit {
+    it: Item,
+    refs: Vec<i64>,
+    in_seg: bool,
+}
 
-    // 形近又常被歌词写错的几组字先按词组定（见 char_by_phrase）；定下来的不再走下面的逐字判定
-    let mut phrase_done: HashSet<String> = HashSet::new();
-    // 已改 / 已补的字 → 那一条（`items` 里的下标）
-    let mut resolved: HashMap<String, usize> = HashMap::new();
-    let mut run_keys: Vec<(i64, HashSet<String>, bool)> = vec![];
-    let in_run = |run_keys: &mut Vec<(i64, HashSet<String>, bool)>, t: usize, key: Option<String>| {
+/// 逐字判定后要按 OCR 候选改的形近字。
+struct FixReq {
+    it: Item,
+    r: RefToken,
+    key: String,
+}
+
+/// 对齐之后只读的那些量。
+struct Aligned {
+    rf: Vec<RefToken>,
+    /// 每个音在第几小节（报告用）
+    bars: Vec<Vec<i64>>,
+    /// 识别侧序列（选定的顺序）
+    a: Vec<Item>,
+    pairs: Vec<Pair>,
+    kinds: Vec<K>,
+    /// 这一对在锚定段里（逐字处理）
+    anchored: Vec<bool>,
+    /// 锚定段编号（-1 不在锚定段里）
+    run_of: Vec<i64>,
+}
+
+/// 攒报告条目，以及判「待复查」要的账。
+#[derive(Default)]
+struct Report {
+    items: Vec<LyricCheckItem>,
+    /// 形近又常被歌词写错的几组字先按词组定（见 char_by_phrase）；定下来的不再走逐字判定
+    phrase_done: HashSet<String>,
+    /// 已改 / 已补的字 → 那一条（`items` 里的下标）
+    resolved: HashMap<String, usize>,
+    /// 锚定段：（编号，段里不一致的各项，有没有参照多出的字）
+    run_keys: Vec<(i64, HashSet<String>, bool)>,
+}
+
+/// 同一 (音符, 段, 字) 的键。
+fn key_of(it: &Item) -> String {
+    format!("{}:{}:{}:{}", it.n.0, it.n.1, it.verse, it.idx)
+}
+
+impl Report {
+    /// 第 `t` 对在锚定段里时记进该段的账：`key` 为空 = 参照多出的字。
+    fn in_run(&mut self, run_of: &[i64], t: usize, key: Option<String>) {
         let id = run_of[t];
         if id < 0 {
             return;
         }
-        let k = match run_keys.iter().position(|r| r.0 == id) {
+        let k = match self.run_keys.iter().position(|r| r.0 == id) {
             Some(k) => k,
             None => {
-                run_keys.push((id, HashSet::new(), false));
-                run_keys.len() - 1
+                self.run_keys.push((id, HashSet::new(), false));
+                self.run_keys.len() - 1
             }
         };
         match key {
-            None => run_keys[k].2 = true,
+            None => self.run_keys[k].2 = true,
             Some(key) => {
-                run_keys[k].1.insert(key);
+                self.run_keys[k].1.insert(key);
             }
         }
-    };
-    {
+    }
+
+    /// 待复查：改动所在的锚定段里还有没解释掉的不一致（参照多出的字、改不了的异字、识别多出的字）
+    fn mark_review(&mut self) {
+        for (_, keys, has_g) in &self.run_keys {
+            let open = *has_g || keys.iter().any(|k| !self.resolved.contains_key(k));
+            if !open {
+                continue;
+            }
+            for k in keys {
+                if let Some(&xi) = self.resolved.get(k) {
+                    let x = &mut self.items[xi];
+                    if x.kind == CheckKind::Fixed || x.kind == CheckKind::Filled {
+                        x.review = Some("同一处还有别的字对不上，歌词这里可能写乱了".into());
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Aligned {
+    fn ai(&self, i: i64) -> &Item {
+        &self.a[i as usize]
+    }
+
+    /// 报告条目挂到音符上（谱行、行内第几个、第几小节）。
+    fn at(&self, n: NoteAt, mut x: LyricCheckItem) -> LyricCheckItem {
+        x.row = Some(n.0);
+        x.note = Some(n.1);
+        x.bar = Some(self.bars[n.0][n.1]);
+        x
+    }
+
+    /// 一条挂在某一项上的报告：段、音符位置、音符框。
+    fn note_item(&self, score: &RecognizedScore, kind: CheckKind, it: &Item) -> LyricCheckItem {
+        let mut x = LyricCheckItem::new(kind);
+        x.verse = Some(it.verse);
+        x = self.at(it.n, x);
+        x.bbox = Some(num(score, it.n).bbox);
+        x
+    }
+
+    /// 不一致的「段」= 连续的非同字对（空位夹在中间不断段）。段里至多两处、且两头都贴着同字，才逐字处理（改 / 补 / 报）——
+    /// 左右都对上了，中间这一两个字才可信地一一对应；否则是整句对不上（版本不同、识别大错），整段合成一条报告、不改。
+    /// 定下 `anchored` / `run_of`；整段报的条目回出去，参照整段多出的记进 `result.unmatched_ref`。
+    fn anchor_runs(&mut self, score: &RecognizedScore, result: &mut LyricCheck) -> Vec<LyricCheckItem> {
+        let (kinds, pairs, rf) = (&self.kinds, &self.pairs, &self.rf);
+        let np = pairs.len();
+        let mut anchored = vec![false; np];
+        // 锚定段编号：一段里改了一个字、却还有别的字对不上，说明歌词在这里本身可能写乱了，改动标「待复查」
+        let mut run_of = vec![-1i64; np];
+        let mut run_n = 0i64;
+        let mut seg_items: Vec<LyricCheckItem> = vec![];
+        let mut seg_keys: HashSet<String> = HashSet::new();
+        let hanzi_of = |t0: usize, t1: usize| pairs[t0..t1].iter().filter(|p| p.0 >= 0).filter_map(|p| self.ai(p.0).ch).collect::<String>();
+        let ref_of = |t0: usize, t1: usize| pairs[t0..t1].iter().filter(|p| p.1 >= 0).map(|p| rf[p.1 as usize].ch).collect::<String>();
+        let clip = |x: String| if x.chars().count() > 40 { x.chars().take(40).collect::<String>() + "…" } else { x };
+        let mut seen_m = false;
+        let mut t = 0;
+        while t < np {
+            if kinds[t] == K::M || kinds[t] == K::E {
+                if kinds[t] == K::M {
+                    seen_m = true;
+                }
+                t += 1;
+                continue;
+            }
+            let mut u = t;
+            while u < np && kinds[u] != K::M {
+                u += 1;
+            }
+            let mut end = u;
+            while end > t && kinds[end - 1] == K::E {
+                end -= 1;
+            }
+            let ks: Vec<K> = kinds[t..end].iter().copied().filter(|&x| x != K::E).collect();
+            if ks.len() <= 2 && seen_m && u < np {
+                for q in t..end {
+                    anchored[q] = true;
+                    run_of[q] = run_n;
+                }
+                run_n += 1;
+                t = u;
+                continue;
+            }
+            if ks.iter().all(|&x| x == K::G) {
+                let js: Vec<i64> = pairs[t..end].iter().map(|p| p.1).collect();
+                result.unmatched_ref.push(UnmatchedRef { from: js[0] as usize, to: (js[js.len() - 1] + 1) as usize, text: clip(ref_of(t, end)) });
+            } else {
+                let first = pairs[t..end].iter().find(|p| p.0 >= 0);
+                let it = first.map(|p| self.ai(p.0));
+                let first_ref = pairs[t..end].iter().find(|p| p.1 >= 0);
+                let ocr = clip(hanzi_of(t, end));
+                let rs = clip(ref_of(t, end));
+                let mut x = if ks.iter().all(|&q| q == K::X) {
+                    let mut x = LyricCheckItem::new(CheckKind::ExtraChar);
+                    x.ocr = Some(ocr.clone());
+                    x.detail("识别出参照里没有的一段")
+                } else {
+                    let mut x = LyricCheckItem::new(CheckKind::Mismatch);
+                    x.ocr = Some(ocr.clone());
+                    x.ref_ = Some(rs.clone());
+                    x.context = first_ref.map(|p| rf[p.1 as usize].line.clone());
+                    x.detail("整句对不上（版本不同或识别错得多），未改")
+                };
+                if let Some(it) = it {
+                    x.verse = Some(it.verse);
+                    x = self.at(it.n, x);
+                    x.bbox = Some(num(score, it.n).bbox);
+                }
+                let key = format!("{:?}|{:?}|{:?}|{:?}|{ocr}|{rs}", x.kind, x.row, x.verse, x.note);
+                if seg_keys.insert(key) {
+                    seg_items.push(x);
+                }
+            }
+            t = u;
+        }
+        self.anchored = anchored;
+        self.run_of = run_of;
+        seg_items
+    }
+
+    /// 形近又常被歌词写错的几组字（`PHRASE_CHARS`）先按词组定（见 [`char_by_phrase`]），不看参照。
+    fn fix_by_phrase(&self, score: &mut RecognizedScore, rep: &mut Report) {
+        let (a, rf) = (&self.a, &self.rf);
         let mut ref_at: HashMap<i64, i64> = HashMap::new();
-        for &(i, j) in &pairs {
+        for &(i, j) in &self.pairs {
             if i >= 0 && j >= 0 {
                 ref_at.insert(i, j);
             }
@@ -927,7 +1036,7 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
                 continue;
             }
             let key = key_of(&it);
-            if phrase_done.contains(&key) {
+            if rep.phrase_done.contains(&key) {
                 continue;
             }
             let ch_at = |d: i64| usize::try_from(q as i64 + d).ok().and_then(|x| hz_idx.get(x)).and_then(|&x| a[x].ch);
@@ -943,16 +1052,13 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
             }
             let end = after.chars().any(|c| "，。、；：！？…,;:!?".contains(c)) || q == hz_idx.len() - 1;
             let Some(want) = char_by_phrase(ch, ch_at(-2), ch_at(-1), ch_at(1), end) else { continue };
-            phrase_done.insert(key.clone());
+            rep.phrase_done.insert(key.clone());
             let ref_ch = ref_at.get(&(ai_ as i64)).map(|&j| &rf[j as usize]);
             let opt = |c: Option<char>| c.map(String::from).unwrap_or_default();
             let phrase = format!("{}{want}{}", opt(ch_at(-1)), opt(ch_at(1)));
             if want != ch {
                 let char_box = rewrite(score, it.n, it.verse, it.idx, &text, &want.to_string());
-                let mut x = LyricCheckItem::new(CheckKind::Fixed);
-                x.verse = Some(it.verse);
-                x = at(it.n, x);
-                x.bbox = Some(num(score, it.n).bbox);
+                let mut x = self.note_item(score, CheckKind::Fixed, &it);
                 x.ocr = Some(ch.to_string());
                 x.ref_ = Some(want.to_string());
                 x.context = ref_ch.map(|r| r.line.clone());
@@ -961,46 +1067,263 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
                     Some(r) if r.ch != want => format!("（歌词作「{}」）", r.ch),
                     _ => String::new(),
                 };
-                items.push(x.detail(format!("按词组「{phrase}」定字{note}")));
-                resolved.insert(key, items.len() - 1);
+                rep.items.push(x.detail(format!("按词组「{phrase}」定字{note}")));
+                rep.resolved.insert(key, rep.items.len() - 1);
             } else if let Some(r) = ref_ch.filter(|r| r.norm != want) {
-                let mut x = LyricCheckItem::new(CheckKind::Mismatch);
-                x.verse = Some(it.verse);
-                x = at(it.n, x);
-                x.bbox = Some(num(score, it.n).bbox);
+                let mut x = self.note_item(score, CheckKind::Mismatch, &it);
                 x.ocr = Some(ch.to_string());
                 x.ref_ = Some(r.ch.to_string());
                 x.context = Some(r.line.clone());
-                items.push(x.detail(format!("按词组「{phrase}」保留「{want}」，歌词这处多是错字")));
+                rep.items.push(x.detail(format!("按词组「{phrase}」保留「{want}」，歌词这处多是错字")));
                 // 已按词组定了，不算「还有别的字对不上」
-                resolved.insert(key, items.len() - 1);
+                rep.resolved.insert(key, rep.items.len() - 1);
             }
         }
     }
-    // 参照多出的一两个字（锚定的 G）：挂到前一个识别项上报「谱上没地方落」
-    let mut pend_g: Vec<i64> = vec![];
-    let mut last_a: i64 = -1;
-    let flush_g = |items: &mut Vec<LyricCheckItem>, pend_g: &mut Vec<i64>, last_a: i64, score: &RecognizedScore| {
-        if pend_g.is_empty() {
-            return;
+
+    /// 逐对汇总成「每项各次对到的参照字」（同一 (音符, 段, 字) 在展开序列里可出现多次：副歌回唱；有一次落在整句不对的段里就不逐字处理）。
+    /// 顺路报两种只看位置的：锚定段里参照多出的字（「谱上没地方落」）、一字多音却没认出弧。
+    fn collect_hits(&self, score: &RecognizedScore, held: &[Vec<bool>], rep: &mut Report) -> Vec<(String, Hit)> {
+        let (kinds, rf) = (&self.kinds, &self.rf);
+        let np = self.pairs.len();
+        let mut hits: Vec<(String, Hit)> = vec![];
+        let mut hit_at: HashMap<String, usize> = HashMap::new();
+        // 参照多出的一两个字（锚定的 G）：挂到前一个识别项上报「谱上没地方落」
+        let mut pend_g: Vec<i64> = vec![];
+        let mut last_a: i64 = -1;
+        let flush_g = |items: &mut Vec<LyricCheckItem>, pend_g: &mut Vec<i64>, last_a: i64| {
+            if pend_g.is_empty() {
+                return;
+            }
+            let mut x = if last_a >= 0 { self.note_item(score, CheckKind::MissingNote, self.ai(last_a)) } else { LyricCheckItem::new(CheckKind::MissingNote) };
+            x.ref_ = Some(pend_g.iter().map(|&j| rf[j as usize].ch).collect());
+            x.context = Some(rf[pend_g[0] as usize].line.clone());
+            items.push(x.detail("参照在此多出字，谱上没有空着的音可落（漏音、漏字或版本不同）"));
+            pend_g.clear();
+        };
+        let mut slur_seen: HashSet<NoteAt> = HashSet::new();
+        let page_slurs = page_slurs(score, held);
+        for (t, &(i, j)) in self.pairs.iter().enumerate() {
+            let kd = kinds[t];
+            if kd == K::G {
+                if self.anchored[t] {
+                    pend_g.push(j);
+                    rep.in_run(&self.run_of, t, None);
+                }
+                continue;
+            }
+            flush_g(&mut rep.items, &mut pend_g, last_a);
+            last_a = i;
+            let it = self.ai(i);
+            if kd == K::E {
+                // 两头都是同字的空位（不在任何不一致段里）：一直没字、不在弧里、不是同音延续
+                if !page_slurs || it.held || it.absent || slur_seen.contains(&it.n) {
+                    continue;
+                }
+                let (mut l, mut r) = (t as i64 - 1, t + 1);
+                while l >= 0 && kinds[l as usize] == K::E {
+                    l -= 1;
+                }
+                while r < np && kinds[r] == K::E {
+                    r += 1;
+                }
+                if l < 0 || r >= np || kinds[l as usize] != K::M || kinds[r] != K::M {
+                    continue;
+                }
+                let nm = num(score, it.n);
+                let prev = if it.n.1 > 0 { score.rows[it.n.0].nums.get(it.n.1 - 1) } else { None };
+                let Some(prev) = prev else { continue };
+                if prev.digit == 0 || (prev.digit == nm.digit && prev.octave == nm.octave) {
+                    continue;
+                }
+                if any_hz(nm) {
+                    continue;
+                }
+                slur_seen.insert(it.n);
+                let x = self.note_item(score, CheckKind::SlurSuspect, it);
+                rep.items.push(x.detail("各段在这个音上都没字、也不在弧里：一字多音的弧可能漏认（谱面本就没印弧的可忽略）"));
+                continue;
+            }
+            let key = key_of(it);
+            if kd != K::M {
+                rep.in_run(&self.run_of, t, Some(key.clone()));
+            }
+            let h = match hit_at.get(&key) {
+                Some(&k) => k,
+                None => {
+                    hits.push((key.clone(), Hit { it: it.clone(), refs: vec![], in_seg: false }));
+                    hit_at.insert(key.clone(), hits.len() - 1);
+                    hits.len() - 1
+                }
+            };
+            if kd != K::M && !self.anchored[t] {
+                hits[h].1.in_seg = true;
+            }
+            hits[h].1.refs.push(j);
         }
-        let mut x = LyricCheckItem::new(CheckKind::MissingNote);
-        if last_a >= 0 {
-            let it = ai(last_a);
-            x.verse = Some(it.verse);
-            x = at(it.n, x);
-            x.bbox = Some(num(score, it.n).bbox);
+        flush_g(&mut rep.items, &mut pend_g, last_a);
+        hits
+    }
+
+    /// 逐字判定：识别多出的、各遍对到不一致的、异体字只报；空位补参照字（弧里的不补、报）；其余异字回出去按候选改。
+    fn judge_hits(&self, score: &mut RecognizedScore, hits: &[(String, Hit)], rep: &mut Report) -> Vec<FixReq> {
+        let rf = &self.rf;
+        let mut fix_reqs: Vec<FixReq> = vec![];
+        for (key, Hit { it, refs, in_seg }) in hits {
+            if *in_seg || rep.phrase_done.contains(key) {
+                continue;
+            }
+            let aligned: Vec<usize> = refs.iter().filter(|&&j| j >= 0).map(|&j| j as usize).collect();
+            let mut ref_chars: Vec<char> = vec![];
+            for &j in &aligned {
+                if !ref_chars.contains(&rf[j].norm) {
+                    ref_chars.push(rf[j].norm);
+                }
+            }
+            if let Some(ch) = it.ch {
+                if aligned.is_empty() {
+                    let mut x = self.note_item(score, CheckKind::ExtraChar, it);
+                    x.ocr = Some(ch.to_string());
+                    rep.items.push(x.detail("识别出参照里没有的字"));
+                    continue;
+                }
+                // 对上了
+                if ref_chars.len() == 1 && Some(ref_chars[0]) == it.norm && aligned.len() == refs.len() {
+                    continue;
+                }
+                if ref_chars.len() > 1 || aligned.len() != refs.len() {
+                    let mut x = self.note_item(score, CheckKind::Mismatch, it);
+                    x.ocr = Some(ch.to_string());
+                    x.ref_ = Some(ref_chars.iter().map(|c| c.to_string()).collect::<Vec<_>>().join("/"));
+                    x.context = Some(rf[aligned[0]].line.clone());
+                    rep.items.push(x.detail("唱几遍对到的参照字不一致"));
+                    continue;
+                }
+                let r = &rf[aligned[0]];
+                if is_variant(it.norm.unwrap(), r.norm) {
+                    let mut x = self.note_item(score, CheckKind::Variant, it);
+                    x.ocr = Some(ch.to_string());
+                    x.ref_ = Some(r.ch.to_string());
+                    x.context = Some(r.line.clone());
+                    rep.items.push(x);
+                    continue;
+                }
+                fix_reqs.push(FixReq { it: it.clone(), r: r.clone(), key: key.clone() });
+            } else {
+                // 空位：参照在这里有字（各次都对到同一个字）→ 补；弧 / 连音线里的空位不补，报出来
+                if aligned.is_empty() || ref_chars.len() != 1 || aligned.len() != refs.len() {
+                    continue;
+                }
+                let r = &rf[aligned[0]];
+                if it.held {
+                    let mut x = self.note_item(score, CheckKind::MissingNote, it);
+                    x.ref_ = Some(r.ch.to_string());
+                    x.context = Some(r.line.clone());
+                    rep.items.push(x.detail("参照在此有字，但这个音在弧/连音线里（弧多认了，或漏读了字）"));
+                    continue;
+                }
+                let mut x = self.note_item(score, CheckKind::Filled, it);
+                let v = it.verse as usize;
+                let lyr = &mut score.rows[it.n.0].nums[it.n.1].lyrics;
+                while lyr.len() < v {
+                    lyr.push(String::new());
+                }
+                if lyr.len() == v {
+                    lyr.push(r.ch.to_string());
+                } else {
+                    lyr[v] = r.ch.to_string();
+                }
+                x.ref_ = Some(r.ch.to_string());
+                x.context = Some(r.line.clone());
+                rep.items.push(x);
+                rep.resolved.insert(key.clone(), rep.items.len() - 1);
+            }
         }
-        x.ref_ = Some(pend_g.iter().map(|&j| rf[j as usize].ch).collect());
-        x.context = Some(rf[pend_g[0] as usize].line.clone());
-        items.push(x.detail("参照在此多出字，谱上没有空着的音可落（漏音、漏字或版本不同）"));
-        pend_g.clear();
-    };
-    // 一字多音却没认出弧按音符报一次：每一段在这个音上都没字才算（有一段有字就不是一字多音）。
-    // 只在本页一字多音大多印了弧时报：不少谱子（流行体、小册子）一字多音本就不印弧，那样的页逐个报只是噪声
-    let mut slur_seen: HashSet<NoteAt> = HashSet::new();
+        fix_reqs
+    }
+
+    /// 形近字：参照字要在该字的 OCR 候选里、得分过首选的 `ALT_SCORE_RATIO` 才改，取候选里那个字形；
+    /// 参照本身多半写错的几种（巳/已/己、人/入、本页通篇用的代词字形）不照改。
+    fn fix_lookalikes(&self, score: &mut RecognizedScore, fix_reqs: Vec<FixReq>, rep: &mut Report) {
+        let page_count = pronoun_counts(score);
+        let count = |c: char| page_count.get(&c).copied().unwrap_or(0);
+        for FixReq { it, r, key } in fix_reqs {
+            let ch = it.ch.unwrap();
+            let al = alt_of(score, it.n, it.verse, it.idx).map(|a| (a.alts.clone(), a.scores.iter().map(|&s| score_f64(s)).collect::<Vec<f64>>()));
+            let pro = PRONOUN_GROUPS.iter().find(|g| g.contains(r.norm));
+            let top = al.as_ref().and_then(|a| a.1.first().copied()).unwrap_or(0.0);
+            let (k, ratio) = pick_alt(al.as_ref(), &r, ch, pro.copied(), top, &count);
+            let alt_k = |al: &(Vec<String>, Vec<f64>)| al.0[k as usize].clone();
+            let it_norm = it.norm.unwrap();
+            // 参照多半是歌词文本的错字、不照改的几种：「巳」歌词里几乎用不到，是「已」的错字；「己」→「已」是把「舍己」「自己」写错；
+            // 识别出的是本页常用的代词字形（整页的「祢」），参照换成别的字；「入」→「人」同理（歌词库把「入」写成「人」极常见）
+            let own_pronoun = PRONOUN_GROUPS.iter().any(|g| g.contains(it_norm)) && count(ch) >= 3 && pro.is_none();
+            let ref_typo = r.norm == '巳' || (it_norm == '己' && r.norm == '已') || (it_norm == '入' && r.norm == '人') || own_pronoun;
+            let ok = al.is_some() && k >= 0 && !ref_typo && ratio >= ALT_SCORE_RATIO;
+            let char_box = region_of(score, it.n, it.verse, it.idx).map(|g| region_box(score, &g));
+            let cand = match &al {
+                Some((_, sc)) if k >= 0 => Some(Cand { rank: k as usize, score: sc.get(k as usize).copied().unwrap_or(0.0), top }),
+                _ => None,
+            };
+            let mut x = self.note_item(score, if ok { CheckKind::Fixed } else { CheckKind::Mismatch }, &it);
+            x.ocr = Some(ch.to_string());
+            x.context = Some(r.line.clone());
+            if !ok {
+                x.ref_ = Some(r.ch.to_string());
+                x.char_box = char_box;
+                x.cand = cand;
+                let d = match &al {
+                    None => "取不到识别候选（字来自谱后附段等）".to_string(),
+                    Some((alts, _)) if k < 0 => format!("参照字不在识别候选里（字形不像；候选 {}）", alts.iter().take(5).cloned().collect::<String>()),
+                    Some(_) if ref_typo => {
+                        if own_pronoun {
+                            format!("谱面通篇用「{ch}」，参照这处多是错字，不照改")
+                        } else {
+                            "参照这个字多是歌词文本的错字（巳/已/己、人/入），不照改".to_string()
+                        }
+                    }
+                    Some((_, sc)) => format!("参照字在候选第 {} 位但得分太低（{} / 首选 {}）", k + 1, js::to_fixed(sc.get(k as usize).copied().unwrap_or(0.0), 4), js::to_fixed(top, 3)),
+                };
+                rep.items.push(x.detail(d));
+                continue;
+            }
+            // 用候选里那个字形（谱面是繁体就留繁体、印的是祂就取祂），候选与参照同形时就是参照字
+            let al = al.unwrap();
+            let new = alt_k(&al);
+            let text = lyric_of(num(score, it.n), it.verse).unwrap_or("").to_string();
+            let region_box_ = if !text.is_empty() {
+                rewrite(score, it.n, it.verse, it.idx, &text, &new)
+            } else {
+                let region = region_of(score, it.n, it.verse, it.idx);
+                if let Some(Region::At(i)) = region {
+                    let t = replace_hanzi(&score.lyric_regions[i].text, 0, &new);
+                    score.lyric_regions[i].text = t;
+                }
+                region.map(|g| region_box(score, &g))
+            };
+            x.ref_ = Some(new.clone());
+            x.char_box = region_box_;
+            x.cand = cand;
+            let sk = al.1.get(k as usize).copied().unwrap_or(0.0);
+            let mut d = format!("候选第 {} 位（得分 {}，首选 {}）", k + 1, js::to_fixed(sk, 3), js::to_fixed(top, 3));
+            if norm_str(&new) != r.norm.to_string() {
+                d += &format!("；歌词作「{}」，按谱面取「{new}」", r.ch);
+            }
+            rep.items.push(x.detail(d));
+            rep.resolved.insert(key, rep.items.len() - 1);
+        }
+    }
+}
+
+/// 这个音的各段歌词里有没有汉字。
+fn any_hz(n: &JpNum) -> bool {
+    n.lyrics.iter().any(|t| has_hanzi(t))
+}
+
+/// 一字多音却没认出弧按音符报一次：每一段在这个音上都没字才算（有一段有字就不是一字多音）。
+/// 只在本页一字多音大多印了弧时报：不少谱子（流行体、小册子）一字多音本就不印弧，那样的页逐个报只是噪声
+fn page_slurs(score: &RecognizedScore, held: &[Vec<bool>]) -> bool {
     let (mut mel_held, mut mel_free) = (0usize, 0usize);
-    let any_hz = |n: &JpNum| n.lyrics.iter().any(|t| has_hanzi(t));
     for (ri, r) in score.rows.iter().enumerate() {
         if !r.nums.iter().any(any_hz) {
             continue;
@@ -1021,156 +1344,11 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
             }
         }
     }
-    let page_slurs = mel_held + mel_free >= 4 && mel_held as f64 >= (mel_held + mel_free) as f64 * SLUR_PAGE_RATIO;
-    for (t, &(i, j)) in pairs.iter().enumerate() {
-        let kd = kinds[t];
-        if kd == K::G {
-            if anchored[t] {
-                pend_g.push(j);
-                in_run(&mut run_keys, t, None);
-            }
-            continue;
-        }
-        flush_g(&mut items, &mut pend_g, last_a, score);
-        last_a = i;
-        let it = ai(i);
-        if kd == K::E {
-            // 两头都是同字的空位（不在任何不一致段里）：一直没字、不在弧里、不是同音延续
-            if !page_slurs || it.held || it.absent || slur_seen.contains(&it.n) {
-                continue;
-            }
-            let (mut l, mut r) = (t as i64 - 1, t + 1);
-            while l >= 0 && kinds[l as usize] == K::E {
-                l -= 1;
-            }
-            while r < np && kinds[r] == K::E {
-                r += 1;
-            }
-            if l < 0 || r >= np || kinds[l as usize] != K::M || kinds[r] != K::M {
-                continue;
-            }
-            let nm = num(score, it.n);
-            let prev = if it.n.1 > 0 { score.rows[it.n.0].nums.get(it.n.1 - 1) } else { None };
-            let Some(prev) = prev else { continue };
-            if prev.digit == 0 || (prev.digit == nm.digit && prev.octave == nm.octave) {
-                continue;
-            }
-            if any_hz(nm) {
-                continue;
-            }
-            slur_seen.insert(it.n);
-            let mut x = LyricCheckItem::new(CheckKind::SlurSuspect);
-            x.verse = Some(it.verse);
-            x = at(it.n, x);
-            x.bbox = Some(nm.bbox);
-            items.push(x.detail("各段在这个音上都没字、也不在弧里：一字多音的弧可能漏认（谱面本就没印弧的可忽略）"));
-            continue;
-        }
-        let key = key_of(it);
-        if kd != K::M {
-            in_run(&mut run_keys, t, Some(key.clone()));
-        }
-        let h = match hit_at.get(&key) {
-            Some(&k) => k,
-            None => {
-                hits.push((key.clone(), Hit { it: it.clone(), refs: vec![], in_seg: false }));
-                hit_at.insert(key.clone(), hits.len() - 1);
-                hits.len() - 1
-            }
-        };
-        if kd != K::M && !anchored[t] {
-            hits[h].1.in_seg = true;
-        }
-        hits[h].1.refs.push(j);
-    }
-    flush_g(&mut items, &mut pend_g, last_a, score);
+    mel_held + mel_free >= 4 && mel_held as f64 >= (mel_held + mel_free) as f64 * SLUR_PAGE_RATIO
+}
 
-    // 逐字判定
-    struct FixReq {
-        it: Item,
-        r: RefToken,
-        key: String,
-    }
-    let mut fix_reqs: Vec<FixReq> = vec![];
-    for (key, Hit { it, refs, in_seg }) in &hits {
-        if *in_seg || phrase_done.contains(key) {
-            continue;
-        }
-        let aligned: Vec<usize> = refs.iter().filter(|&&j| j >= 0).map(|&j| j as usize).collect();
-        let mut ref_chars: Vec<char> = vec![];
-        for &j in &aligned {
-            if !ref_chars.contains(&rf[j].norm) {
-                ref_chars.push(rf[j].norm);
-            }
-        }
-        let base = |kind: CheckKind| {
-            let mut x = LyricCheckItem::new(kind);
-            x.verse = Some(it.verse);
-            x = at(it.n, x);
-            x.bbox = Some(num(score, it.n).bbox);
-            x
-        };
-        if let Some(ch) = it.ch {
-            if aligned.is_empty() {
-                let mut x = base(CheckKind::ExtraChar);
-                x.ocr = Some(ch.to_string());
-                items.push(x.detail("识别出参照里没有的字"));
-                continue;
-            }
-            // 对上了
-            if ref_chars.len() == 1 && Some(ref_chars[0]) == it.norm && aligned.len() == refs.len() {
-                continue;
-            }
-            if ref_chars.len() > 1 || aligned.len() != refs.len() {
-                let mut x = base(CheckKind::Mismatch);
-                x.ocr = Some(ch.to_string());
-                x.ref_ = Some(ref_chars.iter().map(|c| c.to_string()).collect::<Vec<_>>().join("/"));
-                x.context = Some(rf[aligned[0]].line.clone());
-                items.push(x.detail("唱几遍对到的参照字不一致"));
-                continue;
-            }
-            let r = &rf[aligned[0]];
-            if is_variant(it.norm.unwrap(), r.norm) {
-                let mut x = base(CheckKind::Variant);
-                x.ocr = Some(ch.to_string());
-                x.ref_ = Some(r.ch.to_string());
-                x.context = Some(r.line.clone());
-                items.push(x);
-                continue;
-            }
-            fix_reqs.push(FixReq { it: it.clone(), r: r.clone(), key: key.clone() });
-        } else {
-            // 空位：参照在这里有字（各次都对到同一个字）→ 补；弧 / 连音线里的空位不补，报出来
-            if aligned.is_empty() || ref_chars.len() != 1 || aligned.len() != refs.len() {
-                continue;
-            }
-            let r = &rf[aligned[0]];
-            if it.held {
-                let mut x = base(CheckKind::MissingNote);
-                x.ref_ = Some(r.ch.to_string());
-                x.context = Some(r.line.clone());
-                items.push(x.detail("参照在此有字，但这个音在弧/连音线里（弧多认了，或漏读了字）"));
-                continue;
-            }
-            let mut x = base(CheckKind::Filled);
-            let v = it.verse as usize;
-            let lyr = &mut score.rows[it.n.0].nums[it.n.1].lyrics;
-            while lyr.len() < v {
-                lyr.push(String::new());
-            }
-            if lyr.len() == v {
-                lyr.push(r.ch.to_string());
-            } else {
-                lyr[v] = r.ch.to_string();
-            }
-            x.ref_ = Some(r.ch.to_string());
-            x.context = Some(r.line.clone());
-            items.push(x);
-            resolved.insert(key.clone(), items.len() - 1);
-        }
-    }
-
-    // 本页识别歌词里各代词字形出现几次（选字前统计，不含参照）
+/// 本页识别歌词里各代词字形出现几次（选字前统计，不含参照）
+fn pronoun_counts(score: &RecognizedScore) -> HashMap<char, usize> {
     let mut page_count: HashMap<char, usize> = HashMap::new();
     for r in &score.rows {
         for n in &r.nums {
@@ -1183,144 +1361,60 @@ pub fn apply_ref_lyrics(score: &mut RecognizedScore, ref_text: &str) -> LyricChe
             }
         }
     }
-    let count = |c: char| page_count.get(&c).copied().unwrap_or(0);
-    // 形近字：参照字要在该字的 OCR 候选里才改
-    for FixReq { it, r, key } in fix_reqs {
-        let ch = it.ch.unwrap();
-        let al = alt_of(score, it.n, it.verse, it.idx).map(|a| (a.alts.clone(), a.scores.iter().map(|&s| score_f64(s)).collect::<Vec<f64>>()));
-        // 参照字是人称代词（他 / 祂、你 / 祢）时按谱面取字形：候选里有过门槛的「祂 / 祢」，且参照本身就写它、或本页已用过它两次以上，就取它；否则取参照字。
-        // 不按「你 / 他」的出现次数比：「你们」「他们」里的你、他会把计数拉高
-        let pro = PRONOUN_GROUPS.iter().find(|g| g.contains(r.norm));
-        let top = al.as_ref().and_then(|a| a.1.first().copied()).unwrap_or(0.0);
-        let ratio_at = |i: i64| match &al {
-            Some((_, sc)) if !sc.is_empty() => usize::try_from(i).ok().and_then(|i| sc.get(i)).copied().unwrap_or(0.0) / top.max(1e-9),
-            _ => 1.0,
-        };
-        let mut k: i64 = -1;
-        if let Some((alts, sc)) = &al {
-            let idx_of = |c: char| alts.iter().position(|x| norm_str(x) == c.to_string()).map_or(-1, |i| i as i64);
-            if let Some(pro) = pro {
-                let special = pro.chars().find(|&c| PRONOUN_SPECIAL.contains(c)).unwrap();
-                let (ks, kr) = (idx_of(special), idx_of(r.norm));
-                let ok_at = |i: i64| i >= 0 && ratio_at(i) >= ALT_SCORE_RATIO;
-                let misread = special_misreads(special).contains(ch);
-                k = if (ks >= 0 && misread) || (ok_at(ks) && (r.norm == special || count(special) >= 2)) {
-                    ks
-                } else if ok_at(kr) {
-                    kr
-                } else {
-                    let mut cands: Vec<i64> = pro.chars().map(idx_of).filter(|&i| ok_at(i)).collect();
-                    let sc_at = |i: i64| sc.get(i as usize).copied().unwrap_or(0.0);
-                    cands.sort_by(|&x, &y| js::ordering(sc_at(y) - sc_at(x)));
-                    cands.first().copied().unwrap_or(-1)
-                };
+    page_count
+}
+
+/// 在 OCR 候选里挑要改成的那个：回（候选下标，-1 = 不在候选里；得分比首选）。
+/// 参照字是人称代词（他 / 祂、你 / 祢）时按谱面取字形：候选里有过门槛的「祂 / 祢」，且参照本身就写它、或本页已用过它两次以上，就取它；否则取参照字。
+/// 不按「你 / 他」的出现次数比：「你们」「他们」里的你、他会把计数拉高
+fn pick_alt(al: Option<&(Vec<String>, Vec<f64>)>, r: &RefToken, ch: char, pro: Option<&str>, top: f64, count: &dyn Fn(char) -> usize) -> (i64, f64) {
+    let ratio_at = |i: i64| match al {
+        Some((_, sc)) if !sc.is_empty() => usize::try_from(i).ok().and_then(|i| sc.get(i)).copied().unwrap_or(0.0) / top.max(1e-9),
+        _ => 1.0,
+    };
+    let mut k: i64 = -1;
+    if let Some((alts, sc)) = al {
+        let idx_of = |c: char| alts.iter().position(|x| norm_str(x) == c.to_string()).map_or(-1, |i| i as i64);
+        if let Some(pro) = pro {
+            let special = pro.chars().find(|&c| PRONOUN_SPECIAL.contains(c)).unwrap();
+            let (ks, kr) = (idx_of(special), idx_of(r.norm));
+            let ok_at = |i: i64| i >= 0 && ratio_at(i) >= ALT_SCORE_RATIO;
+            let misread = special_misreads(special).contains(ch);
+            k = if (ks >= 0 && misread) || (ok_at(ks) && (r.norm == special || count(special) >= 2)) {
+                ks
+            } else if ok_at(kr) {
+                kr
             } else {
-                k = idx_of(r.norm);
-            }
-        }
-        let alt_k = |al: &(Vec<String>, Vec<f64>)| al.0[k as usize].clone();
-        // 形近误读定下来的「祂 / 祢」不看得分比（「池」读得再有把握，图上也不会是「他」）
-        let by_misread = pro.is_some()
-            && k >= 0
-            && al.as_ref().is_some_and(|al| {
-                let nk = norm_str(&alt_k(al));
-                let mut cs = nk.chars();
-                match (cs.next(), cs.next()) {
-                    (Some(c), None) => PRONOUN_SPECIAL.contains(c) && special_misreads(c).contains(ch),
-                    _ => false,
-                }
-            });
-        let ratio = if k >= 0 {
-            if by_misread {
-                1.0
-            } else {
-                ratio_at(k)
-            }
-        } else {
-            1.0
-        };
-        let it_norm = it.norm.unwrap();
-        // 参照多半是歌词文本的错字、不照改的几种：「巳」歌词里几乎用不到，是「已」的错字；「己」→「已」是把「舍己」「自己」写错；
-        // 识别出的是本页常用的代词字形（整页的「祢」），参照换成别的字；「入」→「人」同理（歌词库把「入」写成「人」极常见）
-        let own_pronoun = PRONOUN_GROUPS.iter().any(|g| g.contains(it_norm)) && count(ch) >= 3 && pro.is_none();
-        let ref_typo = r.norm == '巳' || (it_norm == '己' && r.norm == '已') || (it_norm == '入' && r.norm == '人') || own_pronoun;
-        let ok = al.is_some() && k >= 0 && !ref_typo && ratio >= ALT_SCORE_RATIO;
-        let char_box = region_of(score, it.n, it.verse, it.idx).map(|g| region_box(score, &g));
-        let cand = match &al {
-            Some((_, sc)) if k >= 0 => Some(Cand { rank: k as usize, score: sc.get(k as usize).copied().unwrap_or(0.0), top }),
-            _ => None,
-        };
-        let mut x = LyricCheckItem::new(if ok { CheckKind::Fixed } else { CheckKind::Mismatch });
-        x.verse = Some(it.verse);
-        x = at(it.n, x);
-        x.bbox = Some(num(score, it.n).bbox);
-        x.ocr = Some(ch.to_string());
-        x.context = Some(r.line.clone());
-        if !ok {
-            x.ref_ = Some(r.ch.to_string());
-            x.char_box = char_box;
-            x.cand = cand;
-            let d = match &al {
-                None => "取不到识别候选（字来自谱后附段等）".to_string(),
-                Some((alts, _)) if k < 0 => format!("参照字不在识别候选里（字形不像；候选 {}）", alts.iter().take(5).cloned().collect::<String>()),
-                Some(_) if ref_typo => {
-                    if own_pronoun {
-                        format!("谱面通篇用「{ch}」，参照这处多是错字，不照改")
-                    } else {
-                        "参照这个字多是歌词文本的错字（巳/已/己、人/入），不照改".to_string()
-                    }
-                }
-                Some((_, sc)) => format!("参照字在候选第 {} 位但得分太低（{} / 首选 {}）", k + 1, js::to_fixed(sc.get(k as usize).copied().unwrap_or(0.0), 4), js::to_fixed(top, 3)),
+                let mut cands: Vec<i64> = pro.chars().map(idx_of).filter(|&i| ok_at(i)).collect();
+                let sc_at = |i: i64| sc.get(i as usize).copied().unwrap_or(0.0);
+                cands.sort_by(|&x, &y| js::ordering(sc_at(y) - sc_at(x)));
+                cands.first().copied().unwrap_or(-1)
             };
-            items.push(x.detail(d));
-            continue;
-        }
-        // 用候选里那个字形（谱面是繁体就留繁体、印的是祂就取祂），候选与参照同形时就是参照字
-        let al = al.unwrap();
-        let new = alt_k(&al);
-        let text = lyric_of(num(score, it.n), it.verse).unwrap_or("").to_string();
-        let region_box_ = if !text.is_empty() {
-            rewrite(score, it.n, it.verse, it.idx, &text, &new)
         } else {
-            let region = region_of(score, it.n, it.verse, it.idx);
-            if let Some(Region::At(i)) = region {
-                let t = replace_hanzi(&score.lyric_regions[i].text, 0, &new);
-                score.lyric_regions[i].text = t;
-            }
-            region.map(|g| region_box(score, &g))
-        };
-        x.ref_ = Some(new.clone());
-        x.char_box = region_box_;
-        x.cand = cand;
-        let sk = al.1.get(k as usize).copied().unwrap_or(0.0);
-        let mut d = format!("候选第 {} 位（得分 {}，首选 {}）", k + 1, js::to_fixed(sk, 3), js::to_fixed(top, 3));
-        if norm_str(&new) != r.norm.to_string() {
-            d += &format!("；歌词作「{}」，按谱面取「{new}」", r.ch);
-        }
-        items.push(x.detail(d));
-        resolved.insert(key, items.len() - 1);
-    }
-
-    // 待复查：改动所在的锚定段里还有没解释掉的不一致（参照多出的字、改不了的异字、识别多出的字）
-    for (_, keys, has_g) in &run_keys {
-        let open = *has_g || keys.iter().any(|k| !resolved.contains_key(k));
-        if !open {
-            continue;
-        }
-        for k in keys {
-            if let Some(&xi) = resolved.get(k) {
-                let x = &mut items[xi];
-                if x.kind == CheckKind::Fixed || x.kind == CheckKind::Filled {
-                    x.review = Some("同一处还有别的字对不上，歌词这里可能写乱了".into());
-                }
-            }
+            k = idx_of(r.norm);
         }
     }
-
-    let order2 = |x: &LyricCheckItem| (x.row.map_or(-1, |r| r as i64), x.verse.unwrap_or(-1), x.note.map_or(-1, |n| n as i64));
-    items.sort_by_key(order2);
-    result.items = items;
-    result
+    // 形近误读定下来的「祂 / 祢」不看得分比（「池」读得再有把握，图上也不会是「他」）
+    let by_misread = pro.is_some()
+        && k >= 0
+        && al.is_some_and(|al| {
+            let nk = norm_str(&al.0[k as usize]);
+            let mut cs = nk.chars();
+            match (cs.next(), cs.next()) {
+                (Some(c), None) => PRONOUN_SPECIAL.contains(c) && special_misreads(c).contains(ch),
+                _ => false,
+            }
+        });
+    let ratio = if k >= 0 {
+        if by_misread {
+            1.0
+        } else {
+            ratio_at(k)
+        }
+    } else {
+        1.0
+    };
+    (k, ratio)
 }
 
 #[cfg(test)]
