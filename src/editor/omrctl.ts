@@ -20,7 +20,6 @@ import {
 } from "../omr";
 import type { Binary, JpwMeta, RecognizedScore } from "../omr";
 import type { Chord, ElementId, ScoreDoc } from "../model/doc";
-import type { StaffBarMark, StaffMark, StaffSourceMark } from "../omr/staffoverlay";
 import type { PlayPoint } from "./player";
 import type { SyncEntry } from "./sync";
 import type { DocFormatId } from "./formats";
@@ -32,10 +31,11 @@ import type { ProjectKind, ProjectSnapshot } from "./omrproject";
 import { t } from "../i18n";
 import { COMPARE_VALUES, type CompareValue } from "./comparemode";
 import type { StaffReviewResult } from "../omr/review";
-import { carryIds, COVERED, markEntryKey, pitchAt, stampXmlIds, StaffLinks, staffMarksOf, surfaceIds, textView, xmlShape, type StaffView } from "./omrlinks";
+import { carryIds, COVERED, markEntryKey, pitchAt, stampXmlIds, StaffLinks, surfaceIds, textView, xmlShape, type StaffView } from "./omrlinks";
 import { isCancelled, omrEngine, renderPageUrl, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
 import { reviewFromRust, type RustReviewResult, type RustSessionOp } from "../omrrust/adapter";
 import { attachPinchZoom } from "./pinchzoom";
+import { chordSig, pageNoteMarks, semanticSig, staffBaseFrom, staffDiff, type StaffBase } from "./staffdiff";
 
 /** 一份识别输入（拖进来、选进来的图片或 PDF）。 */
 /** 一张整页原图：图的地址与它在识别位图坐标里的位置 */
@@ -1367,7 +1367,7 @@ export class OmrController implements FormatSource {
   private staffNoteOfOmr = new Map<string, { chord: ElementId; k: number }>();
 
   /** 识别（或上次重建）刚落地时各音的样子（识别 id → 音高 + 时值的签名）：对照视图按它判「改过」。按原文缓存 */
-  private staffBase: { text: string; format: DocFormatId; sig: Map<string, string>; noId: number; marks: StaffMarkBase } | null = null;
+  private staffBase: ({ text: string; format: DocFormatId } & StaffBase) | null = null;
   /** 索引条目（`omrlinks.ts::markEntryKey`）→ 它现在对的那个歌词 / 弧 / 力度 / 文字的识别 id */
   private staffMarkOf = new Map<string, { id: string; stopId?: string }>();
 
@@ -1379,41 +1379,15 @@ export class OmrController implements FormatSource {
     return this.staffBaseOf(loadDoc)?.sig ?? null;
   }
 
-  /** 同 `staffBaseSig`，连歌词字、弧、力度、文字的落地样子（`StaffMarkBase`）一起 */
+  /** 同 `staffBaseSig`，连歌词字、弧、力度、文字的落地样子（`staffdiff.ts::StaffMarkBase`）一起 */
   private staffBaseOf(loadDoc: (xml: string) => ScoreDoc): NonNullable<OmrController["staffBase"]> | null {
     const text = this.staffEmitted;
     if (text === null) return null;
     const format = this.host.docFormat;
     if (this.staffBase?.text !== text || this.staffBase.format !== format) {
-      const sig = new Map<string, string>();
-      let noId = 0;
       try {
-        const xmlDoc = loadDoc(text);
-        let view: StaffView = { song: xmlDoc.songs[0]!, idsOf: surfaceIds };
-        if (format !== "musicxml") {
-          const via = this.host.viaCurrentFormat(xmlDoc);
-          const song = via ? xmlShape(via) : null;
-          if (song) {
-            const ids = carryIds(view, song);
-            view = { song, idsOf: (el) => ids.get(el.id) ?? [] };
-          }
-        }
-        for (const part of view.song.parts) for (const m of part.measures) for (const el of m.elements) {
-          if (el.kind !== "chord") continue;
-          const id = view.idsOf(el).find((x) => x);
-          if (id) sig.set(id, chordSig(el));
-          else if (!el.grace && !(el.rest && el.printObject === false) && !view.idsOf(el).includes(COVERED)) noId++;
-        }
-        // 歌词字、弧、力度、文字：id 从 MusicXML 那份读（元素上的 `id`），签名按当前格式那份的同一位置取（同上，两边一个口径）
-        const xmlMarks = staffMarksOf({ song: xmlDoc.songs[0]!, idsOf: surfaceIds }, true);
-        const viaSig = new Map<string, string>();
-        if (format !== "musicxml") for (const mk of staffMarksOf(view, false)) for (const k of [mk.key, mk.alt]) if (k) viaSig.set(k, mk.sig);
-        const marks: StaffMarkBase = { sig: new Map(), idsByKey: new Map() };
-        for (const mk of xmlMarks) {
-          for (const id of mk.ids) marks.sig.set(id, (mk.key && viaSig.get(mk.key)) || (mk.alt && viaSig.get(mk.alt)) || mk.sig);
-          if (mk.ids.length) for (const k of [mk.key, mk.alt]) if (k) marks.idsByKey.set(k, mk.ids);
-        }
-        this.staffBase = { text, format, sig, noId, marks };
+        const base = staffBaseFrom(loadDoc(text), format !== "musicxml" ? (doc) => this.host.viaCurrentFormat(doc) : null);
+        this.staffBase = { text, format, ...base };
       } catch {
         return null;
       }
@@ -1428,153 +1402,19 @@ export class OmrController implements FormatSource {
     const { renderStaffRecognitionPage } = await import("../omr/staffoverlay");
     const { loadScoreDoc } = await import("../model/fromxml");
     const sv = this.staffViewOf(this.host.currentScoreDoc());
-    const base0 = this.staffBaseOf(loadScoreDoc);
-    const base = base0?.sig ?? null;
-    const now = new Map<string, { label: string; changed: boolean }>();
-    const pitchLabel = (p: { step: string; alter: number; octave: number } | undefined): string =>
-      p ? `${p.step}${p.alter > 0 ? "♯".repeat(p.alter) : "♭".repeat(-p.alter)}${p.octave}` : t("omr.restLabel");
-    this.staffIdOf.clear();
-    this.staffNoteOfOmr.clear();
-    /** 和弦 id → 全曲第几小节（小节线按它认）；识别 id（和弦里每个音各一个）→ 和弦 id */
-    const measureOf = new Map<ElementId, number>();
-    const chordOfOmr = new Map<string, ElementId>();
-    /** 没有识别 id 的（新插的）：按前后有框的音插值画 */
-    const inserted: { id: ElementId; label: string; prev: string | null; next: string | null; nth: number; diat: number | null }[] = [];
-    const DIAT: Record<string, number> = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 };
-    const diatOf = (p: { step: string; octave: number } | undefined): number | null => (p ? p.octave * 7 + DIAT[p.step]! : null);
-    for (const part of sv?.song.parts ?? []) {
-      const lastWithId = new Map<number, string>();
-      const pending = new Map<number, typeof inserted>();
-      part.measures.forEach((m, mi) => {
-        for (const el of m.elements) {
-          if (el.kind !== "chord") continue;
-          measureOf.set(el.id, mi);
-          const ids = sv!.idsOf(el);
-          // 简谱拆开的休止接着前一个识别休止：不对应框、也不是新插的
-          if (ids.includes(COVERED) && !ids.some((x) => x)) continue;
-          let first: string | null = null;
-          ids.forEach((id, k) => {
-            if (!id || !res.noteBoxes.has(id)) return;
-            if (first === null) first = id;
-            if (k === 0) this.staffIdOf.set(el.id, id);
-            chordOfOmr.set(id, el.id);
-            this.staffNoteOfOmr.set(id, { chord: el.id, k });
-            const orig = res.noteBoxes.get(id)!;
-            const p = el.notes[k]?.pitch;
-            const label = el.rest ? t("omr.restLabel") : pitchLabel(p);
-            // 有识别落地时的样子就整个和弦比（音高、时值、附点、连音、倚音、和弦音数）；没有（项目重开）只比音高
-            const was = k === 0 ? base?.get(id) : undefined;
-            const changed = was !== undefined ? soundSig(was) !== soundSig(chordSig(el))
-              : el.rest ? !orig.rest : !p || orig.rest || p.step !== orig.step || p.octave !== orig.octave || p.alter !== orig.alter;
-            if (!now.has(id)) now.set(id, { label, changed });
-          });
-          const voice = el.voice;
-          if (first !== null) {
-            for (const x of pending.get(voice) ?? []) x.next = first;
-            pending.delete(voice);
-            lastWithId.set(voice, first);
-          } else if (!el.grace && !(el.rest && el.printObject === false)) {
-            // 不可见休止（ABC 第二支 `&` 补齐用的 `x`）识别里本来没有，不当新插的画
-            const list = pending.get(voice) ?? [];
-            const it = { id: el.id, label: el.rest ? t("omr.restLabel") : pitchLabel(el.notes[0]?.pitch), prev: lastWithId.get(voice) ?? null, next: null, nth: list.length, diat: diatOf(el.notes[0]?.pitch) };
-            list.push(it);
-            pending.set(voice, list);
-            inserted.push(it);
-          }
-        }
-      });
-    }
-    // 新插的音的框：同页前后两个有框的音之间等分（不在同一行时接在前一个后面）；纵向按与前一个音的音级差、本行谱线间距挪
-    const omrPitch = new Map<string, number | null>();
-    for (const part of sv?.song.parts ?? []) for (const m of part.measures) for (const el of m.elements) {
-      if (el.kind === "chord" && this.staffIdOf.has(el.id)) omrPitch.set(this.staffIdOf.get(el.id)!, diatOf(el.notes[0]?.pitch));
-    }
-    const insertedByPage = new Map<number, StaffMark[]>();
-    for (const it of inserted) {
-      const pb = it.prev ? res.noteBoxes.get(it.prev) : undefined;
-      const nb = it.next ? res.noteBoxes.get(it.next) : undefined;
-      const ref = pb ?? nb;
-      if (!ref) continue;
-      const w = ref.box.right - ref.box.left;
-      const hgt = ref.box.bottom - ref.box.top;
-      const sameRow = pb && nb && pb.page === nb.page && Math.abs((pb.box.top + pb.box.bottom) / 2 - (nb.box.top + nb.box.bottom) / 2) < hgt * 6 && nb.box.left > pb.box.right;
-      const count = inserted.filter((x) => x.prev === it.prev && x.next === it.next).length;
-      const cx = sameRow ? pb!.box.right + ((nb!.box.left - pb!.box.right) * (it.nth + 1)) / (count + 1)
-        : pb ? pb.box.right + w * (1.6 + it.nth * 1.4) : nb!.box.left - w * (1.6 + (count - 1 - it.nth) * 1.4);
-      const refDiat = omrPitch.get((pb ? it.prev : it.next)!) ?? null;
-      const k = res.pages[ref.page]?.scale ?? 1;
-      const cyRef = (ref.box.top + ref.box.bottom) / 2;
-      const st = (res.pages[ref.page]?.result.page.staves ?? []).find((s) => s.lineYs.length >= 5 && cyRef / k > s.lineYs[0]! - (s.lineYs[4]! - s.lineYs[0]!) && cyRef / k < s.lineYs[4]! + (s.lineYs[4]! - s.lineYs[0]!));
-      const half = st ? ((st.lineYs[4]! - st.lineYs[0]!) / 8) * k : hgt / 2;
-      const cy = it.diat !== null && refDiat !== null ? cyRef - (it.diat - refDiat) * half : cyRef;
-      const list = insertedByPage.get(ref.page) ?? [];
-      list.push({ id: "", elementId: it.id, box: { left: cx - w / 2, right: cx + w / 2, top: cy - hgt / 2, bottom: cy + hgt / 2 }, label: it.label, state: "inserted" });
-      insertedByPage.set(ref.page, list);
-    }
-    // 小节线：识别出的每一小节的右端。按小节里最后一个音现在落在第几小节认；它与下一小节的第一个音落在同一小节 = 这条线删掉了（并小节）
-    const boxKey = (pg: number, b: { left: number; top: number }): string => `${pg}:${Math.round(b.left)}:${Math.round(b.top)}`;
-    const idAt = new Map<string, string>();
-    for (const [id, b] of res.noteBoxes) idAt.set(boxKey(b.page, b.box), id);
-    const measureOfSym = (pg: number, k: number, box: { left: number; top: number } | undefined): number | undefined => {
-      const id = box ? idAt.get(boxKey(pg, { left: box.left * k, top: box.top * k })) ?? idAt.get(boxKey(pg, box)) : undefined;
-      const ch = id ? chordOfOmr.get(id) : undefined;
-      return ch === undefined ? undefined : measureOf.get(ch);
-    };
-    const barsByPage = new Map<number, StaffBarMark[]>();
-    res.pages.forEach((pg, i) => {
-      const k = pg.scale ?? 1;
-      const out: StaffBarMark[] = [];
-      for (const st of pg.result.page.staves) {
-        if (st.lineYs.length < 5) continue;
-        // 小节里的音按横坐标取最右 / 最左那个（`Bar.notes` 不按横坐标排）
-        const edge = (bar: (typeof st.bars)[number] | undefined, right: boolean): { left: number; top: number } | undefined =>
-          bar?.notes.reduce<(typeof bar.notes)[number] | undefined>((a, b) => (!a || (right ? b.box.left > a.box.left : b.box.left < a.box.left) ? b : a), undefined)?.box;
-        st.bars.forEach((bar, bi) => {
-          const last = measureOfSym(i, k, edge(bar, true));
-          if (last === undefined) return;
-          const nextFirst = measureOfSym(i, k, edge(st.bars[bi + 1], false));
-          out.push({ x: bar.right * k, top: st.lineYs[0]! * k, bottom: st.lineYs[4]! * k, measure: nextFirst !== undefined && nextFirst === last ? null : last });
-        });
-      }
-      barsByPage.set(i, out);
-    });
-    // 歌词字、弧、力度、文字：MusicXML 按元素上的 id 认（挪了跟着走），文本格式按宿主音的位置反查；与落地时的签名不同 = 改过
-    const markNow = new Map<string, string>();
-    this.staffMarkOf.clear();
-    if (sv) {
-      const xml = this.host.docFormat === "musicxml";
-      for (const mk of staffMarksOf(sv, xml)) {
-        const ids = xml ? mk.ids : (mk.key && base0?.marks.idsByKey.get(mk.key)) || (mk.alt && base0?.marks.idsByKey.get(mk.alt)) || [];
-        for (const id of ids) if (!markNow.has(id)) markNow.set(id, mk.sig);
-        if (!ids[0]) continue;
-        // 跨行接上的弧：止端那半截另有 id。文本格式按位置反查得到的是 [起端, 止端] 两个
-        const stopId = xml ? mk.stopId : ids[1];
-        for (const k of [mk.entry, mk.alsoEntry]) if (k && !this.staffMarkOf.has(k)) this.staffMarkOf.set(k, { id: ids[0], ...(stopId ? { stopId } : {}) });
-      }
-    }
-    const othersByPage = new Map<number, StaffSourceMark[]>();
-    for (const [id, b] of res.markBoxes ?? []) {
-      const was = base0?.marks.sig.get(id);
-      const cur = markNow.get(id);
-      // 落地时就没写出来的（接不上的半截弧、和弦里被并掉的）不画；没有落地样子（项目重开前）只画还在的
-      if (was === undefined && (base0 || cur === undefined)) continue;
-      const state = cur === undefined ? "deleted" as const : was !== undefined && was !== cur ? "edited" as const : undefined;
-      const list = othersByPage.get(b.page) ?? [];
-      list.push({ id, kind: b.kind, box: b.box, ...(state ? { state } : {}) });
-      othersByPage.set(b.page, list);
-    }
+    const restLabel = t("omr.restLabel");
+    const diff = staffDiff(res, sv, this.staffBaseOf(loadScoreDoc), this.host.docFormat === "musicxml", restLabel);
+    this.staffIdOf = diff.staffIdOf;
+    this.staffNoteOfOmr = diff.staffNoteOfOmr;
+    this.staffMarkOf = diff.staffMarkOf;
+    const { now, insertedByPage, barsByPage, othersByPage } = diff;
     const pages = res.pages;
     const view = this.view;
     const doubts = this.staffDoubts();
     this.syncDoubtEl(doubts.length);
     this.host.renderPagesWith(pages.length, (i) => {
       const bin = pages[i]!.result.raster!.bin;
-      const marks: StaffMark[] = [...res.noteBoxes].filter(([, b]) => b.page === i).map(([id, b]) => {
-        const cur = now.get(id);
-        return cur
-          ? { id, box: b.box, label: cur.label, ...(cur.changed ? { state: "edited" as const } : {}) }
-          : { id, box: b.box, label: b.rest ? t("omr.restLabel") : `${b.step}${b.octave}`, state: "deleted" as const };
-      });
+      const marks = pageNoteMarks(res, now, i, restLabel);
       const svg = renderStaffRecognitionPage(bin, [...marks, ...(insertedByPage.get(i) ?? [])], view, barsByPage.get(i) ?? [], othersByPage.get(i) ?? []);
       svg.dataset.page = String(i);
       // 可疑黄框（Rust 识别的可疑清单；画在命中层下面，不挡点击）
@@ -2456,49 +2296,6 @@ interface StaffEdits {
   }>;
   deleted: Set<string>;
   lost: number;
-}
-
-/**
- * 整份谱的语义签名（不看版面坐标、符干、临时记号印不印）：各声部各小节的调号拍号谱号、小节线、记号文字、每个和弦（`chordSig` + 声线谱表、
- * 奏法装饰、和弦名、延音线），以及跨音记号（按「第几声部第几小节第几个元素」认端点）。重建前判手改能不能全回放用。
- */
-function semanticSig(doc: ScoreDoc): string {
-  const song = doc.songs[0];
-  if (!song) return "";
-  const where = new Map<ElementId, string>();
-  const parts = song.parts.map((p, pi) => p.measures.map((m, mi) => {
-    m.elements.forEach((e, i) => where.set(e.id, `${pi}.${mi}.${i}`));
-    const a = m.attrs;
-    return {
-      attrs: a ? [a.key?.fifths, a.time && `${a.time.beats}/${a.time.beatType}`, (a.clefs ?? []).map((c) => `${c.sign}${c.line ?? ""}${c.octaveChange ?? ""}@${c.staff ?? 1}`).join(",")] : null,
-      later: (m.laterAttrs ?? []).map((la) => [la.afterElements, la.attrs.key?.fifths, (la.attrs.clefs ?? []).map((c) => `${c.sign}${c.line ?? ""}`).join(",")]),
-      bars: (m.barlines ?? []).map((b) => [b.location, b.style ?? "", b.repeat ?? "", b.ending ? `${b.ending.numbers.join(",")}${b.ending.type}` : ""]).sort(),
-      dirs: (m.directions ?? []).map((d) => [d.type, d.text ?? "", d.spanType ?? "", d.wedgeType ?? "", d.afterElements ?? 0, d.staff ?? 1, d.tempo?.perMinute ?? ""].join("|")).sort(),
-      els: m.elements.map((e) => e.kind !== "chord" ? e.kind
-        : [chordSig(e), e.voice, e.staff, JSON.stringify(e.notations ?? {}), e.harmony?.text ?? (e.harmony ? `${e.harmony.root.step}${e.harmony.root.alter}${e.harmony.kind}` : ""),
-          e.notes.map((n) => `${n.tie?.start ? "s" : ""}${n.tie?.stop ? "e" : ""}`).join(",")].join("|")),
-    };
-  }));
-  const marks = song.marks.map((mk) => `${mk.type}:${where.get(mk.start)}-${where.get(mk.end)}`).sort();
-  return JSON.stringify({ parts, marks });
-}
-
-/** 识别落地时歌词字、弧、力度、文字的样子：识别 id → 签名；位置（`StaffMarkNow.key`）→ 识别 id（文本格式按它反查） */
-interface StaffMarkBase {
-  sig: Map<string, string>;
-  idsByKey: Map<string, string[]>;
-}
-
-/** `chordSig` 去掉歌词那一段：歌词有自己的框（`staffMarksOf`），改字只标那个字，不再把音标成改过 */
-const soundSig = (sig: string): string => sig.split("/").slice(0, 4).join("/");
-
-/** 一个和弦在对照视图里算不算「改过」的签名：音高（各音）、休止、时值、附点、连音、倚音、各段歌词。 */
-function chordSig(c: Chord): string {
-  // 各音按音高排：123 的和音自下而上写，读回的音序与 MusicXML 的不同
-  const ps = c.rest ? "r" : c.notes.map((n) => (n.pitch ? `${n.pitch.step}${n.pitch.alter}${n.pitch.octave}` : "?")).sort().join(",");
-  const tm = c.duration.timeMod ? `${c.duration.timeMod.actual}:${c.duration.timeMod.normal}` : "";
-  const ly = (c.lyrics ?? []).map((l) => `${l.number}:${l.text}`).join(",");
-  return `${ps}/${c.duration.type ?? ""}${c.duration.dots}/${tm}/${c.grace ? "g" : ""}/${ly}`;
 }
 
 const flatOrderCache = new WeakMap<RecognizedScore, number[]>();
