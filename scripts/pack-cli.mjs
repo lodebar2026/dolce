@@ -87,11 +87,11 @@ function findBin(target) {
   const cands = [BIN_DIR && join(BIN_DIR, exe), join(ROOT, "crates/target", triple, "release", exe), target === HOST && join(ROOT, "crates/target/release", exe)].filter(Boolean);
   let hit = cands.find((p) => existsSync(p));
   if (!hit && target === HOST) {
-    console.log("编识别程序（cargo build --release -p dolce-cli）…");
-    execFileSync("cargo", ["build", "--release", "-p", "dolce-cli"], { cwd: join(ROOT, "crates"), stdio: "inherit" });
+    console.log("编识别程序（cargo build --release -p dolce-cli --features dist）…");
+    execFileSync("cargo", ["build", "--release", "-p", "dolce-cli", "--features", "dist"], { cwd: join(ROOT, "crates"), stdio: "inherit" });
     hit = cands.find((p) => existsSync(p));
   }
-  if (!hit) throw new Error(`缺 ${target} 的识别程序（找过：${cands.join("、")}）——在那个平台或 CI 上 cargo build --release -p dolce-cli，再用 --bin-dir 指过来`);
+  if (!hit) throw new Error(`缺 ${target} 的识别程序（找过：${cands.join("、")}）——在那个平台或 CI 上 cargo build --release -p dolce-cli --features dist，再用 --bin-dir 指过来`);
   return { path: hit, exe };
 }
 

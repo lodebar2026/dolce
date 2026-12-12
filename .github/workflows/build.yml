@@ -132,7 +132,7 @@ jobs:
           workspaces: crates
       - name: Build dolce-cli
         working-directory: crates
-        run: cargo build --release -p dolce-cli
+        run: cargo build --release -p dolce-cli --features dist
       - name: Pack
         run: node scripts/pack-cli.mjs --targets=${{ matrix.pkg }}
       # 冒烟：解开的包在干净目录里能起来、载得到 OCR 模型与 ONNX Runtime，真识别一张图（截图里的简谱，只看能跑通），

@@ -75,7 +75,7 @@ fn main() -> ExitCode {
         },
         None | Some("-h" | "--help" | "help") => {
             // 开发用的子命令只在仓库检出里列（分发包里没有判分脚本与语料，列了也跑不了）
-            let dev = if checkout("crates/cli").is_dir() { format!("\n开发用：\n{}{USAGE}", run::USAGE) } else { String::new() };
+            let dev = if checkout("crates/cli").is_some_and(|d| d.is_dir()) { format!("\n开发用：\n{}{USAGE}", run::USAGE) } else { String::new() };
             eprintln!("用法：\n{}{}{}{dev}", cli::usage(), convert::usage(), split::USAGE);
             ExitCode::from(if args.is_empty() { 2 } else { 0 })
         }
@@ -100,14 +100,23 @@ fn recognize_cli(args: &[String]) -> ExitCode {
 }
 
 /// 本检出里的路径：编译时记下的本 crate 位置往上两级是 web 检出的根。
-pub fn checkout(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(name)
+/// 分发构建（`--features dist`，见 `scripts/pack-cli.mjs` 与 CI）不嵌编译机的路径，一律 `None`：
+/// 分发包的资源在可执行文件旁，开发子命令要的检出与开发目录走参数或环境变量。
+pub fn checkout(name: &str) -> Option<PathBuf> {
+    #[cfg(not(feature = "dist"))]
+    return Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(name));
+    #[cfg(feature = "dist")]
+    {
+        let _ = name;
+        None
+    }
 }
 
-/// 仓库外的开发目录（回归的列曲与判分脚本、基线归档、OCR 缓存）：环境变量 `DOLCE_DEV_ROOT`，缺省与本检出同级的 `dev`。
+/// 仓库外的开发目录（回归的列曲与判分脚本、基线归档、OCR 缓存）：环境变量 `DOLCE_DEV_ROOT`，缺省与本检出同级的 `dev`
+/// （分发构建没有检出，缺省当前目录下的 `dev`）。
 /// 只有开发子命令用；分发包里不存在也不影响识谱。
 pub fn dev_root() -> PathBuf {
-    std::env::var_os("DOLCE_DEV_ROOT").map(PathBuf::from).unwrap_or_else(|| checkout("../dev"))
+    std::env::var_os("DOLCE_DEV_ROOT").map(PathBuf::from).unwrap_or_else(|| checkout("../dev").unwrap_or_else(|| PathBuf::from("dev")))
 }
 
 /// 开发目录里识别回归的数据（`<开发目录>/data/rust-omr/…`）。

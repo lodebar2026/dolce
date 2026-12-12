@@ -57,7 +57,7 @@ pub fn jianpu_123(score: &dolce_omr_jianpu::result::RecognizedScore) -> String {
     dolce_model::formats::abc::emit::emit_123(&dolce_model::pagemeta::with_page_meta(&doc, None))
 }
 
-/// OCR 模型目录：环境变量 `OMR_MODELS` → 可执行文件旁的 `models/`（分发包）→ 本检出的 `public/redist/ocr`（开发、回归）。
+/// OCR 模型目录：环境变量 `OMR_MODELS` → 可执行文件旁的 `models/`（分发包）→ 本检出的 `public/redist/ocr`（开发、回归；分发构建无此项）。
 pub fn model_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("OMR_MODELS") {
         return PathBuf::from(d);
@@ -65,7 +65,10 @@ pub fn model_dir() -> PathBuf {
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("models"))).filter(|d| d.join(REC_FILE).exists()) {
         return d;
     }
+    // 分发构建没有检出：仍返回可执行文件旁的 models/，缺模型时报错里给的就是该放的位置
     crate::checkout("public/redist/ocr")
+        .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("models"))))
+        .unwrap_or_else(|| PathBuf::from("models"))
 }
 
 /// 识别用的 OCR：模型取 [`model_dir`]，给了 `cache` 就把结果按送检画面内容寻址落在那里（第二次起不推理），否则只在内存里。

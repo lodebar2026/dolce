@@ -544,11 +544,7 @@ fn find_redist_dir() -> Option<PathBuf> {
             }
         }
     }
-    let dev = crate::checkout("public/redist");
-    if has_bravura(&dev) {
-        return Some(dev);
-    }
-    None
+    crate::checkout("public/redist").filter(|d| has_bravura(d))
 }
 
 struct RenderResources {

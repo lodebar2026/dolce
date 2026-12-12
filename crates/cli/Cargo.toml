@@ -34,5 +34,9 @@ rayon = "1.10"
 flate2 = "1"
 dolce-omr-core = { workspace = true, features = ["tract"] }
 
+[features]
+# 分发构建（pack-cli.mjs、CI 的命令行分发包）：不把编译机上的检出路径嵌进可执行文件
+dist = []
+
 [lints]
 workspace = true

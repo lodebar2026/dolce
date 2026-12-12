@@ -36,7 +36,7 @@ impl Opts {
             jobs: val("jobs").and_then(|v| v.parse().ok()).unwrap_or(0),
             out: val("out").map(PathBuf::from),
             reference: val("ref").map(PathBuf::from).unwrap_or_else(|| omr_data("ref-87a98ca0")),
-            web: val("web").map(PathBuf::from).unwrap_or_else(|| crate::checkout(".")),
+            web: val("web").map(PathBuf::from).unwrap_or_else(|| crate::checkout(".").unwrap_or_else(|| PathBuf::from("."))),
             replay: val("replay").map(PathBuf::from),
             area: val("area"),
             judge_only: args.iter().any(|a| a == "--judge-only"),
