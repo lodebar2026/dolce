@@ -23,6 +23,11 @@ pub fn numbered_notes(pages: &[Page]) -> Vec<Vec<RowNotes>> {
     Ids::new(pages).notes
 }
 
+/// 各页各行谱各行歌词各音节的预发号（同拼接取号；LLM 复核换字用）。
+pub fn numbered_syls(pages: &[Page]) -> Vec<Vec<Vec<Vec<Rid>>>> {
+    Ids::new(pages).syls
+}
+
 impl Ids {
     pub(super) fn new(pages: &[Page]) -> Ids {
         let mut seq = RidSeq::default();

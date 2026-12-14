@@ -63,7 +63,7 @@ pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache:
     Ok(match rec {
         Recognition::Staff { mut session, pages } => {
             if let Some(rv) = llm {
-                dolce_omr::llm_review(rv, &file, &doc, &mut session, &pages);
+                dolce_omr::llm_review(rv, &file, &doc, &mut session, &pages, Some(ocr));
             }
             Got::Staff { xml: dolce_omr::staff_output(&session).0, parts: dolce_omr_core::todoc::staff::part_music_xmls(&session.song().score) }
         }

@@ -14,7 +14,7 @@ mod split;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "  dolce regress <jianpu|solo|chorus|vector|xinbian|guitar> [--only=子串] [--jobs=N] [--out=目录] [--ref=目录] [--web=目录] [--replay=目录] [--area=结构] [--judge-only] [--ocr-cache=文件] [--llm=agent [--llm-model=模型] [--llm-effort=努力档] [--llm-jobs=N] [--llm-kinds=s1,s2,s3,s4]]
+const USAGE: &str = "  dolce regress <jianpu|solo|chorus|vector|xinbian|guitar> [--only=子串] [--jobs=N] [--out=目录] [--ref=目录] [--web=目录] [--replay=目录] [--area=结构] [--judge-only] [--ocr-cache=文件] [--llm=agent [--llm-model=模型] [--llm-effort=努力档] [--llm-jobs=N] [--llm-kinds=s1,s2,s3,s4,s5]]
       跑识别（各曲并行）→ 产物落盘到 --out → 调开发目录里的判分脚本离线读产物 → 与 --ref 的基线逐曲比
       开发目录（列曲 / 判分脚本、基线归档、OCR 缓存所在）取环境变量 DOLCE_DEV_ROOT，缺省与本检出同级的 dev；
       缺省：--out=<开发目录>/data/rust-omr/runs/<档>，--ref=<开发目录>/data/rust-omr/ref-87a98ca0，--web=本检出
