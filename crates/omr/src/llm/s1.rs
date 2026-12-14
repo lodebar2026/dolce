@@ -75,7 +75,7 @@ pub fn rows_now(session: &Session, sys: usize) -> Vec<RowNow> {
 }
 
 /// 第 `part` 声部第 `staff` 谱表到第 `upto` 小节起头时生效的谱号、调号、拍号。
-fn effective(score: &dolce_omr_core::sheet::score::Score, part: usize, staff: u8, upto: usize) -> (Option<Clef>, i8, Option<Time>) {
+pub(super) fn effective(score: &dolce_omr_core::sheet::score::Score, part: usize, staff: u8, upto: usize) -> (Option<Clef>, i8, Option<Time>) {
     let (mut clef, mut fifths, mut time) = (None, 0, None);
     let Some(p) = score.parts.get(part) else { return (clef, fifths, time) };
     let mine = |s: u8| s.max(1) == staff.max(1);
@@ -281,7 +281,7 @@ fn row_desc(r: &RowNow) -> String {
     format!("{}{} {}{} {}{}", clef_name(r.clef), if r.clef_read { "" } else { "*" }, key_name(r.fifths), if r.key_read { "" } else { "*" }, time_name(r.time), if r.time_read { "" } else { "*" })
 }
 
-fn clef_name(c: Option<Clef>) -> &'static str {
+pub(super) fn clef_name(c: Option<Clef>) -> &'static str {
     match c {
         None => "none",
         Some(c) if c == Clef::TREBLE_8VB => "treble8vb",
@@ -295,7 +295,7 @@ fn clef_name(c: Option<Clef>) -> &'static str {
     }
 }
 
-fn key_name(f: i8) -> String {
+pub(super) fn key_name(f: i8) -> String {
     match f {
         0 => "no sharps/flats".into(),
         f if f > 0 => format!("{f} sharp{}", if f > 1 { "s" } else { "" }),

@@ -74,9 +74,47 @@ pub fn render(src: GrayRef, view: Rect, zoom: f64, marks: &[Mark]) -> Result<Vec
         fill(&mut img, lx - 2, ly - 2, tw + 3, th + 4, Rgb([255, 255, 255]));
         digits(&mut img, lx, ly, &text, cell, red);
     }
+    encode(&img)
+}
+
+fn encode(img: &RgbImage) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(png)
+}
+
+/// 裁 `view`、缩放，在图**上方另加一条白带**写标号：`labels` 是（号, 元素中心 x，核对坐标），号写在带里对准元素的 x，
+/// 下面一道短竖线指下去；挨得近的号错到第二、三层。谱面上不画任何东西——框线、引线会压住附点、符尾、紧挨的临时记号，
+/// 而小节里的元素自左而右排，按 x 对号就认得出。
+pub fn render_labeled(src: GrayRef, view: Rect, zoom: f64, labels: &[(usize, f64)]) -> Result<Vec<u8>, String> {
+    let k = if src.scale > 0.0 { src.scale } else { 1.0 };
+    let body = image::load_from_memory(&render(src, view, zoom, &[])?).map_err(|e| e.to_string())?.to_rgb8();
+    // render 里实际用的倍数（封顶宽度后可能变小）与左缘（截到图内）
+    let x0 = (view.x * k).floor().max(0.0);
+    let cw = ((((view.x + view.w) * k).ceil() as usize).min(src.w) as f64 - x0).max(1.0);
+    let z = body.width() as f64 / cw;
+    let cell = ((TARGET_SPACE / 6.0).round() as i64).max(2);
+    let (th, gap) = (5 * cell, 2 * cell);
+    let tiers = 3;
+    let band = (tiers * (th + gap) + 3 * cell) as u32;
+    let mut img = RgbImage::from_pixel(body.width(), body.height() + band, Rgb([255, 255, 255]));
+    imageops::replace(&mut img, &body, 0, band as i64);
+    let red = Rgb([220, 30, 30]);
+    let mut sorted: Vec<(usize, i64)> = labels.iter().map(|&(n, x)| (n, ((x * k - x0) * z).round() as i64)).collect();
+    sorted.sort_by_key(|l| l.1);
+    // 每层记最右已占到哪；放不下就往下一层，三层都放不下放最空的那层
+    let mut right = vec![i64::MIN; tiers as usize];
+    for (n, cx) in sorted {
+        let text = n.to_string();
+        let tw = text.len() as i64 * 4 * cell - cell;
+        let lx = cx - tw / 2;
+        let t = (0..tiers as usize).find(|&t| right[t] + cell < lx).unwrap_or_else(|| (0..tiers as usize).min_by_key(|&t| right[t]).unwrap());
+        right[t] = lx + tw;
+        let ly = t as i64 * (th + gap) + cell;
+        digits(&mut img, lx, ly, &text, cell as u32, red);
+        fill(&mut img, cx, ly + th + 1, 1, band as i64 - (ly + th + 1), red);
+    }
+    encode(&img)
 }
 
 fn put(img: &mut RgbImage, x: i64, y: i64, c: Rgb<u8>) {

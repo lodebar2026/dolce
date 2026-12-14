@@ -53,7 +53,8 @@ pub fn recognize(kind: &str, inputs: &[String], ocr: &CachedOcr, llm: Option<(&d
     let (idx, pages): (Vec<usize>, Vec<Page>) = found.into_iter().unzip();
     let grays: Vec<Option<dolce_omr::llm::crop::GrayRef>> = idx.iter().map(|&i| srcs[i].raster.as_ref().map(|r| dolce_omr::llm::crop::GrayRef { w: r.w, h: r.h, data: &r.gray, scale: 1.0 })).collect();
     let mut session = dolce_omr_staff::session::Session::new(pages, None);
-    rv.review_staff(key, &mut session, &grays);
+    let heads = dolce_omr::llm::s3::Heads::new(idx.iter().map(|&i| srcs[i].raster.as_ref()).collect());
+    rv.review_staff(key, &mut session, &grays, &heads);
     Ok(staff_output(session.song()))
 }
 

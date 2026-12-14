@@ -351,7 +351,9 @@ fn review_gray(doc: &Doc, page: usize) -> Result<(Gray, f64, Placement), String>
 pub fn llm_review(rv: &llm::Reviewer, song: &str, doc: &Doc, session: &mut Session, pages: &[usize]) -> usize {
     let owned: Vec<Option<(Gray, f64)>> = pages.iter().map(|&p| review_gray(doc, p).ok().map(|(g, k, _)| (g, k))).collect();
     let grays: Vec<Option<llm::crop::GrayRef>> = owned.iter().map(|o| o.as_ref().map(|(g, k)| llm::crop::GrayRef { w: g.w, h: g.h, data: &g.data, scale: *k })).collect();
-    rv.review_staff(song, session, &grays)
+    let rasters: Vec<Option<SourceImage>> = pages.iter().map(|&p| doc.source(p).ok().and_then(|s| s.raster)).collect();
+    let heads = llm::s3::Heads::new(rasters.iter().map(|r| r.as_ref()).collect());
+    rv.review_staff(song, session, &grays, &heads)
 }
 
 /// 五线谱核对视图的底图、倍数（核对 JSON 的坐标乘它是底图像素；交 web 适配器当页的 `scale`）与它在页上的位置。
