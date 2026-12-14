@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 
 /// 算「这一处还不满拍」的可疑码。
-const BAD: [&str; 3] = [codes::BEAT_SHORT, codes::BEAT_OVER, codes::BEAT_MISALIGNED];
+pub(super) const BAD: [&str; 3] = [codes::BEAT_SHORT, codes::BEAT_OVER, codes::BEAT_MISALIGNED];
 
 /// 回原图找头：各页（结果页下标）的源图，取景（[`dolce_omr_staff::page::frame_page`]）用到才做、做一次留着。纯矢量页没有源图，不补音。
 pub struct Heads<'a> {
@@ -107,7 +107,7 @@ pub struct Target {
 }
 
 /// 现在不满拍的各处（全曲系统号, 行, 小节, 码, 框）。
-fn bad_spots(session: &Session) -> Vec<(usize, usize, usize, String, Rect)> {
+pub(super) fn bad_spots(session: &Session) -> Vec<(usize, usize, usize, String, Rect)> {
     session.song().doubts.iter().filter(|d| BAD.contains(&d.code.as_str())).filter_map(|d| Some((d.at.system, d.at.row, d.at.measure?, d.code.clone(), d.rect))).collect()
 }
 
@@ -150,7 +150,7 @@ pub fn target(session: &Session, system: usize, row: usize, measure: usize, code
     Some(Target { code: code.to_string(), system, row, measure, pi: s.page - 1, si, rect, want, clef: clef.unwrap_or(Clef::TREBLE), fifths, items })
 }
 
-fn type_name(t: NoteType) -> &'static str {
+pub(super) fn type_name(t: NoteType) -> &'static str {
     match t {
         NoteType::Whole => "whole",
         NoteType::Half => "half",
@@ -173,7 +173,7 @@ fn type_of(s: &str) -> Option<NoteType> {
     })
 }
 
-fn pitch_name(p: &Pitch) -> String {
+pub(super) fn pitch_name(p: &Pitch) -> String {
     let acc = match p.alter {
         1 => "#",
         -1 => "b",
@@ -195,7 +195,7 @@ fn parse_pitch(s: &str) -> Option<(u8, i8)> {
 }
 
 /// 份 → 「n quarter notes」。
-fn quarters(d: u32) -> String {
+pub(super) fn quarters(d: u32) -> String {
     let q = d as f64 / DIVISIONS as f64;
     if (q - q.round()).abs() < 1e-6 { format!("{}", q.round()) } else { format!("{q:.3}").trim_end_matches('0').to_string() }
 }
@@ -407,8 +407,10 @@ pub fn ops(session: &Session, t: &Target, changes: &[Change], heads: &Heads) -> 
 }
 
 /// 做一组操作；验收不过（或做到一半出错）整组撤回。回 Ok(做了的) / Err(撤回的原因)。
-fn apply_checked(session: &mut Session, t: &Target, ops: Vec<Op>) -> Result<Vec<Value>, String> {
-    let before = bad_spots(session).iter().filter(|b| b.0 == t.system).count();
+/// 验收：第 `system` 个系统第 `row` 行第 `measure` 小节做完不能不满拍；同系统不满拍的处数，这一处原本就不满拍（`was_bad`）的要少一处，否则不能变多。
+pub(super) fn apply_checked(session: &mut Session, (system, row, measure): (usize, usize, usize), was_bad: bool, ops: Vec<Op>) -> Result<Vec<Value>, String> {
+    let before = bad_spots(session).iter().filter(|b| b.0 == system).count();
+    let limit = if was_bad { before.saturating_sub(1) } else { before };
     let mut undo: Vec<Rid> = Vec::new();
     let mut done = Vec::new();
     let mut err = None;
@@ -434,12 +436,12 @@ fn apply_checked(session: &mut Session, t: &Target, ops: Vec<Op>) -> Result<Vec<
         }
     }
     let after = bad_spots(session);
-    let still = after.iter().any(|b| (b.0, b.1, b.2) == (t.system, t.row, t.measure));
-    let now = after.iter().filter(|b| b.0 == t.system).count();
+    let still = after.iter().any(|b| (b.0, b.1, b.2) == (system, row, measure));
+    let now = after.iter().filter(|b| b.0 == system).count();
     let why = match err {
         Some(e) => Some(e),
         None if still => Some("改完这一小节仍不满拍".to_string()),
-        None if now > before.saturating_sub(1) => Some(format!("同系统不满拍的处数 {before} → {now}")),
+        None if now > limit => Some(format!("同系统不满拍的处数 {before} → {now}")),
         None => None,
     };
     match why {
@@ -489,7 +491,7 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
                     }
                     Ok(changes) => {
                         entry["answer"] = json!(changes.iter().map(change_desc).collect::<Vec<_>>());
-                        match ops(session, &t, &changes, heads).and_then(|o| if o.is_empty() { Ok(Vec::new()) } else { apply_checked(session, &t, o) }) {
+                        match ops(session, &t, &changes, heads).and_then(|o| if o.is_empty() { Ok(Vec::new()) } else { apply_checked(session, (t.system, t.row, t.measure), true, o) }) {
                             Ok(done) => {
                                 applied += done.len();
                                 entry["ops"] = json!(done);

@@ -30,7 +30,7 @@ pub fn usage() -> String {
             两边不一致处打到 stderr，--lyrics-report 另落 JSON；
             写 123 时还按歌词的段落与唱法在谱上切段落 [P:x]、写逐遍演唱顺序 %%sing
             （歌词与谱面反复对不上时以歌词为准，差异打到 stderr；--no-sing 不生成）
-      LLM 复核（五线谱）：--llm=claude|gemini|<ACP agent 命令> [--llm-model=模型] [--llm-effort=努力档] [--llm-kinds=s1,s3]，
+      LLM 复核（五线谱）：--llm=claude|gemini|<ACP agent 命令> [--llm-model=模型] [--llm-effort=努力档] [--llm-kinds=s1,s2,s3,s4]，
             把识别拿不准的局部（行首谱号、调号、拍号）裁图交所选 agent 看，答案经识别验收才采纳；源图局部会发给该 agent
 "
     )

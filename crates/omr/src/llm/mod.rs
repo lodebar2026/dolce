@@ -7,14 +7,18 @@
 //! | [`crop`] | 裁图、按线距缩放、画编号框 |
 //! | [`cache`] | 回答缓存（按 agent/模型 + 提问内容寻址） |
 //! | [`s1`] | S1 行首上下文：谱号、调号、拍号 |
+//! | [`s2`] | S2 声部指派：少行系统各行配哪个声部 |
 //! | [`s3`] | S3 不满拍小节重读：改时值、删、改音高、补音（回原图找头），满拍验收 |
+//! | [`s4`] | S4 候选打平：满拍裁决改过的元素原读 / 改后二选一，可疑的头是不是头 |
 //!
 //! 每问开一个新会话（不让前一问的上下文串进来）；[`Pool`] 里常驻几个 agent 子进程，几问可并行。
 pub mod acp;
 pub mod cache;
 pub mod crop;
 pub mod s1;
+pub mod s2;
 pub mod s3;
+pub mod s4;
 
 use acp::{Agent, AgentSpec, Block};
 use cache::AnswerCache;
@@ -87,14 +91,16 @@ impl Pool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kinds {
     pub s1: bool,
+    pub s2: bool,
     pub s3: bool,
+    pub s4: bool,
 }
 
 impl Kinds {
     /// `s1,s3`；空 = 现有的全部。
     pub fn parse(s: Option<&str>) -> Kinds {
         let on = |k: &str| s.is_none_or(|s| s.is_empty() || s.split(',').any(|x| x.trim().eq_ignore_ascii_case(k)));
-        Kinds { s1: on("s1"), s3: on("s3") }
+        Kinds { s1: on("s1"), s2: on("s2"), s3: on("s3"), s4: on("s4") }
     }
 }
 
@@ -136,6 +142,10 @@ impl Reviewer {
         if let Some(text) = self.cache.get(&key) {
             return Ok(Answer { text, cached: true, secs: 0.0 });
         }
+        // 数问题：DOLCE_LLM_DRY 时缓存没有的不问 agent（报「未问」，回归照常判分），先看一档要问多少
+        if std::env::var_os("DOLCE_LLM_DRY").is_some() {
+            return Err("未问（DOLCE_LLM_DRY）".into());
+        }
         let t0 = Instant::now();
         let text = self.pool.ask(blocks, ASK_TIMEOUT)?;
         // 各类问题都要回 JSON 数组；没有的（额度用完、服务出错的提示）不进缓存，下次重问
@@ -146,14 +156,21 @@ impl Reviewer {
     }
 
     /// 复核一首五线谱：逐类出题、问、把答案折成会话操作做掉。`grays` 与会话的结果页一一对应（取不到源图的页为 None，那页不问）。
-    /// `heads`：补音时回原图找头（各页源图）。回这首做了几条操作。S1 先做——谱号、拍号改了，小节满不满拍跟着变。
+    /// `heads`：补音时回原图找头（各页源图）。回这首做了几条操作。次序：S2 声部指派最先（换了声部，行首沿用的谱号、调号跟着换），
+    /// S1 其次——谱号、拍号改了，小节满不满拍跟着变；S3 补满了拍的小节可能又成了满拍裁决改过的，S4 最后。
     pub fn review_staff(&self, song: &str, session: &mut Session, grays: &[Option<GrayRef>], heads: &s3::Heads) -> usize {
         let mut applied = 0;
+        if self.kinds.s2 {
+            applied += s2::review(self, song, session, grays);
+        }
         if self.kinds.s1 {
             applied += s1::review(self, song, session, grays);
         }
         if self.kinds.s3 {
             applied += s3::review(self, song, session, grays, heads);
+        }
+        if self.kinds.s4 {
+            applied += s4::review(self, song, session, grays);
         }
         applied
     }
@@ -215,5 +232,7 @@ mod tests {
         assert!(Kinds::parse(Some("S1")).s1);
         assert!(!Kinds::parse(Some("s3")).s1);
         assert!(Kinds::parse(Some("s1,s3")).s3);
+        assert!(!Kinds::parse(Some("s1,s3")).s4);
+        assert!(Kinds::parse(None).s2);
     }
 }

@@ -33,6 +33,7 @@ mod partbook;
 mod review;
 mod spans;
 pub use constraints::{Added, Constraints, Context, Fact, NewNote, ADD_BASE};
+pub use ids::numbered_notes;
 use constraints::{apply_adds, apply_pins, apply_texts};
 use assign::*;
 use attach::*;

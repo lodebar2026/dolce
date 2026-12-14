@@ -18,6 +18,11 @@ pub(super) struct Ids {
     arcs: Vec<Vec<Option<Rid>>>,
 }
 
+/// 各页各行谱的识别原读带上预发的号（同拼接取号）：对照拼好的乐谱看满拍裁决改了、删了哪几个（LLM 复核用）。
+pub fn numbered_notes(pages: &[Page]) -> Vec<Vec<RowNotes>> {
+    Ids::new(pages).notes
+}
+
 impl Ids {
     pub(super) fn new(pages: &[Page]) -> Ids {
         let mut seq = RidSeq::default();
