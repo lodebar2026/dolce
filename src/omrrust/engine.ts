@@ -43,8 +43,9 @@ export interface LlmAgent {
 /** 一条 LLM 复核建议（Rust 复核日志里做成了的一问，见 `dolce-omr::Handle::llm_suggest`）：接受就把 `ops` 逐条发给会话。 */
 export interface LlmSuggestion {
   kind: "s1" | "s2" | "s3" | "s4" | "s5";
-  /** 结果页（1 起）与框（核对坐标） */
+  /** 结果页（1 起）与框（核对坐标；简谱是拼页图坐标、页恒为 1） */
   at?: { page: number; rect: { x: number; y: number; w: number; h: number } };
+  /** 五线谱：会话操作；简谱：换字约束 `LyricFix`（`{row, num, verse, idx, ch}`，编辑器按点选映射改到源码） */
   ops: object[];
   answer?: unknown;
   system?: number;
@@ -65,7 +66,7 @@ export interface OmrDocHandle {
   /** 五线谱会话操作（`omr-staff::session::Op` 各种，外加 `insert` / `region`） */
   session(op: object): Promise<SessionReply>;
   /** LLM 复核出建议（五线谱；只有桌面版有——网页起不了 agent 子进程）。很慢：一问几秒到几十秒 */
-  llmSuggest?(agent: LlmAgent): Promise<{ suggestions: LlmSuggestion[] }>;
+  llmSuggest?(agent: LlmAgent, jianpu?: { score: RecognizedScore; size: [number, number] }): Promise<{ suggestions: LlmSuggestion[] }>;
   close(): void;
 }
 
@@ -139,8 +140,8 @@ function tauriEngine(core: TauriCore): OmrEngine {
         async session(op) {
           return (await core.invoke("omr_session", { id, op })) as SessionReply;
         },
-        async llmSuggest(a) {
-          return (await core.invoke("omr_llm_suggest", { id, agent: a.agent, model: a.model || null, effort: a.effort || null })) as { suggestions: LlmSuggestion[] };
+        async llmSuggest(a, jp) {
+          return (await core.invoke("omr_llm_suggest", { id, req: { agent: a.agent, model: a.model || null, effort: a.effort || null, score: jp?.score ?? null, size: jp?.size ?? null } })) as { suggestions: LlmSuggestion[] };
         },
         close() {
           void core.invoke("omr_close", { id }).catch(() => undefined);

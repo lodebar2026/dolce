@@ -171,19 +171,33 @@ fn login_path() {
     }
 }
 
-/// LLM 复核建议（五线谱）：`agent` 是 `claude` / `gemini` 或一条 ACP agent 命令，`model` / `effort` 空即 agent 缺省。
-/// 回答缓存在应用数据目录 `llm/` 下（同一份谱再问不重问）。回应见 `dolce-omr::Handle::llm_suggest`。
+/// `omr_llm_suggest` 的请求：`agent` 是 `claude` / `gemini` 或一条 ACP agent 命令，`model` / `effort` 空即 agent 缺省；
+/// 简谱另给 `score`（编辑器手里识别时的那份结果）与拼页二值图的尺寸 `size`。
+#[derive(serde::Deserialize)]
+pub struct LlmReq {
+    agent: String,
+    model: Option<String>,
+    effort: Option<String>,
+    score: Option<dolce_omr_core::sheet::jianpu::RecognizedScore>,
+    size: Option<(usize, usize)>,
+}
+
+/// LLM 复核建议。回答缓存在应用数据目录 `llm/` 下（同一份谱再问不重问）。
+/// 回应见 `dolce-omr::Handle::llm_suggest`（五线谱）/ `llm_suggest_jianpu`（简谱）。
 #[tauri::command]
-pub async fn omr_llm_suggest(app: tauri::AppHandle, state: tauri::State<'_, OmrState>, id: u32, agent: String, model: Option<String>, effort: Option<String>) -> Result<Value, String> {
+pub async fn omr_llm_suggest(app: tauri::AppHandle, state: tauri::State<'_, OmrState>, id: u32, req: LlmReq) -> Result<Value, String> {
     use dolce_omr::llm::{acp::AgentSpec, cache::AnswerCache, Kinds, Reviewer};
     let e = entry(&state, id)?;
     blocking(move || {
         login_path();
-        let spec = AgentSpec::parse(&agent, model.as_deref(), effort.as_deref())?;
+        let spec = AgentSpec::parse(&req.agent, req.model.as_deref(), req.effort.as_deref())?;
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("llm");
         let cache = AnswerCache::open(dir.join(format!("{}.json", spec.id().replace(['/', ' '], "-"))));
         let rv = Reviewer::new(spec, 2, cache, Kinds::parse(None));
-        let r = e.h.llm_suggest(&rv, ocr(&app).ok());
+        let r = match (req.score, req.size) {
+            (Some(score), Some(size)) => e.h.llm_suggest_jianpu(&rv, score, size),
+            _ => e.h.llm_suggest(&rv, ocr(&app).ok()),
+        };
         let _ = rv.save();
         r
     })

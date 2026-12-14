@@ -360,12 +360,22 @@ pub fn llm_review(rv: &llm::Reviewer, song: &str, doc: &Doc, session: &mut Sessi
 /// 纯矢量页用识别交出的拼页二值图。回落了几条换字。
 #[cfg(feature = "llm")]
 pub fn llm_review_jianpu(rv: &llm::Reviewer, song: &str, doc: &Doc, score: &mut RecognizedScore, binary: &Binary) -> usize {
-    let rasters: Vec<SourceImage> = doc.sources(&[]).map(|v| v.into_iter().filter_map(|s| s.1.raster).collect()).unwrap_or_default();
-    let gray = if !rasters.is_empty() { dolce_omr_jianpu::prep::stacked_gray(&rasters) } else { Gray { w: binary.w, h: binary.h, data: binary.data.iter().map(|&v| if v != 0 { 0 } else { 255 }).collect() } };
-    if (gray.w, gray.h) != (binary.w, binary.h) {
-        return 0;
-    }
+    let Some(gray) = jianpu_review_gray(doc, Some(binary), (binary.w, binary.h)) else { return 0 };
     rv.review_jianpu(song, score, llm::crop::GrayRef { w: gray.w, h: gray.h, data: &gray.data, scale: 1.0 })
+}
+
+/// 简谱复核的底图：位图页各页灰度原图拼起；没有位图页（纯矢量）用识别交出的拼页二值图（没给就没有）。
+/// 尺寸须与识别结果的坐标系（拼页二值图，`size`）一致，否则回 None（坐标对不上，裁出来的不是那几个字）。
+#[cfg(feature = "llm")]
+pub fn jianpu_review_gray(doc: &Doc, binary: Option<&Binary>, size: (usize, usize)) -> Option<Gray> {
+    let rasters: Vec<SourceImage> = doc.sources(&[]).map(|v| v.into_iter().filter_map(|s| s.1.raster).collect()).unwrap_or_default();
+    let gray = if !rasters.is_empty() {
+        dolce_omr_jianpu::prep::stacked_gray(&rasters)
+    } else {
+        let b = binary?;
+        Gray { w: b.w, h: b.h, data: b.data.iter().map(|&v| if v != 0 { 0 } else { 255 }).collect() }
+    };
+    ((gray.w, gray.h) == size).then_some(gray)
 }
 
 /// 五线谱核对视图的底图、倍数（核对 JSON 的坐标乘它是底图像素；交 web 适配器当页的 `scale`）与它在页上的位置。

@@ -1123,7 +1123,11 @@ export class OmrController implements FormatSource {
     const score = this.shown?.score ?? this.score;
     // 可视化编辑开着时拍数红框由它按当前模型画（随改随变）；识别完那一份只在不能编辑时画
     const marks = this.host.visualEnabled() ? [] : this.beatMarks.map((m) => ({ ...m, tag: beatTag(m.issue) }));
-    this.host.renderPagesWith(1, () => renderRecognitionSvg(bin, score, this.view, marks, this.shown ?? undefined), {
+    this.host.renderPagesWith(1, () => {
+      const svg = renderRecognitionSvg(bin, score, this.view, marks, this.shown ?? undefined);
+      this.drawLlmBoxes(svg, 0, 1);
+      return svg;
+    }, {
       aspectRatio: () => `${bin.w} / ${bin.h}`,
       position: "relative", // 浮窗绝对定位相对此容器
       onPage: (svg, wrap) => this.wireInteraction(svg, wrap),
@@ -1181,7 +1185,7 @@ export class OmrController implements FormatSource {
     hit.scrollIntoView({ block: "center", inline: "nearest" });
     const r = hit.getBoundingClientRect();
     hit.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
-    this.host.setStatus(t("omr.doubtAt", { i: k + 1, n }) + `${hit.closest("svg")?.querySelector(`.omr-doubt-box[data-i="${it.i}"]${it.verse === null ? ":not([data-verse])" : `[data-verse="${it.verse}"]`} title`)?.textContent ?? ""}`);
+    this.host.setStatus(t("omr.doubtAt", { i: k + 1, n }) + `${hit.closest("svg")?.querySelector(`.omr-doubt-box[data-i="${it.i}"]${it.verse === null ? ":not([data-verse])" : `[data-verse="${it.verse}"]`} title`)?.textContent ?? ""}` + this.llmHintAt(it.i, it.verse));
   }
 
   /** 五线谱的可疑清单（Rust 识别交来的；TS 各路没有） */
@@ -1228,7 +1232,7 @@ export class OmrController implements FormatSource {
     hit.scrollIntoView({ block: "center", inline: "nearest" });
     const r = hit.getBoundingClientRect();
     hit.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
-    this.host.setStatus(t("omr.doubtAt", { i: this.doubtAt + 1, n: items.length }) + `${hit.closest("svg")?.querySelector(`.omr-doubt-box[data-i="${it.i}"]${it.verse === null ? ":not([data-verse])" : `[data-verse="${it.verse}"]`} title`)?.textContent ?? ""}`);
+    this.host.setStatus(t("omr.doubtAt", { i: this.doubtAt + 1, n: items.length }) + `${hit.closest("svg")?.querySelector(`.omr-doubt-box[data-i="${it.i}"]${it.verse === null ? ":not([data-verse])" : `[data-verse="${it.verse}"]`} title`)?.textContent ?? ""}` + this.llmHintAt(it.i, it.verse));
   }
 
   // ---------------- LLM 复核建议（桌面版；Rust `Handle::llm_suggest`） ----------------
@@ -1245,9 +1249,11 @@ export class OmrController implements FormatSource {
     this.syncLlmEl();
   }
 
-  /** 能不能问：桌面版、设置里选了 agent、有五线谱识别结果 */
+  /** 能不能问：桌面版、设置里选了 agent，有五线谱会话，或有简谱识别结果且源码有点选映射（换字按它改到源码；.jpwabc / ABC 没有） */
   private get llmUsable(): boolean {
-    return isTauriRuntime() && this.llm.agent !== "off" && this.staffResult !== null && !!(this.staffResult as RustReviewResult).apply;
+    if (!isTauriRuntime() || this.llm.agent === "off") return false;
+    if (this.staffResult) return !!(this.staffResult as RustReviewResult).apply;
+    return this.sessionKind === "jianpu" && !!this.score && !!this.bin && !!this.meta;
   }
 
   private llmPending(): { s: LlmSuggestion; k: number }[] {
@@ -1285,12 +1291,17 @@ export class OmrController implements FormatSource {
     this.syncLlmEl();
     this.host.setStatus(t("omr.llm.asking"));
     try {
-      const r = await doc.llmSuggest({ agent: a.agent === "custom" ? a.command : a.agent, model: a.model, effort: a.effort });
+      // 简谱：识别结果在这边，交回识别时的那份（手改在源码上，接受时再对）
+      const jp = !this.staffResult && this.score && this.bin ? { score: this.score, size: [this.bin.w, this.bin.h] as [number, number] } : undefined;
+      const r = await doc.llmSuggest({ agent: a.agent === "custom" ? a.command : a.agent, model: a.model, effort: a.effort }, jp);
       if (g !== this.gen) return;
       this.llmList = r.suggestions.map((s) => ({ s, state: "pending" }));
       this.llmGen = g;
       this.host.setStatus(t("omr.llm.got", { n: r.suggestions.length }));
-      void this.renderStaffPages();
+      if (this.host.mode === "recognize") {
+        if (this.staffResult) await this.renderStaffPages();
+        else this.renderPages();
+      }
       if (r.suggestions.length) this.llmNext();
     } catch (e) {
       if (g === this.gen) this.host.setStatus(t("omr.llm.failed", { error: e instanceof Error ? e.message : String(e) }));
@@ -1326,8 +1337,9 @@ export class OmrController implements FormatSource {
     ]);
   }
 
-  /** 接受：几条建议的操作按次序发给会话，一次重拼落地（手改照常回放）。 */
+  /** 接受：几条建议的操作按次序发给会话，一次重拼落地（手改照常回放）。简谱见 `llmAcceptJianpu`。 */
   private async llmAccept(ks: readonly number[]): Promise<void> {
+    if (!this.staffResult) return this.llmAcceptJianpu(ks);
     const res = this.staffResult as RustReviewResult | null;
     const list = this.llmList;
     if (!res?.apply || !list || this.llmGen !== this.gen) return;
@@ -1354,6 +1366,64 @@ export class OmrController implements FormatSource {
     });
     if (ok) this.host.setStatus(t("omr.llm.accepted", { n: sent }) + (lost ? t("omr.llm.lost", { n: lost }) : ""));
     this.syncLlmEl();
+  }
+
+  /**
+   * 简谱接受换字：按点选映射（`meta.lyricRanges`，随编辑挪）找到那个音那一段歌词在源码里的区间，把第 idx 个汉字换掉，一次提交。
+   * 源码里那个字已经不是识别时的字（手改过）就不动，算对不上丢掉。
+   */
+  private llmAcceptJianpu(ks: readonly number[]): void {
+    const list = this.llmList;
+    const score = this.score;
+    const meta = this.meta;
+    if (!list || !score || !meta || this.llmGen !== this.gen) return;
+    const state = this.host.view.state;
+    const starts: number[] = [];
+    score.rows.reduce((n, r) => (starts.push(n), n + r.nums.length), 0);
+    const changes = new Map<number, { from: number; to: number; insert: string }>();
+    let sent = 0;
+    let lost = 0;
+    for (const k of ks) {
+      const it = list[k];
+      if (!it || it.state !== "pending") continue;
+      const mine: { from: number; to: number; insert: string }[] = [];
+      const fits = it.s.ops.every((o) => {
+        const f = o as { row: number; num: number; verse: number; idx: number; ch: string };
+        const was = nthHan(score.rows[f.row]?.nums[f.num]?.lyrics?.[f.verse] ?? "", f.idx);
+        const range = meta.lyricRanges[this.metaIndex((starts[f.row] ?? 0) + f.num)]?.get(f.verse);
+        if (!was || !range) return false;
+        const src = state.sliceDoc(range.from, range.to);
+        const at = nthHanAt(src, f.idx);
+        if (at < 0 || src[at] !== was.ch) return false;
+        mine.push({ from: range.from + at, to: range.from + at + 1, insert: f.ch });
+        return true;
+      });
+      if (!fits) {
+        it.state = "dropped";
+        lost++;
+        continue;
+      }
+      for (const c of mine) changes.set(c.from, c);
+      it.state = "done";
+      sent++;
+    }
+    // 改了源码：识别视图随之重画（`App._reload`），蓝框按剩下的待定建议重画
+    if (changes.size) this.host.view.dispatch({ changes: [...changes.values()].sort((a, b) => a.from - b.from) });
+    else this.renderPages();
+    this.host.setStatus(sent ? t("omr.llm.accepted", { n: sent }) + (lost ? t("omr.llm.lost", { n: lost }) : "") : t("omr.llm.noneSent"));
+    this.syncLlmEl();
+  }
+
+  /** 简谱第 `i` 个音（框序）第 `verse` 段有没有待定的换字建议（可疑导航顺带提示）。 */
+  private llmHintAt(i: number, verse: number | null): string {
+    if (verse === null || this.staffResult || !this.score) return "";
+    const starts: number[] = [];
+    this.score.rows.reduce((n, r) => (starts.push(n), n + r.nums.length), 0);
+    const hit = this.llmPending().find((x) => x.s.ops.some((o) => {
+      const f = o as { row: number; num: number; verse: number };
+      return (starts[f.row] ?? -1) + f.num === i && f.verse === verse;
+    }));
+    return hit ? t("omr.llm.atDoubt", { desc: llmDesc(hit.s) }) : "";
   }
 
   private llmReject(k: number): void {
@@ -2388,6 +2458,21 @@ function llmDesc(s: LlmSuggestion): string {
     case "s4":
       return t("omr.llm.s4", { sys: (s.system ?? 0) + 1, m: s.measure ?? 0, n: s.ops.length });
     case "s5":
-      return t("omr.llm.s5", { line: s.text ?? "", to: s.ops.map((o) => (o as { text?: string }).text ?? "").join(t("omr.doubt.sep")) });
+      return t("omr.llm.s5", { line: s.text ?? "", to: s.ops.map((o) => (o as { text?: string; ch?: string }).text ?? (o as { ch?: string }).ch ?? "").join(t("omr.doubt.sep")) });
   }
+}
+
+/** 汉字（同 Rust `omr-core::text::chars::is_han`；换字约束的字号按它数）。 */
+const HAN = /[\u3400-\u9fff]/;
+
+/** 第 `idx` 个汉字在 `s` 里的下标；没有回 -1。 */
+function nthHanAt(s: string, idx: number): number {
+  let k = -1;
+  for (let p = 0; p < s.length; p++) if (HAN.test(s[p]!) && ++k === idx) return p;
+  return -1;
+}
+
+function nthHan(s: string, idx: number): { ch: string } | null {
+  const p = nthHanAt(s, idx);
+  return p < 0 ? null : { ch: s[p]! };
 }

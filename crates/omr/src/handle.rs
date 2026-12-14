@@ -163,6 +163,23 @@ impl Handle {
         Ok(json!({ "suggestions": suggestions, "summary": summary }))
     }
 
+    /// LLM 复核出建议（简谱，桌面版）：简谱的识别结果在编辑器那边（手改都落在源码上），由它交回 `score`（识别时的那份）与拼页二值图的尺寸 `size`；
+    /// 在 `score` 的副本上只跑 S5 歌词换字，回做成了的那几问，每条的 `ops` 是换字约束（`todoc::reflyrics::LyricFix`），由编辑器按点选映射改到源码里。
+    /// 回应形状同 [`Handle::llm_suggest`]。
+    #[cfg(feature = "llm")]
+    pub fn llm_suggest_jianpu(&self, rv: &crate::llm::Reviewer, mut score: dolce_omr_core::sheet::jianpu::RecognizedScore, size: (usize, usize)) -> Result<Value, String> {
+        let binary = match &*self.rec.lock().map_err(|e| e.to_string())? {
+            Some(Rec::Jianpu { binary }) => Some(binary.clone()),
+            _ => None,
+        };
+        let gray = crate::jianpu_review_gray(&self.doc, binary.as_ref(), size).ok_or("取不到与识别结果同尺寸的原图，请重新识别")?;
+        rv.review_jianpu("", &mut score, crate::llm::crop::GrayRef { w: gray.w, h: gray.h, data: &gray.data, scale: 1.0 });
+        let log = rv.take_log();
+        let summary = crate::llm::Reviewer::summary(&log);
+        let suggestions: Vec<Value> = log.into_iter().filter(|e| e["ops"].as_array().is_some_and(|a| !a.is_empty())).collect();
+        Ok(json!({ "suggestions": suggestions, "summary": summary }))
+    }
+
     /// 会话操作（五线谱）。`op` 除 `omr-staff::session::Op` 的各种外，还有：
     /// `{op: "insert", page, x, y}`（点原图补认，`page` 是结果页下标，坐标是核对坐标）→ 另回 `rid`；
     /// `{op: "region", page, rect: {x, y, w, h}, class: "lyric" | "text"}`（框选重认）→ 另回 `count`。

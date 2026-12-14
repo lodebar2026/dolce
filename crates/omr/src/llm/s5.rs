@@ -279,7 +279,8 @@ pub fn jianpu_targets(score: &RecognizedScore) -> Vec<JpTarget> {
             let mut doubts = Vec::new();
             for (ni, n) in row.nums.iter().enumerate() {
                 let Some(text) = n.lyrics.get(v) else { continue };
-                let han: Vec<char> = text.chars().filter(|c| cjk(*c)).collect();
+                // 字号与识别挂候选（`LyricAlt::idx`）、落换字（`apply_lyric_fixes`）同一把尺子
+                let han: Vec<char> = text.chars().filter(|&c| dolce_omr_core::text::chars::is_han(c)).collect();
                 for a in n.lyric_alts.iter().filter(|a| a.verse == v) {
                     let Some(&now) = han.get(a.idx) else { continue };
                     let alts: Vec<char> = a.alts.iter().take(RANK_K).filter_map(|s| one_cjk(s)).collect();
@@ -339,6 +340,8 @@ pub fn review_jianpu(rv: &Reviewer, song: &str, score: &mut RecognizedScore, gra
         let Some(blocks) = jianpu_question(score, &t, gray) else { continue };
         let doubts: Vec<String> = t.doubts.iter().map(|d| format!("{}:{}", d.2, d.3.iter().take(SHOW).collect::<String>())).collect();
         let mut entry = json!({ "song": song, "kind": "s5", "row": t.row, "verse": t.verse + 1, "text": t.text, "doubts": doubts });
+        // 简谱的核对坐标就是拼页图上的坐标，只有一「页」
+        entry["at"] = t.doubts.iter().map(|d| d.4).reduce(|a, b| a.union(&b)).map_or(serde_json::Value::Null, |r| super::at_json(1, r));
         match rv.ask(&blocks) {
             Err(e) => entry["error"] = json!(e),
             Ok(a) => {
