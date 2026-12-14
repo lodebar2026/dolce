@@ -25,6 +25,10 @@ pub struct Opts {
     judge_only: bool,
     /// OCR 结果缓存文件（缺省在同级开发数据目录里按档名取）；缓存按送检画面寻址、不认模型，换模型比较时要另指一份
     ocr_cache: Option<PathBuf>,
+    /// LLM 复核：agent（`--llm=`、`--llm-model=`）、并行几个 agent（`--llm-jobs=`，缺省 4）、复核哪几类（`--llm-kinds=`）
+    llm: Option<dolce_omr::llm::acp::AgentSpec>,
+    llm_jobs: usize,
+    llm_kinds: Option<String>,
 }
 
 impl Opts {
@@ -41,6 +45,12 @@ impl Opts {
             area: val("area"),
             judge_only: args.iter().any(|a| a == "--judge-only"),
             ocr_cache: val("ocr-cache").map(PathBuf::from),
+            llm: crate::llm::spec_from(args).unwrap_or_else(|e| {
+                eprintln!("✗ {e}");
+                None
+            }),
+            llm_jobs: val("llm-jobs").and_then(|v| v.parse().ok()).unwrap_or(4),
+            llm_kinds: val("llm-kinds"),
         }
     }
 }
@@ -59,7 +69,13 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.jobs > 0 {
         let _ = rayon::ThreadPoolBuilder::new().num_threads(o.jobs).build_global();
     }
-    let out = o.out.clone().unwrap_or_else(|| omr_data(&format!("runs/{}", o.kind)));
+    // 带 LLM 复核的产物另放一个目录（按 agent/模型分），不冲掉不带复核的那份
+    let tag = o.llm.as_ref().map(|s| format!("-llm-{}", s.id().replace('/', "-")));
+    let out = o.out.clone().unwrap_or_else(|| omr_data(&format!("runs/{}{}", o.kind, tag.as_deref().unwrap_or(""))));
+    let reviewer = o.llm.as_ref().map(|spec| {
+        let cache = dolce_omr::llm::cache::AnswerCache::open(omr_data(&format!("llm-cache/{}.json", spec.id().replace('/', "-"))));
+        dolce_omr::llm::Reviewer::new(spec.clone(), o.llm_jobs, cache, dolce_omr::llm::Kinds::parse(o.llm_kinds.as_deref()))
+    });
     if !o.judge_only {
         let _ = fs::remove_dir_all(&out);
     }
@@ -90,13 +106,27 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
             }
             let r = match &o.replay {
                 Some(dir) => replay(dir, &out, &s.rec),
-                None => recognize(&o.kind, &s.inputs, &ocr).and_then(|r| write(&out, &s.rec, r)),
+                None => recognize(&o.kind, &s.inputs, &ocr, reviewer.as_ref().map(|r| (r, s.key.as_str()))).and_then(|r| write(&out, &s.rec, r)),
             };
             r.err().map(|e| (s.key.clone(), e))
         })
         .collect();
     ocr.cache().save()?;
     println!("识别 {:.1} s，失败 {} 首", t0.elapsed().as_secs_f64(), fails.len());
+    let llm_changed: Vec<String> = match &reviewer {
+        Some(rv) => {
+            rv.save()?;
+            let log = rv.take_log();
+            let sum = dolce_omr::llm::Reviewer::summary(&log);
+            println!("LLM 复核（{}）：{sum}", rv.spec.id());
+            let mut changed: Vec<String> = log.iter().filter(|e| e["ops"].as_array().is_some_and(|a| !a.is_empty())).filter_map(|e| e["song"].as_str().map(String::from)).collect();
+            changed.dedup();
+            fs::write(out.join("llm-report.json"), serde_json::to_string_pretty(&serde_json::json!({ "agent": rv.spec.id(), "summary": sum, "log": log })).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            changed
+        }
+        None => Vec::new(),
+    };
     for (k, e) in fails.iter().take(5) {
         println!("  ✗ {k}：{e}");
     }
@@ -117,6 +147,17 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
 
     print!("{log}");
     let reference = o.reference.join(ref_name(&o.kind));
+    if !llm_changed.is_empty() {
+        // 复核改了的曲目逐首对基线（变坏的要回头看日志里那几问）
+        if let (Ok(b), Ok(n)) = (rows(&reference, o.area.as_deref()), rows(&report, o.area.as_deref())) {
+            println!("LLM 改了的 {} 首（基线 → 本次）：", llm_changed.len());
+            for k in &llm_changed {
+                if let Some(((bu, _, _), (nu, _, _))) = b.iter().find(|(key, _)| key.starts_with(k.as_str())).map(|x| x.1).zip(n.iter().find(|(key, _)| key.starts_with(k.as_str())).map(|x| x.1)) {
+                    println!("  {k}：{bu} → {nu}{}", if nu > bu { "  ↑变坏" } else if nu < bu { "  ↓" } else { "" });
+                }
+            }
+        }
+    }
     let code = if reference.exists() {
         compare(&report, &reference, o.only.as_deref(), o.area.as_deref())?
     } else {

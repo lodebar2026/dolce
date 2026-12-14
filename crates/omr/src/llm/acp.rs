@@ -8,7 +8,7 @@
 //! 一个 [`Agent`] 一个子进程，可开几个会话；要并行就开几个 [`Agent`]。
 //!
 //! 平台坑：
-//! - agent 往 stdout 混打的非 JSON 行（启动横幅等）直接跳过。stderr 缺省丢掉，`DOLCE_ACP_DEBUG=1` 时透传，并把收发的每条消息打到 stderr。
+//! - agent 往 stdout 混打的非 JSON 行（启动横幅等）直接跳过。stderr 缺省丢掉，`DOLCE_ACP_DEBUG=1` 时透传，并把收发的每条消息打到 stderr（截到 400 字，`=full` 不截）。
 //! - Claude 那边的适配器会读会话 cwd 里的 `CLAUDE.md` 等项目配置，所以会话 cwd 用一个空的临时目录。
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -27,8 +27,10 @@ pub struct AgentSpec {
     pub model: Option<String>,
     /// 开会话前要走的认证方式（`authenticate` 的 `methodId`）；None 即用 agent 已有的登录。
     pub auth: Option<String>,
-    /// 模型已经写进命令行参数（Gemini CLI 的 `-m`），开会话后不再 `session/set_model`。
+    /// 模型已经写进命令行参数（Gemini CLI 的 `-m`），开会话后不再设。
     pub model_in_cmd: bool,
+    /// 推理努力档（agent 在 `configOptions` 里给了 `effort` 才设，如 Claude 的 low / medium / high）。
+    pub effort: Option<String>,
 }
 
 impl AgentSpec {
@@ -37,8 +39,9 @@ impl AgentSpec {
     /// `gemini` 优先走 Antigravity 命令行 `agy acp`（PATH 里或 `~/.gemini/bin/agy`，用它自己的登录，模型走 `session/set_model`）；
     /// 没装 agy 才退回 Gemini CLI `gemini --acp`——它的个人 Google 登录已不给第三方客户端用（session/new 报 no longer supported），
     /// 要设 `GEMINI_API_KEY`（设了就自动走 key 认证），模型走 `-m`。
-    pub fn parse(llm: &str, model: Option<&str>) -> Result<AgentSpec, String> {
+    pub fn parse(llm: &str, model: Option<&str>, effort: Option<&str>) -> Result<AgentSpec, String> {
         let model = model.filter(|m| !m.is_empty()).map(str::to_string);
+        let effort = effort.filter(|m| !m.is_empty()).map(str::to_string);
         let mut auth = std::env::var("DOLCE_ACP_AUTH").ok().filter(|s| !s.is_empty());
         let mut model_in_cmd = false;
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -65,12 +68,13 @@ impl AgentSpec {
                 (label, cmd)
             }
         };
-        Ok(AgentSpec { label, cmd, model, auth, model_in_cmd })
+        Ok(AgentSpec { label, cmd, model, auth, model_in_cmd, effort })
     }
 
-    /// 缓存键与报告里的「agent/模型」。
+    /// 缓存键与报告里的「agent/模型[-努力档]」。
     pub fn id(&self) -> String {
-        format!("{}/{}", self.label, self.model.as_deref().unwrap_or("default"))
+        let e = self.effort.as_deref().map_or(String::new(), |e| format!("-{e}"));
+        format!("{}/{}{e}", self.label, self.model.as_deref().unwrap_or("default"))
     }
 }
 
@@ -165,13 +169,31 @@ impl Agent {
         Ok(a)
     }
 
-    /// 开一个会话，返回会话 id；指定了模型且不是 Gemini（它走命令行参数）就设模型，agent 不认就报错。
+    /// 开一个会话，返回会话 id；指定了模型 / 努力档就设上，agent 不认就报错。
+    ///
+    /// 两种设法：会话回应里带 `configOptions`（Claude 适配器：`model`、`effort` 两个选项）就用 `session/set_config_option`；
+    /// 否则模型走 `session/set_model`（agy）。模型已写进命令行（Gemini CLI `-m`）的不再设。
     pub fn new_session(&mut self) -> Result<String, String> {
         let r = self.call("session/new", json!({ "cwd": self.cwd.to_string_lossy(), "mcpServers": [] }), Duration::from_secs(120), &mut String::new())?;
         let sid = r.get("sessionId").and_then(Value::as_str).ok_or("session/new 没回 sessionId")?.to_string();
+        let options: Vec<&str> = r.get("configOptions").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(|o| o.get("id").and_then(Value::as_str)).collect());
+        let has_model_opt = options.contains(&"model");
+        let has_effort_opt = options.contains(&"effort");
+        let set_opt = |a: &mut Agent, id: &str, v: &str| {
+            a.call("session/set_config_option", json!({ "sessionId": sid, "configId": id, "value": v }), Duration::from_secs(60), &mut String::new()).map_err(|e| format!("设 {id}={v}：{e}"))
+        };
         if let (Some(m), false) = (self.spec.model.clone(), self.spec.model_in_cmd) {
-            self.call("session/set_model", json!({ "sessionId": sid, "modelId": m }), Duration::from_secs(60), &mut String::new())
-                .map_err(|e| format!("设模型 {m}：{e}"))?;
+            if has_model_opt {
+                set_opt(self, "model", &m)?;
+            } else {
+                self.call("session/set_model", json!({ "sessionId": sid, "modelId": m }), Duration::from_secs(60), &mut String::new()).map_err(|e| format!("设模型 {m}：{e}"))?;
+            }
+        }
+        if let Some(e) = self.spec.effort.clone() {
+            if !has_effort_opt {
+                return Err(format!("{} 不支持设努力档", self.spec.label));
+            }
+            set_opt(self, "effort", &e)?;
         }
         Ok(sid)
     }
@@ -210,7 +232,7 @@ impl Agent {
                 Err(RecvTimeoutError::Disconnected) => return Err(format!("{method}：agent 退出了")),
             };
             if self.debug {
-                eprintln!("[acp] ← {}", truncate(&msg.to_string(), 400));
+                eprintln!("[acp] ← {}", truncate(&msg.to_string(), debug_len()));
             }
             if let Some(m) = msg.get("method").and_then(Value::as_str) {
                 self.on_incoming(m, &msg, text)?;
@@ -254,7 +276,7 @@ impl Agent {
 
     fn send(&mut self, v: &Value) -> Result<(), String> {
         if self.debug {
-            eprintln!("[acp] → {}", truncate(&v.to_string(), 400));
+            eprintln!("[acp] → {}", truncate(&v.to_string(), debug_len()));
         }
         let mut line = v.to_string();
         line.push('\n');
@@ -281,6 +303,11 @@ fn unique() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     N.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 调试输出每条截到多长（`DOLCE_ACP_DEBUG=full` 不截）。
+fn debug_len() -> usize {
+    if std::env::var("DOLCE_ACP_DEBUG").is_ok_and(|v| v == "full") { usize::MAX } else { 400 }
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -321,14 +348,15 @@ mod tests {
 
     #[test]
     fn spec_parse() {
-        let g = AgentSpec::parse("gemini", Some("gemini-4-hydrogen-high")).unwrap();
+        let g = AgentSpec::parse("gemini", Some("gemini-4-hydrogen-high"), None).unwrap();
         assert_eq!(g.id(), "gemini/gemini-4-hydrogen-high");
         // 装了 agy 走 agy acp + set_model，否则 gemini --acp -m
         assert!(g.cmd.last().unwrap() == "acp" && !g.model_in_cmd || g.cmd.ends_with(&["-m".to_string(), "gemini-4-hydrogen-high".to_string()]) && g.model_in_cmd);
-        let c = AgentSpec::parse("claude", None).unwrap();
+        let c = AgentSpec::parse("claude", None, None).unwrap();
         assert_eq!(c.label, "claude");
         assert_eq!(c.id(), "claude/default");
-        let x = AgentSpec::parse("/usr/local/bin/my-agent --acp", None).unwrap();
+        assert_eq!(AgentSpec::parse("claude", Some("sonnet"), Some("low")).unwrap().id(), "claude/sonnet-low");
+        let x = AgentSpec::parse("/usr/local/bin/my-agent --acp", None, None).unwrap();
         assert_eq!((x.label.as_str(), x.cmd.len()), ("my-agent", 2));
     }
 
@@ -347,7 +375,7 @@ echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","upd
 echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 read l
 "#;
-        let spec = AgentSpec { label: "fake".into(), cmd: vec!["sh".into(), "-c".into(), script.into()], model: None, auth: None, model_in_cmd: false };
+        let spec = AgentSpec { label: "fake".into(), cmd: vec!["sh".into(), "-c".into(), script.into()], model: None, auth: None, model_in_cmd: false, effort: None };
         let mut a = Agent::spawn(&spec).unwrap();
         assert!(a.image);
         assert_eq!(a.info, "fake 0");

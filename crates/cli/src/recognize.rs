@@ -25,7 +25,8 @@ pub fn sources(p: &Path) -> Result<Vec<PageSource>, String> {
     Ok(doc.sources(&[])?.into_iter().map(|s| s.1).collect())
 }
 
-pub fn recognize(kind: &str, inputs: &[String], ocr: &CachedOcr) -> Result<RecOutput, String> {
+/// `llm`：给了就在识别完后交 LLM 复核（五线谱；(复核器, 这首的键)），复核过的会话出产物。
+pub fn recognize(kind: &str, inputs: &[String], ocr: &CachedOcr, llm: Option<(&dolce_omr::llm::Reviewer, &str)>) -> Result<RecOutput, String> {
     let mut srcs = Vec::new();
     for f in inputs {
         srcs.extend(sources(Path::new(f))?);
@@ -39,12 +40,21 @@ pub fn recognize(kind: &str, inputs: &[String], ocr: &CachedOcr) -> Result<RecOu
         let srcs: Vec<SourceImage> = srcs.into_iter().filter_map(|s| s.raster).collect();
         return jianpu_output(&dolce_omr_jianpu::recognize(&srcs, ocr)?);
     }
-    let pages: Vec<Page> = srcs.par_iter().filter_map(|s| recognize_source(s, Some(ocr))).collect();
-    if pages.is_empty() {
+    let found: Vec<(usize, Page)> = srcs.par_iter().enumerate().filter_map(|(i, s)| recognize_source(s, Some(ocr)).map(|p| (i, p))).collect();
+    if found.is_empty() {
         return Err("没有找到谱表".into());
     }
-    let song = assemble(&pages, None);
-    Ok(RecOutput::Staff { musicxml: score_to_music_xml(&song.score), layout: song.layout_json(), parts: dolce_omr_core::todoc::staff::part_music_xmls(&song.score) })
+    let staff_output = |song: &dolce_omr_staff::song::Song| RecOutput::Staff { musicxml: score_to_music_xml(&song.score), layout: song.layout_json(), parts: dolce_omr_core::todoc::staff::part_music_xmls(&song.score) };
+    let Some((rv, key)) = llm else {
+        let pages: Vec<Page> = found.into_iter().map(|p| p.1).collect();
+        return Ok(staff_output(&assemble(&pages, None)));
+    };
+    // 复核要裁原图：位图页的源图像素即核对坐标；纯矢量页没有源图，不问
+    let (idx, pages): (Vec<usize>, Vec<Page>) = found.into_iter().unzip();
+    let grays: Vec<Option<dolce_omr::llm::crop::GrayRef>> = idx.iter().map(|&i| srcs[i].raster.as_ref().map(|r| dolce_omr::llm::crop::GrayRef { w: r.w, h: r.h, data: &r.gray, scale: 1.0 })).collect();
+    let mut session = dolce_omr_staff::session::Session::new(pages, None);
+    rv.review_staff(key, &mut session, &grays);
+    Ok(staff_output(session.song()))
 }
 
 fn jianpu_output(score: &dolce_omr_jianpu::result::RecognizedScore) -> Result<RecOutput, String> {

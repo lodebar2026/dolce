@@ -22,7 +22,7 @@ tract = ["dolce-omr-core/tract"]
 # 歌本切分（`book` 模块）
 book = ["parallel", "dep:regex", "dep:image"]
 # LLM 复核：经 ACP 起 agent 子进程（只在原生端有用；网页版起不了子进程）
-llm = ["dep:image"]
+llm = ["dep:image", "dep:sha2"]
 
 [dependencies]
 dolce-omr-core = { workspace = true, features = ["pdf"] }
@@ -35,6 +35,7 @@ regex = { version = "1", features = ["std", "unicode-perl", "unicode-case", "per
 # 只开命令行说明里列的读图格式（omr-core 的 `source::raster` 靠这里合并进来的特性解码 webp / bmp / tif）；
 # 不开缺省格式——缺省带 avif 编码器 rav1e，拖进第二份 itertools / rand / syn 等，又用不上
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff"], optional = true }
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 dolce-omr-core = { workspace = true, features = ["native"] }

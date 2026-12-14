@@ -345,6 +345,15 @@ fn review_gray(doc: &Doc, page: usize) -> Result<(Gray, f64, Placement), String>
     Ok((gray_of(&doc.render(page, VECTOR_OVERLAY_SCALE)?), VECTOR_OVERLAY_SCALE, at))
 }
 
+/// LLM 复核一首五线谱（[`llm::Reviewer::review_staff`]）：底图取核对底图同一份（位图页原图、矢量页按倍数渲整页）。
+/// `pages[i]` 是会话第 i 个结果页在文档里的页号（[`Recognition::Staff`] 的 `pages`）。回做了几条操作。
+#[cfg(feature = "llm")]
+pub fn llm_review(rv: &llm::Reviewer, song: &str, doc: &Doc, session: &mut Session, pages: &[usize]) -> usize {
+    let owned: Vec<Option<(Gray, f64)>> = pages.iter().map(|&p| review_gray(doc, p).ok().map(|(g, k, _)| (g, k))).collect();
+    let grays: Vec<Option<llm::crop::GrayRef>> = owned.iter().map(|o| o.as_ref().map(|(g, k)| llm::crop::GrayRef { w: g.w, h: g.h, data: &g.data, scale: *k })).collect();
+    rv.review_staff(song, session, &grays)
+}
+
 /// 五线谱核对视图的底图、倍数（核对 JSON 的坐标乘它是底图像素；交 web 适配器当页的 `scale`）与它在页上的位置。
 pub fn staff_binary(doc: &Doc, page: usize) -> Result<(Binary, f64, Placement), String> {
     let (g, k, at) = review_gray(doc, page)?;

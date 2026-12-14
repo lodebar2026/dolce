@@ -20,7 +20,7 @@ use std::time::Instant;
 pub fn usage() -> String {
     let list = OUT_FORMATS.iter().map(|f| format!("{}（{}）", f.id(), f.label())).collect::<Vec<_>>().join("、");
     format!(
-        "  dolce omr <图片…|PDF…|目录…> [-f 格式] [-o 输出] [--kind=auto|staff|jianpu] [--profile] [-l 歌词文件 [--lyrics-report 核对.json] [--no-sing]]
+        "  dolce omr <图片…|PDF…|目录…> [-f 格式] [-o 输出] [--kind=auto|staff|jianpu] [--profile] [-l 歌词文件 [--lyrics-report 核对.json] [--no-sing]] [--llm=agent]
       识谱：简谱 / 五线谱的图片（jpg/png/webp/bmp/tif）或 PDF → 各格式
       格式：{list}；缺省 shige
       路线：缺省自动（先按五线谱认，一页谱表都没有再走简谱），--kind 指定
@@ -30,6 +30,8 @@ pub fn usage() -> String {
             两边不一致处打到 stderr，--lyrics-report 另落 JSON；
             写 123 时还按歌词的段落与唱法在谱上切段落 [P:x]、写逐遍演唱顺序 %%sing
             （歌词与谱面反复对不上时以歌词为准，差异打到 stderr；--no-sing 不生成）
+      LLM 复核（五线谱）：--llm=claude|gemini|<ACP agent 命令> [--llm-model=模型] [--llm-effort=努力档] [--llm-kinds=s1]，
+            把识别拿不准的局部（行首谱号、调号、拍号）裁图交所选 agent 看，答案经识别验收才采纳；源图局部会发给该 agent
 "
     )
 }
@@ -109,10 +111,13 @@ struct Opts {
     lyrics: Option<PathBuf>,
     lyrics_report: Option<PathBuf>,
     no_sing: bool,
+    /// LLM 复核（五线谱）：agent 与模型
+    llm: Option<dolce_omr::llm::acp::AgentSpec>,
+    llm_kinds: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
-    let mut o = Opts { format: TargetFormat::Shige, out: None, profile: false, kind: Kind::Auto, inputs: vec![], lyrics: None, lyrics_report: None, no_sing: false };
+    let mut o = Opts { format: TargetFormat::Shige, out: None, profile: false, kind: Kind::Auto, inputs: vec![], lyrics: None, lyrics_report: None, no_sing: false, llm: None, llm_kinds: None };
     let mut it = args.iter();
     let need = |a: &str, v: Option<&String>| v.cloned().ok_or_else(|| format!("{a} 后面要跟值"));
     while let Some(a) = it.next() {
@@ -124,6 +129,8 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             "--lyrics-report" => o.lyrics_report = Some(need(a, it.next())?.into()),
             "--no-sing" => o.no_sing = true,
             "-h" | "--help" => return Ok(None),
+            _ if a.starts_with("--llm=") || a.starts_with("--llm-model=") || a.starts_with("--llm-effort=") => {}
+            _ if a.starts_with("--llm-kinds=") => o.llm_kinds = Some(a["--llm-kinds=".len()..].to_string()),
             _ if a.starts_with("--kind=") => {
                 o.kind = match &a[7..] {
                     "auto" => Kind::Auto,
@@ -138,6 +145,7 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             _ => o.inputs.push(a.clone()),
         }
     }
+    o.llm = crate::llm::spec_from(args)?;
     Ok(Some(o))
 }
 
@@ -204,12 +212,28 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         return Err("没有可识别的文件".into());
     }
     let ocr = crate::recognize::open_ocr(None, false)?;
+    // 回答缓存放用户缓存目录（同一张图同一个模型再跑不再问）
+    let reviewer = o.llm.as_ref().map(|spec| {
+        let dir = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+        let cache = dir.map_or_else(dolce_omr::llm::cache::AnswerCache::memory, |d| dolce_omr::llm::cache::AnswerCache::open(d.join("dolce/llm").join(format!("{}.json", spec.id().replace('/', "-")))));
+        dolce_omr::llm::Reviewer::new(spec.clone(), 2, cache, dolce_omr::llm::Kinds::parse(o.llm_kinds.as_deref()))
+    });
     let (mut n, mut failed) = (0usize, 0usize);
     let mut t_prev = t0;
     let stdout = std::io::stdout();
     for f in &files {
         let name = f.file_name().map_or_else(|| f.display().to_string(), |s| s.to_string_lossy().into_owned());
-        let got = recognize_file(f, o.kind, &ocr, false);
+        let got = recognize_file(f, o.kind, &ocr, false, reviewer.as_ref());
+        if let Some(rv) = &reviewer {
+            rv.save()?;
+            for e in rv.take_log() {
+                if let Some(ops) = e["ops"].as_array().filter(|a| !a.is_empty()) {
+                    eprintln!("[LLM 复核] {} 第 {} 个系统：{}", e["kind"].as_str().unwrap_or(""), e["system"], serde_json::Value::Array(ops.clone()));
+                } else if let Some(err) = e["error"].as_str() {
+                    eprintln!("[LLM 复核] {} 第 {} 个系统没采纳：{err}", e["kind"].as_str().unwrap_or(""), e["system"]);
+                }
+            }
+        }
         let ms = t_prev.elapsed().as_millis();
         t_prev = Instant::now();
         n += 1;

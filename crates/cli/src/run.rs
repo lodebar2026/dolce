@@ -46,8 +46,8 @@ pub enum Got {
     Jianpu(Box<RecognizedScore>),
 }
 
-/// 识别一个文件（判路同编辑器）；`progress`：各步进度按 JSON 一行一条写 stderr。
-pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache::CachedOcr, progress: bool) -> Result<Got, String> {
+/// 识别一个文件（判路同编辑器）；`progress`：各步进度按 JSON 一行一条写 stderr；`llm`：给了就把五线谱结果交 LLM 复核再出。
+pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache::CachedOcr, progress: bool, llm: Option<&dolce_omr::llm::Reviewer>) -> Result<Got, String> {
     let doc = Doc::open(std::fs::read(path).map_err(|e| format!("读不了：{e}"))?)?;
     let file = path.display().to_string();
     let send = |s: Step| {
@@ -61,14 +61,19 @@ pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache:
     let threads = std::env::var("DOLCE_OCR_SESS").ok().and_then(|v| v.parse().ok()).filter(|&v: &usize| v > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(3));
     let rec = ocr.rounds(|o| dolce_omr::recognize(&doc, o, &opts, &Hook { on: Some(&send), cancel: None }), |o, q| o.fill_local(q, threads))?;
     Ok(match rec {
-        Recognition::Staff { session, .. } => Got::Staff { xml: dolce_omr::staff_output(&session).0, parts: dolce_omr_core::todoc::staff::part_music_xmls(&session.song().score) },
+        Recognition::Staff { mut session, pages } => {
+            if let Some(rv) = llm {
+                dolce_omr::llm_review(rv, &file, &doc, &mut session, &pages);
+            }
+            Got::Staff { xml: dolce_omr::staff_output(&session).0, parts: dolce_omr_core::todoc::staff::part_music_xmls(&session.song().score) }
+        }
         Recognition::Jianpu { score, .. } => Got::Jianpu(Box::new(score)),
     })
 }
 
 fn one(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache::CachedOcr, progress: bool) -> Result<serde_json::Value, String> {
     let file = path.display().to_string();
-    Ok(match recognize_file(path, kind, ocr, progress)? {
+    Ok(match recognize_file(path, kind, ocr, progress, None)? {
         Got::Staff { xml, parts } if parts.is_empty() => json!({ "file": file, "kind": "staff", "xml": xml }),
         Got::Staff { xml, parts } => json!({ "file": file, "kind": "staff", "xml": xml, "parts": parts.iter().map(|(n, x)| json!({ "name": n, "xml": x })).collect::<Vec<_>>() }),
         Got::Jianpu(score) => json!({ "file": file, "kind": "jianpu", "score": score }),
