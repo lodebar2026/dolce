@@ -67,7 +67,12 @@ pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache:
             }
             Got::Staff { xml: dolce_omr::staff_output(&session).0, parts: dolce_omr_core::todoc::staff::part_music_xmls(&session.song().score) }
         }
-        Recognition::Jianpu { score, .. } => Got::Jianpu(Box::new(score)),
+        Recognition::Jianpu { mut score, binary } => {
+            if let Some(rv) = llm {
+                dolce_omr::llm_review_jianpu(rv, &file, &doc, &mut score, &binary);
+            }
+            Got::Jianpu(Box::new(score))
+        }
     })
 }
 

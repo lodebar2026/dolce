@@ -356,6 +356,18 @@ pub fn llm_review(rv: &llm::Reviewer, song: &str, doc: &Doc, session: &mut Sessi
     rv.review_staff(song, session, &grays, &heads, ocr)
 }
 
+/// LLM 复核一首简谱（[`llm::Reviewer::review_jianpu`]）：底图取识别用的那一份——位图页各页灰度原图拼起（[`dolce_omr_jianpu::prep::stacked_gray`]），
+/// 纯矢量页用识别交出的拼页二值图。回落了几条换字。
+#[cfg(feature = "llm")]
+pub fn llm_review_jianpu(rv: &llm::Reviewer, song: &str, doc: &Doc, score: &mut RecognizedScore, binary: &Binary) -> usize {
+    let rasters: Vec<SourceImage> = doc.sources(&[]).map(|v| v.into_iter().filter_map(|s| s.1.raster).collect()).unwrap_or_default();
+    let gray = if !rasters.is_empty() { dolce_omr_jianpu::prep::stacked_gray(&rasters) } else { Gray { w: binary.w, h: binary.h, data: binary.data.iter().map(|&v| if v != 0 { 0 } else { 255 }).collect() } };
+    if (gray.w, gray.h) != (binary.w, binary.h) {
+        return 0;
+    }
+    rv.review_jianpu(song, score, llm::crop::GrayRef { w: gray.w, h: gray.h, data: &gray.data, scale: 1.0 })
+}
+
 /// 五线谱核对视图的底图、倍数（核对 JSON 的坐标乘它是底图像素；交 web 适配器当页的 `scale`）与它在页上的位置。
 pub fn staff_binary(doc: &Doc, page: usize) -> Result<(Binary, f64, Placement), String> {
     let (g, k, at) = review_gray(doc, page)?;

@@ -5,6 +5,10 @@
 //! 够得上第一名的 [`CLOSE`] 倍的，算拿不准。一行有拿不准的字才问：裁图上方按字的 x 标号，文字列出整行读法、
 //! 各号现在的字与 OCR 前几名，要它照谱面写出那个字（繁简照印的）。
 //!
+//! **简谱**（[`review_jianpu`]）：识别时已给每个歌词汉字挂了 OCR 前几名与字框（`JpNum::lyric_alts`），不用重排；
+//! 同一判据挑字（首选不是现在的字、或第二名接近），按 (谱行, 段) 一问。答案折成换字约束
+//! （`dolce_omr_core::todoc::reflyrics::LyricFix`，建模前落到识别结果上）。裁图取识别用的拼页灰度图（坐标同结果）。
+//!
 //! 验收：回答的字必须在这个位置 OCR 的前 [`RANK_K`] 名里（OCR 认可是这个字形的候选），否则不收；收了折成 `Op::Text`
 //! （拼好的乐谱里这个音节的字串里把那个字换掉；乐谱里那个音节已不含原字——别处改过——的不改）。
 use super::acp::Block;
@@ -13,7 +17,9 @@ use super::{json_array, Reviewer};
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::ocr::cache::CachedOcr;
 use dolce_omr_core::ocr::surface::Gray;
+use dolce_omr_core::sheet::jianpu::RecognizedScore;
 use dolce_omr_core::sheet::result::Rid;
+use dolce_omr_core::todoc::reflyrics::{apply_lyric_fixes, LyricFix};
 use dolce_omr_staff::session::{Op, Session};
 use serde_json::json;
 
@@ -143,35 +149,23 @@ pub fn question(t: &Target, grays: &[Option<GrayRef>]) -> Option<Vec<Block>> {
         let shown: Vec<String> = d.alts.iter().take(SHOW).map(|c| c.to_string()).collect();
         list.push_str(&format!("#{}: read as \"{}\"; the OCR also considered: {}\n", k + 1, d.now, shown.join(" ")));
     }
-    let text = format!(
-        "You are checking the output of an optical music recognition program. The image shows one line of Chinese lyrics printed under a staff. \
-The program read the line as: \"{}\".\n\
+    Some(vec![Block::Text(prompt_text(&t.text, &list)), Block::Png(png)])
+}
+
+/// 题面（五线谱、简谱同一份）：整行读法与各号的候选。
+fn prompt_text(line: &str, list: &str) -> String {
+    format!(
+        "You are checking the output of an optical music recognition program. The image shows one line of Chinese lyrics from a printed score. \
+The program read the line as: \"{line}\".\n\
 The red numbers in the white band above the image point at characters it was unsure about:\n{list}\n\
 For each numbered character, give the character actually printed there. Copy it exactly as printed: keep traditional characters traditional and simplified ones simplified. \
-Answer with only a JSON array: [{{\"n\": 1, \"char\": \"主\"}}]. Leave out a number if the reading is already right or you cannot clearly see the character. Do not use any tools.",
-        t.text
-    );
-    Some(vec![Block::Text(text), Block::Png(png)])
+Answer with only a JSON array: [{{\"n\": 1, \"char\": \"主\"}}]. Leave out a number if the reading is already right or you cannot clearly see the character. Do not use any tools."
+    )
 }
 
 /// 解析回答：(号, 字)。号越界、不是单个字的整问作废。
 pub fn parse(text: &str, t: &Target) -> Result<Vec<(usize, char)>, String> {
-    let v = json_array(text)?;
-    v.iter()
-        .map(|o| {
-            let n = o["n"].as_u64().ok_or("缺 n")? as usize;
-            if !(1..=t.doubts.len()).contains(&n) {
-                return Err(format!("没问 #{n}"));
-            }
-            let s = o["char"].as_str().ok_or("缺 char")?;
-            let mut cs = s.trim().chars();
-            let c = cs.next().ok_or("char 是空的")?;
-            if cs.next().is_some() {
-                return Err(format!("#{n} 答了不止一个字「{s}」"));
-            }
-            Ok((n, c))
-        })
-        .collect()
+    parse_n(text, t.doubts.len())
 }
 
 /// 拼好的乐谱里这个音节现在的字串。
@@ -255,6 +249,127 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
                         applied += done.len();
                         if !done.is_empty() {
                             entry["ops"] = json!(done);
+                        }
+                    }
+                }
+            }
+        }
+        rv.record(entry);
+    }
+    applied
+}
+
+/// 简谱一问：一行谱的一段歌词。
+#[derive(Clone, Debug)]
+pub struct JpTarget {
+    pub row: usize,
+    pub verse: usize,
+    pub text: String,
+    /// 拿不准的字：(音, 段内第几个汉字, 现在的字, 前几名, 字框)。
+    pub doubts: Vec<(usize, usize, char, Vec<char>, Rect)>,
+}
+
+/// 简谱里要问的各行各段。
+pub fn jianpu_targets(score: &RecognizedScore) -> Vec<JpTarget> {
+    let mut out = Vec::new();
+    for (ri, row) in score.rows.iter().enumerate() {
+        let verses = row.nums.iter().map(|n| n.lyrics.len()).max().unwrap_or(0);
+        for v in 0..verses {
+            let mut doubts = Vec::new();
+            for (ni, n) in row.nums.iter().enumerate() {
+                let Some(text) = n.lyrics.get(v) else { continue };
+                let han: Vec<char> = text.chars().filter(|c| cjk(*c)).collect();
+                for a in n.lyric_alts.iter().filter(|a| a.verse == v) {
+                    let Some(&now) = han.get(a.idx) else { continue };
+                    let alts: Vec<char> = a.alts.iter().take(RANK_K).filter_map(|s| one_cjk(s)).collect();
+                    let close = a.scores.len() >= 2 && a.scores[1] >= CLOSE * a.scores[0];
+                    if (alts.first() != Some(&now) || close) && alts.len() >= 2 {
+                        doubts.push((ni, a.idx, now, alts, a.bbox));
+                    }
+                }
+            }
+            if doubts.is_empty() {
+                continue;
+            }
+            let text: String = row.nums.iter().filter_map(|n| n.lyrics.get(v)).map(String::as_str).collect();
+            out.push(JpTarget { row: ri, verse: v, text, doubts });
+        }
+    }
+    out
+}
+
+/// 简谱出一问：裁这一行这一段歌词（各候选字框的并，左右各带一点）。
+pub fn jianpu_question(score: &RecognizedScore, t: &JpTarget, gray: GrayRef) -> Option<Vec<Block>> {
+    let boxes: Vec<Rect> = score.rows[t.row].nums.iter().flat_map(|n| n.lyric_alts.iter().filter(|a| a.verse == t.verse).map(|a| a.bbox)).collect();
+    let all = boxes.iter().skip(1).fold(*boxes.first()?, |a, b| a.union(b));
+    let h = boxes.iter().map(|b| b.h).fold(0.0, f64::max).max(1.0);
+    let view = Rect::new(all.x - 1.5 * h, all.y - 0.05 * h, all.w + 3.0 * h, all.h + 0.1 * h);
+    let zoom = (40.0 / h).clamp(0.5, 4.0);
+    let labels: Vec<(usize, f64)> = t.doubts.iter().enumerate().map(|(k, d)| (k + 1, d.4.x + d.4.w / 2.0)).collect();
+    let png = crop::render_labeled(gray, view, zoom, &labels).ok()?;
+    let list: String = t.doubts.iter().enumerate().map(|(k, d)| format!("#{}: read as \"{}\"; the OCR also considered: {}\n", k + 1, d.2, d.3.iter().take(SHOW).map(|c| c.to_string()).collect::<Vec<_>>().join(" "))).collect();
+    Some(vec![Block::Text(prompt_text(&t.text, &list)), Block::Png(png)])
+}
+
+/// 解析回答：(号, 字)，号在 1..=`n`。
+fn parse_n(text: &str, n: usize) -> Result<Vec<(usize, char)>, String> {
+    let v = json_array(text)?;
+    v.iter()
+        .map(|o| {
+            let k = o["n"].as_u64().ok_or("缺 n")? as usize;
+            if !(1..=n).contains(&k) {
+                return Err(format!("没问 #{k}"));
+            }
+            let s = o["char"].as_str().ok_or("缺 char")?;
+            let mut cs = s.trim().chars();
+            let c = cs.next().ok_or("char 是空的")?;
+            if cs.next().is_some() {
+                return Err(format!("#{k} 答了不止一个字「{s}」"));
+            }
+            Ok((k, c))
+        })
+        .collect()
+}
+
+/// 复核一首简谱的歌词换字：换字约束直接落到 `score` 上，回落了几条。`gray`：识别用的拼页灰度图。
+pub fn review_jianpu(rv: &Reviewer, song: &str, score: &mut RecognizedScore, gray: GrayRef) -> usize {
+    let mut applied = 0;
+    for t in jianpu_targets(score) {
+        let Some(blocks) = jianpu_question(score, &t, gray) else { continue };
+        let doubts: Vec<String> = t.doubts.iter().map(|d| format!("{}:{}", d.2, d.3.iter().take(SHOW).collect::<String>())).collect();
+        let mut entry = json!({ "song": song, "kind": "s5", "row": t.row, "verse": t.verse + 1, "text": t.text, "doubts": doubts });
+        match rv.ask(&blocks) {
+            Err(e) => entry["error"] = json!(e),
+            Ok(a) => {
+                entry["cached"] = json!(a.cached);
+                entry["secs"] = json!((a.secs * 10.0).round() / 10.0);
+                match parse_n(&a.text, t.doubts.len()) {
+                    Err(e) => {
+                        entry["error"] = json!(e);
+                        entry["answer"] = json!(a.text.chars().take(600).collect::<String>());
+                    }
+                    Ok(picks) => {
+                        entry["answer"] = json!(picks.iter().map(|(n, c)| format!("#{n}{c}")).collect::<Vec<_>>());
+                        let mut fixes = Vec::new();
+                        let mut rejected = Vec::new();
+                        for (n, c) in picks {
+                            let d = &t.doubts[n - 1];
+                            if c == d.2 {
+                                continue;
+                            }
+                            if !d.3.contains(&c) {
+                                rejected.push(format!("#{n}「{c}」不在 OCR 前 {RANK_K} 名"));
+                                continue;
+                            }
+                            fixes.push(LyricFix { row: t.row, num: d.0, verse: t.verse, idx: d.1, ch: c.to_string() });
+                        }
+                        if !rejected.is_empty() {
+                            entry["rejected"] = json!(rejected);
+                        }
+                        let n = apply_lyric_fixes(score, &fixes);
+                        applied += n;
+                        if n > 0 {
+                            entry["ops"] = json!(fixes);
                         }
                     }
                 }

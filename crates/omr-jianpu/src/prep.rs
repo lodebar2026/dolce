@@ -39,17 +39,23 @@ pub struct RasterInk {
     pub comps: Vec<Comp>,
 }
 
+/// 各页灰度图上下拼起、过宽的缩到 [`MAX_W`]：识别结果的坐标就在它上面（LLM 复核裁歌词也从它裁）。
+pub fn stacked_gray(srcs: &[SourceImage]) -> Gray {
+    let gray = stack(srcs.iter().map(|s| (&s.gray[..], s.w, s.h)));
+    let (w, h) = (gray.w, gray.h);
+    if w > MAX_W {
+        let hh = ((h as f64 * MAX_W as f64 / w as f64).round() as usize).max(1);
+        return resize(&gray, MAX_W, hh);
+    }
+    gray
+}
+
 impl RasterInk {
     pub fn load(srcs: &[SourceImage]) -> Option<RasterInk> {
         if srcs.is_empty() {
             return None;
         }
-        let mut gray = stack(srcs.iter().map(|s| (&s.gray[..], s.w, s.h)));
-        let (w, h) = (gray.w, gray.h);
-        if w > MAX_W {
-            let hh = ((h as f64 * MAX_W as f64 / w as f64).round() as usize).max(1);
-            gray = resize(&gray, MAX_W, hh);
-        }
+        let gray = stacked_gray(srcs);
         let (w, h) = (gray.w, gray.h);
         let win = (((w.min(h) as f64 / 30.0).round() as usize) | 1).max(15);
         let mut data = vec![0u8; w * h];

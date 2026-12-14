@@ -650,6 +650,31 @@ fn replace_hanzi(text: &str, idx: i64, ch: &str) -> String {
     out
 }
 
+/// **换字约束**：把第 `row` 行第 `num` 个音第 `verse` 段歌词里第 `idx` 个汉字（0 起，同 [`LyricAlt::idx`]）换成 `ch`。
+/// 建模前落到识别结果上（歌词串与叠加框一起改，同参照歌词改字）；LLM 复核与编辑器换字共用。
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct LyricFix {
+    pub row: usize,
+    pub num: usize,
+    pub verse: usize,
+    pub idx: usize,
+    pub ch: String,
+}
+
+/// 落一组换字约束，回落上了几条（行、音、段、字号对不上的跳过）。
+pub fn apply_lyric_fixes(score: &mut RecognizedScore, fixes: &[LyricFix]) -> usize {
+    let mut n = 0;
+    for f in fixes {
+        let Some(text) = score.rows.get(f.row).and_then(|r| r.nums.get(f.num)).and_then(|x| x.lyrics.get(f.verse)).cloned() else { continue };
+        if f.idx >= crate::text::chars::han_count(&text) {
+            continue;
+        }
+        rewrite(score, (f.row, f.num), f.verse as i64, f.idx as i64, &text, &f.ch);
+        n += 1;
+    }
+    n
+}
+
 /// 某个歌词字的 OCR 候选（识别时挂在音上的 `lyric_alts`）
 fn alt_of(score: &RecognizedScore, n: NoteAt, verse: i64, idx: i64) -> Option<&LyricAlt> {
     num(score, n).lyric_alts.iter().find(|a| a.verse as i64 == verse && a.idx as i64 == idx)
@@ -1419,6 +1444,17 @@ fn pick_alt(al: Option<&(Vec<String>, Vec<f64>)>, r: &RefToken, ch: char, pro: O
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn lyric_fix_replaces_nth_hanzi() {
+        let num = |t: &str| JpNum { lyrics: vec![String::new(), t.to_string()], ..Default::default() };
+        let mut sc = RecognizedScore { rows: vec![StaffRow { nums: vec![num("「主"), num("我，")], ..Default::default() }], ..Default::default() };
+        let fix = |num, idx, ch: &str| LyricFix { row: 0, num, verse: 1, idx, ch: ch.into() };
+        assert_eq!(apply_lyric_fixes(&mut sc, &[fix(0, 0, "王"), fix(1, 0, "找"), fix(1, 1, "多"), fix(2, 0, "x")]), 2);
+        assert_eq!(sc.rows[0].nums[0].lyrics[1], "「王");
+        assert_eq!(sc.rows[0].nums[1].lyrics[1], "找，");
+    }
+
     use super::*;
 
     #[test]

@@ -38,7 +38,12 @@ pub fn recognize(kind: &str, inputs: &[String], ocr: &CachedOcr, llm: Option<(&d
             return jianpu_output(&dolce_omr_jianpu::recognize_vector(&pcs, ocr)?);
         }
         let srcs: Vec<SourceImage> = srcs.into_iter().filter_map(|s| s.raster).collect();
-        return jianpu_output(&dolce_omr_jianpu::recognize(&srcs, ocr)?);
+        let mut score = dolce_omr_jianpu::recognize(&srcs, ocr)?;
+        if let Some((rv, key)) = llm {
+            let g = dolce_omr_jianpu::prep::stacked_gray(&srcs);
+            rv.review_jianpu(key, &mut score, dolce_omr::llm::crop::GrayRef { w: g.w, h: g.h, data: &g.data, scale: 1.0 });
+        }
+        return jianpu_output(&score);
     }
     let found: Vec<(usize, Page)> = srcs.par_iter().enumerate().filter_map(|(i, s)| recognize_source(s, Some(ocr)).map(|p| (i, p))).collect();
     if found.is_empty() {

@@ -181,6 +181,11 @@ impl Reviewer {
         applied
     }
 
+    /// 复核一首简谱（只有 S5 歌词换字）：换字约束直接落到 `score` 上。`gray`：识别用的拼页灰度图（坐标同结果）。
+    pub fn review_jianpu(&self, song: &str, score: &mut dolce_omr_core::sheet::jianpu::RecognizedScore, gray: GrayRef) -> usize {
+        if self.kinds.s5 { s5::review_jianpu(self, song, score, gray) } else { 0 }
+    }
+
     pub fn record(&self, entry: Value) {
         self.log.lock().unwrap().push(entry);
     }
