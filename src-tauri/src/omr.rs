@@ -153,3 +153,39 @@ pub async fn omr_session(app: tauri::AppHandle, state: tauri::State<'_, OmrState
     let e = entry(&state, id)?;
     blocking(move || e.h.session(op, || ocr(&app))).await
 }
+
+/// 登录 shell 的 PATH 交给 ACP 客户端（见 `dolce-omr::llm::acp` 模块头「平台坑」：从访达起的进程找不到 `npx`、`node`）。
+/// 交互式登录 shell 才读全 `.zshrc` 里 nvm 一类的设定；它可能先打出别的东西，PATH 前加记号取记号后面的。
+fn login_path() {
+    #[cfg(unix)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            const MARK: &str = "__DOLCE_PATH__";
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+            let out = std::process::Command::new(shell).args(["-ilc", &format!("printf '{MARK}%s' \"$PATH\"")]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+            if let Some(p) = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.rsplit_once(MARK).map(|x| x.1.trim().to_string())).filter(|p| !p.is_empty()) {
+                dolce_omr::llm::acp::set_search_path(p.into());
+            }
+        });
+    }
+}
+
+/// LLM 复核建议（五线谱）：`agent` 是 `claude` / `gemini` 或一条 ACP agent 命令，`model` / `effort` 空即 agent 缺省。
+/// 回答缓存在应用数据目录 `llm/` 下（同一份谱再问不重问）。回应见 `dolce-omr::Handle::llm_suggest`。
+#[tauri::command]
+pub async fn omr_llm_suggest(app: tauri::AppHandle, state: tauri::State<'_, OmrState>, id: u32, agent: String, model: Option<String>, effort: Option<String>) -> Result<Value, String> {
+    use dolce_omr::llm::{acp::AgentSpec, cache::AnswerCache, Kinds, Reviewer};
+    let e = entry(&state, id)?;
+    blocking(move || {
+        login_path();
+        let spec = AgentSpec::parse(&agent, model.as_deref(), effort.as_deref())?;
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("llm");
+        let cache = AnswerCache::open(dir.join(format!("{}.json", spec.id().replace(['/', ' '], "-"))));
+        let rv = Reviewer::new(spec, 2, cache, Kinds::parse(None));
+        let r = e.h.llm_suggest(&rv, ocr(&app).ok());
+        let _ = rv.save();
+        r
+    })
+    .await
+}

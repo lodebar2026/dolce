@@ -556,6 +556,7 @@ button:focus-visible, select:focus-visible {
 .doubt-count { color: #e67700; }
 .omr-region-box { pointer-events: none; fill: rgba(25, 113, 194, 0.12); stroke: #1971c2; stroke-width: 2; stroke-dasharray: 6 3; }
 .omr-doubt-box { pointer-events: none; fill: rgba(250, 176, 5, 0.18); stroke: #f59f00; stroke-width: 2; stroke-dasharray: 4 2; }
+.omr-llm-box { pointer-events: none; fill: rgba(51, 154, 240, 0.12); stroke: #1c7ed6; stroke-width: 2; stroke-dasharray: 6 3; }
 .omr-overlay .omr-num-edited text, .omr-overlay .omr-num-inserted text { fill: #087f5b; }
 .omr-overlay .omr-num-edited circle, .omr-overlay .omr-num-inserted circle { fill: #087f5b; }
 .omr-overlay .omr-num-edited .omr-mark, .omr-overlay .omr-num-inserted .omr-mark { stroke: #087f5b; }

@@ -217,6 +217,25 @@ impl Reviewer {
     }
 }
 
+/// 日志里一问的位置（编辑器的建议列表按它跳过去）：结果页（1 起）与框（核对坐标，同可疑清单的 `rect`）。
+pub(crate) fn at_json(page: usize, rect: dolce_omr_core::image::Rect) -> Value {
+    json!({ "page": page, "rect": rect })
+}
+
+/// 第 `sys` 个系统所在的结果页（1 起）与各行谱合起来的框（核对坐标）。
+pub(crate) fn system_at(session: &Session, sys: usize) -> Option<Value> {
+    let s = session.song().systems.get(sys)?;
+    let page = session.pages().get(s.page - 1)?;
+    let up = page.layout.up;
+    let r = s.staves.iter().filter_map(|&i| page.layout.staves.get(i)).map(|st| dolce_omr_core::image::Rect::new(st.left / up, st.top(st.left) / up, (st.right - st.left) / up, (st.bottom(st.left) - st.top(st.left)) / up)).reduce(|a, b| a.union(&b))?;
+    Some(at_json(s.page, r))
+}
+
+/// 第 `sys` 个系统所在的结果页（1 起）配上 `rect`。
+pub(crate) fn rect_at(session: &Session, sys: usize, rect: dolce_omr_core::image::Rect) -> Option<Value> {
+    Some(at_json(session.song().systems.get(sys)?.page, rect))
+}
+
 /// 从回答里取第一个 JSON 数组（模型常在前后加说明或代码围栏）。
 pub fn json_array(text: &str) -> Result<Vec<Value>, String> {
     let (a, b) = (text.find('[').ok_or("回答里没有 JSON 数组")?, text.rfind(']').ok_or("回答里没有 JSON 数组")?);

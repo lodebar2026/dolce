@@ -251,6 +251,8 @@ async function boot() {
   }
   const doubtBtn = document.getElementById("btn-doubt") as HTMLButtonElement | null;
   if (doubtBtn) app.omr.setDoubtEl(doubtBtn);
+  const llmBtn = document.getElementById("btn-llm") as HTMLButtonElement | null;
+  if (llmBtn) app.omr.setLlmEl(llmBtn);
   const pagesBtn = document.getElementById("btn-src-pages") as HTMLButtonElement | null;
   if (pagesBtn) app.omr.setPagesBtn(pagesBtn);
   const codeChk = document.getElementById("chk-code") as HTMLInputElement | null;

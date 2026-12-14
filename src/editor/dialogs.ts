@@ -10,6 +10,8 @@ import { getLangPref, setLangPref, t, type LangPref, type MsgKey } from "../i18n
 import { targetLabel } from "../i18n/labels";
 import type { SingFitNote } from "../layout/rustlayout";
 import type { SingPreview } from "./app";
+import { isTauriRuntime } from "./fileio";
+import type { LlmSettings } from "./omrctl";
 
 /** 模态框的底座：遮罩 + 盒（标题 / 内容 / 页脚）、Esc 与点遮罩关闭。按钮与内容由调用方给。
  *  `close` 可重复调用，`onClose` 只回一次（不论是按钮、Esc 还是点遮罩关的）。 */
@@ -791,6 +793,10 @@ export function showOptionsDialog(app: App): void {
   }
   pOther.append(labeled(t("settings.xml.open"), xmlImport));
 
+  // 识别的 LLM 复核（桌面版才有：要起 agent 子进程）。缺省关；开了就提示源图局部会发给所选 agent
+  const llm = isTauriRuntime() ? llmGroup(app.omr.llm) : null;
+  if (llm) pOther.append(...llm.rows);
+
   // 各声部音量、静音、独奏挪到工具条「声部」面板（`editor/parts.ts`），这里留一句指引
   if (app.partCount > 1) {
     const hint = document.createElement("div");
@@ -838,6 +844,12 @@ export function showOptionsDialog(app: App): void {
       app.musicXmlImport = xmlImport.value as typeof app.musicXmlImport;
       app.saveSettings();
     }
+    const nextLlm = llm?.read();
+    if (nextLlm && JSON.stringify(nextLlm) !== JSON.stringify(app.omr.llm)) {
+      app.omr.llm = nextLlm;
+      app.saveSettings();
+      app.omr.syncLlmEl();
+    }
     if (showNoteSound && noteSound.checked !== app.visual.noteSound) app.visual.setNoteSound(noteSound.checked);
     if (langSel.value !== getLangPref()) setLangPref(langSel.value as LangPref);
   }, undefined, isMixed ? undefined : {
@@ -845,4 +857,47 @@ export function showOptionsDialog(app: App): void {
     label: t("settings.reset"),
     onClick: () => app.resetRenderSettings(),
   });
+}
+
+/** 设置「其他」页的 LLM 复核一组：agent、自定义命令、模型、努力档，外加发图提示。 */
+function llmGroup(cur: LlmSettings): { rows: HTMLElement[]; read(): LlmSettings } {
+  const sel = (opts: readonly (readonly [string, string])[], value: string): HTMLSelectElement => {
+    const el = document.createElement("select");
+    for (const [v, label] of opts) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = label;
+      o.selected = v === value;
+      el.append(o);
+    }
+    return el;
+  };
+  const text = (value: string, placeholder: string): HTMLInputElement => {
+    const el = document.createElement("input");
+    el.type = "text";
+    el.value = value;
+    el.placeholder = placeholder;
+    return el;
+  };
+  const agent = sel([["off", t("settings.llm.off")], ["claude", "Claude"], ["gemini", "Gemini"], ["custom", t("settings.llm.custom")]], cur.agent);
+  const command = text(cur.command, t("settings.llm.commandPlaceholder"));
+  const model = text(cur.model, t("settings.llm.modelPlaceholder"));
+  const effort = sel([["", t("settings.llm.effortDefault")], ["low", "low"], ["medium", "medium"], ["high", "high"]], cur.effort);
+  const note = document.createElement("div");
+  note.style.cssText = "margin-top:4px;opacity:0.75;font-size:12px;line-height:1.6";
+  note.textContent = t("settings.llm.privacy");
+  const rows = [labeled(t("settings.llm"), agent), labeled(t("settings.llm.command"), command), labeled(t("settings.llm.model"), model), labeled(t("settings.llm.effort"), effort), note];
+  const sync = (): void => {
+    const on = agent.value !== "off";
+    rows[1]!.hidden = agent.value !== "custom";
+    rows[2]!.hidden = !on;
+    rows[3]!.hidden = !on;
+    note.hidden = !on;
+  };
+  agent.addEventListener("change", sync);
+  sync();
+  return {
+    rows,
+    read: () => ({ agent: agent.value as LlmSettings["agent"], command: command.value.trim(), model: model.value.trim(), effort: effort.value }),
+  };
 }

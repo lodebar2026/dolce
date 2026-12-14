@@ -35,6 +35,8 @@ export interface PersistedSettings {
   /** 并排原图时收起代码区 */
   sideHideCode?: unknown;
   omrAdjust?: unknown;
+  /** LLM 复核用哪个 agent（桌面版；同上） */
+  omrLlm?: unknown;
   /** 识别为：自动 / 简谱 / 五线谱（同上） */
   omrKind?: unknown;
   /** 当前排版输出（投影 / 简谱），两种格式各记一个：简谱 normal|pptx、文本谱 print|slide（slide = 投影）。 */

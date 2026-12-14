@@ -146,6 +146,23 @@ impl Handle {
         r.map(Ok)
     }
 
+    /// LLM 复核出建议（五线谱，桌面版）：在会话的**副本**上跑复核（[`crate::llm_review`]，各类验收照旧），
+    /// 只收做成了的那几问，每条带要发的会话操作；真会话不动（复核要问很久，锁只在克隆时拿一下）。
+    /// 接受一条就把它的 `ops` 逐条经 [`Handle::session`] 发出去。建议是按次序在副本上叠着做的，前面的不收、后面的个别可能对不上（发时报错就丢）。
+    /// 回 `{suggestions: [{kind, at: {page, rect}, ops, answer, …日志字段}], summary}`。
+    #[cfg(feature = "llm")]
+    pub fn llm_suggest(&self, rv: &crate::llm::Reviewer, ocr: Option<&CachedOcr>) -> Result<Value, String> {
+        let (mut session, pages) = match &*self.rec.lock().map_err(|e| e.to_string())? {
+            Some(Rec::Staff { session, pages }) => (session.as_ref().clone(), pages.clone()),
+            _ => return Err("这份文档没有五线谱识别结果".into()),
+        };
+        crate::llm_review(rv, "", &self.doc, &mut session, &pages, ocr);
+        let log = rv.take_log();
+        let summary = crate::llm::Reviewer::summary(&log);
+        let suggestions: Vec<Value> = log.into_iter().filter(|e| e["ops"].as_array().is_some_and(|a| !a.is_empty())).collect();
+        Ok(json!({ "suggestions": suggestions, "summary": summary }))
+    }
+
     /// 会话操作（五线谱）。`op` 除 `omr-staff::session::Op` 的各种外，还有：
     /// `{op: "insert", page, x, y}`（点原图补认，`page` 是结果页下标，坐标是核对坐标）→ 另回 `rid`；
     /// `{op: "region", page, rect: {x, y, w, h}, class: "lyric" | "text"}`（框选重认）→ 另回 `count`。

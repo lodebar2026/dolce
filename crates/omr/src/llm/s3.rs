@@ -479,6 +479,7 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
         let Some(t) = target(session, system, row, measure, &code, rect) else { continue };
         let Some(blocks) = question(session, &t, grays) else { continue };
         let mut entry = json!({ "song": song, "kind": "s3", "system": system, "row": row, "measure": measure + 1, "code": code, "items": t.items.len() });
+        entry["at"] = super::rect_at(session, system, rect).unwrap_or_default();
         match rv.ask(&blocks) {
             Err(e) => entry["error"] = json!(e),
             Ok(a) => {

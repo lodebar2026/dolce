@@ -57,7 +57,11 @@ export type RustSessionOp =
   | { op: "unpin"; rid: string }
   | { op: "choose"; rid: string; alt: number }
   | { op: "insert"; page: number; x: number; y: number }
-  | { op: "region"; page: number; rect: { x: number; y: number; w: number; h: number }; class: "lyric" | "text" };
+  | { op: "region"; page: number; rect: { x: number; y: number; w: number; h: number }; class: "lyric" | "text" }
+  /** 行首上下文、补音、换字（LLM 复核的建议原样转发，见 `engine.ts::LlmSuggestion`） */
+  | { op: "context"; system: number; context: object }
+  | { op: "add"; note: object }
+  | { op: "text"; rid: string; text: string };
 
 /** 会话的回话：新的 MusicXML 与核对 JSON（补认另回新音的 id，重认回换了几个字）。 */
 export type RustSessionReply = { xml: string; review: string | RustReviewJson; rid?: string; count?: number };

@@ -97,6 +97,11 @@ The interface is available in **English and Chinese**: it follows your browser l
   every format. Dropped images are routed to jianpu or staff recognition automatically (by looking for five-line staves),
   or you can choose explicitly. If staves are assigned to the wrong parts, fix the mapping in the parts panel and
   the score is rebuilt without re-recognizing.
+- **AI review (desktop, optional, off by default).** Once you pick an AI agent in Settings (Claude, Gemini or a custom
+  ACP command), uncertain spots in staff recognition (clef / key / time at line starts, measures with wrong beats,
+  lyric characters) are cropped from the source image and sent to it. Its answers are only suggestions: they are marked
+  with blue boxes in compare-with-original, and you accept or reject each one. A suggestion is offered only after it
+  passes the recognizer's own checks. When this is on, crops of the source image are sent to the chosen agent.
 - **Guitar score recognition.** For staff + tablature scores, the fret numbers on the TAB are matched to the staff
   notes column by column, so strings and frets come out with the notes (the TAB wins when the two disagree on pitch),
   and the tuning (Drop D and the like) and written octave are inferred from the whole score.

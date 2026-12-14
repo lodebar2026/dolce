@@ -33,6 +33,26 @@ export interface SessionReply {
   count?: number;
 }
 
+/** LLM 复核用哪个 agent（桌面版）：`claude` / `gemini` 或一条 ACP agent 命令；模型、努力档空即 agent 缺省。 */
+export interface LlmAgent {
+  agent: string;
+  model?: string;
+  effort?: string;
+}
+
+/** 一条 LLM 复核建议（Rust 复核日志里做成了的一问，见 `dolce-omr::Handle::llm_suggest`）：接受就把 `ops` 逐条发给会话。 */
+export interface LlmSuggestion {
+  kind: "s1" | "s2" | "s3" | "s4" | "s5";
+  /** 结果页（1 起）与框（核对坐标） */
+  at?: { page: number; rect: { x: number; y: number; w: number; h: number } };
+  ops: object[];
+  answer?: unknown;
+  system?: number;
+  systems?: number[];
+  measure?: number;
+  text?: string;
+}
+
 export interface OmrDocHandle {
   /** 各页尺寸（PDF 是点，图片是像素） */
   readonly sizes: readonly { w: number; h: number }[];
@@ -44,6 +64,8 @@ export interface OmrDocHandle {
   cancel(): void;
   /** 五线谱会话操作（`omr-staff::session::Op` 各种，外加 `insert` / `region`） */
   session(op: object): Promise<SessionReply>;
+  /** LLM 复核出建议（五线谱；只有桌面版有——网页起不了 agent 子进程）。很慢：一问几秒到几十秒 */
+  llmSuggest?(agent: LlmAgent): Promise<{ suggestions: LlmSuggestion[] }>;
   close(): void;
 }
 
@@ -116,6 +138,9 @@ function tauriEngine(core: TauriCore): OmrEngine {
         },
         async session(op) {
           return (await core.invoke("omr_session", { id, op })) as SessionReply;
+        },
+        async llmSuggest(a) {
+          return (await core.invoke("omr_llm_suggest", { id, agent: a.agent, model: a.model || null, effort: a.effort || null })) as { suggestions: LlmSuggestion[] };
         },
         close() {
           void core.invoke("omr_close", { id }).catch(() => undefined);

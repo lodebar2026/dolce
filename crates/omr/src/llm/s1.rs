@@ -245,6 +245,7 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
         }
         let Some(blocks) = question(session, sys, grays, &now) else { continue };
         let mut entry = json!({ "song": song, "kind": "s1", "system": sys, "now": now.iter().map(row_desc).collect::<Vec<_>>() });
+        entry["at"] = super::system_at(session, sys).unwrap_or_default();
         match rv.ask(&blocks) {
             Err(e) => entry["error"] = json!(e),
             Ok(a) => {

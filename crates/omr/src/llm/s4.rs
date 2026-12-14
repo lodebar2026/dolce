@@ -90,13 +90,16 @@ pub struct Target {
 }
 
 /// 这一处里拼好的乐谱中带这个 id 的事件。
-fn event_of<'a>(session: &'a Session, rid: Rid) -> Option<&'a Event> {
+fn event_of(session: &Session, rid: Rid) -> Option<&Event> {
     session.song().score.parts.iter().flat_map(|p| p.measures.iter()).flat_map(|m| m.events.iter()).find(|e| e.src.iter().any(|h| h.src.rid == Some(rid)))
 }
 
+/// 一处可疑：码、说明、id、框。
+type Spot = (String, String, Option<Rid>, Rect);
+
 /// 要问的小节：(系统, 行, 小节) → 落在这一小节的可疑（beat.fix 的说明、head.weak 的 id）。
-fn spots(session: &Session) -> Vec<((usize, usize, usize), Vec<(String, String, Option<Rid>, Rect)>)> {
-    let mut out: Vec<((usize, usize, usize), Vec<(String, String, Option<Rid>, Rect)>)> = Vec::new();
+fn spots(session: &Session) -> Vec<((usize, usize, usize), Vec<Spot>)> {
+    let mut out: Vec<((usize, usize, usize), Vec<Spot>)> = Vec::new();
     for d in &session.song().doubts {
         if d.code != codes::BEAT_FIX && d.code != codes::HEAD_WEAK {
             continue;
@@ -115,7 +118,7 @@ fn spots(session: &Session) -> Vec<((usize, usize, usize), Vec<(String, String, 
 
 /// 出一问的底子：这一小节这一行的识别原读逐个对拼好的乐谱。没有要问的元素回 None。
 /// `numbered`：各页各行带号的识别原读（[`dolce_omr_staff::song::numbered_notes`]）。
-pub fn target(session: &Session, numbered: &[Vec<RowNotes>], (system, row, measure): (usize, usize, usize), doubts: &[(String, String, Option<Rid>, Rect)]) -> Option<Target> {
+pub fn target(session: &Session, numbered: &[Vec<RowNotes>], (system, row, measure): (usize, usize, usize), doubts: &[Spot]) -> Option<Target> {
     let song = session.song();
     let s = song.systems.get(system)?;
     let r = s.rows.get(row)?;
@@ -272,6 +275,7 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
         let Some(blocks) = question(session, &t, grays) else { continue };
         let asked: Vec<String> = t.items.iter().enumerate().filter(|(_, it)| it.asked()).map(|(k, it)| format!("#{}{}", k + 1, if it.changed { "改" } else { "弱" })).collect();
         let mut entry = json!({ "song": song, "kind": "s4", "system": at.0, "row": at.1, "measure": at.2 + 1, "items": t.items.len(), "asked": asked });
+        entry["at"] = doubts.iter().map(|d| d.3).reduce(|a, b| a.union(&b)).and_then(|r| super::rect_at(session, at.0, r)).unwrap_or_default();
         match rv.ask(&blocks) {
             Err(e) => entry["error"] = json!(e),
             Ok(a) => {

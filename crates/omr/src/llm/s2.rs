@@ -218,6 +218,7 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
     for g in gs {
         let Some(blocks) = question(session, n, &g, grays) else { continue };
         let mut entry = json!({ "song": song, "kind": "s2", "systems": g.systems, "now": g.now, "feasible": g.feasible.len() });
+        entry["at"] = super::system_at(session, g.systems[0]).unwrap_or_default();
         match rv.ask(&blocks) {
             Err(e) => entry["error"] = json!(e),
             Ok(a) => {

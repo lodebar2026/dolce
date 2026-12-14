@@ -10,6 +10,8 @@
 //! 平台坑：
 //! - agent 往 stdout 混打的非 JSON 行（启动横幅等）直接跳过。stderr 缺省丢掉，`DOLCE_ACP_DEBUG=1` 时透传，并把收发的每条消息打到 stderr（截到 400 字，`=full` 不截）。
 //! - Claude 那边的适配器会读会话 cwd 里的 `CLAUDE.md` 等项目配置，所以会话 cwd 用一个空的临时目录。
+//! - 从访达 / 程序坞起的桌面版只有系统缺省的 PATH（没有 Homebrew、nvm 装的 `npx`、`node`），起不了 agent：
+//!   宿主用 [`set_search_path`] 交一份登录 shell 的 PATH，起子进程时换上（程序本身也按它找）。命令行从终端起，不用。
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -125,7 +127,12 @@ impl Agent {
         let cwd = std::env::temp_dir().join(format!("dolce-acp-{}-{}", std::process::id(), unique()));
         std::fs::create_dir_all(&cwd).map_err(|e| format!("建临时目录：{e}"))?;
         let (prog, args) = spec.cmd.split_first().ok_or("agent 命令为空")?;
-        let mut child = Command::new(prog)
+        let mut command = Command::new(prog);
+        if let Some(p) = SEARCH_PATH.get() {
+            // Unix 上换了子进程的 PATH，找 `prog` 也按它
+            command.env("PATH", p);
+        }
+        let mut child = command
             .args(args)
             .current_dir(&cwd)
             .stdin(Stdio::piped())
@@ -292,9 +299,20 @@ impl Drop for Agent {
     }
 }
 
+static SEARCH_PATH: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+
+/// 起 agent 时用的 PATH（只能设一次；见模块头「平台坑」）。
+pub fn set_search_path(path: std::ffi::OsString) {
+    let _ = SEARCH_PATH.set(path);
+}
+
+fn search_path() -> Option<std::ffi::OsString> {
+    SEARCH_PATH.get().cloned().or_else(|| std::env::var_os("PATH"))
+}
+
 /// 找 Antigravity 命令行：PATH 里的 `agy`，再看它的缺省安装处 `~/.gemini/bin/agy`。
 fn find_agy() -> Option<String> {
-    let in_path = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("agy")).find(|f| f.is_file()));
+    let in_path = search_path().and_then(|p| std::env::split_paths(&p).map(|d| d.join("agy")).find(|f| f.is_file()));
     let home = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".gemini/bin/agy")).filter(|f| f.is_file());
     in_path.or(home).map(|f| f.to_string_lossy().into_owned())
 }

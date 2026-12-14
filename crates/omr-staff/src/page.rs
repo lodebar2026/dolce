@@ -106,6 +106,7 @@ impl std::ops::DerefMut for PageFrame {
 }
 
 /// 一页的识别结果（现到音符数据的实心头）。
+#[derive(Clone)]
 pub struct Page {
     pub layout: Layout,
     /// 各行谱的谱号 / 调号 / 拍号（与 `staves` 同序）。

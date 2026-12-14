@@ -31,7 +31,8 @@ import { t } from "../i18n";
 import { COMPARE_VALUES, type CompareValue } from "./comparemode";
 import type { StaffReviewResult } from "../omr/review";
 import { carryIds, COVERED, markEntryKey, pitchAt, stampXmlIds, StaffLinks, surfaceIds, textView, xmlShape, type StaffView } from "./omrlinks";
-import { isCancelled, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
+import { isCancelled, type LlmSuggestion, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
+import { isTauriRuntime } from "./fileio";
 import { reviewFromRust, type RustReviewResult, type RustSessionOp } from "../omrrust/adapter";
 import { attachPinchZoom } from "./pinchzoom";
 import { OriginalCache, plainPages, sidePage, staffPageViews, wholePageView } from "./omrside";
@@ -162,7 +163,8 @@ export class OmrController implements FormatSource {
   }
 
   // ---------------- 持久化 ----------------
-  loadSettings(s: { omrFormat?: unknown; recogView?: unknown; omrFollow?: unknown; omrKind?: unknown; omrSide?: unknown; omrAdjust?: unknown; sideHideCode?: unknown; omrCompare?: unknown }): void {
+  loadSettings(s: { omrFormat?: unknown; recogView?: unknown; omrFollow?: unknown; omrKind?: unknown; omrSide?: unknown; omrAdjust?: unknown; sideHideCode?: unknown; omrCompare?: unknown; omrLlm?: unknown }): void {
+    this.llm = llmSettingsOf(s.omrLlm);
     if (isOmrFormat(s.omrFormat)) this.format = s.omrFormat;
     if ((COMPARE_VALUES as readonly unknown[]).includes(s.omrCompare)) this.compare = s.omrCompare as CompareValue;
     if (typeof s.omrFollow === "boolean") this.follow = s.omrFollow;
@@ -259,6 +261,9 @@ export class OmrController implements FormatSource {
 
   /** 识别前先调整原图（起始页的选项，持久化） */
   adjustFirst = false;
+
+  /** LLM 复核（桌面版，设置「其他」页；持久化）：`off` 不用；`custom` 用 `command`（一条 ACP agent 命令）。缺省努力档 medium */
+  llm: LlmSettings = { ...LLM_OFF };
 
   /** 新拿到的原图：勾了「识别前先调整原图」就先弹原图页面板，取消返回 null（不识别）；没勾原样返回。 */
   async prepareInputs(files: RecogInput[]): Promise<RecogInput[] | null> {
@@ -591,6 +596,7 @@ export class OmrController implements FormatSource {
     this.host.stopPlayback();
     this.host.setStatus(t("omr.running"));
     this.syncDoubtEl(0);
+    this.llmReset(); // 上一份的 AI 建议作废
     // 旧谱面、旧原图当场清掉（占位与原图等量完页数再铺）
     this.host.clearPages();
     this.sideEl?.replaceChildren();
@@ -1144,9 +1150,10 @@ export class OmrController implements FormatSource {
 
   private syncDoubtEl(n: number): void {
     const el = this.doubtEl;
-    if (!el) return;
+    if (!el) return this.syncLlmEl();
     el.hidden = n === 0 || this.host.mode !== "recognize";
     el.textContent = t("omr.doubts", { n });
+    this.syncLlmEl(); // AI 建议按钮与可疑按钮同显隐时机（进出核对视图、识别落地）
   }
 
   /** F8 导航用：各处可疑项在原文的位置（按点选映射）与跳过去的办法（同点命中框）。不在核对视图、没有映射时为空 */
@@ -1196,7 +1203,8 @@ export class OmrController implements FormatSource {
       const r = hit.getBoundingClientRect();
       hit.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
     }
-    this.host.setStatus(t("omr.doubtAt", { i: k + 1, n: ds.length }) + doubtTitle([d.code]));
+    const near = this.llmPending().find((x) => x.s.at && x.s.at.page === d.at.page && overlaps(x.s.at.rect, d.rect));
+    this.host.setStatus(t("omr.doubtAt", { i: k + 1, n: ds.length }) + doubtTitle([d.code]) + (near ? t("omr.llm.atDoubt", { desc: llmDesc(near.s) }) : ""));
   }
 
   /** 跳到下一处标黄的音 / 字：选中它（同点命中框）并滚到眼前。 */
@@ -1221,6 +1229,159 @@ export class OmrController implements FormatSource {
     const r = hit.getBoundingClientRect();
     hit.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
     this.host.setStatus(t("omr.doubtAt", { i: this.doubtAt + 1, n: items.length }) + `${hit.closest("svg")?.querySelector(`.omr-doubt-box[data-i="${it.i}"]${it.verse === null ? ":not([data-verse])" : `[data-verse="${it.verse}"]`} title`)?.textContent ?? ""}`);
+  }
+
+  // ---------------- LLM 复核建议（桌面版；Rust `Handle::llm_suggest`） ----------------
+  private llmEl: HTMLButtonElement | null = null;
+  /** 这次识别问到的建议；null = 还没问。`state`：待定 / 接受了 / 不要（或发不出去） */
+  private llmList: { s: LlmSuggestion; state: "pending" | "done" | "dropped" }[] | null = null;
+  private llmBusy = false;
+  /** 问的时候是第几次识别（问回来识别换了就丢掉） */
+  private llmGen = -1;
+
+  setLlmEl(el: HTMLButtonElement): void {
+    this.llmEl = el;
+    el.addEventListener("click", () => void this.llmClick());
+    this.syncLlmEl();
+  }
+
+  /** 能不能问：桌面版、设置里选了 agent、有五线谱识别结果 */
+  private get llmUsable(): boolean {
+    return isTauriRuntime() && this.llm.agent !== "off" && this.staffResult !== null && !!(this.staffResult as RustReviewResult).apply;
+  }
+
+  private llmPending(): { s: LlmSuggestion; k: number }[] {
+    return (this.llmList ?? []).map((x, k) => ({ s: x.s, k, state: x.state })).filter((x) => x.state === "pending");
+  }
+
+  private llmReset(): void {
+    this.llmList = null;
+    this.llmAt = -1;
+    this.syncLlmEl();
+  }
+
+  syncLlmEl(): void {
+    const el = this.llmEl;
+    if (!el) return;
+    el.hidden = !this.llmUsable || this.host.mode !== "recognize";
+    el.disabled = this.llmBusy;
+    el.textContent = this.llmBusy ? t("omr.llm.asking") : this.llmList === null ? t("omr.llm.ask") : t("omr.llm.count", { n: this.llmPending().length });
+  }
+
+  private async llmClick(): Promise<void> {
+    if (this.llmBusy) return;
+    if (this.llmList === null) await this.llmAsk();
+    else this.llmNext();
+  }
+
+  /** 问一遍：整首交 Rust 在会话副本上复核，回做成了的那几问。 */
+  private async llmAsk(): Promise<void> {
+    if (!this.llmUsable || !this.lastInputs.length) return;
+    const doc = await this.originals.of(this.lastInputs).doc.catch(() => null);
+    if (!doc?.llmSuggest) return;
+    const g = this.gen;
+    const a = this.llm;
+    this.llmBusy = true;
+    this.syncLlmEl();
+    this.host.setStatus(t("omr.llm.asking"));
+    try {
+      const r = await doc.llmSuggest({ agent: a.agent === "custom" ? a.command : a.agent, model: a.model, effort: a.effort });
+      if (g !== this.gen) return;
+      this.llmList = r.suggestions.map((s) => ({ s, state: "pending" }));
+      this.llmGen = g;
+      this.host.setStatus(t("omr.llm.got", { n: r.suggestions.length }));
+      void this.renderStaffPages();
+      if (r.suggestions.length) this.llmNext();
+    } catch (e) {
+      if (g === this.gen) this.host.setStatus(t("omr.llm.failed", { error: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      this.llmBusy = false;
+      this.syncLlmEl();
+    }
+  }
+
+  /** 「下一条」上次跳到第几条（`llmList` 下标） */
+  private llmAt = -1;
+
+  /** 跳到下一条待定的建议：滚到它的框，框旁弹「接受 / 不要 / 全部接受」。 */
+  private llmNext(): void {
+    const pend = this.llmPending();
+    if (!pend.length) {
+      this.host.setStatus(t("omr.llm.none"));
+      return;
+    }
+    const next = pend.find((x) => x.k > this.llmAt) ?? pend[0]!;
+    this.llmAt = next.k;
+    const box = document.querySelector<SVGRectElement>(`#score-pane .omr-llm-box[data-llm="${next.k}"]`);
+    box?.scrollIntoView({ block: "center", inline: "nearest" });
+    const desc = llmDesc(next.s);
+    this.host.setStatus(t("omr.llm.at", { i: pend.indexOf(next) + 1, n: pend.length, desc }));
+    const r = (box ?? this.llmEl)?.getBoundingClientRect();
+    if (!r) return;
+    this.popMenu(r.left, r.bottom + 4, "omr-llm-menu", [
+      { label: desc, enabled: false, run: () => undefined },
+      { label: t("omr.llm.accept"), run: () => void this.llmAccept([next.k]) },
+      { label: t("omr.llm.reject"), run: () => this.llmReject(next.k) },
+      { label: t("omr.llm.acceptAll", { n: pend.length }), run: () => void this.llmAccept(pend.map((x) => x.k)) },
+    ]);
+  }
+
+  /** 接受：几条建议的操作按次序发给会话，一次重拼落地（手改照常回放）。 */
+  private async llmAccept(ks: readonly number[]): Promise<void> {
+    const res = this.staffResult as RustReviewResult | null;
+    const list = this.llmList;
+    if (!res?.apply || !list || this.llmGen !== this.gen) return;
+    let sent = 0;
+    let lost = 0;
+    const ok = await this.rebuildStaffWith(async () => {
+      let last: Awaited<ReturnType<NonNullable<RustReviewResult["apply"]>>> | null = null;
+      for (const k of ks) {
+        const it = list[k];
+        if (!it || it.state !== "pending") continue;
+        try {
+          for (const op of it.s.ops) last = await res.apply!(op as RustSessionOp);
+          it.state = "done";
+          sent++;
+        } catch (e) {
+          // 前面的建议没收、这条对不上了（或会话不认）：丢掉，别的照发
+          console.warn("LLM 建议发不出去", it.s, e);
+          it.state = "dropped";
+          lost++;
+        }
+      }
+      if (!last) throw new Error(t("omr.llm.noneSent"));
+      return last;
+    });
+    if (ok) this.host.setStatus(t("omr.llm.accepted", { n: sent }) + (lost ? t("omr.llm.lost", { n: lost }) : ""));
+    this.syncLlmEl();
+  }
+
+  private llmReject(k: number): void {
+    const it = this.llmList?.[k];
+    if (!it) return;
+    it.state = "dropped";
+    document.querySelectorAll(`#score-pane .omr-llm-box[data-llm="${k}"]`).forEach((b) => b.remove());
+    this.syncLlmEl();
+    this.host.setStatus(t("omr.llm.rejected"));
+  }
+
+  /** 第 `i` 页上待定建议的框（虚线蓝框，画在命中层下面，不挡点击）。 */
+  private drawLlmBoxes(svg: SVGSVGElement, i: number, k: number): void {
+    const mine = this.llmPending().filter((x) => x.s.at?.page === i + 1);
+    if (!mine.length) return;
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    g.setAttribute("class", "omr-llm");
+    for (const { s, k: n } of mine) {
+      const r = s.at!.rect;
+      const b = { x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k };
+      const box = doubtBox(b, Math.max(3, Math.min(b.w, b.h) * 0.08), llmDesc(s));
+      box.setAttribute("class", "omr-llm-box");
+      box.dataset.llm = String(n);
+      g.appendChild(box);
+    }
+    const hits = svg.querySelector(".omr-hits");
+    if (hits) svg.insertBefore(g, hits);
+    else svg.appendChild(g);
   }
 
   // ---------------- 五线谱识别的对照（`omr/staffoverlay.ts`） ----------------
@@ -1296,6 +1457,7 @@ export class OmrController implements FormatSource {
         if (hits) svg.insertBefore(g, hits);
         else svg.appendChild(g);
       }
+      this.drawLlmBoxes(svg, i, k);
       return svg;
     }, {
       aspectRatio: (i) => `${pages[i]!.result.raster!.bin.w} / ${pages[i]!.result.raster!.bin.h}`,
@@ -2138,6 +2300,7 @@ export class OmrController implements FormatSource {
     this.sideKey = null;
     this.doubtAt = -1;
     this.syncDoubtEl(0);
+    this.llmReset();
     this.host.setContextControl(this.kindField(), false);
     this.staffResult = null;
     this.sessionKind = null;
@@ -2185,3 +2348,46 @@ function flatOrder(score: RecognizedScore): number[] {
   return order;
 }
 
+
+/** LLM 复核设置（`OmrController.llm`）。 */
+export interface LlmSettings {
+  agent: "off" | "claude" | "gemini" | "custom";
+  /** `custom` 时的 ACP agent 命令 */
+  command: string;
+  /** 空 = agent 缺省 */
+  model: string;
+  /** low / medium / high（Claude 才认；空 = agent 缺省） */
+  effort: string;
+}
+
+export const LLM_OFF: LlmSettings = { agent: "off", command: "", model: "", effort: "medium" };
+
+/** 存量设置 → LLM 复核设置（坏的、缺的取缺省）。 */
+export function llmSettingsOf(v: unknown): LlmSettings {
+  if (!v || typeof v !== "object") return { ...LLM_OFF };
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown, d: string): string => (typeof x === "string" ? x : d);
+  const agent = (["off", "claude", "gemini", "custom"] as const).find((a) => a === o.agent) ?? "off";
+  return { agent, command: str(o.command, ""), model: str(o.model, ""), effort: str(o.effort, "medium") };
+}
+
+function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/** 一条建议给人看的说法（各类问题的答案见 `crates/omr/src/llm` 各模块的日志）。 */
+function llmDesc(s: LlmSuggestion): string {
+  const list = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(" ") : "");
+  switch (s.kind) {
+    case "s1":
+      return t("omr.llm.s1", { sys: (s.system ?? 0) + 1, what: list(s.answer) });
+    case "s2":
+      return t("omr.llm.s2", { sys: (s.systems?.[0] ?? 0) + 1, what: Array.isArray(s.answer) ? s.answer.map((v) => Number(v) + 1).join(", ") : "" });
+    case "s3":
+      return t("omr.llm.s3", { sys: (s.system ?? 0) + 1, m: s.measure ?? 0, n: s.ops.length });
+    case "s4":
+      return t("omr.llm.s4", { sys: (s.system ?? 0) + 1, m: s.measure ?? 0, n: s.ops.length });
+    case "s5":
+      return t("omr.llm.s5", { line: s.text ?? "", to: s.ops.map((o) => (o as { text?: string }).text ?? "").join(t("omr.doubt.sep")) });
+  }
+}

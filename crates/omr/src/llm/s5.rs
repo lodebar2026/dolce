@@ -222,6 +222,7 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
         let Some(blocks) = question(&t, grays) else { continue };
         let doubts: Vec<String> = t.doubts.iter().map(|d| format!("{}:{}", d.now, d.alts.iter().take(SHOW).collect::<String>())).collect();
         let mut entry = json!({ "song": song, "kind": "s5", "page": t.pi + 1, "staff": t.si, "line": t.line + 1, "text": t.text, "doubts": doubts });
+        entry["at"] = super::at_json(t.pi + 1, t.view);
         match rv.ask(&blocks) {
             Err(e) => entry["error"] = json!(e),
             Ok(a) => {

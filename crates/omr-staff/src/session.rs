@@ -44,6 +44,7 @@ pub enum Op {
     Text { rid: Rid, text: String },
 }
 
+#[derive(Clone)]
 pub struct Session {
     pages: Vec<Page>,
     title: Option<String>,
