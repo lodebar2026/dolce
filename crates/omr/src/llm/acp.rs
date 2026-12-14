@@ -27,15 +27,37 @@ pub struct AgentSpec {
     pub model: Option<String>,
     /// 开会话前要走的认证方式（`authenticate` 的 `methodId`）；None 即用 agent 已有的登录。
     pub auth: Option<String>,
+    /// 模型已经写进命令行参数（Gemini CLI 的 `-m`），开会话后不再 `session/set_model`。
+    pub model_in_cmd: bool,
 }
 
 impl AgentSpec {
     /// `claude` / `gemini` 两个简称，或一条完整命令（按空白切开）。
+    ///
+    /// `gemini` 优先走 Antigravity 命令行 `agy acp`（PATH 里或 `~/.gemini/bin/agy`，用它自己的登录，模型走 `session/set_model`）；
+    /// 没装 agy 才退回 Gemini CLI `gemini --acp`——它的个人 Google 登录已不给第三方客户端用（session/new 报 no longer supported），
+    /// 要设 `GEMINI_API_KEY`（设了就自动走 key 认证），模型走 `-m`。
     pub fn parse(llm: &str, model: Option<&str>) -> Result<AgentSpec, String> {
         let model = model.filter(|m| !m.is_empty()).map(str::to_string);
-        let (label, mut cmd): (String, Vec<String>) = match llm {
-            "claude" => ("claude".into(), ["npx", "-y", "@agentclientprotocol/claude-agent-acp"].map(String::from).to_vec()),
-            "gemini" => ("gemini".into(), ["gemini", "--acp"].map(String::from).to_vec()),
+        let mut auth = std::env::var("DOLCE_ACP_AUTH").ok().filter(|s| !s.is_empty());
+        let mut model_in_cmd = false;
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (label, cmd): (String, Vec<String>) = match llm {
+            "claude" => ("claude".into(), words(&["npx", "-y", "@agentclientprotocol/claude-agent-acp"])),
+            "gemini" => match find_agy() {
+                Some(agy) => ("gemini".into(), vec![agy, "acp".into()]),
+                None => {
+                    let mut cmd = words(&["gemini", "--acp"]);
+                    if let Some(m) = &model {
+                        cmd.extend(["-m".to_string(), m.clone()]);
+                        model_in_cmd = true;
+                    }
+                    if auth.is_none() && std::env::var_os("GEMINI_API_KEY").is_some() {
+                        auth = Some("gemini-api-key".into());
+                    }
+                    ("gemini".into(), cmd)
+                }
+            },
             _ => {
                 let cmd: Vec<String> = llm.split_whitespace().map(String::from).collect();
                 let first = cmd.first().ok_or("--llm 没给命令")?;
@@ -43,17 +65,7 @@ impl AgentSpec {
                 (label, cmd)
             }
         };
-        // Gemini CLI 的个人 Google 登录已不给第三方客户端用（session/new 报 no longer supported），设了 API key 就改走 key
-        let mut auth = std::env::var("DOLCE_ACP_AUTH").ok().filter(|s| !s.is_empty());
-        if label == "gemini" {
-            if let Some(m) = &model {
-                cmd.extend(["-m".to_string(), m.clone()]);
-            }
-            if auth.is_none() && std::env::var_os("GEMINI_API_KEY").is_some() {
-                auth = Some("gemini-api-key".into());
-            }
-        }
-        Ok(AgentSpec { label, cmd, model, auth })
+        Ok(AgentSpec { label, cmd, model, auth, model_in_cmd })
     }
 
     /// 缓存键与报告里的「agent/模型」。
@@ -157,7 +169,7 @@ impl Agent {
     pub fn new_session(&mut self) -> Result<String, String> {
         let r = self.call("session/new", json!({ "cwd": self.cwd.to_string_lossy(), "mcpServers": [] }), Duration::from_secs(120), &mut String::new())?;
         let sid = r.get("sessionId").and_then(Value::as_str).ok_or("session/new 没回 sessionId")?.to_string();
-        if let (Some(m), false) = (self.spec.model.clone(), self.spec.label == "gemini") {
+        if let (Some(m), false) = (self.spec.model.clone(), self.spec.model_in_cmd) {
             self.call("session/set_model", json!({ "sessionId": sid, "modelId": m }), Duration::from_secs(60), &mut String::new())
                 .map_err(|e| format!("设模型 {m}：{e}"))?;
         }
@@ -258,6 +270,13 @@ impl Drop for Agent {
     }
 }
 
+/// 找 Antigravity 命令行：PATH 里的 `agy`，再看它的缺省安装处 `~/.gemini/bin/agy`。
+fn find_agy() -> Option<String> {
+    let in_path = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("agy")).find(|f| f.is_file()));
+    let home = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".gemini/bin/agy")).filter(|f| f.is_file());
+    in_path.or(home).map(|f| f.to_string_lossy().into_owned())
+}
+
 fn unique() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
@@ -302,9 +321,10 @@ mod tests {
 
     #[test]
     fn spec_parse() {
-        let g = AgentSpec::parse("gemini", Some("gemini-2.5-pro")).unwrap();
-        assert_eq!(g.cmd, ["gemini", "--acp", "-m", "gemini-2.5-pro"]);
-        assert_eq!(g.id(), "gemini/gemini-2.5-pro");
+        let g = AgentSpec::parse("gemini", Some("gemini-4-hydrogen-high")).unwrap();
+        assert_eq!(g.id(), "gemini/gemini-4-hydrogen-high");
+        // 装了 agy 走 agy acp + set_model，否则 gemini --acp -m
+        assert!(g.cmd.last().unwrap() == "acp" && !g.model_in_cmd || g.cmd.ends_with(&["-m".to_string(), "gemini-4-hydrogen-high".to_string()]) && g.model_in_cmd);
         let c = AgentSpec::parse("claude", None).unwrap();
         assert_eq!(c.label, "claude");
         assert_eq!(c.id(), "claude/default");
@@ -327,7 +347,7 @@ echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","upd
 echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 read l
 "#;
-        let spec = AgentSpec { label: "fake".into(), cmd: vec!["sh".into(), "-c".into(), script.into()], model: None, auth: None };
+        let spec = AgentSpec { label: "fake".into(), cmd: vec!["sh".into(), "-c".into(), script.into()], model: None, auth: None, model_in_cmd: false };
         let mut a = Agent::spawn(&spec).unwrap();
         assert!(a.image);
         assert_eq!(a.info, "fake 0");

@@ -3,6 +3,7 @@ use dolce_omr::llm::acp::{Agent, AgentSpec, Block};
 use std::time::{Duration, Instant};
 
 pub const USAGE: &str = "  dolce acp-probe --llm=<claude|gemini|命令> [--llm-model=模型] [图片]
+      gemini 优先走 agy acp（Antigravity 命令行），没装才用 gemini --acp（要 GEMINI_API_KEY）
       起 ACP agent、握手、开会话问一句（给了图片就让它看图描述），报 agent 信息、收不收图与耗时
 ";
 
