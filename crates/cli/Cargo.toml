@@ -20,7 +20,7 @@ path = "src/main.rs"
 [dependencies]
 dolce-engrave = { workspace = true, features = ["native"] }
 dolce-omr-core = { workspace = true, features = ["native", "pdf"] }
-dolce-omr = { workspace = true, features = ["parallel", "native", "book"] }
+dolce-omr = { workspace = true, features = ["parallel", "native", "book", "llm"] }
 dolce-omr-jianpu = { workspace = true }
 dolce-omr-staff = { workspace = true }
 dolce-layout = { workspace = true, features = ["export-system"] }

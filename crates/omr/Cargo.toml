@@ -21,6 +21,8 @@ native = ["dolce-omr-core/native"]
 tract = ["dolce-omr-core/tract"]
 # 歌本切分（`book` 模块）
 book = ["parallel", "dep:regex", "dep:image"]
+# LLM 复核：经 ACP 起 agent 子进程（只在原生端有用；网页版起不了子进程）
+llm = ["dep:image"]
 
 [dependencies]
 dolce-omr-core = { workspace = true, features = ["pdf"] }

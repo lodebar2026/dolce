@@ -62,6 +62,8 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "book")]
 pub mod book;
 mod handle;
+#[cfg(feature = "llm")]
+pub mod llm;
 
 pub use dolce_omr_core::progress::{Step, CANCELLED};
 pub use handle::{split_files, Handle};

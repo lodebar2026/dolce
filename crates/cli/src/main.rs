@@ -5,6 +5,7 @@
 mod cli;
 mod convert;
 mod guitar;
+mod llm;
 mod recognize;
 mod regress;
 mod run;
@@ -45,6 +46,13 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Some("acp-probe") => match llm::probe(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("✗ {e}");
+                ExitCode::from(2)
+            }
+        },
         Some("recognize") => match recognize::one(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -75,7 +83,7 @@ fn main() -> ExitCode {
         },
         None | Some("-h" | "--help" | "help") => {
             // 开发用的子命令只在仓库检出里列（分发包里没有判分脚本与语料，列了也跑不了）
-            let dev = if checkout("crates/cli").is_some_and(|d| d.is_dir()) { format!("\n开发用：\n{}{USAGE}", run::USAGE) } else { String::new() };
+            let dev = if checkout("crates/cli").is_some_and(|d| d.is_dir()) { format!("\n开发用：\n{}{USAGE}{}", run::USAGE, llm::USAGE) } else { String::new() };
             eprintln!("用法：\n{}{}{}{dev}", cli::usage(), convert::usage(), split::USAGE);
             ExitCode::from(if args.is_empty() { 2 } else { 0 })
         }
