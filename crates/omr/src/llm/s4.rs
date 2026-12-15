@@ -273,12 +273,44 @@ fn changed_now(session: &Session, numbered: &[Vec<RowNotes>], at: (usize, usize,
     target(session, numbered, at, &doubts).map_or(Vec::new(), |t| t.items.iter().filter(|it| it.changed).map(|it| it.rids[0]).collect())
 }
 
+/// 这一问有没有答得过验收的选项：在会话副本上逐个试（单选一个元素的各选项，外加所有要问的元素选同一个字母），
+/// 照 [`review`] 同一套验收（满拍、同系统不变差、裁决不挪改动）。一个都过不了的不问——答什么都收不下
+/// （独唱谱、新编、合唱谱抽样 69 问一问没收：选原读后裁决挪改动、或改完不满拍）。
+fn feasible(session: &Session, numbered: &[Vec<RowNotes>], t: &Target, at: (usize, usize, usize)) -> bool {
+    let asked: Vec<usize> = t.items.iter().enumerate().filter(|(_, it)| it.asked()).map(|(k, _)| k + 1).collect();
+    let mut tries: Vec<Vec<(usize, char)>> = Vec::new();
+    for &n in &asked {
+        for (c, _, fact) in t.items[n - 1].options() {
+            if fact.is_some() {
+                tries.push(vec![(n, c)]);
+            }
+        }
+    }
+    if asked.len() > 1 {
+        for c in ['a', 'b', 'c'] {
+            tries.push(asked.iter().map(|&n| (n, c)).collect());
+        }
+    }
+    let was: Vec<Rid> = t.items.iter().filter(|it| it.changed).map(|it| it.rids[0]).collect();
+    tries.into_iter().any(|picks| {
+        let o = ops(t, &picks);
+        if o.is_empty() {
+            return false;
+        }
+        let mut s = session.clone();
+        apply_checked(&mut s, at, false, o).is_ok() && changed_now(&s, numbered, at).into_iter().all(|r| was.contains(&r))
+    })
+}
+
 /// 复核一首里满拍裁决改过的、头可疑的小节，回做了几条操作。
 pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<GrayRef>]) -> usize {
     let mut applied = 0;
     let numbered = dolce_omr_staff::song::numbered_notes(session.pages());
     for (at, doubts) in spots(session) {
         let Some(t) = target(session, &numbered, at, &doubts) else { continue };
+        if !feasible(session, &numbered, &t, at) {
+            continue;
+        }
         let Some(blocks) = question(session, &t, grays) else { continue };
         let asked: Vec<String> = t.items.iter().enumerate().filter(|(_, it)| it.asked()).map(|(k, it)| format!("#{}{}", k + 1, if it.changed { "改" } else { "弱" })).collect();
         let mut entry = json!({ "song": song, "kind": "s4", "system": at.0, "row": at.1, "measure": at.2 + 1, "items": t.items.len(), "asked": asked });

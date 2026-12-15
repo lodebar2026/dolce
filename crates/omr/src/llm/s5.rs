@@ -38,6 +38,12 @@ const SHOW: usize = 5;
 /// 特写里字高放到多少像素（源图更小时放大；只截字本身与左右各小半字）。
 const CLOSE_PX: f64 = 96.0;
 
+/// 这个字值不值得问：OCR 首选不是现在的字，或候选里有现在这个字的繁简 / 异体。都不是的话 LLM 答什么都过不了
+/// [`backed`]，不问（简谱抽样 27 问全是这样）。
+fn worth(now: char, alts: &[char]) -> bool {
+    alts.first().is_some_and(|&a| a != now) || alts.iter().any(|&a| a != now && backed(now, a, &[]))
+}
+
 /// 换字有没有两方证据：`pick` 是 OCR 首选（`alts[0]`），或与 `now` 只差繁简 / 异体。
 fn backed(now: char, pick: char, alts: &[char]) -> bool {
     let norm = |c: char| dolce_omr_core::text::hanvariant::simplified_of(c).unwrap_or(c);
@@ -147,7 +153,7 @@ pub fn targets(session: &Session, grays: &[Option<GrayRef>], ocr: &CachedOcr) ->
                 for (m, t) in mine.iter().zip(&theirs) {
                     let alts: Vec<char> = t.alts.iter().filter_map(|s| one_cjk(s)).collect();
                     let close = t.scores.len() >= 2 && t.scores[1] >= CLOSE * t.scores[0];
-                    if (one_cjk(&t.ch) != Some(m.2) || close) && alts.len() >= 2 {
+                    if (one_cjk(&t.ch) != Some(m.2) || close) && alts.len() >= 2 && worth(m.2, &alts) {
                         doubts.push(Doubtful { syl: m.0, at: m.1, now: m.2, alts, x: m.3 });
                     }
                 }
@@ -325,7 +331,7 @@ pub fn jianpu_targets(score: &RecognizedScore) -> Vec<JpTarget> {
                     let Some(&now) = han.get(a.idx) else { continue };
                     let alts: Vec<char> = a.alts.iter().take(RANK_K).filter_map(|s| one_cjk(s)).collect();
                     let close = a.scores.len() >= 2 && a.scores[1] >= CLOSE * a.scores[0];
-                    if (alts.first() != Some(&now) || close) && alts.len() >= 2 {
+                    if (alts.first() != Some(&now) || close) && alts.len() >= 2 && worth(now, &alts) {
                         doubts.push((ni, a.idx, now, alts, a.bbox));
                     }
                 }
@@ -465,6 +471,10 @@ mod tests {
         assert!(!backed('已', '己', &['已', '己']));
         assert!(backed('贵', '貴', &['贵', '貴']));
         assert!(backed('為', '爲', &['為', '爲']));
+        // 值不值得问：首选不同、或有繁简异体
+        assert!(worth('竟', &['竞', '竟']));
+        assert!(worth('贵', &['贵', '貴']));
+        assert!(!worth('已', &['已', '己', '巳']));
     }
 
     #[test]

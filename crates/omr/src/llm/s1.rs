@@ -243,6 +243,10 @@ pub fn review(rv: &Reviewer, song: &str, session: &mut Session, grays: &[Option<
         if now.is_empty() {
             continue;
         }
+        // 谱号、调号、拍号都读到了（按「读到的不推翻」答什么都不改）的不问——独唱谱档 53 问里 48 问是这样
+        if now.iter().all(|r| r.clef_read) && now.iter().any(|r| r.key_read) && now.iter().any(|r| r.time_read) {
+            continue;
+        }
         let Some(blocks) = question(session, sys, grays, &now) else { continue };
         let mut entry = json!({ "song": song, "kind": "s1", "system": sys, "now": now.iter().map(row_desc).collect::<Vec<_>>() });
         entry["at"] = super::system_at(session, sys).unwrap_or_default();
