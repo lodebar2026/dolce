@@ -124,7 +124,10 @@ pub fn staff_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit
         b.x = (b.x0 + b.x1) / 2.0;
         b.repeat_left = repeat_dots(ink, s, b.x0 - sp * 1.1, b.x0 - 2.0);
         b.repeat_right = repeat_dots(ink, s, b.x1 + 2.0, b.x1 + sp * 1.1);
-        b.weak = b.segs.iter().all(|v| attached(ink, v, s, sp) >= attach_max() || ring_at_end(ink, v, s, sp));
+        // 挂空心头的孔只在单行系统里看：多行系统里干只出现在一行，本就由同 x 互证摘掉；
+        // 在那里也看孔，真小节线旁的头、扫描噪点围出的孔会把整簇标成存疑摘掉（合唱谱净亏）
+        let single = above.is_none() && below.is_none();
+        b.weak = b.segs.iter().all(|v| attached(ink, v, s, sp) >= attach_max() || (single && ring_at_end(ink, v, s, sp)));
         let heavy: Vec<bool> = b.segs.iter().map(|v| v.cols as f64 >= thin * HEAVY && v.cols as f64 >= sp * HEAVY_MIN).collect();
         b.style = match heavy.as_slice() {
             [true] => BarStyle::Heavy,
@@ -222,7 +225,7 @@ fn attached<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> f64 {
 /// 这根干就被当成小节线（空心头又因「孔贴着小节线」被拒，头连同小节一起丢）。
 /// 不改 `attached` 去跨存疑像素：那样被圆滑线横穿、原本就连着一截弧的真小节线也量过了阈值。
 /// 找孔时谱线（含存疑像素）都当壁：间里的头，环的上下沿并在谱线里。小节线与旁边竖笔在两线间夹出的空当也是封闭的，
-/// 但它四边是直的、几乎填满外接盒（[`RING_FILL`]），头的孔是斜椭圆。
+/// 但它四边是直的、几乎填满外接盒（[`RING_FILL`]），头的孔是斜椭圆；双纵线、终止线两笔之间的空当对侧是竖笔（[`far_wall_is_stroke`]）。
 fn ring_at_end<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> bool {
     if ink.exact() {
         return false;
