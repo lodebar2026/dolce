@@ -65,7 +65,7 @@ const LEDGER_RUN: f64 = 1.2;
 /// 一页的孔，连同找孔用的两张图。
 pub struct Holes {
     /// 0：符号墨抹掉加线样的细横线（压在线上的头：孔里那截线不算墨）；1：原图（间里的头：环的上下沿并在谱线里，谱线当环壁）。
-    pub imgs: [Binary; 2],
+    pub imgs: [Binary; 3],
     /// `(x, y, w, h)`（像素）、面积、出自哪张图。原图上的孔与第一张图的孔交叠的不重复收（压线的头在原图上被线劈成两半）。
     pub list: Vec<Hole>,
 }
@@ -143,8 +143,53 @@ pub fn page_holes(f: &PageFrame) -> Holes {
     let first = rects(&ink);
     let cross = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
     let second: Vec<_> = rects(&f.bin).into_iter().filter(|r| !first.iter().any(|a| cross(&a.0, &r.0))).collect();
-    let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(second.into_iter().map(|(r, a)| (r, a, 1))).collect();
-    Holes { imgs: [ink, f.bin.clone()], list }
+    // 原图逐行补上窄白缝（横向一维闭运算）：扫描件环的下沿（上沿）印断一小截，内腔从缺口漏进谱间的空白，
+    // 前两张图都找不到孔；叠成「8」字的和弦全音符，一个环开口，另一个也因找不到叠着的同伴被当成不孤立。
+    // 只收与前两张图的孔都不交叠的
+    let closed = close_rows(&f.bin, (GAP_CLOSE * f.unit.space).round() as usize);
+    // 补上的缝得只是孔沿上的一小截（不过孔宽的 [`GAP_SHARE`]）：整条底边都是补出来的，是字母、符尾两笔间敞口的空当
+    // 上下至少一侧贴着一条横出孔外的线（谱线或加线）：断环在谱表上、加线上都是靠线封住另一边的；
+    // 字母、符尾、休止与干之间的空当，对侧多是一笔弯或一个尖，横不出多远
+    let sp = f.unit.space;
+    let (reach, out) = ((GAP_LINE_REACH * sp).ceil() as i64, (GAP_LINE_OUT * sp).round() as i64);
+    let line_at = |x: i64, w: i64, (a, b): (i64, i64)| (a..=b).any(|yy| (x - out..x + w + out).all(|xx| f.bin.ink(xx, yy)));
+    let patched = |&((x, y, w, h), _): &((i64, i64, i64, i64), i64)| {
+        let n = |yy: i64| (x..x + w).filter(|&xx| closed.ink(xx, yy) && !f.bin.ink(xx, yy)).count();
+        n(y - 1).max(n(y + h)) as f64 <= GAP_SHARE * w as f64 && (line_at(x, w, (y - 1 - reach, y - 1)) || line_at(x, w, (y + h, y + h + reach)))
+    };
+    let third: Vec<_> = rects(&closed).into_iter().filter(|r| patched(r) && !first.iter().chain(second.iter()).any(|a| cross(&a.0, &r.0))).collect();
+    let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(second.into_iter().map(|(r, a)| (r, a, 1))).chain(third.into_iter().map(|(r, a)| (r, a, 2))).collect();
+    Holes { imgs: [ink, f.bin.clone(), closed], list }
+}
+
+/// [`page_holes`] 第三张图补白缝的宽度上限（格）：环上印断的缺口多半不过三分之一格
+const GAP_CLOSE: f64 = 0.35;
+/// 同上，孔的上沿或下沿补上的像素最多占孔宽几成（环底印断的缺口量到过五成多；字母两笔间敞口的底八成多）
+const GAP_SHARE: f64 = 0.65;
+/// 同上，缺口对侧的线离孔沿最多几格（环壁的厚度）
+const GAP_LINE_REACH: f64 = 0.4;
+/// 同上，那条线在孔的左右两边各至少横出几格（加线比头宽，谱线更长）
+const GAP_LINE_OUT: f64 = 0.4;
+
+/// 逐行把两侧都是墨、宽不过 `gap` 的白段涂黑
+fn close_rows(img: &Binary, gap: usize) -> Binary {
+    let mut out = img.clone();
+    let w = img.w;
+    for y in 0..img.h {
+        let row = &mut out.data[y * w..(y + 1) * w];
+        let mut last: Option<usize> = None;
+        for x in 0..w {
+            if row[x] != 0 {
+                if let Some(l) = last {
+                    if x - l > 1 && x - l - 1 <= gap {
+                        row[l + 1..x].fill(1);
+                    }
+                }
+                last = Some(x);
+            }
+        }
+    }
+    out
 }
 
 /// 孔的一侧的环壁：在包围盒那条边中点两侧各 `half` 像素的那些行（列）上，先从边往里退到孔里（斜椭圆的孔，边上那一格多半还是壁），
@@ -347,6 +392,8 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             }
         }
         match found {
+            // 补缝补出的孔只认全音符：带干的那些多是扫描件上干与休止、符尾间被谱线夹住的空当
+            Some(_) if which == 2 => trace(hole, format!("位 {pos} 补缝补出的孔挂上了干")),
             Some(st) if second && (st.bottom - st.top) as f64 > SECOND_STEM * sp => {
                 trace(hole, format!("位 {pos} 与二度错开的实心头相贴，干长 {:.1} 格不像单个声部的干", (st.bottom - st.top) as f64 / sp))
             }
@@ -621,7 +668,8 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
         // 封闭的孔归 [`hollow_heads`] 管：它那里丢了的（升降号、实心墨夹出的空当）这里不再捡
         // （盖住内腔大半的才算：压线的头，原图上被线切出的半截孔也是头那么大，内腔却从缺口漏了出去）
         let inter = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| ((a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0)).max(0) * ((a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1)).max(0);
-        if holes.list.iter().any(|(r, _, _)| (r.2 as f64) <= HOLE_W.1 * scale * sp && (r.3 as f64) <= HOLE_H.1 * scale * sp && inter(r, &cav) as f64 >= OPEN_COVERED * (cav.2 * cav.3) as f64) {
+        // （补缝补出的孔不算：它只认全音符，带干的头还得这里收）
+        if holes.list.iter().any(|(r, _, which)| *which != 2 && (r.2 as f64) <= HOLE_W.1 * scale * sp && (r.3 as f64) <= HOLE_H.1 * scale * sp && inter(r, &cav) as f64 >= OPEN_COVERED * (cav.2 * cav.3) as f64) {
             continue;
         }
         let (cx, cy) = (cav.0 as f64 + cav.2 as f64 / 2.0, cav.1 as f64 + cav.3 as f64 / 2.0);
