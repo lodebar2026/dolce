@@ -25,6 +25,11 @@ const HEAD_WIN: f64 = 1.2;
 const HEAD_FILL: f64 = 0.35;
 /// 竖笔在谱表里横向连着的墨（平方线距）过这个数就不是小节线（见 `attached`）。
 const ATTACH: f64 = 0.4;
+/// 端点旁挂着的空心头的孔（相对线距）：宽、高的范围，孔离竖笔至多多远，孔面积占外接盒至多多少（见 `ring_at_end`）。
+const RING_W: (f64, f64) = (0.3, 1.1);
+const RING_H: (f64, f64) = (0.3, 0.9);
+const RING_GAP: f64 = 0.35;
+const RING_FILL: f64 = 0.85;
 
 /// 一行谱上的一条小节线。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -119,7 +124,7 @@ pub fn staff_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit
         b.x = (b.x0 + b.x1) / 2.0;
         b.repeat_left = repeat_dots(ink, s, b.x0 - sp * 1.1, b.x0 - 2.0);
         b.repeat_right = repeat_dots(ink, s, b.x1 + 2.0, b.x1 + sp * 1.1);
-        b.weak = b.segs.iter().all(|v| attached(ink, v, s, sp) >= attach_max());
+        b.weak = b.segs.iter().all(|v| attached(ink, v, s, sp) >= attach_max() || ring_at_end(ink, v, s, sp));
         let heavy: Vec<bool> = b.segs.iter().map(|v| v.cols as f64 >= thin * HEAVY && v.cols as f64 >= sp * HEAVY_MIN).collect();
         b.style = match heavy.as_slice() {
             [true] => BarStyle::Heavy,
@@ -209,6 +214,91 @@ fn attached<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> f64 {
         }
     }
     out as f64 / (sp * sp)
+}
+
+/// 竖段的上端或下端旁边（左右一个半线距、上下约一格的框里）紧贴着竖笔有一个封闭的孔、大小像空心头的孔、形状是椭圆不是方的：
+/// 这是挂着空心头（二分音符）的干。头在第一间、干朝上的二分音符，干从头一直伸到首线，纵贯谱表；
+/// 头是斜椭圆，上下沿贴着谱线、在墨层里标成存疑，与干只隔着两三列存疑像素，[`attached`] 只走墨像素量不出它，
+/// 这根干就被当成小节线（空心头又因「孔贴着小节线」被拒，头连同小节一起丢）。
+/// 不改 `attached` 去跨存疑像素：那样被圆滑线横穿、原本就连着一截弧的真小节线也量过了阈值。
+/// 找孔时谱线（含存疑像素）都当壁：间里的头，环的上下沿并在谱线里。小节线与旁边竖笔在两线间夹出的空当也是封闭的，
+/// 但它四边是直的、几乎填满外接盒（[`RING_FILL`]），头的孔是斜椭圆。
+fn ring_at_end<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> bool {
+    if ink.exact() {
+        return false;
+    }
+    let _ = s;
+    let wall = |x: i64, y: i64| ink.at(x, y) != BG;
+    let side_w = (sp * 1.6).round() as i64;
+    let (above, below) = ((sp * 1.3).round() as i64, (sp * 1.3).round() as i64);
+    let gap = (sp * RING_GAP).round() as i64;
+    for yend in [v.y0 as i64, v.y1 as i64] {
+        for left in [true, false] {
+            // 框把竖笔自己也包进去（孔紧贴着它，竖笔是这一侧的壁）
+            let (xa, xb) = if left { (v.x0 as i64 - side_w, v.x1 as i64) } else { (v.x0 as i64, v.x1 as i64 + side_w) };
+            let (ya, yb) = (yend - above, yend + below);
+            let (w, h) = ((xb - xa + 1) as usize, (yb - ya + 1) as usize);
+            let mut seen = vec![false; w * h];
+            for sy in ya..=yb {
+                for sx in xa..=xb {
+                    let i0 = (sy - ya) as usize * w + (sx - xa) as usize;
+                    if seen[i0] || wall(sx, sy) {
+                        continue;
+                    }
+                    // 一团背景（四邻接）：碰到框边的不封闭
+                    seen[i0] = true;
+                    let mut stack = vec![(sx, sy)];
+                    let (mut n, mut open, mut lx, mut hx, mut ly, mut hy) = (0i64, false, sx, sx, sy, sy);
+                    while let Some((x, y)) = stack.pop() {
+                        n += 1;
+                        (lx, hx, ly, hy) = (lx.min(x), hx.max(x), ly.min(y), hy.max(y));
+                        if x == xa || x == xb || y == ya || y == yb {
+                            open = true;
+                        }
+                        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (nx, ny) = (x + dx, y + dy);
+                            if nx < xa || nx > xb || ny < ya || ny > yb {
+                                continue;
+                            }
+                            let j = (ny - ya) as usize * w + (nx - xa) as usize;
+                            if !seen[j] && !wall(nx, ny) {
+                                seen[j] = true;
+                                stack.push((nx, ny));
+                            }
+                        }
+                    }
+                    if open {
+                        continue;
+                    }
+                    let (hw, hh) = ((hx - lx + 1) as f64, (hy - ly + 1) as f64);
+                    let near = if left { v.x0 as i64 - 1 - hx } else { lx - v.x1 as i64 - 1 };
+                    let cy = (ly + hy) as f64 / 2.0;
+                    if (RING_W.0..=RING_W.1).contains(&(hw / sp))
+                        && (RING_H.0..=RING_H.1).contains(&(hh / sp))
+                        && near <= gap
+                        && (n as f64) <= hw * hh * RING_FILL
+                        && (cy - yend as f64).abs() <= sp * 1.0
+                        && !far_wall_is_stroke(&wall, if left { lx - 1 } else { hx + 1 }, cy.round() as i64, sp)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// 孔对侧的壁（列 `x`，从孔心行 `cy` 起往上下连着走）是不是一道竖笔：连着的墨超过两个线距。
+/// 双纵线、终止线两笔之间被谱线围出的方空当，两侧都是贯穿谱表的竖笔；空心头的对侧是弯着的头壁，只比孔高出一圈笔画。
+/// 允许左右挪一列（壁不一定正对孔边那一列）。
+fn far_wall_is_stroke(wall: &impl Fn(i64, i64) -> bool, x: i64, cy: i64, sp: f64) -> bool {
+    let lim = (sp * 2.0).round() as i64;
+    (x - 1..=x + 1).any(|cx| {
+        let run = |dir: i64| (1..=lim).take_while(|d| wall(cx, cy + d * dir)).count() as i64;
+        // 孔心行本身在对侧壁上要有墨才算这一列
+        wall(cx, cy) && 1 + run(1) + run(-1) > lim
+    })
 }
 
 /// 竖段的上端或下端旁边（左或右一个符头宽的窗）墨很满：挂着符头，是符干不是小节线。窗里的谱线存疑像素不算墨。
