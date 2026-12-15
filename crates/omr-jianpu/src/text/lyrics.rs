@@ -17,6 +17,8 @@ pub(super) struct Pending {
     region: TextRegion,
     ratio: Option<f64>,
     gap: f64,
+    /// 印在休止符正下方、不唱的字：(休止的音下标, 连着的几个字)，这行词收下时挂成该休止上的注记
+    rest_words: Vec<(usize, String)>,
 }
 
 pub(super) const CN_NUM: &str = "一二三四五六七八九十";
@@ -301,17 +303,31 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             }
             // 印在休止符正下方的字不唱（跟我唱首歌「1̇ 1̇ 6 0 | 0 0 0 0」下面的「拍拍手 (拍手)」，括号里是休止处的拍手声）：
             // 不剔的话对位保序、只认音，这几个字顺到后面的音上，把后一小节的词挤成一团。判法：字心离最近的休止不过 0.4 字号、
-            // 离最近的音比离那个休止远一倍以上且不近于 0.8 字号（相邻音之间的字、偏出半个字的字照常对位）
-            let rest_xs: Vec<f64> = notes[i].nums.iter().filter(|n| n.digit == 0).map(|n| n.bbox.cx()).collect();
-            if !rest_xs.is_empty() {
-                let near = |xs: &[f64], x: f64| xs.iter().map(|&r| (r - x).abs()).fold(f64::INFINITY, f64::min);
-                let before = lr.syls.len();
-                lr.syls.retain(|s| {
-                    let (dr, dn) = (near(&rest_xs, s.x), near(&note_xs, s.x));
-                    !(dr <= h * 0.4 && dn >= (dr * 2.0).max(h * 0.8))
-                });
-                if std::env::var("OMR_JP_DEBUG").is_ok() && lr.syls.len() < before {
-                    eprintln!("  休止下的字剔掉 {} 个", before - lr.syls.len());
+            // 离最近的音比离那个休止远一倍以上且不近于 0.8 字号（相邻音之间的字、偏出半个字的字照常对位）。
+            // 剔出来的字不丢：连着的几个字并成一条，挂成头一个字底下那个休止的注记
+            let rest_ix: Vec<usize> = (0..notes[i].nums.len()).filter(|&k| notes[i].nums[k].digit == 0).collect();
+            let mut rest_words: Vec<(usize, String)> = Vec::new();
+            if !rest_ix.is_empty() {
+                let near = |x: f64, ks: &[usize]| ks.iter().map(|&k| (k, (notes[i].nums[k].bbox.cx() - x).abs())).min_by(|a, b| a.1.total_cmp(&b.1));
+                let mut keep = Vec::with_capacity(lr.syls.len());
+                let mut prev_out = false;
+                for s in std::mem::take(&mut lr.syls) {
+                    let (rk, dr) = near(s.x, &rest_ix).unwrap();
+                    let dn = near(s.x, &note_ix).map_or(f64::INFINITY, |p| p.1);
+                    if dr <= h * 0.4 && dn >= (dr * 2.0).max(h * 0.8) {
+                        match rest_words.last_mut() {
+                            Some((_, t)) if prev_out => t.push_str(&s.text),
+                            _ => rest_words.push((rk, s.text.clone())),
+                        }
+                        prev_out = true;
+                    } else {
+                        keep.push(s);
+                        prev_out = false;
+                    }
+                }
+                lr.syls = keep;
+                if std::env::var("OMR_JP_DEBUG").is_ok() && !rest_words.is_empty() {
+                    eprintln!("  休止下的字记注记 {rest_words:?}");
                 }
             }
             if lr.syls.is_empty() {
@@ -369,7 +385,7 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
                 .filter(|s| !s.text.trim().is_empty())
                 .map(|s| TextRegion { text: s.text.clone(), bbox: Rect::new(s.x - s.w / 2.0, y0 as f64, s.w.max(1.0), (y1 - y0 + 1) as f64), chars: Vec::new() })
                 .collect();
-            pend.push(Pending { syls, alts, cells, exts, label: lr.label, region, ratio, gap: (y0 - ya) as f64 });
+            pend.push(Pending { syls, alts, cells, exts, label: lr.label, region, ratio, gap: (y0 - ya) as f64, rest_words });
         }
         // 与同谱行别的歌词行错开、字不落在音下的一行是夹在谱行间的普通文字（青年诗歌 16《神圣罗曼史》第 4 行词下
         // 「(副歌接下一页 注：…)」只有 0.42，同行四段词都是 1.00）。只比同一谱行：四声部谱的词对的是另一声部的音，整行几段一起低
@@ -403,6 +419,14 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             }
             for (ni, x0, x1) in p.exts {
                 notes[i].nums[ni].word_ext.push((verse, x0, x1));
+            }
+            // 休止下的字：同一个休止下几段各有一条的，分行印、上面一段的在前
+            for (ni, t) in p.rest_words {
+                let m = &mut notes[i].nums[ni].section_mark;
+                *m = Some(match m.take().filter(|w| !w.is_empty()) {
+                    Some(w) => format!("{w}\n{t}"),
+                    None => t,
+                });
             }
             if labels[i].len() <= verse {
                 labels[i].resize(verse + 1, String::new());
