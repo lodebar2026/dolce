@@ -46,6 +46,8 @@ const SEG_GAP: f64 = 2.0;
 const TEXT_ROW: usize = 3;
 /// 横向分栏的白道：整条带都空着、宽过字高这么多倍。
 const GUTTER: f64 = 3.0;
+/// 数字身时墨块（宽高取大）至少要本带字高的这个比例，见 `block_lines` 里的 `plain`。
+const PLAIN_MIN: f64 = 0.4;
 /// 两栏的行中心相差不过全带正常行高（`one_h`）的这个比例，算同一行（短截无上下延笔画时中心可偏出两三成，仍远小于行距或插空副歌行）。
 const SAME_ROW: f64 = 0.32;
 /// 送检条四周留的白边（原图像素）。
@@ -146,8 +148,21 @@ fn excluded(f: &PageFrame, notes: &[RowNotes]) -> (HashSet<i32>, std::collection
                 }
             }
         }
+        // 休止取框里占墨最多的那块：八分、十六分休止的包围盒中心常落在白处（勾与斜笔之间），只取中心那一点就漏排，
+        // 谱表下方另一声部的一串八分休止便凑成「一行字」，把同带里挂长干的加线音当假符头摘掉（向主唱新歌）
         for r in &row.rests {
-            out.insert(label(r.x as i64, r.y as i64));
+            let (x0, y0, rw, rh) = (r.rect.0.round() as i64, r.rect.1.round() as i64, r.rect.2.round() as i64, r.rect.3.round() as i64);
+            let mut count: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+            for y in y0..y0 + rh.max(1) {
+                for x in x0..x0 + rw.max(1) {
+                    let l = label(x, y);
+                    if l != 0 {
+                        *count.entry(l).or_default() += 1;
+                    }
+                }
+            }
+            let main = count.into_iter().max_by_key(|&(l, n)| (n, -l)).map_or_else(|| label(r.x as i64, r.y as i64), |(l, _)| l);
+            out.insert(main);
         }
     }
     out.remove(&0);
@@ -373,7 +388,9 @@ fn block_lines(f: &PageFrame, src: &SourceImage, cx: &mut Ctx, cand: &[(&Blob, f
         };
         let mut mem: Vec<&Blob> = cand.iter().map(|(b, _)| *b).filter(|b| over(b)).collect();
         // 行里认出过符头的墨块：同行另有三个以上字身就是字（记下假符头），否则是音符、不进这一行
-        let plain = mem.iter().filter(|b| body(b) && !cx.maybe.contains_key(&(b.id as i32))).count();
+        // 字身还得有本带字高的四成：附点、断笔的碎点过了 `body` 的下限却不是字，谱表下另一声部的一串附点八分休止
+        // 只剩附点凑数时会把同带挂长干的加线音当假符头摘掉（向主唱新歌）；字母 x 高、汉字偏旁都在四成以上
+        let plain = mem.iter().filter(|b| body(b) && b.rect.w.max(b.rect.h) >= char_h * PLAIN_MIN && !cx.maybe.contains_key(&(b.id as i32))).count();
         if plain >= TEXT_ROW {
             for b in &mem {
                 if let Some(h) = cx.maybe.get(&(b.id as i32)) {
