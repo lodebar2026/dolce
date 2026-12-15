@@ -23,6 +23,15 @@ fn main() {
         let solid = f.ink.sealed((dolce_omr_staff::notes::hollow::SLIT_AREA * f.unit.space * f.unit.space).round() as usize);
         let sum = InkSum::new(&solid);
         let holes = page_holes(f);
+        if let Ok(v) = std::env::var("OMR_DUMP") {
+            // 打印 (x,y) 周围的墨层：. 底 # 墨 - 存疑；第二段是找孔用的第一张图
+            let r: i64 = v.parse().unwrap_or(14);
+            for yy in (y as i64 - r)..=(y as i64 + r) {
+                let a: String = ((x as i64 - r)..=(x as i64 + r)).map(|xx| match f.ink.at(xx, yy) { 0 => '.', 2 => '-', _ => '#' }).collect();
+                let b: String = ((x as i64 - r)..=(x as i64 + r)).map(|xx| if holes.imgs[0].ink(xx, yy) { '#' } else { '.' }).collect();
+                println!("{yy:5} {a}   {b}");
+            }
+        }
         let scale = dolce_omr_staff::notes::head_scale(f, &page.attrs);
         let claims = dolce_omr_staff::notes::resolve::Claims::new(f);
         for si in 0..f.staves.len() {

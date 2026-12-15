@@ -64,8 +64,9 @@ const LEDGER_RUN: f64 = 1.2;
 
 /// 一页的孔，连同找孔用的两张图。
 pub struct Holes {
-    /// 0：符号墨抹掉加线样的细横线（压在线上的头：孔里那截线不算墨）；1：原图（间里的头：环的上下沿并在谱线里，谱线当环壁）。
-    pub imgs: [Binary; 3],
+    /// 0：符号墨抹掉加线样的细横线（压在线上的头：孔里那截线不算墨）；1：原图（间里的头：环的上下沿并在谱线里，谱线当环壁）；
+    /// 2：原图逐行补窄白缝；3：同 0 但谱线边上的存疑像素不还墨。
+    pub imgs: [Binary; 4],
     /// `(x, y, w, h)`（像素）、面积、出自哪张图。原图上的孔与第一张图的孔交叠的不重复收（压线的头在原图上被线劈成两半）。
     pub list: Vec<Hole>,
 }
@@ -74,27 +75,64 @@ pub struct Holes {
 pub type Hole = ((i64, i64, i64, i64), i64, usize);
 
 pub fn page_holes(f: &PageFrame) -> Holes {
-    let mut ink = f.ink.symbol_ink();
-    let (w, h) = (ink.w, ink.h);
+    let raw = f.ink.symbol_ink();
+    let mut ink = raw.clone();
     // 墨层标存疑时容线带比线宽厚出一点（线边毛糙）；间里的空心头，环的上下沿只有一两像素厚、正贴着谱线，
     // 会被一并当成线。找孔时把存疑像素里落在线宽以外的那一圈还给符号墨，环才是闭的。
     for s in &f.staves {
         let lines: &[usize] = if s.one_line { &[2] } else { &[0, 1, 2, 3, 4] };
-        let (x0, x1) = (s.left.floor().max(0.0) as usize, (s.right.ceil() as usize).min(w - 1));
+        let (x0, x1) = (s.left.floor().max(0.0) as usize, (s.right.ceil() as usize).min(raw.w - 1));
         for &k in lines {
             let t = s.thick[k];
             let reach = (t / 2.0 + f.unit.thick).ceil() as i64 + 1;
             for x in x0..=x1 {
                 let yc = s.line_y(k, x as f64);
                 let c = yc.round() as i64;
-                for y in (c - reach).max(0)..=(c + reach).min(h as i64 - 1) {
+                for y in (c - reach).max(0)..=(c + reach).min(raw.h as i64 - 1) {
                     if f.ink.at(x as i64, y) == LINE && (y as f64 - yc).abs() > t / 2.0 {
-                        ink.data[y as usize * w + x] = 1;
+                        ink.data[y as usize * raw.w + x] = 1;
                     }
                 }
             }
         }
     }
+    let ink = erase_thin_rows(ink, f);
+    let bare = erase_thin_rows(raw, f);
+    let (w, h) = (ink.w, ink.h);
+    let min_area = (f.unit.space * f.unit.space * 0.06).max(4.0) as u32;
+    let rects = |img: &Binary| -> Vec<((i64, i64, i64, i64), i64)> { find_holes_area(&img.data, w, h, min_area).as_chunks::<5>().0.iter().map(|c| ((c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64), c[4] as i64)).collect() };
+    let mut first = rects(&ink);
+    // 压在谱线上、墨重的空心头：线的上下边毛在孔里，落在线宽以外，被上面还了墨，孔被劈成上下两截、各自外圈都不像。
+    // 不还墨的那张图上同一处是完整一个孔：它吞下第一张图两个以上的孔、本身又不比头的内腔大（宽高不过外圈下限）时换成它
+    // （间里的头在那张图上环漏了口，不成孔，不受影响）
+    let inside = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3;
+    let sp = f.unit.space;
+    let small = |r: &(i64, i64, i64, i64)| (r.2 as f64) <= OUTER_W.0 * sp && (r.3 as f64) <= OUTER_H.0 * sp;
+    let whole: Vec<_> = rects(&bare).into_iter().filter(|r| small(&r.0) && first.iter().filter(|a| inside(&a.0, &r.0)).count() >= 2).collect();
+    first.retain(|a| !whole.iter().any(|r| inside(&a.0, &r.0)));
+    let cross = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
+    let second: Vec<_> = rects(&f.bin).into_iter().filter(|r| !first.iter().chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
+    // 原图逐行补上窄白缝（横向一维闭运算）：扫描件环的下沿（上沿）印断一小截，内腔从缺口漏进谱间的空白，
+    // 前两张图都找不到孔；叠成「8」字的和弦全音符，一个环开口，另一个也因找不到叠着的同伴被当成不孤立。
+    // 只收与前两张图的孔都不交叠的
+    let closed = close_rows(&f.bin, (GAP_CLOSE * f.unit.space).round() as usize);
+    // 补上的缝得只是孔沿上的一小截（不过孔宽的 [`GAP_SHARE`]）：整条底边都是补出来的，是字母、符尾两笔间敞口的空当
+    // 上下至少一侧贴着一条横出孔外的线（谱线或加线）：断环在谱表上、加线上都是靠线封住另一边的；
+    // 字母、符尾、休止与干之间的空当，对侧多是一笔弯或一个尖，横不出多远
+    let (reach, out) = ((GAP_LINE_REACH * sp).ceil() as i64, (GAP_LINE_OUT * sp).round() as i64);
+    let line_at = |x: i64, w: i64, (a, b): (i64, i64)| (a..=b).any(|yy| (x - out..x + w + out).all(|xx| f.bin.ink(xx, yy)));
+    let patched = |&((x, y, w, h), _): &((i64, i64, i64, i64), i64)| {
+        let n = |yy: i64| (x..x + w).filter(|&xx| closed.ink(xx, yy) && !f.bin.ink(xx, yy)).count();
+        n(y - 1).max(n(y + h)) as f64 <= GAP_SHARE * w as f64 && (line_at(x, w, (y - 1 - reach, y - 1)) || line_at(x, w, (y + h, y + h + reach)))
+    };
+    let third: Vec<_> = rects(&closed).into_iter().filter(|r| patched(r) && !first.iter().chain(second.iter()).chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
+    let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(whole.into_iter().map(|(r, a)| (r, a, 3))).chain(second.into_iter().map(|(r, a)| (r, a, 1))).chain(third.into_iter().map(|(r, a)| (r, a, 2))).collect();
+    Holes { imgs: [ink, f.bin.clone(), closed, bare], list }
+}
+
+/// 加线那样的细横线抹掉：所在纵向墨段不厚、所在横向墨段够长（[`LEDGER_RUN`]）的像素
+fn erase_thin_rows(mut ink: Binary, f: &PageFrame) -> Binary {
+    let (w, h) = (ink.w, ink.h);
     let max_t = (f.unit.thick * 1.5).ceil() as usize + 1;
     let min_run = (f.unit.space * LEDGER_RUN) as usize;
     // 逐像素：所在纵向墨段不厚过 max_t 的记 1
@@ -138,28 +176,7 @@ pub fn page_holes(f: &PageFrame) -> Holes {
             }
         }
     }
-    let min_area = (f.unit.space * f.unit.space * 0.06).max(4.0) as u32;
-    let rects = |img: &Binary| -> Vec<((i64, i64, i64, i64), i64)> { find_holes_area(&img.data, w, h, min_area).as_chunks::<5>().0.iter().map(|c| ((c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64), c[4] as i64)).collect() };
-    let first = rects(&ink);
-    let cross = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
-    let second: Vec<_> = rects(&f.bin).into_iter().filter(|r| !first.iter().any(|a| cross(&a.0, &r.0))).collect();
-    // 原图逐行补上窄白缝（横向一维闭运算）：扫描件环的下沿（上沿）印断一小截，内腔从缺口漏进谱间的空白，
-    // 前两张图都找不到孔；叠成「8」字的和弦全音符，一个环开口，另一个也因找不到叠着的同伴被当成不孤立。
-    // 只收与前两张图的孔都不交叠的
-    let closed = close_rows(&f.bin, (GAP_CLOSE * f.unit.space).round() as usize);
-    // 补上的缝得只是孔沿上的一小截（不过孔宽的 [`GAP_SHARE`]）：整条底边都是补出来的，是字母、符尾两笔间敞口的空当
-    // 上下至少一侧贴着一条横出孔外的线（谱线或加线）：断环在谱表上、加线上都是靠线封住另一边的；
-    // 字母、符尾、休止与干之间的空当，对侧多是一笔弯或一个尖，横不出多远
-    let sp = f.unit.space;
-    let (reach, out) = ((GAP_LINE_REACH * sp).ceil() as i64, (GAP_LINE_OUT * sp).round() as i64);
-    let line_at = |x: i64, w: i64, (a, b): (i64, i64)| (a..=b).any(|yy| (x - out..x + w + out).all(|xx| f.bin.ink(xx, yy)));
-    let patched = |&((x, y, w, h), _): &((i64, i64, i64, i64), i64)| {
-        let n = |yy: i64| (x..x + w).filter(|&xx| closed.ink(xx, yy) && !f.bin.ink(xx, yy)).count();
-        n(y - 1).max(n(y + h)) as f64 <= GAP_SHARE * w as f64 && (line_at(x, w, (y - 1 - reach, y - 1)) || line_at(x, w, (y + h, y + h + reach)))
-    };
-    let third: Vec<_> = rects(&closed).into_iter().filter(|r| patched(r) && !first.iter().chain(second.iter()).any(|a| cross(&a.0, &r.0))).collect();
-    let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(second.into_iter().map(|(r, a)| (r, a, 1))).chain(third.into_iter().map(|(r, a)| (r, a, 2))).collect();
-    Holes { imgs: [ink, f.bin.clone(), closed], list }
+    ink
 }
 
 /// [`page_holes`] 第三张图补白缝的宽度上限（格）：环上印断的缺口多半不过三分之一格
