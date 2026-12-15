@@ -53,6 +53,10 @@ const WHOLE_STACK_H: f64 = 3.2;
 const BESIDE_DX: (f64, f64) = (0.6, 1.6);
 /// 空心头那段反向的干至少多长（相对线距，自头心量）。
 const BESIDE_STEM: f64 = 2.0;
+/// 二度错开时让出实心头的干再找到的干，头这一端最多越过头心几格（头半高约半格，干端贴着头边起笔）。
+const ALT_OVERSHOOT: f64 = 0.75;
+/// 同上，那根干离头心朝它该在的一侧至少几格（头半宽约 0.65 格，干贴缘）。
+const ALT_SIDE: f64 = 0.3;
 
 /// 加线那样的细横线：纵向不比谱线厚多少、横向连着至少这么长（相对线距）。找孔前先抹掉（只在找孔用的副本里），
 /// 不然压在加线上的空心头，孔被加线劈成上下两半。头的环壁与它交叉处纵向墨段长，抹不到，环不断。
@@ -323,7 +327,26 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             out.push((head, Some(st)));
             continue;
         }
-        match find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((xl, xr)), &|x| claims.bar_col(si, x)) {
+        let mut found = find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((xl, xr)), &|x| claims.bar_col(si, x));
+        // 找到的干正是旁边差一级以内的实心头已挂的那根：实心头与空心头不共干，那是二度错开的两个声部，
+        // 实心头的干贴着它朝上的右缘、空心头的干贴着左缘朝下（反之亦然），两根只差一两个干宽，长的那根先被找到。
+        // 让出那根的列再找一次；找不到照旧。再找到的干得与让出的那根反向（同向的多半是同一根粗干的另一边），
+        // 从头边起笔（头这一端越过头心不过 [`ALT_OVERSHOOT`] 格），贴着该挂的那侧缘（朝上在右、朝下在左，
+        // 离头心至少 [`ALT_SIDE`] 格）。从头另一侧穿过去的、立在头正中或反侧的，是旁边和弦、琶音或别的声部的竖笔，
+        // 改挂上去冒出过假二分
+        if let Some(st) = found {
+            if let Some(own) = filled_stem_at(beside, si, pos, head.x, &st, sp, f.unit.thick) {
+                let gap = (f.unit.thick.ceil() as i64).max(1);
+                if let Some(alt) = find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((xl, xr)), &|x| claims.bar_col(si, x) || (x - own).abs() <= gap) {
+                    let over = if alt.up { alt.bottom as f64 - head.y } else { head.y - alt.top as f64 };
+                    let side = if alt.up { alt.x as f64 - head.x } else { head.x - alt.x as f64 };
+                    if alt.up != st.up && over <= ALT_OVERSHOOT * sp && side >= ALT_SIDE * sp {
+                        found = Some(alt);
+                    }
+                }
+            }
+        }
+        match found {
             Some(st) if second && (st.bottom - st.top) as f64 > SECOND_STEM * sp => {
                 trace(hole, format!("位 {pos} 与二度错开的实心头相贴，干长 {:.1} 格不像单个声部的干", (st.bottom - st.top) as f64 / sp))
             }
@@ -358,6 +381,17 @@ fn beside_partner(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64,
         // 朝上的干贴头右缘、朝下的贴左缘：实心头在左的干得朝上（在右的朝下），干才是它自己的、立在两头之间。
         // 实心头在左而干朝下的，那根干是空心头的（左缘朝下），实心头自己没印干，不是这种并排
         (b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp && between && st.up == on_left).then_some(st)
+    })
+}
+
+/// 干 `st` 是不是旁边（中心横向相距在 [`BESIDE_DX`] 内、音级差不过一）某个实心头已挂的干：回那根干的列。
+/// 横向得错开：同一列上的实心头是叠着的和弦，孔挂它的干是和弦里的头，让开去找会挂到别的声部的干上。
+fn filled_stem_at(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64, st: &Stem, sp: f64, thick: f64) -> Option<i64> {
+    let tol = (thick.ceil() as i64).max(1);
+    beside.iter().find_map(|(b, bst)| {
+        let bst = (*bst)?;
+        let near = b.staff == si && b.kind == HeadKind::Filled && (b.pos - pos).abs() <= 1 && (BESIDE_DX.0 * sp..=BESIDE_DX.1 * sp).contains(&(b.x - cx).abs());
+        (near && bst.up == st.up && (bst.x - st.x).abs() <= tol).then_some(bst.x)
     })
 }
 
