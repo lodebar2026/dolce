@@ -228,9 +228,14 @@ pub fn alt_digit(ink: &Ink, ocr: &CachedOcr, r: &Rect, img: &Gray) -> Option<u8>
     r.first().and_then(|c| c.alts.iter().find_map(|a| a.chars().next().filter(|c| ('0'..='7').contains(c) && a.chars().count() == 1))).map(|c| c as u8 - b'0')
 }
 
-/// 整格只读出一个 0–7。
+/// 整格只读出一个 0–7。正圆的 0（细圆体，宽高相当）rec 读成 `O` / `o` / `〇` / `○`，也算 0：
+/// 不收的话「0 0 0 0」整小节的休止一个数字都不算，整排读得出的不到一半、谱行被当歌词行丢掉（读音时 [`digit_of`] 本就这样认）。
+/// `Q`、`D` 这类形近得勉强的不收，找行要的是「真像数字」。
 fn strict_digit(t: &str) -> Option<u8> {
     let t = t.trim();
+    if matches!(t, "O" | "o" | "〇" | "○") {
+        return Some(0);
+    }
     t.chars().next().filter(|c| ('0'..='7').contains(c) && t.chars().count() == 1).map(|c| c as u8 - b'0')
 }
 
@@ -892,6 +897,31 @@ fn cut_cells(ink: &Ink, band: &Band) -> Vec<Cell> {
             if reach(-1).max(reach(1)) >= h * 0.5 {
                 c.kind = CellKind::Bar { thick: false };
             }
+        }
+    }
+    // 紧挨着细小节线、与数字等高的实心竖条是终止线 / 反复线的粗线：JPEG 发毛的粗线填不满外框九成（[`SOLID`]），又不伸出行带，落成了数字
+    //（跟我唱首歌行末「‖」的粗线 14×29、墨占 0.87，读成「1」）。认法：墨占七成五以上、逐行墨宽一致（「1」有旗、有腰，墨占三成上下）、
+    // 比旁边那道细线宽一倍以上
+    for i in 0..out.len() {
+        let c = out[i];
+        if c.kind != CellKind::Digit || c.h() < h * 0.9 || c.w() > h * 0.6 || (ink.count(&c.rect()) as f64) < c.w() * c.h() * 0.75 {
+            continue;
+        }
+        let thin_near = |o: &Cell| o.kind == (CellKind::Bar { thick: false }) && c.w() >= o.w() * 2.0 && ((o.x0 - c.x1).max(c.x0 - o.x1) as f64) <= h * 0.4;
+        if !((i > 0 && thin_near(&out[i - 1])) || out.get(i + 1).is_some_and(thin_near)) {
+            continue;
+        }
+        let ws: Vec<f64> = (c.y0..=c.y1)
+            .filter_map(|y| {
+                let a = (c.x0..=c.x1).find(|&x| ink.at(x, y))?;
+                let b = (c.x0..=c.x1).rev().find(|&x| ink.at(x, y))?;
+                Some((b - a + 1) as f64)
+            })
+            .collect();
+        let med = median(&ws, 0.0);
+        let even = ws.iter().filter(|&&w| (w - med).abs() <= (med * 0.2).max(2.0)).count();
+        if ws.len() as f64 >= c.h() * 0.95 && even as f64 >= ws.len() as f64 * 0.9 {
+            out[i].kind = CellKind::Bar { thick: false };
         }
     }
     // 粗线：比本行细线宽的中位粗一倍以上

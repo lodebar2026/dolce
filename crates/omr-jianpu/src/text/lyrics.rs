@@ -299,6 +299,21 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
                     }
                 }
             }
+            // 印在休止符正下方的字不唱（跟我唱首歌「1̇ 1̇ 6 0 | 0 0 0 0」下面的「拍拍手 (拍手)」，括号里是休止处的拍手声）：
+            // 不剔的话对位保序、只认音，这几个字顺到后面的音上，把后一小节的词挤成一团。判法：字心离最近的休止不过 0.4 字号、
+            // 离最近的音比离那个休止远一倍以上且不近于 0.8 字号（相邻音之间的字、偏出半个字的字照常对位）
+            let rest_xs: Vec<f64> = notes[i].nums.iter().filter(|n| n.digit == 0).map(|n| n.bbox.cx()).collect();
+            if !rest_xs.is_empty() {
+                let near = |xs: &[f64], x: f64| xs.iter().map(|&r| (r - x).abs()).fold(f64::INFINITY, f64::min);
+                let before = lr.syls.len();
+                lr.syls.retain(|s| {
+                    let (dr, dn) = (near(&rest_xs, s.x), near(&note_xs, s.x));
+                    !(dr <= h * 0.4 && dn >= (dr * 2.0).max(h * 0.8))
+                });
+                if std::env::var("OMR_JP_DEBUG").is_ok() && lr.syls.len() < before {
+                    eprintln!("  休止下的字剔掉 {} 个", before - lr.syls.len());
+                }
+            }
             if lr.syls.is_empty() {
                 continue;
             }
