@@ -6,6 +6,8 @@
 //!   乐谱里找不到的是删了（只在可疑说明里真有 `Tails` / `Drop` 时才认，免得把别处拿掉的当成裁决删的）。
 //!   问：原读对，还是改后对。
 //! - `head.weak`：模板分比本页中位低一截的实心头。问：这是印着的音符，还是别的墨（污点、字、连线的一截）。
+//!   下面挂着歌词的头不问、也不给「删」：歌词对位本身就是它是音符的证据，删了歌词整段错开一格
+//!   （合唱谱《当那天使歌声消失》删一个挂词的弱头，音符少错 1 步、歌词多错 5 步）。
 //!
 //! 图同 S3（[`super::crop::render_labeled`]，上方白带按 x 标号，谱面上不画东西）；一小节里的元素都标号，
 //! 只有要问的那几个给选项，别的列出现在的读法当上下文。回答 `[{"n": 3, "pick": "a"}]`，没提到的保持现状。
@@ -44,6 +46,8 @@ pub struct Item {
     /// 要问：改过（满拍裁决改了时值或删了）、头可疑。
     pub changed: bool,
     pub weak: bool,
+    /// 拼好的乐谱里这个音下面挂着歌词（不给「删」）。
+    pub sung: bool,
 }
 
 impl Item {
@@ -62,7 +66,7 @@ impl Item {
         } else {
             v.push(('a', format!("{} (as read)", read(self.now.unwrap_or(self.raw))), None));
         }
-        if self.weak || (self.changed && self.now.is_some()) {
+        if !self.sung && (self.weak || (self.changed && self.now.is_some())) {
             v.push((if v.len() == 1 { 'b' } else { 'c' }, "not a printed note head (a stray mark, text, part of a slur or of another symbol)".into(), Some(Fact::Drop)));
         }
         v
@@ -147,12 +151,14 @@ pub fn target(session: &Session, numbered: &[Vec<RowNotes>], (system, row, measu
         let rids: Vec<Rid> = c.heads.iter().filter_map(|h| h.rid).collect();
         let Some(&first) = rids.first() else { continue };
         let raw = (c.ntype(), c.dots);
-        let now = event_of(session, first).map(|e| (e.ntype, e.dots));
+        let ev = event_of(session, first);
+        let now = ev.map(|e| (e.ntype, e.dots));
+        let sung = ev.is_some_and(|e| e.lyrics.iter().any(|l| !l.text.trim().is_empty()));
         let changed = fix.is_some() && !rids.iter().any(pinned) && match now {
             None => dropped,
             Some(n) => tails_fixed && n != raw,
         };
-        let is_weak = rids.iter().any(|r| weak.contains(r)) && now.is_some() && c.kind() == HeadKind::Filled;
+        let is_weak = rids.iter().any(|r| weak.contains(r)) && now.is_some() && !sung && c.kind() == HeadKind::Filled;
         items.push(Item {
             rids,
             x: c.x / up,
@@ -163,6 +169,7 @@ pub fn target(session: &Session, numbered: &[Vec<RowNotes>], (system, row, measu
             beamed: c.beamed,
             changed,
             weak: is_weak,
+            sung,
         });
     }
     for rs in notes.rests.iter().filter(|r| r.x > x0 && r.x < x1 && r.measures < 2) {
@@ -170,7 +177,7 @@ pub fn target(session: &Session, numbered: &[Vec<RowNotes>], (system, row, measu
         let raw = (rs.ntype, rs.dots);
         let now = event_of(session, rid).map(|e| (e.ntype, e.dots));
         let changed = fix.is_some() && dropped && now.is_none() && !pinned(&rid);
-        items.push(Item { rids: vec![rid], x: rs.x / up, pitches: Vec::new(), raw, now, stem_up: None, beamed: false, changed, weak: false });
+        items.push(Item { rids: vec![rid], x: rs.x / up, pitches: Vec::new(), raw, now, stem_up: None, beamed: false, changed, weak: false, sung: false });
     }
     if !items.iter().any(Item::asked) {
         return None;
@@ -324,7 +331,7 @@ mod tests {
 
     fn item(changed: bool, weak: bool, now: Option<(NoteType, u8)>) -> Item {
         let rid = Rid { kind: dolce_omr_core::sheet::result::RidKind::Note, n: 1 };
-        Item { rids: vec![rid], x: 0.0, pitches: vec![Pitch { step: 4, octave: 4, alter: 0 }], raw: (NoteType::Quarter, 0), now, stem_up: Some(true), beamed: false, changed, weak }
+        Item { rids: vec![rid], x: 0.0, pitches: vec![Pitch { step: 4, octave: 4, alter: 0 }], raw: (NoteType::Quarter, 0), now, stem_up: Some(true), beamed: false, changed, weak, sung: false }
     }
 
     #[test]
@@ -335,6 +342,10 @@ mod tests {
         // 头可疑：a 留、b 删；删了的：a 原读、b 删着
         assert_eq!(t.items[2].options().iter().map(|o| o.0).collect::<String>(), "ab");
         assert_eq!(t.items[3].options().iter().map(|o| o.0).collect::<String>(), "ab");
+        // 挂着歌词的改过的音：不给删
+        let mut sung = item(true, false, Some((NoteType::Eighth, 0)));
+        sung.sung = true;
+        assert_eq!(sung.options().iter().map(|o| o.0).collect::<String>(), "ab");
         let picks = parse("```json\n[{\"n\":1,\"pick\":\"a\"},{\"n\":3,\"pick\":\"B\"},{\"n\":4,\"pick\":\"b\"}]\n```", &t).unwrap();
         let o = ops(&t, &picks);
         assert_eq!(o.len(), 2);

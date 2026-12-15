@@ -3,13 +3,19 @@
 //! 出题：逐行歌词（汉字行；拉丁词行不问）按识别切出的音节范围从源图裁一条，重新交 OCR 排逐字前 K 名（[`RANK_K`]，走 OCR 缓存）。
 //! 排出的字数与这一行识别的汉字数对不上的整行不问（对不上号）。逐字看：OCR 这回读出的字与识别的不同、或第二名的分
 //! 够得上第一名的 [`CLOSE`] 倍的，算拿不准。一行有拿不准的字才问：裁图上方按字的 x 标号，文字列出整行读法、
-//! 各号现在的字与 OCR 前几名，要它照谱面写出那个字（繁简照印的）。
+//! 各号现在的字与 OCR 前几名，要它照谱面写出那个字（繁简照印的）。整行图之后再逐号附一张特写（[`closeups`]）：
+//! 整行图为了放得下一行，字高只有几十像素，细笔画看不清。但印刷 / 扫描本身也会掉笔画（《基督更美》「祂已得胜」的「已」
+//! 印出来左竖只到半截，特写里就是「己」；只叫它照形认，它还把「捨命」认成「括命」），所以题面说：形近两可时取在这行词里
+//! 成词的那个；笔画看得清的照印的写，哪怕是错字（《沧海一声笑》印的就是「竞惹寂寥」，GT 照谱面），繁简 / 异体也照印的。
 //!
 //! **简谱**（[`review_jianpu`]）：识别时已给每个歌词汉字挂了 OCR 前几名与字框（`JpNum::lyric_alts`），不用重排；
 //! 同一判据挑字（首选不是现在的字、或第二名接近），按 (谱行, 段) 一问。答案折成换字约束
 //! （`dolce_omr_core::todoc::reflyrics::LyricFix`，建模前落到识别结果上）。裁图取识别用的拼页灰度图（坐标同结果）。
 //!
-//! 验收：回答的字必须在这个位置 OCR 的前 [`RANK_K`] 名里（OCR 认可是这个字形的候选），否则不收；收了折成 `Op::Text`
+//! 验收：回答的字必须在这个位置 OCR 的前 [`RANK_K`] 名里（OCR 认可是这个字形的候选），否则不收；
+//! 还要两方证据一致（[`backed`]）：回答就是 OCR 的首选（识别现读与 OCR 首选不一致、LLM 站 OCR 一边），或只是同一个字的
+//! 繁简 / 异体互换。OCR 首选仍是现在的字、LLM 要换成另一个字的不收——抽样里这类改动错多对少（已→己、竞→竟、捨→括，
+//! 同一个字几次问答得前后不一），题面怎么写都压不住。收了折成 `Op::Text`
 //! （拼好的乐谱里这个音节的字串里把那个字换掉；乐谱里那个音节已不含原字——别处改过——的不改）。
 use super::acp::Block;
 use super::crop::{self, GrayRef};
@@ -29,6 +35,28 @@ pub const RANK_K: usize = 8;
 pub const CLOSE: f32 = 0.15;
 /// 出题时每字列给 LLM 看的前几名。
 const SHOW: usize = 5;
+/// 特写里字高放到多少像素（源图更小时放大；只截字本身与左右各小半字）。
+const CLOSE_PX: f64 = 96.0;
+
+/// 换字有没有两方证据：`pick` 是 OCR 首选（`alts[0]`），或与 `now` 只差繁简 / 异体。
+fn backed(now: char, pick: char, alts: &[char]) -> bool {
+    let norm = |c: char| dolce_omr_core::text::hanvariant::simplified_of(c).unwrap_or(c);
+    alts.first() == Some(&pick) || norm(pick) == norm(now)
+}
+
+/// 逐号特写：`items` 是 (号, 字框，核对坐标)。裁不出来的号跳过。
+fn closeups(gray: GrayRef, items: &[(usize, Rect)]) -> Vec<Block> {
+    let mut out = Vec::new();
+    for &(n, r) in items {
+        let h = r.h.max(1.0);
+        let view = Rect::new(r.x - 0.4 * h, r.y - 0.1 * h, r.w + 0.8 * h, 1.2 * h);
+        if let Ok(png) = crop::render(gray, view, (CLOSE_PX / h).clamp(0.5, 6.0), &[]) {
+            out.push(Block::Text(format!("Close-up of #{n}:")));
+            out.push(Block::Png(png));
+        }
+    }
+    out
+}
 
 fn cjk(c: char) -> bool {
     matches!(c, '\u{4e00}'..='\u{9fff}' | '\u{3400}'..='\u{4dbf}' | '\u{f900}'..='\u{faff}')
@@ -149,7 +177,12 @@ pub fn question(t: &Target, grays: &[Option<GrayRef>]) -> Option<Vec<Block>> {
         let shown: Vec<String> = d.alts.iter().take(SHOW).map(|c| c.to_string()).collect();
         list.push_str(&format!("#{}: read as \"{}\"; the OCR also considered: {}\n", k + 1, d.now, shown.join(" ")));
     }
-    Some(vec![Block::Text(prompt_text(&t.text, &list)), Block::Png(png)])
+    // 字框：竖向取这一行的范围，横向按字中心取一个字高宽
+    let h = t.view.h / 1.1;
+    let items: Vec<(usize, Rect)> = t.doubts.iter().enumerate().map(|(k, d)| (k + 1, Rect::new(d.x - 0.5 * h, t.view.y + 0.05 * h, h, h))).collect();
+    let mut blocks = vec![Block::Text(prompt_text(&t.text, &list)), Block::Png(png)];
+    blocks.extend(closeups(gray, &items));
+    Some(blocks)
 }
 
 /// 题面（五线谱、简谱同一份）：整行读法与各号的候选。
@@ -158,6 +191,9 @@ fn prompt_text(line: &str, list: &str) -> String {
         "You are checking the output of an optical music recognition program. The image shows one line of Chinese lyrics from a printed score. \
 The program read the line as: \"{line}\".\n\
 The red numbers in the white band above the image point at characters it was unsure about:\n{list}\n\
+After the line image comes a close-up of each numbered character; use it to see the strokes. Printing and scanning can blur or drop small strokes, \
+so only when the strokes are unclear and the glyph could be either of two similar characters, answer the one that makes sense as a word in this lyric line. \
+When the strokes clearly show a character, answer exactly that character, even if it looks like a misprint; also keep the printed form for traditional vs simplified or variant forms of one character.\n\
 For each numbered character, give the character actually printed there. Copy it exactly as printed: keep traditional characters traditional and simplified ones simplified. \
 Answer with only a JSON array: [{{\"n\": 1, \"char\": \"主\"}}]. Leave out a number if the reading is already right or you cannot clearly see the character. Do not use any tools."
     )
@@ -184,6 +220,10 @@ pub fn ops(session: &Session, t: &Target, picks: &[(usize, char)]) -> (Vec<Op>, 
         }
         if !d.alts.contains(&c) {
             rejected.push(format!("#{n}「{c}」不在 OCR 前 {RANK_K} 名"));
+            continue;
+        }
+        if !backed(d.now, c, &d.alts) {
+            rejected.push(format!("#{n}「{c}」只 LLM 一方说改（OCR 首选仍是「{}」）", d.alts[0]));
             continue;
         }
         let (rid, _) = &t.syls[d.syl];
@@ -310,7 +350,10 @@ pub fn jianpu_question(score: &RecognizedScore, t: &JpTarget, gray: GrayRef) -> 
     let labels: Vec<(usize, f64)> = t.doubts.iter().enumerate().map(|(k, d)| (k + 1, d.4.x + d.4.w / 2.0)).collect();
     let png = crop::render_labeled(gray, view, zoom, &labels).ok()?;
     let list: String = t.doubts.iter().enumerate().map(|(k, d)| format!("#{}: read as \"{}\"; the OCR also considered: {}\n", k + 1, d.2, d.3.iter().take(SHOW).map(|c| c.to_string()).collect::<Vec<_>>().join(" "))).collect();
-    Some(vec![Block::Text(prompt_text(&t.text, &list)), Block::Png(png)])
+    let items: Vec<(usize, Rect)> = t.doubts.iter().enumerate().map(|(k, d)| (k + 1, d.4)).collect();
+    let mut blocks = vec![Block::Text(prompt_text(&t.text, &list)), Block::Png(png)];
+    blocks.extend(closeups(gray, &items));
+    Some(blocks)
 }
 
 /// 解析回答：(号, 字)，号在 1..=`n`。
@@ -365,6 +408,10 @@ pub fn review_jianpu(rv: &Reviewer, song: &str, score: &mut RecognizedScore, gra
                                 rejected.push(format!("#{n}「{c}」不在 OCR 前 {RANK_K} 名"));
                                 continue;
                             }
+                            if !backed(d.2, c, &d.3) {
+                                rejected.push(format!("#{n}「{c}」只 LLM 一方说改（OCR 首选仍是「{}」）", d.3[0]));
+                                continue;
+                            }
                             fixes.push(LyricFix { row: t.row, num: d.0, verse: t.verse, idx: d.1, ch: c.to_string() });
                         }
                         if !rejected.is_empty() {
@@ -409,6 +456,15 @@ mod tests {
         assert!(parse("[{\"n\":2,\"char\":\"找\"}]", &t).is_err());
         assert!(parse("[{\"n\":1,\"char\":\"找到\"}]", &t).is_err());
         assert!(parse("[]", &t).unwrap().is_empty());
+    }
+
+    #[test]
+    fn two_sided() {
+        // OCR 首选就是回答：收；OCR 首选仍是现读：不收；繁简互换：收
+        assert!(backed('竟', '竞', &['竞', '竟']));
+        assert!(!backed('已', '己', &['已', '己']));
+        assert!(backed('贵', '貴', &['贵', '貴']));
+        assert!(backed('為', '爲', &['為', '爲']));
     }
 
     #[test]
