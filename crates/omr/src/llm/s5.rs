@@ -38,10 +38,19 @@ const SHOW: usize = 5;
 /// 特写里字高放到多少像素（源图更小时放大；只截字本身与左右各小半字）。
 const CLOSE_PX: f64 = 96.0;
 
-/// 这个字值不值得问：OCR 首选不是现在的字，或候选里有现在这个字的繁简 / 异体。都不是的话 LLM 答什么都过不了
-/// [`backed`]，不问（简谱抽样 27 问全是这样）。
-fn worth(now: char, alts: &[char]) -> bool {
-    alts.first().is_some_and(|&a| a != now) || alts.iter().any(|&a| a != now && backed(now, a, &[]))
+/// 这个字值不值得问：有个过得了 [`backed`] 的候选——OCR 首选不是现在的字，或候选里有现在这个字的繁简 / 异体；
+/// 繁简 / 异体只算与整行用字一致的方向（`trad_line`：这行别的字里有繁体）：繁体行只问换成繁体 / 异体，简体行只问换成简体。
+/// 都没有的不问：简谱抽样 27 问全是答什么都收不下的；独唱谱繁体行拿简体候选去问（險 / 险、時 / 时）18 问只收了繁体方向的 4 问。
+fn worth(now: char, alts: &[char], trad_line: bool) -> bool {
+    let trad = |c: char| dolce_omr_core::text::hanvariant::simplified_of(c).is_some();
+    let same = |a: char| backed(now, a, &[]);
+    let fits = |a: char| if same(a) { trad(a) == trad_line } else { true };
+    alts.first().is_some_and(|&a| a != now && fits(a)) || alts.iter().any(|&a| a != now && same(a) && fits(a))
+}
+
+/// 这行除了要问的字以外有没有繁体字（判整行用字）。
+fn trad_line(text: &str, asked: &[char]) -> bool {
+    text.chars().filter(|c| !asked.contains(c)).any(|c| dolce_omr_core::text::hanvariant::simplified_of(c).is_some())
 }
 
 /// 换字有没有两方证据：`pick` 是 OCR 首选（`alts[0]`），或与 `now` 只差繁简 / 异体。
@@ -149,11 +158,12 @@ pub fn targets(session: &Session, grays: &[Option<GrayRef>], ocr: &CachedOcr) ->
                 if mine.is_empty() || theirs.len() != mine.len() {
                     continue;
                 }
+                let line: String = l.row.syls.iter().map(|s| s.text.as_str()).collect();
                 let mut doubts = Vec::new();
                 for (m, t) in mine.iter().zip(&theirs) {
                     let alts: Vec<char> = t.alts.iter().filter_map(|s| one_cjk(s)).collect();
                     let close = t.scores.len() >= 2 && t.scores[1] >= CLOSE * t.scores[0];
-                    if (one_cjk(&t.ch) != Some(m.2) || close) && alts.len() >= 2 && worth(m.2, &alts) {
+                    if (one_cjk(&t.ch) != Some(m.2) || close) && alts.len() >= 2 && worth(m.2, &alts, trad_line(&line, &[m.2])) {
                         doubts.push(Doubtful { syl: m.0, at: m.1, now: m.2, alts, x: m.3 });
                     }
                 }
@@ -322,6 +332,7 @@ pub fn jianpu_targets(score: &RecognizedScore) -> Vec<JpTarget> {
     for (ri, row) in score.rows.iter().enumerate() {
         let verses = row.nums.iter().map(|n| n.lyrics.len()).max().unwrap_or(0);
         for v in 0..verses {
+            let line: String = row.nums.iter().filter_map(|n| n.lyrics.get(v)).map(String::as_str).collect();
             let mut doubts = Vec::new();
             for (ni, n) in row.nums.iter().enumerate() {
                 let Some(text) = n.lyrics.get(v) else { continue };
@@ -331,7 +342,7 @@ pub fn jianpu_targets(score: &RecognizedScore) -> Vec<JpTarget> {
                     let Some(&now) = han.get(a.idx) else { continue };
                     let alts: Vec<char> = a.alts.iter().take(RANK_K).filter_map(|s| one_cjk(s)).collect();
                     let close = a.scores.len() >= 2 && a.scores[1] >= CLOSE * a.scores[0];
-                    if (alts.first() != Some(&now) || close) && alts.len() >= 2 && worth(now, &alts) {
+                    if (alts.first() != Some(&now) || close) && alts.len() >= 2 && worth(now, &alts, trad_line(&line, &[now])) {
                         doubts.push((ni, a.idx, now, alts, a.bbox));
                     }
                 }
@@ -472,9 +483,14 @@ mod tests {
         assert!(backed('贵', '貴', &['贵', '貴']));
         assert!(backed('為', '爲', &['為', '爲']));
         // 值不值得问：首选不同、或有繁简异体
-        assert!(worth('竟', &['竞', '竟']));
-        assert!(worth('贵', &['贵', '貴']));
-        assert!(!worth('已', &['已', '己', '巳']));
+        assert!(worth('竟', &['竞', '竟'], false));
+        assert!(worth('贵', &['贵', '貴'], true));
+        assert!(worth('為', &['為', '爲'], true));
+        assert!(!worth('已', &['已', '己', '巳'], false));
+        // 繁体行拿简体候选：不问；简体行里读成繁体的：问
+        assert!(!worth('險', &['險', '险'], true));
+        assert!(!worth('將', &['将', '將'], true));
+        assert!(worth('貴', &['貴', '贵'], false));
     }
 
     #[test]

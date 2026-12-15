@@ -89,6 +89,10 @@ impl Pool {
     }
 }
 
+/// 缺省问的几类：采纳率（收下的问 / 问了的问）要过五成才缺省开。S1（读到的不推翻后几乎都收不下）、
+/// S4（各选项过得了验收的才问，模型仍多答现状）在独唱谱档都不到两成，要用时 `--llm-kinds=` 明点。
+pub const DEFAULT_KINDS: &str = "s2,s3,s5";
+
 /// 复核哪几类问题。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kinds {
@@ -100,9 +104,10 @@ pub struct Kinds {
 }
 
 impl Kinds {
-    /// `s1,s3`；空 = 现有的全部。
+    /// `s1,s3`；`all` = 全部；空 = 缺省那几类（[`DEFAULT_KINDS`]）。
     pub fn parse(s: Option<&str>) -> Kinds {
-        let on = |k: &str| s.is_none_or(|s| s.is_empty() || s.split(',').any(|x| x.trim().eq_ignore_ascii_case(k)));
+        let s = s.filter(|s| !s.trim().is_empty()).unwrap_or(DEFAULT_KINDS);
+        let on = |k: &str| s.split(',').any(|x| x.trim().eq_ignore_ascii_case(k) || x.trim().eq_ignore_ascii_case("all"));
         Kinds { s1: on("s1"), s2: on("s2"), s3: on("s3"), s4: on("s4"), s5: on("s5") }
     }
 }
@@ -258,7 +263,8 @@ mod tests {
 
     #[test]
     fn kinds_parse() {
-        assert!(Kinds::parse(None).s1);
+        assert!(!Kinds::parse(None).s1);
+        assert!(Kinds::parse(Some("all")).s4);
         assert!(Kinds::parse(Some("S1")).s1);
         assert!(!Kinds::parse(Some("s3")).s1);
         assert!(Kinds::parse(Some("s1,s3")).s3);
