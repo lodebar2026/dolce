@@ -15,7 +15,7 @@ pub mod stems;
 pub mod tuplets;
 
 use crate::attrs::RowAttrs;
-use crate::frame::ink::{Blob, LINE};
+use crate::frame::ink::{Blob, BG, LINE};
 use crate::page::PageFrame;
 use heads::{Head, HeadKind, InkSum, Template};
 use ledgers::FILLED_HALF_W;
@@ -280,6 +280,32 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
                 ((h.x - hw).round() as i64, (h.x + hw).round() as i64)
             });
             let other = stems::unison_stem(&f.stem_ink(), h, sp, f.unit.thick, edges, st, &|x| claims.bar_col(h.staff, x))?;
+            // 短于 MIN_LEN 的第二根干只收实心头上的（真的是本子把共头朝上的干印短，远端悬空、两旁空白），假的几种：
+            // - 空心头：外圈接着和弦里差三度那个空心头的侧壁，连成一格半的竖墨，侧壁旁是对方的空腔，看不出不是干；
+            // - 远端落在同谱表另一个已认的头里；
+            // - 伸出头外那段两旁 0.4 格的列上有五分之一以上的行有墨：相邻那个头（本身可能漏认）或头上小环的壁。
+            //   真的短干两旁几乎全空（读到最多一两行），假的多在四分之一以上
+            // 试过不留：按伸出段的行宽（真的干也有本页线宽一倍半）、左右缘游移（贴头那几行被头墨拉开）分，都分不开；
+            // 斜着收进头里的弧端（远端悬空、两旁空白）仍会当成短干
+            let far = if other.up { other.top } else { other.bottom } as f64;
+            if (h.y - far).abs() < stems::MIN_LEN * sp {
+                if h.kind != heads::HeadKind::Filled {
+                    return None;
+                }
+                let hw = UNISON_HALF_W * scale * sp;
+                if all.iter().any(|(g, _)| g.staff == h.staff && g.pos != h.pos && (g.x - h.x).abs() <= hw && (g.y - far).abs() <= 0.75 * sp) {
+                    return None;
+                }
+                let side = if other.up { -1.0 } else { 1.0 };
+                let d = (0.4 * sp).round() as i64;
+                let (r0, r1) = ((h.y + side * 0.6 * sp).round() as i64, far as i64);
+                let (lo, hi) = (r0.min(r1), r0.max(r1));
+                let n = (hi - lo + 1).max(1);
+                let k = (lo..=hi).filter(|&r| f.ink.at(other.x - d, r) != BG || f.ink.at(other.x + d, r) != BG).count() as i64;
+                if k * 5 >= n {
+                    return None;
+                }
+            }
             Some((h.clone(), Some(other)))
         })
         .collect();

@@ -9,7 +9,13 @@ const EDGE_ROW: f64 = 0.22;
 /// 头的左右缘最远离中心多远（相对线距）。
 const EDGE_CAP: f64 = 1.0;
 /// 符干从头中心起至少伸出这么长（相对线距）。
-const MIN_LEN: f64 = 2.0;
+pub(crate) const MIN_LEN: f64 = 2.0;
+/// 同音共头的第二根干从头中心起至少这么长（相对线距）。有的本子把共头那根朝上的干印短（只伸出一格七八），
+/// 照 [`MIN_LEN`] 就找不到、少出一个声部的音。已挂上一根干、只在对侧缘找反方向的，放短也夹不进别的竖笔：
+/// 升号、还原号的竖笔上下都越过头，过不了「不越过头」；降号的竖笔朝上、在头左边，而朝上的第二根干只在右缘找。
+/// 短到 [`MIN_LEN`] 以下的只收实心头上的、且远端悬空两旁空白（见 `notes::page_notes` 找共头处）：
+/// 空心头的外圈接着和弦里差三度那个头的外圈，在缘上也连成一格半的竖墨。
+const UNISON_MIN_LEN: f64 = 1.5;
 /// 其中细的一段至少这么长（相对线距）；细 = 横向墨宽不过 `THIN_W`。
 const MIN_THIN: f64 = 0.8;
 const THIN_W: f64 = 0.35;
@@ -151,8 +157,8 @@ pub fn find_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, edge
     let cy = h.y.round() as i64;
     let (xl, xr) = edges.unwrap_or_else(|| head_edges(ink, h, sp));
     let drift = (0.35 * sp).round().max(3.0) as i64;
-    scan_stem(ink, cy, sp, thick, xl, xr, None, 0, taken)
-        .or_else(|| scan_stem(ink, cy, sp, thick, xl, xr, None, drift, taken))
+    scan_stem(ink, cy, sp, thick, xl, xr, None, 0, MIN_LEN, taken)
+        .or_else(|| scan_stem(ink, cy, sp, thick, xl, xr, None, drift, MIN_LEN, taken))
 }
 
 /// 头的左右缘：在中心上下各 [`EDGE_ROW`] 格的两行上数连着的墨。
@@ -187,7 +193,7 @@ pub fn unison_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, ed
         return None;
     }
     let (a, b) = if st.up { (xl - tol, xl + tol) } else { (xr - tol, xr + tol) };
-    let other = scan_stem(ink, cy, sp, thick, a, b, Some(!st.up), 0, taken)?;
+    let other = scan_stem(ink, cy, sp, thick, a, b, Some(!st.up), 0, UNISON_MIN_LEN, taken)?;
     let half = (0.5 * sp).round() as i64;
     // 反方向那根不越过头：朝下的上端、朝上的下端都在头里
     let ok = if other.up { other.bottom <= cy + half } else { other.top >= cy - half };
@@ -196,7 +202,7 @@ pub fn unison_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, ed
 
 /// 在 `[xl, xr]`（外扩 [`EDGE_OUT`]）的列里找干；`want`：只要这个朝向的（细段在头的那一侧）。
 #[allow(clippy::too_many_arguments)]
-fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, xr: i64, want: Option<bool>, max_drift: i64, taken: &dyn Fn(i64) -> bool) -> Option<Stem> {
+fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, xr: i64, want: Option<bool>, max_drift: i64, min_len: f64, taken: &dyn Fn(i64) -> bool) -> Option<Stem> {
     let off = ((EDGE_ROW * sp).round() as i64).max(1);
     let rows = [cy - off, cy + off];
     let gap = (thick.ceil() as i64).max(1);
@@ -220,7 +226,7 @@ fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, 
         if std::env::var("OMR_STEM_DEBUG").is_ok() {
             eprintln!("干 列 {x} 起 {r0}：上 {top} 下 {bottom}（宽口 {:?} 长口 {:?}）", wide, long);
         }
-        if ((cy - top).max(bottom - cy) as f64) < MIN_LEN * sp {
+        if ((cy - top).max(bottom - cy) as f64) < min_len * sp {
             continue;
         }
         let t = match want {
