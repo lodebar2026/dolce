@@ -96,7 +96,7 @@ fn main() {
                 "页里已认出（拼整曲时丢）".to_string()
             } else if ms.hollow {
                 let mut r: Option<String> = None;
-                hollow_heads_traced(f, &holes, &claims, si, x0, scale, &mut |(hx, hy, hw, hh), w| {
+                hollow_heads_traced(f, &holes, &claims, si, x0, scale, &[], &mut |(hx, hy, hw, hh), w| {
                     // 谱线之间的大空当（两条小节线 / 干之间）不是头的孔，不算
                     if (hw as f64) < sp * 1.6 && inside(hx as f64 + hw as f64 / 2.0, hy as f64 + hh as f64 / 2.0) && r.is_none() {
                         let cat: String = w.chars().take_while(|c| !c.is_ascii_digit() && *c != '（' && *c != '-' && *c != '(').collect();
@@ -135,7 +135,7 @@ fn main() {
                         }
                         let bucket = if best >= 0.8 { "满 0.8+" } else if best >= 0.6 { "满 0.6~0.8" } else { "满不到 0.6" };
                         let mut r = format!("没有种子（{bucket}）");
-                        hollow_heads_traced(f, &holes, &claims, si, x0, scale, &mut |(hx, hy, hw, hh), w| {
+                        hollow_heads_traced(f, &holes, &claims, si, x0, scale, &[], &mut |(hx, hy, hw, hh), w| {
                             if inside(hx as f64 + hw as f64 / 2.0, hy as f64 + hh as f64 / 2.0) && w.starts_with("二分") {
                                 r = "没有种子，有空心孔（实心头当成了二分）".into();
                             }

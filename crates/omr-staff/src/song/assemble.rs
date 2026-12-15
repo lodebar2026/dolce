@@ -572,6 +572,13 @@ impl Asm {
         let mut anchors: Vec<Anchor> = Vec::new();
         // 松叶能挂的拍点：和弦与休止
         let mut beats: Vec<Anchor> = Vec::new();
+        // 排查残墨（`OMR_RESIDUAL`）：按 x 落进小节，记成可疑
+        for r in &notes.residual {
+            let j = sc.bar_of(r.x);
+            let at = Locus { page: pn + 1, system: sc.sys_i, row: k, measure: Some(sc.from + sc.shifted(j)), note: None };
+            let rect = ids.at(head_rect(r.x, r.y, f.staves[i].space())).rect;
+            self.doubts.push(Doubt::new(at, rect, codes::INK_RESIDUAL).with_note(format!("pos {} {}", r.pos, r.what)));
+        }
         let mut n0 = 0;
         while n0 < items.len() {
             let j = sc.bar_of(items[n0].0);

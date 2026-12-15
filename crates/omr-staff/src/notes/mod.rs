@@ -101,6 +101,57 @@ pub struct RowNotes {
     /// 位图上认不出音的小节多半是漏认，不当空小节。
     #[serde(default)]
     pub blank: Vec<(f64, f64)>,
+    /// 排查（设了环境变量 `OMR_RESIDUAL` 才有，[`residual`]）：像符头的墨没成头。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub residual: Vec<Residual>,
+}
+
+/// 一处没成头的符头候选：中心、谱位、哪一路候选在哪一关丢的。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Residual {
+    pub x: f64,
+    pub y: f64,
+    pub pos: i32,
+    pub what: String,
+}
+
+/// 排查残墨：本页各行里像符头、却没成头的墨——实心头种子（`heads::seeds`，不论挂不挂得上干）与空心头的孔
+/// （`hollow::hollow_heads_traced` 报的各关），离最终的头横向不到一个头宽、谱位差不过 1 的不算。只统计用，不进识别。
+fn residual(f: &PageFrame, attrs: &[RowAttrs], solid: &crate::frame::ink::InkLayers, claims: &Claims, holes: &hollow::Holes, scale: f64, rows: &mut [RowNotes]) {
+    let sum = InkSum::new(solid);
+    for (si, row) in rows.iter_mut().enumerate() {
+        let s = &f.staves[si];
+        let sp = s.space();
+        let finals: Vec<(f64, i32)> = row.chords.iter().flat_map(|c| c.heads.iter().map(|h| (h.x, h.pos))).collect();
+        let taken = |x: f64, pos: i32| finals.iter().any(|&(fx, fp)| (fx - x).abs() < HEAD_W * sp && (fp - pos).abs() <= 1);
+        // 上下文：离最近的已认出的头横向几格（同一拍点上的和弦），以及与它差几个谱位
+        let ctx = |x: f64, pos: i32| -> String {
+            finals.iter().min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs())).map_or(String::from("ctx - -"), |&(fx, fp)| format!("ctx {:.2} {}", (fx - x).abs() / sp, (fp - pos).abs()))
+        };
+        let mut out: Vec<Residual> = Vec::new();
+        for h in heads::fullest(heads::seeds(f, solid, &sum, si, x_from(f, attrs, si)), sp) {
+            if taken(h.x, h.pos) {
+                continue;
+            }
+            let stem = stems::find_stem(&f.stem_ink(), &h, sp, f.unit.thick, None, &|x| claims.bar_col(si, x)).is_some();
+            let ledger = ledgers::ledger_ok(f, &h, FILLED_HALF_W * sp);
+            out.push(Residual { x: h.x, y: h.y, pos: h.pos, what: format!("{} 实心种子 干{} 加线{}", ctx(h.x, h.pos), if stem { "有" } else { "无" }, if ledger { "合" } else { "不合" }) });
+        }
+        let mut traced: Vec<((i64, i64, i64, i64), String)> = Vec::new();
+        hollow::hollow_heads_traced(f, holes, claims, si, x_from(f, attrs, si), scale, &[], &mut |b, why| traced.push((b, why)));
+        for ((hx, hy, hw, hh), why) in traced {
+            let (cx, cy) = (hx as f64 + hw as f64 / 2.0, hy as f64 + hh as f64 / 2.0);
+            let pos = s.pos(cx, cy).round() as i32;
+            if !(heads::POS_MIN..=heads::POS_MAX).contains(&pos) || taken(cx, pos) || out.iter().any(|r| (r.x - cx).abs() < HEAD_W * sp && (r.pos - pos).abs() <= 1) {
+                continue;
+            }
+            let probe = Head { staff: si, x: cx, y: cy, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
+            let ledger = ledgers::ledger_ok(f, &probe, FILLED_HALF_W * scale * sp);
+            out.push(Residual { x: cx, y: cy, pos, what: format!("{} 加线{} 孔：{why}", ctx(cx, pos), if ledger { "合" } else { "不合" }) });
+        }
+        out.sort_by(|a, b| a.x.total_cmp(&b.x));
+        row.residual = out;
+    }
 }
 
 /// 与墨块 `b` 隔着细缝的别的墨块：同一行里一小截存疑像素（不长过 `slit`）两边分别是 `b` 与另一块的墨。
@@ -204,9 +255,11 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     let mut all: Vec<(Head, Option<Stem>)> = keep.into_iter().map(|i| (cands[i].0.clone(), Some(cands[i].1))).collect();
     // 空心头与全音符
     let holes = hollow::page_holes(f);
+    let filled = all.clone();
     for si in 0..f.staves.len() {
-        all.extend(hollow::hollow_heads(f, &holes, &claims, si, from_of(si), scale_of(&tpl)));
+        all.extend(hollow::hollow_heads(f, &holes, &claims, si, from_of(si), scale_of(&tpl), &filled));
     }
+    unpair_stems(&mut all);
     // 环有缺口、内腔漏出去的空心头
     if std::env::var("OMR_NO_OPEN").is_err() {
         for si in 0..f.staves.len() {
@@ -252,7 +305,31 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         gs.extend(graces::raster(f, &solid, &sum, &claims, si, from_of(si), row));
         graces::attach(row, f.staves[si].space(), &gs);
     }
+    if std::env::var_os("OMR_RESIDUAL").is_some() {
+        residual(f, attrs, &solid, &claims, &holes, scale, &mut rows);
+    }
     rows
+}
+
+/// 两声部同音一实一空并排（[`hollow::hollow_heads`] 的 `beside`）：两头的干在同一列上，实心头的干量出来是整列，
+/// 截到空心头那段干之前，不然两头按同一根干并成一个和弦。
+fn unpair_stems(all: &mut [(Head, Option<Stem>)]) {
+    let halves: Vec<(usize, i32, Stem)> = all.iter().filter(|(h, _)| h.kind == HeadKind::Half).filter_map(|(h, st)| Some((h.staff, h.pos, (*st)?))).collect();
+    for (h, st) in all.iter_mut() {
+        let Some(st) = st.as_mut() else { continue };
+        if h.kind != HeadKind::Filled {
+            continue;
+        }
+        for &(si, pos, hs) in &halves {
+            if si == h.staff && pos == h.pos && hs.x == st.x && hs.up != st.up {
+                if st.up {
+                    st.bottom = st.bottom.min(hs.top - 1);
+                } else {
+                    st.top = st.top.max(hs.bottom + 1);
+                }
+            }
+        }
+    }
 }
 
 /// 头与各自的干成和弦（同一根干的头一次成组），再按同干假头规则裁一遍。两种证据共用。
@@ -279,9 +356,25 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
             c.x = c.heads.iter().map(|h| h.x).sum::<f64>() / c.heads.len() as f64;
             resolve::chord_rules(f, ink, c);
         }
+        same_column(&mut row.chords, |si| f.staves[si].space());
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     rows
+}
+
+/// 两声部的干立在同一列、一上一下（上声部的头在左、下声部的头在右，如同音一实一空并排）：是同一拍点，两个和弦的 x 都取干那一列。
+/// 头心相距一个头宽，过了 [`SAME_ONSET`]，不然按 x 排时间线时排成先后两拍。
+fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
+    for i in 0..chords.len() {
+        for j in 0..chords.len() {
+            let (Some(a), Some(b)) = (chords[i].stem, chords[j].stem) else { continue };
+            let sp = sp_of(chords[i].heads[0].staff);
+            if a.up && !b.up && (a.x - b.x).abs() as f64 <= SAME_STEM * sp && a.bottom < b.top && chords[i].x < chords[j].x {
+                chords[i].x = a.x as f64;
+                chords[j].x = a.x as f64;
+            }
+        }
+    }
 }
 
 /// 点原图补认（会话的补音）：在 (x, y)（页内工作坐标）附近找一个头。
@@ -295,7 +388,7 @@ pub fn head_near(f: &PageFrame, attrs: &[RowAttrs], si: usize, x: f64, y: f64) -
     let p0 = st.pos(x, y).round() as i32;
     // 空心头 / 全音符先看（实心模板放宽了门槛，空心头的环也能够上分）：同首轮的空心头检出，取点周围（横向 1.5 格、音级 ±1）最近的
     let holes = hollow::page_holes(f);
-    let near = hollow::hollow_heads(f, &holes, &claims, si, x_from(f, attrs, si), scale_of(&tpl))
+    let near = hollow::hollow_heads(f, &holes, &claims, si, x_from(f, attrs, si), scale_of(&tpl), &[])
         .into_iter()
         .filter(|(h, _)| (h.x - x).abs() <= sp * 1.5 && (h.pos - p0).abs() <= 1)
         .min_by(|a, b| ((a.0.x - x).abs() + (a.0.y - y).abs()).total_cmp(&((b.0.x - x).abs() + (b.0.y - y).abs())));

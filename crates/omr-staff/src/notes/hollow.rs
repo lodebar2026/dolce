@@ -42,6 +42,12 @@ fn whole_min(scale: f64) -> f64 {
 /// 叠着的全音符（三度「8」字、几个摞着）连成的墨块最高（相对线距）。
 const WHOLE_STACK_H: f64 = 3.2;
 
+/// 两声部同音一实一空并排（上声部四分、下声部二分，同一音级错开一个头）：两头中心横向相距的范围（相对线距）。
+/// 两头的干在同一列上一上一下（贴着的两缘），实心头把空心头那一侧的壁撑到顶。
+const BESIDE_DX: (f64, f64) = (0.6, 1.6);
+/// 空心头那段反向的干至少多长（相对线距，自头心量）。
+const BESIDE_STEM: f64 = 2.0;
+
 /// 加线那样的细横线：纵向不比谱线厚多少、横向连着至少这么长（相对线距）。找孔前先抹掉（只在找孔用的副本里），
 /// 不然压在加线上的空心头，孔被加线劈成上下两半。头的环壁与它交叉处纵向墨段长，抹不到，环不断。
 const LEDGER_RUN: f64 = 1.2;
@@ -133,26 +139,34 @@ pub fn page_holes(f: &PageFrame) -> Holes {
 
 /// 孔的一侧的环壁：在包围盒那条边中点两侧各 `half` 像素的那些行（列）上，先从边往里退到孔里（斜椭圆的孔，边上那一格多半还是壁），
 /// 再往外 (dx, dy) 数连着的墨。回 (最厚的壁厚, 壁伸出包围盒最远多少)。`depth`：往里最多退多少；数到 `cap` 为止。
-fn wall(img: &Binary, x: i64, y: i64, dx: i64, dy: i64, half: i64, depth: i64, cap: i64) -> (i64, i64) {
+#[allow(clippy::too_many_arguments)]
+fn wall(img: &Binary, x: i64, y: i64, dx: i64, dy: i64, half: i64, depth: i64, cap: i64, on_line: &dyn Fn(i64) -> bool) -> (i64, i64) {
     let mut best = (0, 0);
+    let mut capped = (0, 0);
     for k in -half..=half {
         let (sx, sy) = (x + k * dy.abs(), y + k * dx.abs());
         let Some(back) = (0..depth).find(|&d| !img.ink(sx - dx * d, sy - dy * d)) else { continue };
         let (hx, hy) = (sx - dx * back, sy - dy * back);
         let t = (0..cap).take_while(|&t| img.ink(hx + dx * (t + 1), hy + dy * (t + 1))).count() as i64;
+        if t >= cap && dy == 0 && on_line(sy) {
+            capped = (capped.0.max(t), capped.1.max(t - back));
+            continue;
+        }
         best = (best.0.max(t), best.1.max(t - back));
     }
-    best
+    if best == (0, 0) { capped } else { best }
 }
 
 /// 一行谱的空心头与全音符（各带找到的干；全音符没有）。`scale`：本页符头比常见的大多少（[`super::head_scale`]），
 /// 孔、外圈、环壁、全音符墨块的尺寸上限照它放大——上限是照常见字体定的，头大的字体整页的孔都会超。
-pub fn hollow_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usize, x_from: f64, scale: f64) -> Vec<(Head, Option<Stem>)> {
-    hollow_heads_traced(f, holes, claims, si, x_from, scale, &mut |_, _| {})
+/// `beside`：已认出的实心头（与干），两声部同音一实一空并排时认空心头用（见 [`BESIDE_DX`]）；不需要时给空。
+pub fn hollow_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usize, x_from: f64, scale: f64, beside: &[(Head, Option<Stem>)]) -> Vec<(Head, Option<Stem>)> {
+    hollow_heads_traced(f, holes, claims, si, x_from, scale, beside, &mut |_, _| {})
 }
 
 /// 同 [`hollow_heads`]，每个落在本行范围里的孔在哪一关被丢（或留下）报给 `trace(孔, 说明)`：排查用。
-pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: usize, x_from: f64, scale: f64, trace: &mut dyn FnMut((i64, i64, i64, i64), String)) -> Vec<(Head, Option<Stem>)> {
+#[allow(clippy::too_many_arguments)]
+pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: usize, x_from: f64, scale: f64, beside: &[(Head, Option<Stem>)], trace: &mut dyn FnMut((i64, i64, i64, i64), String)) -> Vec<(Head, Option<Stem>)> {
     let s = &f.staves[si];
     let sp = s.space();
     let (lo, hi) = band(f, si);
@@ -186,16 +200,47 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 外圈：孔的包围盒加四面的环壁（各面在中点附近几行 / 列上取最厚的）
         let (x, y) = (cx.round() as i64, cy.round() as i64);
         let half = ((0.22 * sp).round() as i64).max(1);
-        let (up, down) = (wall(img, x, hy, 0, -1, half, hh, wall_max), wall(img, x, hy + hh - 1, 0, 1, half, hh, wall_max));
-        let (left, right) = (wall(img, hx, y, -1, 0, half, hw, wall_max), wall(img, hx + hw - 1, y, 1, 0, half, hw, wall_max));
+        let (up, down) = (wall(img, x, hy, 0, -1, half, hh, wall_max, &|_| false), wall(img, x, hy + hh - 1, 0, 1, half, hh, wall_max, &|_| false));
+        // 左右壁：正压着线（谱线、加线所在的整音级）的行撞到上限的不算——压在线上的头，线被干截成短段、没被当加线抹掉，顺着线数到顶；
+        // 别的行都撞顶（旁边真是实心的墨）才按撞顶算。不压线的行撞顶照算：两个实心头叠成三度夹出的楔形白，壁里只有一两行差一点没撞顶
+        let line_px = f.unit.thick.max(1.0);
+        let on_line = |row: i64| {
+            let at = s.pos(cx, row as f64);
+            let r = (at / 2.0).round() * 2.0;
+            (at - r).abs() * sp / 2.0 <= line_px
+        };
+        let (mut left, mut right) = (wall(img, hx, y, -1, 0, half, hw, wall_max, &on_line), wall(img, hx + hw - 1, y, 1, 0, half, hw, wall_max, &on_line));
         if up.1 <= 0 || down.1 <= 0 || left.1 <= 0 || right.1 <= 0 {
             trace(hole, "有一侧没有环壁".into());
             continue;
         }
-        // 左右的壁厚到顶的不是环：那是一个实心头与旁边的竖笔、上下两条谱线围出的空当
+        // 左右的壁厚到顶的不是环：那是一个实心头与旁边的竖笔、上下两条谱线围出的空当。
+        // 只有一侧厚、那一侧贴着同音级的实心头且它的干立在两头之间的，是两声部同音一实一空并排：
+        // 厚的那侧按另一侧的壁量外圈，空心头挂同一列上朝反方向的那段干
+        let mut paired: Option<Stem> = None;
         if left.0 >= wall_max || right.0 >= wall_max {
-            trace(hole, format!("左右的壁太厚（左{} 右{}）：旁边是实心的墨", left.0, right.0));
-            continue;
+            let on_left = left.0 >= wall_max;
+            let partner = (on_left != (right.0 >= wall_max)).then(|| beside_partner(beside, si, pos, cx, on_left, sp)).flatten();
+            let stem = partner.and_then(|st| {
+                let cyi = cy.round() as i64;
+                let reach = (BESIDE_STEM * sp) as i64;
+                // 实心头干朝上，空心头的干就是这一列在头心以下的那段（反之亦然）
+                if st.up { (st.bottom - cyi >= reach).then_some(Stem { x: st.x, top: cyi + 1, bottom: st.bottom, up: false }) } else { (cyi - st.top >= reach).then_some(Stem { x: st.x, top: st.top, bottom: cyi - 1, up: true }) }
+            });
+            match stem {
+                Some(st) => {
+                    if on_left {
+                        left = right;
+                    } else {
+                        right = left;
+                    }
+                    paired = Some(st);
+                }
+                None => {
+                    trace(hole, format!("左右的壁太厚（左{} 右{}）：旁边是实心的墨", left.0, right.0));
+                    continue;
+                }
+            }
         }
         // 上下的壁只算到 `WALL_V` 格：和弦里上下相邻的头共用一道壁，间里的头上下是整条谱线。
         // 正上 / 正下另有一个头那么大的孔（三度叠着的两个空心头）：中间那道壁两家共用，这一侧只算两孔间距的一半
@@ -233,6 +278,11 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             trace(hole, format!("位 {pos} 在谱表外、没有加线"));
             continue;
         }
+        if let Some(st) = paired {
+            trace(hole, format!("二分，位 {pos}，与同音实心头并排，干 {st:?}"));
+            out.push((head, Some(st)));
+            continue;
+        }
         match find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((xl, xr)), &|x| claims.bar_col(si, x)) {
             Some(st) => {
                 trace(hole, format!("二分，位 {pos}，干 {st:?}"));
@@ -253,6 +303,18 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         }
     }
     out
+}
+
+/// 孔心 `cx` 的 `on_left` 一侧贴着的同音级实心头（中心相距在 [`BESIDE_DX`] 内）且它的干立在两头之间：回那根干。
+fn beside_partner(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64, on_left: bool, sp: f64) -> Option<Stem> {
+    beside.iter().find_map(|(b, st)| {
+        let st = (*st)?;
+        let dx = if on_left { cx - b.x } else { b.x - cx };
+        let between = (st.x as f64 - b.x) * (cx - b.x) > 0.0 && (st.x as f64 - cx) * (b.x - cx) > 0.0;
+        // 朝上的干贴头右缘、朝下的贴左缘：实心头在左的干得朝上（在右的朝下），干才是它自己的、立在两头之间。
+        // 实心头在左而干朝下的，那根干是空心头的（左缘朝下），实心头自己没印干，不是这种并排
+        (b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp && between && st.up == on_left).then_some(st)
+    })
 }
 
 /// 孔所在的是不是孤立的一个环（全音符）：孔左右两壁所在墨块的合框不过 [`WHOLE_BLOB`]（孔框贴着壁的那一列在符号墨里可能是白，往外找到壁）；
