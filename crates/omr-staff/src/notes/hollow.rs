@@ -246,10 +246,14 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             trace(hole, format!("原图上的孔占满包围盒（{full:.2}）：是线与竖笔围出的格子"));
             continue;
         }
-        let mut at = s.pos(cx, cy);
-        // 谱表外偏离格点的：按实际量到的加线重算（扫描件加线常比外推的远）
+        let raw = s.pos(cx, cy);
+        // 谱表外的：按实际量到的加线重算（扫描件加线常比外推的远或近）。偏离格点的才改音级；
+        // 量到的加线位置（与外推之差 `shift`）还给下面判左右壁的行压不压线用
+        let measured = super::ledgers::ledger_pos(f, si, hole, raw);
+        let shift = measured.map_or(0.0, |m| m - raw);
+        let mut at = raw;
         if (at - at.round()).abs() > GRID_TOL {
-            at = super::ledgers::ledger_pos(f, si, cx, cy, hw as f64 / 2.0, at).unwrap_or(at);
+            at = measured.unwrap_or(at);
         }
         let pos = at.round() as i32;
         if (at - pos as f64).abs() > GRID_TOL || !(POS_MIN..=POS_MAX).contains(&pos) {
@@ -263,8 +267,9 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 左右壁：正压着线（谱线、加线所在的整音级）的行撞到上限的不算——压在线上的头，线被干截成短段、没被当加线抹掉，顺着线数到顶；
         // 别的行都撞顶（旁边真是实心的墨）才按撞顶算。不压线的行撞顶照算：两个实心头叠成三度夹出的楔形白，壁里只有一两行差一点没撞顶
         let line_px = f.unit.thick.max(1.0);
+        // （谱表外按量到的加线平移：扫描件的加线偏开外推位置一两个像素又印得粗，压线的行就数不全）
         let on_line = |row: i64| {
-            let at = s.pos(cx, row as f64);
+            let at = s.pos(cx, row as f64) + shift;
             let r = (at / 2.0).round() * 2.0;
             (at - r).abs() * sp / 2.0 <= line_px
         };

@@ -41,22 +41,23 @@ pub fn ledger_ok(f: &PageFrame, h: &Head, half_w: f64) -> bool {
 pub const FILLED_HALF_W: f64 = 0.65;
 
 
-/// 谱表外的孔（音级 `at`，孔心 (`x`, `cy`)、孔半宽 `hole_half` 像素）按实际量到的最近一条加线重算音级。
-/// 扫描件上加线离谱表的距离常比按最外一格线距外推的多出零点几格（纸张伸缩、排版时加线另画），
+/// 谱表外的孔（音级 `at`，包围盒 `hole`）按实际量到的最近一条加线重算音级。
+/// 扫描件上加线离谱表的距离常比按最外一格线距外推的多出或少零点几格（纸张伸缩、排版时加线另画），
 /// 孔心按外推算出的音级就偏离格点（两个空心头上下叠着挂在一条加线上时尤甚）。
 /// 头外圈左右伸出的那截加线（离孔心 孔半宽+0.25..0.55 格）上量细横墨的中心行，离推算位置不过 0.4 格才认；
+/// 两侧量不到（扫描件加线短、几乎不伸出头外）时看加线是否横穿孔心（[`through_hole`]）。
 /// 量不到就给 `None`，照原样判。只看离头最近的那条加线：头挂在它上下，音级相对它定。
-pub fn ledger_pos(f: &PageFrame, si: usize, x: f64, cy: f64, hole_half: f64, at: f64) -> Option<f64> {
+pub fn ledger_pos(f: &PageFrame, si: usize, hole: (i64, i64, i64, i64), at: f64) -> Option<f64> {
+    let (x, cy, hole_half) = (hole.0 as f64 + hole.2 as f64 / 2.0, hole.1 as f64 + hole.3 as f64 / 2.0, hole.2 as f64 / 2.0);
     if (-1.0..=9.0).contains(&at) {
         return None;
     }
     let s = &f.staves[si];
     let sp = s.space();
-    // 离头最近的加线：谱表外、在孔心与谱表之间（或正穿过孔心）的那个偶数音级
-    let line = if at > 9.0 { (at / 2.0).floor() as i32 * 2 } else { (at / 2.0).ceil() as i32 * 2 };
-    if !(line >= 10 || line <= -2) {
-        return None;
-    }
+    // 离头最近的加线：谱表外、在孔心与谱表之间（或正穿过孔心）的那个偶数音级。
+    // 孔心落在最外一格谱线与第一条加线之间（-2..-1、9..10）时取第一条加线：加线也会比外推的近，
+    // 挂在第一条加线上的头孔心就算到了谱表那一侧（加线没量到时照原样判，谱表外第一格里的头不受影响）
+    let line = if at > 9.0 { ((at / 2.0).floor() as i32 * 2).max(10) } else { ((at / 2.0).ceil() as i32 * 2).min(-2) };
     let y0 = s.y_of(x, line as f64);
     let max_t = (f.unit.thick * 2.0).ceil() as i64 + 1;
     let tol = (0.4 * sp).round() as i64;
@@ -94,7 +95,7 @@ pub fn ledger_pos(f: &PageFrame, si: usize, x: f64, cy: f64, hole_half: f64, at:
     // 加线是穿过头的一条横线：左右两侧都得量到（各至少两列），且各列中心行差不过一个线宽。
     // 文字、记号的笔画也会在一侧量出几列细横墨（歌词字落在谱表外的加线区）
     if sides.iter().any(|v| v.len() < 2) {
-        return None;
+        return through_hole(f, hole, y0, tol, max_t).map(|ly| line as f64 + (cy - ly) / (sp / 2.0));
     }
     let mut ys: Vec<f64> = sides.concat();
     ys.sort_by(f64::total_cmp);
@@ -103,4 +104,38 @@ pub fn ledger_pos(f: &PageFrame, si: usize, x: f64, cy: f64, hole_half: f64, at:
     }
     let ly = ys[ys.len() / 2];
     Some(line as f64 + (cy - ly) / (sp / 2.0))
+}
+
+/// 加线横穿孔心：孔（找孔的墨层抹掉了细横线）中间一半的列上，原图在孔的包围盒里各有一段细墨、上下都是白，
+/// 离推算位置 `y0` 不过 `tol`，过半的列量到且中心行差不过一个线宽，给中心行。
+/// 挂在第一条加线上的全音符：扫描件加线短，只在头外露出一两个像素，可它穿过孔的那一截总在
+fn through_hole(f: &PageFrame, (hx, hy, hw, hh): (i64, i64, i64, i64), y0: f64, tol: i64, max_t: i64) -> Option<f64> {
+    let cols: Vec<i64> = (hx + hw / 4..=hx + hw - 1 - hw / 4).collect();
+    let mut ys = Vec::new();
+    for &px in &cols {
+        let mut runs: Vec<(i64, i64)> = Vec::new();
+        let mut py = hy + 1;
+        while py < hy + hh - 1 {
+            if !f.bin.ink(px, py) {
+                py += 1;
+                continue;
+            }
+            let u = py;
+            while py < hy + hh - 1 && f.bin.ink(px, py) {
+                py += 1;
+            }
+            runs.push((u, py - 1));
+        }
+        if let [(u, e)] = runs[..] {
+            let c = (u + e) as f64 / 2.0;
+            if e - u < max_t && !f.bin.ink(px, u - 1) && !f.bin.ink(px, e + 1) && (c - y0).abs() <= tol as f64 {
+                ys.push(c);
+            }
+        }
+    }
+    if ys.len() * 2 < cols.len() || ys.is_empty() {
+        return None;
+    }
+    ys.sort_by(f64::total_cmp);
+    (ys[ys.len() - 1] - ys[0] <= f.unit.thick.max(2.0)).then(|| ys[ys.len() / 2])
 }
