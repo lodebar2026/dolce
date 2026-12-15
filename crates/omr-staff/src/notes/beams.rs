@@ -212,8 +212,12 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         c.beam = group[k];
         if full[k].is_empty() {
             // 没有符杠：右侧的厚墨段是符尾；PROBE 处变细漏掉时再贴近干根部探一次，并确认外侧仍有实墨
-            let mut n = right[k].1.len();
-            if n == 0 {
+            // 符尾只往干右边伸；左侧探列同一高度也有墨的是横穿干端的一笔（干端插进歌词行碰着字的横画，欢然颂主「圣」），
+            // 不算符尾。左侧只看有没有墨、不要求厚墨段：字的横画在干左边常连着竖笔，墨段长得过不了厚度上限
+            let tol = (PATH_TOL * sp).round() as i64;
+            let crossed = |y: f64| (-tol..=tol).any(|dy| ink.at(left[k].0, y.round() as i64 + dy) == INK);
+            let mut n = right[k].1.iter().filter(|&&y| !crossed(y)).count();
+            if n == 0 && right[k].1.is_empty() {
                 let d_near = (FLAG_PROBE * sp).round().max(2.0) as i64;
                 let x_far = right[k].0;
                 let tol = (0.3 * sp).round() as i64;

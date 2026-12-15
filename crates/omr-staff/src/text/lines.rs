@@ -392,9 +392,15 @@ fn block_lines(f: &PageFrame, src: &SourceImage, cx: &mut Ctx, cand: &[(&Blob, f
         // 只剩附点凑数时会把同带挂长干的加线音当假符头摘掉（向主唱新歌）；字母 x 高、汉字偏旁都在四成以上
         let plain = mem.iter().filter(|b| body(b) && b.rect.w.max(b.rect.h) >= char_h * PLAIN_MIN && !cx.maybe.contains_key(&(b.id as i32))).count();
         if plain >= TEXT_ROW {
+            // 头心落在行外的块不是字：字读成的假头（「口」「日」的框）头心在字的中部、总在行内；头在行上下、只有干伸进歌词行的
+            // 是挂干的音符（谱表下方加线音的长干插进紧贴的歌词行，晨曦破晓），不摘头。
+            // 块仍留在行里送检：干常碰着字，把块剔出行连字一起抹掉（欢然颂主丢「圣」「恩」）
+            let inside = |h: &FalseHead| (ra..=rz).contains(&(h.y - off(h.x)));
             for b in &mem {
                 if let Some(h) = cx.maybe.get(&(b.id as i32)) {
-                    cx.false_heads.extend(h.iter().copied());
+                    if h.iter().any(|x| inside(x)) {
+                        cx.false_heads.extend(h.iter().copied());
+                    }
                 }
             }
         } else {
