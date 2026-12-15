@@ -26,6 +26,12 @@ const OUTER_W: (f64, f64) = (0.95, 2.2);
 /// 环壁最厚（相对线距）：全音符两侧的壁有半格多，实心头有一格多。
 const WALL_MAX: f64 = 0.8;
 const WALL_V: f64 = 0.3;
+/// 空心头的孔宽至少是高的这么多倍（斜放的椭圆）。只用在借旁边的墨推外圈的两处（二度错开、上下壁对称重量）：
+/// 那里一侧的壁不可靠，琶音波线与和弦之间的竖长空当、谱号卷里近方的孔会混进来，孔形是剩下的凭据
+const FLAT: f64 = 1.2;
+/// 二度错开并排的空心头自成一个声部，干是单头的干（三格半上下，连杠也长不了多少），最长这么多格。
+/// 琶音波线贴着实心和弦时，波线与和弦之间的间也是一侧薄一侧厚，波线本身被当成干，一量十几二十格
+const SECOND_STEM: f64 = 7.0;
 /// 原图上的孔占包围盒的比例过这个数的是方格子。
 const BOX_FULL: f64 = 0.88;
 /// 全音符：外圈至少这么宽、所在墨块不超过这么大（相对线距）。
@@ -191,7 +197,11 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             trace(hole, format!("原图上的孔占满包围盒（{full:.2}）：是线与竖笔围出的格子"));
             continue;
         }
-        let at = s.pos(cx, cy);
+        let mut at = s.pos(cx, cy);
+        // 谱表外偏离格点的：按实际量到的加线重算（扫描件加线常比外推的远）
+        if (at - at.round()).abs() > GRID_TOL {
+            at = super::ledgers::ledger_pos(f, si, cx, cy, hw as f64 / 2.0, at).unwrap_or(at);
+        }
         let pos = at.round() as i32;
         if (at - pos as f64).abs() > GRID_TOL || !(POS_MIN..=POS_MAX).contains(&pos) {
             trace(hole, format!("孔心音级 {at:.2} 不在格点上（图{which}）"));
@@ -218,6 +228,31 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 只有一侧厚、那一侧贴着同音级的实心头且它的干立在两头之间的，是两声部同音一实一空并排：
         // 厚的那侧按另一侧的壁量外圈，空心头挂同一列上朝反方向的那段干
         let mut paired: Option<Stem> = None;
+        // 两声部二度错开（下声部实心头在左、上声部空心头在右，或反过来）：厚的一侧贴着的是差一个音级的实心头，
+        // 按另一侧的壁量外圈，干照常找（得找到，不走全音符）。孔得横着扁（[`FLAT`]）：空心头的孔是斜放的椭圆，
+        // 琶音波线与实心和弦之间夹出的竖长空当也是一侧薄一侧厚、旁边有差一级的实心头
+        let flat = hw as f64 >= FLAT * hh as f64;
+        let mut second = false;
+        if (left.0 >= wall_max) != (right.0 >= wall_max) {
+            let on_left = left.0 >= wall_max;
+            // 薄的那侧得是弯的环壁：壁里有一列竖着贯通孔高、上下各穿出半格的，是小节线、别的干（或琶音波线）
+            // 与实心头夹出的空当——空心头的壁最多往一头接一根干，不会两头都穿出去
+            let reach = (0.5 * sp).round() as i64;
+            let cols = if on_left { (hx + hw)..(hx + hw + right.1) } else { (hx - left.1)..hx };
+            let through = cols.into_iter().any(|c| {
+                let span = (hy - reach)..(hy + hh + reach);
+                let n = hh + 2 * reach;
+                span.filter(|&r| img.ink(c, r)).count() as i64 * 10 >= n * 9
+            });
+            if flat && !through && beside_second(beside, si, pos, cx, on_left, sp) {
+                if on_left {
+                    left = right;
+                } else {
+                    right = left;
+                }
+                second = true;
+            }
+        }
         if left.0 >= wall_max || right.0 >= wall_max {
             let on_left = left.0 >= wall_max;
             let partner = (on_left != (right.0 >= wall_max)).then(|| beside_partner(beside, si, pos, cx, on_left, sp)).flatten();
@@ -258,9 +293,14 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 .min()
                 .map(|g| (g + 1) / 2)
         };
-        let up_v = up.1.min(wall_v).min(shared(false).unwrap_or(i64::MAX));
-        let down_v = down.1.min(wall_v).min(shared(true).unwrap_or(i64::MAX));
-        let outer_h = (hh + up_v + down_v) as f64 / sp;
+        let (up_v, down_v) = (up.1.min(wall_v).min(shared(false).unwrap_or(i64::MAX)), down.1.min(wall_v).min(shared(true).unwrap_or(i64::MAX)));
+        let mut outer_h = (hh + up_v + down_v) as f64 / sp;
+        // 超高、一侧的壁数到上限而另一侧是薄壁：那一侧贴着别的墨（二度贴着的另一声部实心头），环本是上下对称的，按薄的一侧重量。
+        // 只在超高时重量：不超高的照原样（试过一律按薄的一侧算，间里的头上沿并在谱线里、量成厚壁，外圈矮过下限，丢头）。
+        // 孔得横着扁（[`FLAT`]）：谱号卷里夹出的近方的孔也是一侧挨着谱线变厚
+        if outer_h > OUTER_H.1 * scale && flat && up_v.max(down_v) >= wall_v && up_v.min(down_v) < wall_v {
+            outer_h = (hh + 2 * up_v.min(down_v)) as f64 / sp;
+        }
         let (xl, xr) = (hx - left.1, hx + hw - 1 + right.1);
         // 原图上小节线（已被框架层认下）与旁边的竖笔 / 琶音线在谱线间夹出的空当不是空心头
         if which == 1 && ((xl..hx).any(|x| claims.bar_col(si, x)) || (hx + hw..=xr).any(|x| claims.bar_col(si, x))) {
@@ -284,10 +324,14 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             continue;
         }
         match find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((xl, xr)), &|x| claims.bar_col(si, x)) {
+            Some(st) if second && (st.bottom - st.top) as f64 > SECOND_STEM * sp => {
+                trace(hole, format!("位 {pos} 与二度错开的实心头相贴，干长 {:.1} 格不像单个声部的干", (st.bottom - st.top) as f64 / sp))
+            }
             Some(st) => {
                 trace(hole, format!("二分，位 {pos}，干 {st:?}"));
                 out.push((head, Some(st)))
             }
+            None if second => trace(hole, format!("位 {pos} 与二度错开的实心头相贴，没有干")),
             None => {
                 // 全音符：够宽、所在墨块就是孤立的一个环
                 let (alone, union) = isolated_ring(f, si, holes, hole, y, (left.1, right.1), half, scale, sp);
@@ -314,6 +358,14 @@ fn beside_partner(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64,
         // 朝上的干贴头右缘、朝下的贴左缘：实心头在左的干得朝上（在右的朝下），干才是它自己的、立在两头之间。
         // 实心头在左而干朝下的，那根干是空心头的（左缘朝下），实心头自己没印干，不是这种并排
         (b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp && between && st.up == on_left).then_some(st)
+    })
+}
+
+/// 孔心 `cx` 的 `on_left` 一侧贴着差一个音级的实心头（中心横向相距在 [`BESIDE_DX`] 内）：两声部二度错开并排。
+fn beside_second(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64, on_left: bool, sp: f64) -> bool {
+    beside.iter().any(|(b, _)| {
+        let dx = if on_left { cx - b.x } else { b.x - cx };
+        b.staff == si && b.kind == HeadKind::Filled && (b.pos - pos).abs() == 1 && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp
     })
 }
 
