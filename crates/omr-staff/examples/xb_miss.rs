@@ -1,8 +1,14 @@
 //! 排查：GT 有、识别漏掉的音（判分「补音」）卡在哪一关。按系统与小节线定小节的横向范围、按谱号算音级，
 //! 看那里的空心孔（二分 / 全音符）或实心种子（四分及更短）在哪一关被丢，或已认出而后面丢了，全集汇总。
 //!
-//! 用法：`xb_miss xinbian 漏音表.tsv [曲名子串]`；漏音表每行 `曲名\t声部(1起)\t小节(1起)\t音名八度(G4)\t时值(二分/四分…)`。
+//! 用法：`xb_miss xinbian 漏音表.tsv [曲名子串]`；漏音表每行 `曲名\t声部(1起)\t小节(1起)\t音名八度(G4)\t时值(二分/四分…)`，
+//! 可再跟三列 `\t前拍点编号\t后拍点编号\t同`（判分 `solo-ops --list=补音` 行尾的 ` @前|后|同`：补音落在识别侧哪两个拍点之间，
+//! 编号是那一拍点各音的识别 `<note id>` 数字，逗号分隔；「同」= 补在已配上的那一拍点里，即与它同时）。
+//!
+//! 有编号就**按拍位定位**：页与谱行取编号所在处，横向范围取前后两拍点之间（同时的取那一拍点左右各一格）——
+//! 不数小节，也不把整小节同音级的别的音当成「已认出」。没有编号（整行补 / 行首行尾都没拍点）才退回按小节：
 //! 声部 n 取每个系统里第 n 行谱（新编赞美诗：1 高音谱表、2 低音谱表）；小节号按系统次序、各系统小节线累计数（弱起小节算第 1 小节）。
+//! 编号按识别产物逐页续发（[`numbered_notes`]：页内谱行自上而下、行内按 x），这里逐页认、累计前几页的头与休止数折成全曲号。
 #[path = "common/mod.rs"]
 mod common;
 use common::*;
@@ -12,13 +18,18 @@ use dolce_omr_staff::notes::hollow::{hollow_heads_traced, page_holes};
 use dolce_omr_staff::notes::ledgers::ledger_ok;
 use dolce_omr_staff::notes::stems::find_stem;
 use dolce_omr_staff::page::recognize_page;
-use std::collections::BTreeMap;
+use dolce_omr_staff::song::numbered_notes;
+use std::collections::{BTreeMap, HashMap};
 
 struct Miss {
     part: usize,
     m: usize,
     pitch: Pitch,
     hollow: bool,
+    /// 前后拍点的识别编号（全曲号）；`same`：与那一拍点同时。
+    prev: Vec<u32>,
+    next: Vec<u32>,
+    same: bool,
 }
 
 fn main() {
@@ -27,6 +38,7 @@ fn main() {
     let table = std::fs::read_to_string(&a[2]).unwrap();
     let only = a.get(3).cloned().unwrap_or_default();
     let verbose = std::env::var("OMR_V").is_ok();
+    let ids = |c: Option<&&str>| -> Vec<u32> { c.map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default() };
     let mut by_song: BTreeMap<String, Vec<Miss>> = BTreeMap::new();
     for l in table.lines() {
         let c: Vec<&str> = l.split('\t').collect();
@@ -41,11 +53,16 @@ fn main() {
             m: c[2].parse().unwrap_or(1),
             pitch: Pitch { step, octave, alter: 0 },
             hollow: c[4].contains("二分") || c[4].contains('全'),
+            prev: ids(c.get(5)),
+            next: ids(c.get(6)),
+            same: c.get(7).is_some_and(|s| *s == "同"),
         });
     }
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     // 曲 → 已累计的小节数（跨页接着数）
     let mut offset: BTreeMap<String, usize> = BTreeMap::new();
+    // 曲 → 前几页已发的音符号数（头 + 休止）
+    let mut rid_base: BTreeMap<String, u32> = BTreeMap::new();
     for_sources(&corpus, &only, |key, _pn, _snap, src| {
         let Some(misses) = by_song.get(key) else { return };
         let Some(page) = recognize_page(src, None) else { return };
@@ -79,11 +96,62 @@ fn main() {
             }
         }
         offset.insert(key.to_string(), n);
+        // 这一页各识别编号（全曲号）→ (谱行, x)
+        let rbase = *rid_base.get(key).unwrap_or(&0);
+        let mut at: HashMap<u32, (usize, f64)> = HashMap::new();
+        for (i, row) in numbered_notes(std::slice::from_ref(&page))[0].iter().enumerate() {
+            for c in &row.chords {
+                for h in &c.heads {
+                    if let Some(r) = h.rid {
+                        at.insert(rbase + r.n, (i, h.x));
+                    }
+                }
+            }
+            for r in &row.rests {
+                if let Some(id) = r.rid {
+                    at.insert(rbase + id.n, (i, r.x));
+                }
+            }
+        }
+        rid_base.insert(key.to_string(), rbase + page.notes.iter().map(|r| r.chords.iter().map(|c| c.heads.len()).sum::<usize>() + r.rests.len()).sum::<usize>() as u32);
         for ms in misses {
-            let Some(&(_, k, x0, x1)) = measures.iter().find(|q| q.0 == ms.m) else { continue };
-            let Some(&si) = systems[k].staves.get(ms.part - 1) else {
-                *tally.entry("没有这一行谱".into()).or_default() += 1;
-                continue;
+            // 一拍点的 (谱行, 最左 x, 最右 x)：取这一页上找得到的那些音（同一拍点跨两行谱的取多数那行）
+            let slice = |v: &[u32]| -> Option<(usize, f64, f64)> {
+                let hits: Vec<(usize, f64)> = v.iter().filter_map(|id| at.get(id).copied()).collect();
+                let row = hits.iter().map(|h| h.0).max_by_key(|&r| hits.iter().filter(|h| h.0 == r).count())?;
+                let xs = hits.iter().filter(|h| h.0 == row).map(|h| h.1);
+                Some((row, xs.clone().fold(f64::MAX, f64::min), xs.fold(f64::MIN, f64::max)))
+            };
+            let located = !ms.prev.is_empty() || !ms.next.is_empty();
+            let (si, x0, x1) = if located {
+                // 编号不在这一页：这一条归别的页
+                let (p, q) = (slice(&ms.prev), slice(&ms.next));
+                let anchor = if ms.prev.is_empty() { q } else { p };
+                let Some((si, ..)) = anchor else { continue };
+                let s = &page.layout.staves[si];
+                let sp = s.space();
+                if ms.same {
+                    let (_, l, r) = anchor.unwrap();
+                    (si, l - sp, r + sp)
+                } else {
+                    // 前拍点之后、后拍点之前（另一端换了行 / 页就到行首 / 行尾）；拍点本身的头各让 0.3 格
+                    let left = match p {
+                        Some((r, _, x)) if r == si => x + 0.3 * sp,
+                        _ => page.attrs[si].lead_end.max(s.left),
+                    };
+                    let right = match q {
+                        Some((r, x, _)) if r == si => x - 0.3 * sp,
+                        _ => s.right,
+                    };
+                    (si, left, right.max(left))
+                }
+            } else {
+                let Some(&(_, k, x0, x1)) = measures.iter().find(|q| q.0 == ms.m) else { continue };
+                let Some(&si) = systems[k].staves.get(ms.part - 1) else {
+                    *tally.entry("没有这一行谱".into()).or_default() += 1;
+                    continue;
+                };
+                (si, x0, x1)
             };
             let s = &page.layout.staves[si];
             let sp = s.space();
@@ -144,9 +212,15 @@ fn main() {
                     }
                 }
             };
-            let kind = if ms.hollow { "空心" } else { "实心" };
+            let kind = match (ms.hollow, located) {
+                (true, true) => "空心",
+                (false, true) => "实心",
+                // 没有编号、按小节定的（整行补 / 前后没拍点）另记
+                (true, false) => "〔按小节〕空心",
+                (false, false) => "〔按小节〕实心",
+            };
             if verbose {
-                println!("{key} P{} m{} {}{} {kind}：{why}（x {x0:.0}–{x1:.0}，行 {si}，位 {pos}）", ms.part, ms.m, ms.pitch.step_name(), ms.pitch.octave);
+                println!("{key} P{} m{} {}{} {kind}：{why}（x {x0:.0}–{x1:.0}，行 {si}，位 {pos}{}）", ms.part, ms.m, ms.pitch.step_name(), ms.pitch.octave, if ms.same { "，同时" } else { "" });
             }
             *tally.entry(format!("{kind} {why}")).or_default() += 1;
         }
