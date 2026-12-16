@@ -92,9 +92,9 @@ pub struct Chord {
     /// 用户钉住的（时值、音高照钉的；满拍裁决不再动它，见 `song::Constraints`）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
-    /// 挂在前面的倚音，自左而右；每个倚音是一根干上的几个头（谱位；倚音和弦不止一个）。混排页取自简谱行，`mixed::fuse::attach_graces`。
+    /// 挂在前面的倚音，自左而右；每个倚音是一根干上的几个头（谱位与前面印的临时记号；倚音和弦不止一个）。混排页取自简谱行，`mixed::fuse::attach_graces`。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub graces: Vec<Vec<i32>>,
+    pub graces: Vec<Vec<(i32, Option<i8>)>>,
 }
 
 fn is_zero(n: &u32) -> bool {

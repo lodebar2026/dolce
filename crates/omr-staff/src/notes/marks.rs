@@ -12,7 +12,7 @@ use crate::attrs::units::{merged, single, units_in};
 use crate::page::PageFrame;
 
 /// 记号指的音级与头的音级最多差这么多（半格为 1）。
-const ACC_POS_TOL: f64 = 0.8;
+pub(crate) const ACC_POS_TOL: f64 = 0.8;
 /// 记号右缘到头左缘（头心往左 `HEAD_HALF` 格）的空隙范围（相对线距）：和弦的几个记号错开排，远的隔着两三格。
 const ACC_GAP: (f64, f64) = (-0.4, 3.0);
 const HEAD_HALF: f64 = 0.6;
@@ -64,6 +64,8 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
     cands.extend(units_in(f, s, x_from, s.right, POS_MIN as f64, POS_MAX as f64).into_iter().filter(|u| u.ids.len() > 1));
     // 已经认成记号的墨块不再进后面的候选
     let mut used: Vec<i32> = Vec::new();
+    let mut placed: Vec<(usize, dolce_omr_core::image::Rect)> = Vec::new();
+    let mut loose: Vec<(dolce_omr_core::image::Rect, f64, Acc, Vec<i32>)> = Vec::new();
     for u in cands {
         let r = u.rect;
         if u.ids.iter().any(|i| used.contains(i)) {
@@ -74,10 +76,26 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
             continue;
         }
         let Some(kind) = acc_kind(f, &u, sp) else { continue };
-        if attach_acc(row, r, acc_pos(&u, kind), kind, sp) {
-            used.extend(u.ids.iter().copied());
+        match attach_acc(row, r, acc_pos(&u, kind), kind, sp) {
+            Some(ci) => {
+                used.extend(u.ids.iter().copied());
+                placed.push((ci, r));
+            }
+            None => loose.push((r, acc_pos(&u, kind), kind, u.ids.clone())),
         }
     }
+    // 挂不上头的再按记号列挂（同一块墨既单拿又并进单元的只留一份）
+    let mut seen: Vec<i32> = used.clone();
+    let loose: Vec<_> = loose
+        .into_iter()
+        .filter(|l| {
+            let fresh = !l.3.iter().any(|i| seen.contains(i));
+            seen.extend(l.3.iter().copied());
+            fresh
+        })
+        .map(|l| (l.0, l.1, l.2))
+        .collect();
+    attach_acc_stacked(row, &mut placed, loose, sp);
     // 附点
     let dots = f.blobs.iter().filter_map(|b| {
         let (w, h) = (b.rect.w / sp, b.rect.h / sp);
@@ -93,8 +111,8 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
     attach_dots(&f.layout, si, row, dots);
 }
 
-/// 一个临时记号（外框 `r`、指着的音级 `pos`）挂到它右边紧挨着、音级对得上的头。两种证据共用；挂上了回 true。
-pub fn attach_acc(row: &mut RowNotes, r: dolce_omr_core::image::Rect, pos: f64, kind: Acc, sp: f64) -> bool {
+/// 一个临时记号（外框 `r`、指着的音级 `pos`）挂到它右边紧挨着、音级对得上的头。两种证据共用；挂上了回那个和弦的下标。
+pub fn attach_acc(row: &mut RowNotes, r: dolce_omr_core::image::Rect, pos: f64, kind: Acc, sp: f64) -> Option<usize> {
     let mut best: Option<(f64, usize, usize)> = None;
     for (ci, c) in row.chords.iter().enumerate() {
         for (hi, h) in c.heads.iter().enumerate() {
@@ -107,16 +125,51 @@ pub fn attach_acc(row: &mut RowNotes, r: dolce_omr_core::image::Rect, pos: f64, 
             }
         }
     }
-    let Some((_, ci, hi)) = best else { return false };
+    let (_, ci, hi) = best?;
     let h = &mut row.chords[ci].heads[hi];
     if h.acc.is_none() {
-        h.acc = Some(match kind {
-            Acc::Sharp => 1,
-            Acc::Flat => -1,
-            Acc::Natural => 0,
-        });
+        h.acc = Some(kind.alter());
     }
-    true
+    Some(ci)
+}
+
+/// 和弦里错开排的几列记号，外列右缘到里一列左缘的空隙范围（相对线距；相邻两列常左右交叠一点）。
+const STACK_GAP: (f64, f64) = (-0.6, 1.0);
+/// 往外接记号列的前提：这个和弦最里一列记号（右缘最靠右的）到头的空隙不超过这么多格。错开排的记号最里一列总贴着头；
+/// 行首、行中调号里的降号偶尔被当临时记号挂到两三格外的头上，不设这一条就会顺着它把整串调号接成一列列记号。
+const STACK_INNER_MAX: f64 = 1.0;
+
+/// 挂不上头的临时记号（外框、指着的音级、种类）再按**记号列**挂：和弦的记号多了错开排成三四列，最外一列离头超出 [`ACC_GAP`]，
+/// 但它右边紧贴着（[`STACK_GAP`]）这个和弦已挂上的记号块左缘，音级又对得上这个和弦里还没带记号的头，就是它的。
+/// 最里一列要贴着头（[`STACK_INNER_MAX`]）。一列挂上了记号块就往左长，再看更外一列，直到挂不动。`placed` 是已挂上的记号（和弦下标、外框），挂上的也记进去；交回挂不上的。两种证据共用。
+pub fn attach_acc_stacked(row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr_core::image::Rect)>, loose: Vec<(dolce_omr_core::image::Rect, f64, Acc)>, sp: f64) -> Vec<(dolce_omr_core::image::Rect, f64, Acc)> {
+    let mut left = loose;
+    loop {
+        let mut hit: Option<(usize, usize, usize, f64)> = None;
+        for (li, &(r, pos, _)) in left.iter().enumerate() {
+            for (ci, c) in row.chords.iter().enumerate() {
+                let Some(edge) = placed.iter().filter(|p| p.0 == ci).map(|p| p.1.x).reduce(f64::min) else { continue };
+                let inner = placed.iter().filter(|p| p.0 == ci).map(|p| p.1.right()).fold(f64::MIN, f64::max);
+                let head_left = c.heads.iter().map(|h| h.x).fold(f64::MAX, f64::min) - HEAD_HALF * sp;
+                if (head_left - inner) / sp > STACK_INNER_MAX {
+                    continue;
+                }
+                let gap = (edge - r.right()) / sp;
+                if r.cx() >= edge || gap < STACK_GAP.0 || gap > STACK_GAP.1 {
+                    continue;
+                }
+                for (hi, h) in c.heads.iter().enumerate() {
+                    if h.acc.is_none() && (h.pos as f64 - pos).abs() <= ACC_POS_TOL && hit.is_none_or(|b| gap < b.3) {
+                        hit = Some((li, ci, hi, gap));
+                    }
+                }
+            }
+        }
+        let Some((li, ci, hi, _)) = hit else { return left };
+        let (r, _, kind) = left.remove(li);
+        row.chords[ci].heads[hi].acc = Some(kind.alter());
+        placed.push((ci, r));
+    }
 }
 
 /// 附点（各点的中心）挂到和弦与休止上：点落在间里——头在线上时点在上面（偶尔下面）那个间，头在间里时点与头同高；

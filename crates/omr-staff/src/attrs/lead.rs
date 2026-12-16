@@ -33,6 +33,17 @@ pub enum Acc {
     Natural,
 }
 
+impl Acc {
+    /// 升 1 / 降 −1 / 还原 0。
+    pub fn alter(self) -> i8 {
+        match self {
+            Acc::Sharp => 1,
+            Acc::Flat => -1,
+            Acc::Natural => 0,
+        }
+    }
+}
+
 /// 单元像不像一个升降还原号（按尺寸）。
 pub fn acc_sized(u: &Unit, sp: f64) -> bool {
     let (w, h) = (u.w(sp), u.h(sp));

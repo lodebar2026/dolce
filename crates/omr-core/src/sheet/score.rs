@@ -250,6 +250,9 @@ pub struct Event {
     /// 谱面上明印的临时记号（哪个音、升 1 / 降 −1 / 还原 0），写成 `<accidental>`。
     #[serde(default)]
     pub shown: Vec<(Pitch, i8)>,
+    /// 倚音上明印的临时记号（同 `shown`，各倚音合一张）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grace_shown: Vec<(Pitch, i8)>,
     /// 印成叉形头（×）的音，写成 `<notehead>x</notehead>`。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cross: Vec<Pitch>,
@@ -272,7 +275,7 @@ pub struct Event {
 
 impl Event {
     pub fn new(pitches: Vec<Pitch>, ntype: NoteType, dots: u8, stem_up: Option<bool>) -> Self {
-        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), frets: Vec::new(), beam: 0 }
+        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), grace_shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), frets: Vec::new(), beam: 0 }
     }
 
     /// 这个音（休止为 None）的识别出处。

@@ -10,7 +10,7 @@ use crate::attrs::lead::{Acc, KEY_GAP, KEY_GAP_FIRST, KEY_POS_TOL};
 use crate::attrs::{Change, RowAttrs};
 use crate::notes::artics::{art_reach, attach_art, attach_fermata, attach_tremolo};
 use crate::notes::heads::{Head, HeadKind, POS_MAX, POS_MIN};
-use crate::notes::marks::{attach_acc, attach_dots};
+use crate::notes::marks::{attach_acc, attach_acc_stacked, attach_dots};
 use crate::notes::resolve::Claims;
 use crate::notes::rests::Rest;
 use crate::notes::stems::{find_stem, Stem};
@@ -456,15 +456,24 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
             crate::notes::resolve::resolve_mixed_kinds(c);
         }
     }
-    // 临时记号（调号与行中调号串用掉的不算：它们在行首区之内或紧跟小节线，右边挂不上头）、附点、奏法
+    // 临时记号（调号与行中调号串用掉的不算：它们在行首区之内或紧跟小节线，右边挂不上头）、附点、奏法；
+    // 挂不上主音的临时记号留着，认出倚音后再挂倚音头
+    let mut loose: Vec<(usize, dolce_omr_core::image::Rect, f64, Acc)> = Vec::new();
     for (si, row) in rows.iter_mut().enumerate() {
         let st = &f.staves[si];
         let sp = st.space();
         let from = attrs.get(si).map_or(st.left, |a| a.lead_end);
+        let mut placed: Vec<(usize, dolce_omr_core::image::Rect)> = Vec::new();
+        let mut row_loose: Vec<(dolce_omr_core::image::Rect, f64, Acc)> = Vec::new();
         for s in syms.iter().filter(|s| s.cx() > from) {
             if let Some(kind) = acc_of(s.name) {
                 if staff_of(f, s, POS_MIN as f64, POS_MAX as f64) == Some(si) {
-                    let ok = attach_acc(row, s.rect, acc_pos(f, si, s, kind), kind, sp);
+                    let got = attach_acc(row, s.rect, acc_pos(f, si, s, kind), kind, sp);
+                    let ok = got.is_some();
+                    match got {
+                        Some(ci) => placed.push((ci, s.rect)),
+                        None => row_loose.push((s.rect, acc_pos(f, si, s, kind), kind)),
+                    }
                     if std::env::var("OMR_VEC_DEBUG").is_ok() {
                         eprintln!("记号 {} 行{si} x{:.0} y{:.0} 位{:.1} 挂{ok}", s.name, s.cx(), s.cy(), acc_pos(f, si, s, kind));
                     }
@@ -475,6 +484,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
                 }
             }
         }
+        loose.extend(attach_acc_stacked(row, &mut placed, row_loose, sp).into_iter().map(|(r, pos, kind)| (si, r, pos, kind)));
         let dots = syms.iter().filter(|s| s.name == "augmentationDot" && s.cx() > from && staff_of(f, s, POS_MIN as f64, POS_MAX as f64) == Some(si)).map(|s| (s.cx(), s.cy()));
         attach_dots(f, si, row, dots);
         for s in syms.iter().filter(|s| s.cx() > from && staff_of(f, s, -12.0, 20.0) == Some(si)) {
@@ -534,7 +544,8 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     for (si, row) in rows.iter_mut().enumerate() {
         let mut found: Vec<crate::notes::tuplets::TupletCand> = Vec::new();
         for r in threes.iter().filter(|r| staff_of_point(f, r.cx(), r.y + r.h / 2.0) == Some(si)) {
-            if let Some(w) = crate::notes::tuplets::group_at(f, si, row, *r) {
+            let g = crate::notes::tuplets::group_at(f, si, row, *r, bracket_span(ink.vp, *r));
+            if let Some(w) = g {
                 if !found.iter().any(|t| t.chords.iter().any(|i| w.contains(i))) {
                     found.push(crate::notes::tuplets::TupletCand { chords: w, actual: 3, normal: 2 });
                 }
@@ -548,7 +559,11 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     for (si, row) in rows.iter_mut().enumerate() {
         let hs: Vec<(f64, i32)> = grace_heads.iter().filter(|g| g.0 == si).map(|g| (g.1, g.2)).collect();
         let sp = f.staves[si].space();
-        crate::notes::graces::attach(row, sp, &crate::notes::graces::group_by_x(sp, &hs));
+        let mut gs = crate::notes::graces::group_by_x(sp, &hs);
+        for &(_, r, pos, kind) in loose.iter().filter(|l| l.0 == si) {
+            crate::notes::graces::attach_acc(&mut gs, r, pos, kind.alter(), sp);
+        }
+        crate::notes::graces::attach(row, sp, &gs);
     }
     for (si, row) in rows.iter_mut().enumerate() {
         row.blank = blank_bars(f, ink.vp, si, attrs.get(si).map_or(f.staves[si].left, |a| a.lead_end));
@@ -788,6 +803,25 @@ fn vp_threes(vp: &dolce_omr_core::source::vector::VecPage) -> Vec<dolce_omr_core
         })
         .map(|i| vp.rect_of(&cs[i].bbox))
         .collect()
+}
+
+/// 连音数字 `r` 两边的括线：数字竖向范围里、左右各一段横线，靠数字那端离数字不过一个数字宽。
+/// 两边都有才算，回左段左端与右段右端；括线两头往下（上）折的短竖钩不看。
+fn bracket_span(vp: &dolce_omr_core::source::vector::VecPage, r: dolce_omr_core::image::Rect) -> Option<(f64, f64)> {
+    let gap = r.w.max(r.h * 0.5);
+    let hs: Vec<(f64, f64)> = vp
+        .lines
+        .iter()
+        .filter(|l| l.is_h() && l.w < r.h * 0.3)
+        .filter(|l| {
+            let y = (l.a.1 + l.b.1) / 2.0;
+            y >= r.y && y <= r.bottom()
+        })
+        .map(|l| (l.a.0.min(l.b.0), l.a.0.max(l.b.0)))
+        .collect();
+    let left = hs.iter().filter(|s| s.1 <= r.x + 1.0 && r.x - s.1 <= gap).map(|s| s.0).min_by(f64::total_cmp)?;
+    let right = hs.iter().filter(|s| s.0 >= r.right() - 1.0 && s.0 - r.right() <= gap).map(|s| s.1).max_by(f64::total_cmp)?;
+    Some((left, right))
 }
 
 /// 点归哪一行谱（音级位置 −12 ~ 20 里离中线最近的）。

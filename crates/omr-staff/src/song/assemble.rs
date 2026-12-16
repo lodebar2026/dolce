@@ -612,9 +612,18 @@ impl Asm {
                     c_at = x.attrs.clef.unwrap_or(c_at);
                     k_at = x.attrs.key.unwrap_or(k_at);
                 }
-                let mut gs: Vec<Vec<Pitch>> = ch.graces.iter().map(|g| g.iter().map(|&pos| {
+                // 倚音上印的临时记号同主音一样管到小节末
+                let mut grace_shown: Vec<(Pitch, i8)> = Vec::new();
+                let mut gs: Vec<Vec<Pitch>> = ch.graces.iter().map(|g| g.iter().map(|&(pos, acc)| {
                     let mut p = c_at.pitch_at(pos);
-                    p.alter = held.get(&(p.step, p.octave)).copied().unwrap_or(k_at.alter_of(p.step));
+                    p.alter = match acc {
+                        Some(a) => {
+                            held.insert((p.step, p.octave), a);
+                            grace_shown.push((Pitch { alter: a, ..p }, a));
+                            a
+                        }
+                        None => held.get(&(p.step, p.octave)).copied().unwrap_or(k_at.alter_of(p.step)),
+                    };
                     p
                 }).collect()).collect();
                 let mut shown: Vec<(Pitch, i8)> = Vec::new();
@@ -656,6 +665,7 @@ impl Asm {
                 anchors.push(Anchor { x: ch.x, y: ch.heads[0].y, bar: j, event: ei, voice });
                 let e = &mut ms[j].events[ei];
                 e.shown.extend(shown);
+                e.grace_shown.extend(grace_shown);
                 e.cross.extend(cross);
                 for a in &ch.arts {
                     if !e.arts.contains(a) {

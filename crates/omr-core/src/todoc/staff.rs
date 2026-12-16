@@ -51,6 +51,17 @@ fn step_of(s: u8) -> Step {
     Step::parse(&['C', 'D', 'E', 'F', 'G', 'A', 'B'][s as usize % 7].to_string())
 }
 
+/// 明印的临时记号（升 1 / 降 −1 / 还原 0，重升重降 ±2）。
+fn accidental_of(a: i8) -> Accidental {
+    Accidental::parse(match a {
+        2 => "double-sharp",
+        1 => "sharp",
+        -1 => "flat",
+        -2 => "flat-flat",
+        _ => "natural",
+    })
+}
+
 fn pitch_of(p: &om::Pitch) -> Pitch {
     Pitch { step: Step::parse(&p.step_name().to_string()), alter: p.alter as f64, octave: p.octave as f64 }
 }
@@ -395,13 +406,7 @@ impl Builder {
                     n.tab = Some(TabNote { string: f.string as f64, fret: f.fret as f64, explicit: Some(true), techniques });
                 }
                 if let Some(&(_, a)) = e.shown.iter().find(|(q, _)| q == p) {
-                    n.accidental = Some(Accidental::parse(match a {
-                        2 => "double-sharp",
-                        1 => "sharp",
-                        -1 => "flat",
-                        -2 => "flat-flat",
-                        _ => "natural",
-                    }));
+                    n.accidental = Some(accidental_of(a));
                 }
                 if !ties.is_empty() {
                     n.tie = Some(Tie { start: ties.iter().any(|t| t.start).then_some(true), stop: ties.iter().any(|t| !t.start).then_some(true) });
@@ -560,7 +565,7 @@ impl Builder {
                     let mut gc = Chord { id, duration: Duration { divisions: 0.0, kind: Some(NoteType::Eighth), dots: 0.0, time_mod: None }, voice: e.voice.max(1) as f64, staff: if multi { e.staff.max(1) as f64 } else { 1.0 }, ..Chord::default() };
                     gc.oid = self.oid();
                     gc.grace = Some(GraceInfo { slash: Some(true), ..Default::default() });
-                    gc.notes.extend(g.iter().map(|p| Note { pitch: Some(pitch_of(p)), ..Default::default() }));
+                    gc.notes.extend(g.iter().map(|p| Note { pitch: Some(pitch_of(p)), accidental: e.grace_shown.iter().find(|(q, _)| q == p).map(|&(_, a)| accidental_of(a)), ..Default::default() }));
                     if cursor != end {
                         gc.onset = Some(cursor);
                     }

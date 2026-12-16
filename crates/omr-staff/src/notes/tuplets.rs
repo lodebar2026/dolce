@@ -58,7 +58,7 @@ pub fn add_by_rects(f: &crate::page::Layout, si: usize, row: &mut RowNotes, rect
         if row.chords.iter().any(|c| c.heads.iter().any(|hd| hd.x >= r.x && hd.x <= r.right() && hd.y >= r.y && hd.y <= r.bottom())) {
             continue;
         }
-        let Some(w) = group_at(f, si, row, *r) else { continue };
+        let Some(w) = group_at(f, si, row, *r, None) else { continue };
         if row.tuplets.iter().any(|t| t.chords.iter().any(|i| w.contains(i))) {
             continue;
         }
@@ -69,26 +69,53 @@ pub fn add_by_rects(f: &crate::page::Layout, si: usize, row: &mut RowNotes, rect
 }
 
 /// 数字（外框 `r`）上方 / 下方挨着的和弦里，挨着的三个、时值相同、不隔小节线、正中对着数字的那一组。两种证据共用。
-pub fn group_at(f: &crate::page::Layout, si: usize, row: &RowNotes, r: Rect) -> Option<Vec<usize>> {
+///
+/// 三个都得在数字同一侧，三个各自的外沿都离数字 [`NEAR`] 格以内。
+///
+/// `span`：数字两边括线的横向范围（左端、右端），认得出括线时给。有括线就以它定这一组的横向范围（三个和弦都在括线下），
+/// 不再卡相邻两和弦的间距 [`STEP_MAX`]——带歌词的宽小节里三连音的步距能到六七格；远近也改按**整组**外沿量（三个里离数字最近的那个）：
+/// 括号统一印在谱表外一个高度上，组里干朝向不一时（干朝上的外沿是干端、朝下的是头缘），朝外那几个的头缘离数字三四格，逐个量会把整组漏掉。
+/// 没括线时不放：位图页把每个像数字的小块都拿来试，只按最近那个量，歌词、页码底下的和弦也凑得成组。
+pub fn group_at(f: &crate::page::Layout, si: usize, row: &RowNotes, r: Rect, span: Option<(f64, f64)>) -> Option<Vec<usize>> {
     let sp = f.staves[si].space();
     let (cx, cy) = (r.cx(), r.y + r.h / 2.0);
     let bar_between = |a: f64, b: f64| f.bars.get(si).is_some_and(|bs| bs.iter().any(|l| l.x > a && l.x < b));
-    let near: Vec<usize> = (0..row.chords.len())
-        .filter(|&i| {
-            let c = &row.chords[i];
-            let top = (c.heads[0].y - 0.5 * sp).min(c.stem.map_or(f64::MAX, |st| st.top as f64));
-            let bot = (c.heads.last().unwrap().y + 0.5 * sp).max(c.stem.map_or(f64::MIN, |st| st.bottom as f64));
-            let gap = if cy < top { top - r.bottom() } else if cy > bot { r.y - bot } else { return false };
-            gap <= NEAR * sp && (c.x - cx).abs() <= STEP_MAX * sp
+    // 数字在和弦上方为 Some(true)、下方 Some(false)，与和弦竖向重叠为 None；连同数字到这个和弦外沿的距离
+    let side = |i: usize| -> Option<(bool, f64)> {
+        let c = &row.chords[i];
+        let top = (c.heads[0].y - 0.5 * sp).min(c.stem.map_or(f64::MAX, |st| st.top as f64));
+        let bot = (c.heads.last().unwrap().y + 0.5 * sp).max(c.stem.map_or(f64::MIN, |st| st.bottom as f64));
+        if cy < top {
+            Some((true, top - r.bottom()))
+        } else if cy > bot {
+            Some((false, r.y - bot))
+        } else {
+            None
+        }
+    };
+    let near: Vec<(usize, bool, f64)> = (0..row.chords.len())
+        .filter(|&i| match span {
+            Some((a, b)) => row.chords[i].x >= a - 0.5 * sp && row.chords[i].x <= b + 0.5 * sp,
+            None => (row.chords[i].x - cx).abs() <= STEP_MAX * sp,
         })
+        .filter_map(|i| side(i).map(|(up, g)| (i, up, g)))
         .collect();
     near.windows(3)
         .filter(|w| {
-            let c = |k: usize| &row.chords[w[k]];
-            c(0).ntype() == c(1).ntype() && c(1).ntype() == c(2).ntype() && c(0).dots + c(1).dots + c(2).dots == 0 && c(1).x - c(0).x <= STEP_MAX * sp && c(2).x - c(1).x <= STEP_MAX * sp && !bar_between(c(0).x, c(2).x)
+            let c = |k: usize| &row.chords[w[k].0];
+            w.iter().all(|e| e.1 == w[0].1)
+                && match span {
+                    Some(_) => w.iter().map(|e| e.2).fold(f64::MAX, f64::min) <= NEAR * sp,
+                    None => w.iter().all(|e| e.2 <= NEAR * sp),
+                }
+                && c(0).ntype() == c(1).ntype()
+                && c(1).ntype() == c(2).ntype()
+                && c(0).dots + c(1).dots + c(2).dots == 0
+                && (span.is_some() || (c(1).x - c(0).x <= STEP_MAX * sp && c(2).x - c(1).x <= STEP_MAX * sp))
+                && !bar_between(c(0).x, c(2).x)
         })
-        .map(|w| (((row.chords[w[0]].x + row.chords[w[2]].x) / 2.0 - cx).abs(), w))
+        .map(|w| (((row.chords[w[0].0].x + row.chords[w[2].0].x) / 2.0 - cx).abs(), w))
         .filter(|(d, _)| *d <= CENTER_DX * sp)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, w)| w.to_vec())
+        .map(|(_, w)| w.iter().map(|e| e.0).collect())
 }

@@ -1,6 +1,7 @@
 //! 倚音：小号符头挂到右边紧跟的主音上（位图、矢量两路共用）。混排页另从简谱行接（`mixed::fuse::attach_graces`），五线谱上已认出倚音的和弦不再挂。
 //! 倚音不占拍、不进满拍裁决，整曲里成 `Event::graces`，写出成带斜杠的八分小音符或小和弦（十六分的连杠串也记八分）。
-//! 位图页在声部、符尾、奏法都定下之后找。倚音的临时记号没做。
+//! 位图页在声部、符尾、奏法都定下之后找。倚音的临时记号：从主音和弦里摘出来的（[`from_chords`]）带着头上已挂的；
+//! 矢量页挂不上主音的临时记号再找右边紧挨着、谱位对得上的倚音头（[`attach_acc`]）。位图页另认的小头还不带。
 
 use super::RowNotes;
 
@@ -16,6 +17,39 @@ pub struct Grace {
     pub anchor: f64,
     /// 一根干上各头的谱位（倚音和弦不止一个）。
     pub pos: Vec<i32>,
+    /// 各头前印的临时记号（升 1 / 降 −1 / 还原 0），与 `pos` 一一对应。
+    pub acc: Vec<Option<i8>>,
+}
+
+impl Grace {
+    pub fn new(x: f64, pos: Vec<i32>) -> Self {
+        let acc = vec![None; pos.len()];
+        Grace { x, anchor: x, pos, acc }
+    }
+}
+
+/// 倚音头的半宽（相对线距）：小号头约是正常头（`marks::HEAD_HALF` 0.6 格）的 [`HEAD_K`]。
+const HEAD_HALF: f64 = 0.4;
+/// 倚音的临时记号右缘到头左缘的空隙范围（相对线距）：小号记号紧贴小号头，比主音的口径（三格）窄得多，免得把前一个主音的记号拉过来。
+const ACC_GAP: (f64, f64) = (-0.4, 1.0);
+
+/// 挂不上主音的临时记号（框、指着的谱位、升 1 / 降 −1 / 还原 0）挂到右边紧挨着的倚音头上：谱位差不过 `marks::ACC_POS_TOL`、空隙在 [`ACC_GAP`] 里，挑空隙最小的。
+pub fn attach_acc(gs: &mut [Grace], r: dolce_omr_core::image::Rect, pos: f64, acc: i8, sp: f64) -> bool {
+    let mut best: Option<(f64, usize, usize)> = None;
+    for (gi, g) in gs.iter().enumerate() {
+        let gap = (g.x - HEAD_HALF * sp - r.right()) / sp;
+        if gap < ACC_GAP.0 || gap > ACC_GAP.1 {
+            continue;
+        }
+        for (hi, &p) in g.pos.iter().enumerate() {
+            if (p as f64 - pos).abs() <= super::marks::ACC_POS_TOL && g.acc[hi].is_none() && best.is_none_or(|b| gap < b.0) {
+                best = Some((gap, gi, hi));
+            }
+        }
+    }
+    let Some((_, gi, hi)) = best else { return false };
+    gs[gi].acc[hi] = Some(acc);
+    true
 }
 
 /// 各倚音挂到锚点右边 [`REACH`] 格以内最近的和弦，按 x 自左而右记进 `Chord::graces`。
@@ -25,7 +59,7 @@ pub fn attach(row: &mut RowNotes, sp: f64, graces: &[Grace]) -> usize {
     let mut n = 0;
     for g in gs {
         let Some(ci) = (0..row.chords.len()).filter(|&i| row.chords[i].x > g.anchor && row.chords[i].x - g.anchor <= sp * REACH).min_by(|&a, &b| row.chords[a].x.total_cmp(&row.chords[b].x)) else { continue };
-        row.chords[ci].graces.push(g.pos);
+        row.chords[ci].graces.push(g.pos.into_iter().zip(g.acc).collect());
         n += 1;
     }
     n
@@ -38,8 +72,11 @@ pub fn group_by_x(sp: f64, heads: &[(f64, i32)]) -> Vec<Grace> {
     let mut out: Vec<Grace> = Vec::new();
     for (x, pos) in hs {
         match out.last_mut() {
-            Some(g) if x - g.x <= CHORD_DX * sp => g.pos.push(pos),
-            _ => out.push(Grace { x, anchor: x, pos: vec![pos] }),
+            Some(g) if x - g.x <= CHORD_DX * sp => {
+                g.pos.push(pos);
+                g.acc.push(None);
+            }
+            _ => out.push(Grace::new(x, vec![pos])),
         }
     }
     out
@@ -151,7 +188,7 @@ pub fn raster(f: &crate::page::PageFrame, solid: &crate::frame::ink::InkLayers, 
             runs.push(*st);
             members.push((out.len(), *st));
         }
-        out.push(Grace { x: g.x, anchor: g.x, pos: ps });
+        out.push(Grace::new(g.x, ps));
     }
     // 断了干的小头：头右侧 0~0.7 格有一列竖墨，从认出的倚音干顶那么高往下通到头顶上方 0.5 格内（八成五以上的行有墨），
     // 那列顶上与认出的倚音干顶连着杠——是同一串里的；头左边不接笔画、头列竖墨不过一格照样查
@@ -176,7 +213,7 @@ pub fn raster(f: &crate::page::PageFrame, solid: &crate::frame::ink::InkLayers, 
             eprintln!("倚音 si{si} x{:.0} y{:.0} 谱位[{}] 连杠断干", g.x, g.y, g.pos);
         }
         members.push((out.len(), st));
-        out.push(Grace { x: g.x, anchor: g.x, pos: vec![g.pos] });
+        out.push(Grace::new(g.x, vec![g.pos]));
     }
     // 杠连着的成一串，锚点取串里最右的 x
     let mut comp: Vec<usize> = (0..members.len()).collect();
@@ -248,7 +285,7 @@ pub fn from_chords(f: &crate::page::PageFrame, si: usize, row: &mut RowNotes) ->
         if std::env::var("OMR_GRACE_DEBUG").is_ok() {
             eprintln!("倚音和弦 si{si} x{:.0} 谱位{:?} 中位头宽{med:.2} 头x{:?} 干x{:?}", c.x, c.heads.iter().map(|h| h.pos).collect::<Vec<_>>(), c.heads.iter().map(|h| ((h.x - c.x) / sp * 100.0).round() / 100.0).collect::<Vec<_>>(), c.stem.map(|s| ((s.x as f64 - c.x) / sp * 100.0).round() / 100.0));
         }
-        out.push(Grace { x: c.x, anchor: c.x, pos: c.heads.iter().map(|h| h.pos).collect() });
+        out.push(Grace { x: c.x, anchor: c.x, pos: c.heads.iter().map(|h| h.pos).collect(), acc: c.heads.iter().map(|h| h.acc).collect() });
     }
     out
 }
