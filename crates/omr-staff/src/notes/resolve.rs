@@ -164,8 +164,12 @@ pub fn resolve_mixed_kinds(c: &mut Chord) {
             let end_dist = |h: &Head| (h.y - st.top as f64).abs().min((h.y - st.bottom as f64).abs());
             c.heads.iter().min_by(|a, b| end_dist(a).total_cmp(&end_dist(b))).unwrap().kind
         };
+        let n = c.heads.len();
         c.heads.retain(|h| h.kind == base);
-        c.x = c.heads.iter().map(|h| h.x).sum::<f64>() / c.heads.len() as f64;
+        // 只在真删了头时重算 x（`same_column` 对齐过的拍点 x 不动）
+        if c.heads.len() != n {
+            c.x = c.heads.iter().map(|h| h.x).sum::<f64>() / c.heads.len() as f64;
+        }
     }
     // 干的朝向按整个和弦定：自由端是离头远的那一端（单看一个头时，和弦里两个头之间那截细干会被当成伸出去的一段）
     if let Some(st) = c.stem.as_mut() {

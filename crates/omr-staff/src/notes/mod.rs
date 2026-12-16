@@ -421,6 +421,9 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         for c in row.chords.iter_mut() {
             resolve::resolve_mixed_kinds(c);
         }
+        let sps: Vec<f64> = f.staves.iter().map(|s| s.space()).collect();
+        unison_pairs(&mut row.chords, |si| sps[si]);
+        row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     for (si, row) in rows.iter_mut().enumerate() {
         marks::marks(f, si, from_of(si), row);
@@ -490,6 +493,10 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
     rows
 }
 
+/// 两声部同音一实一空各挂一根干并排（[`unison_pairs`]）：头心横距范围（相对线距）。空心头的干立在两头之间时两头隔开到两格多
+/// （新编 064 量 1.5、2.1 格）；同一行先后两个四分至少隔两格半。
+const UNISON_DX: (f64, f64) = (0.6, 2.2);
+
 /// 两声部的干立在同一列、一上一下（上声部的头在左、下声部的头在右，如同音一实一空并排）：是同一拍点，两个和弦的 x 都取干那一列。
 /// 头心相距一个头宽，过了 [`SAME_ONSET`]，不然按 x 排时间线时排成先后两拍。
 fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
@@ -500,6 +507,32 @@ fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
             if a.up && !b.up && (a.x - b.x).abs() as f64 <= SAME_STEM * sp && a.bottom < b.top && chords[i].x < chords[j].x {
                 chords[i].x = a.x as f64;
                 chords[j].x = a.x as f64;
+            }
+        }
+    }
+}
+
+/// 两声部同音一实一空、各挂一根干并排（干朝向不拘，如都朝下：实心头的干在左、空心头的干立在两头之间）：
+/// 两个和弦音级全同、一个全是实心四分（不带尾不带杠，认完尾杠再看）一个全是空心头、头心横距在 [`UNISON_DX`] 内——
+/// 一个和弦不会同音两个头，先后两拍的四分后面也不会只留这么点地方（新编 064）。是同一拍点，x 都取两者中点。
+fn unison_pairs(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
+    let kind = |c: &Chord| {
+        let k = c.heads[0].kind;
+        c.heads.iter().all(|h| h.kind == k).then_some(k)
+    };
+    for i in 0..chords.len() {
+        for j in 0..chords.len() {
+            let (a, b) = (&chords[i], &chords[j]);
+            if i == j || a.stem.is_none() || b.stem.is_none() || a.heads[0].staff != b.heads[0].staff || a.heads.len() != b.heads.len() {
+                continue;
+            }
+            let sp = sp_of(a.heads[0].staff);
+            let dx = b.x - a.x;
+            let unison = a.heads.iter().zip(&b.heads).all(|(p, q)| p.pos == q.pos);
+            if unison && kind(a) == Some(HeadKind::Filled) && a.tails == 0 && !a.beamed && kind(b) == Some(HeadKind::Half) && (UNISON_DX.0 * sp..=UNISON_DX.1 * sp).contains(&dx.abs()) {
+                let mid = (a.x + b.x) / 2.0;
+                chords[i].x = mid;
+                chords[j].x = mid;
             }
         }
     }

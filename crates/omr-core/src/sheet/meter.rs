@@ -85,8 +85,10 @@ pub fn timeline(items: &[(f64, f64, u32, Option<bool>)], same_dx: f64) -> Line {
         let t = line.end[0].min(line.end[1]);
         let free = [line.end[0] == t, line.end[1] == t];
         line.onsets.push((g.iter().map(|e| e.0).sum::<f64>() / g.len() as f64, t));
-        // 并排两个、线索又相同的（都朝上）当一个元素，取短的
-        let two = g.len() >= 2 && !(a.3.is_some() && a.3 == b.3);
+        // 并排两个、线索又相同的（都朝上）当一个元素，取短的；两个声部都空着、时值又不同的除外——一个和弦只有一个时值，
+        // 并排两根同向的干一长一短是两个声部（新编 064：同音一实一空并排、干都朝下）
+        let same_dir = a.3.is_some() && a.3 == b.3;
+        let two = g.len() >= 2 && (!same_dir || (free == [true, true] && g.iter().any(|e| e.2 != a.2)));
         match (two, free) {
             (true, [true, true]) => {
                 line.end[0] += a.2;

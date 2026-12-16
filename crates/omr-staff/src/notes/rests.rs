@@ -43,6 +43,10 @@ const H_32ND: f64 = 4.5;
 const H_QUARTER: (f64, f64) = (2.1, 3.5);
 /// 最长的纵向墨段不过块高的这么多（有竖笔的不是休止：符干、降号的竖笔几乎与块等高；四分休止粗的那段到七成）。
 const VRUN_MAX: f64 = 0.8;
+/// 竖笔的最宽（相对线距）：横向墨段宽过这么多的那几行不算在竖笔里（见 `Mask::max_vrun`）。
+const VRUN_THIN: f64 = 0.25;
+/// 一段竖墨里细行至少占这么多才算竖笔（见 `Mask::max_vrun`）。
+const VRUN_THIN_SHARE: f64 = 0.5;
 /// 四分休止占包围盒的比例范围。
 const QUARTER_FILL: (f64, f64) = (0.25, 0.65);
 /// 八分休止的圆点：边长这么多（相对线距）的实心方框，落在块的上部左侧。
@@ -171,14 +175,26 @@ impl Mask {
         n as f64 / ((x1 - x0) * (y1 - y0)).max(1) as f64
     }
 
-    /// 最长的纵向墨段。
-    fn max_vrun(&self) -> usize {
+    /// 最长的纵向竖笔：一列里连着的墨算一段，段里多半行（[`VRUN_THIN_SHARE`]）这一点所在的横向墨段不宽过 `thin` 像素才算竖笔
+    /// （竖笔是细的，穿过符头那几行变宽不打断它；粗印的四分休止斜着的粗笔在某一列上也能连成块高的八成以上，但那些行都宽，新编 064）。
+    /// 逐行要求细、宽行就打断试过：挂着头的干被头截成几段，合唱谱净涨。
+    fn max_vrun(&self, thin: usize) -> usize {
         let mut best = 0;
         for x in 0..self.w {
-            let mut run = 0;
-            for y in 0..self.h {
-                run = if self.d[y * self.w + x] { run + 1 } else { 0 };
-                best = best.max(run);
+            let (mut run, mut narrow) = (0, 0);
+            for y in 0..=self.h {
+                if y < self.h && self.d[y * self.w + x] {
+                    let row = &self.d[y * self.w..(y + 1) * self.w];
+                    let l = (0..x).rev().take_while(|&i| row[i]).count();
+                    let r = (x + 1..self.w).take_while(|&i| row[i]).count();
+                    run += 1;
+                    narrow += usize::from(l + r < thin);
+                    continue;
+                }
+                if narrow as f64 >= VRUN_THIN_SHARE * run as f64 {
+                    best = best.max(run);
+                }
+                (run, narrow) = (0, 0);
             }
         }
         best
@@ -329,7 +345,7 @@ fn curvy(m: &Mask, sp: f64, bw: f64, bh: f64) -> Option<NoteType> {
     if bw > CURVY_W.1 || bh < H_8TH.0 {
         return None;
     }
-    if m.max_vrun() as f64 > VRUN_MAX * m.h as f64 || m.has_hole(((sp * sp * 0.03) as usize).max(3)) {
+    if m.max_vrun(((VRUN_THIN * sp).round() as usize).max(2)) as f64 > VRUN_MAX * m.h as f64 || m.has_hole(((sp * sp * 0.03) as usize).max(3)) {
         return None;
     }
     if flagged(m, sp) {
