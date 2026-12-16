@@ -64,6 +64,7 @@ pub fn apply(rows: &mut [RowNotes], fixes: &[Fix]) {
             }
             (Target::Rest(i), Op::Dots(d)) => row.rests[i].dots = d,
             (Target::Rest(i), Op::RestType(t)) => row.rests[i].ntype = t,
+            (Target::Rest(i), Op::Tuplet(t)) => row.rests[i].tuplet = Some(t),
             _ => {}
         }
     }
@@ -244,6 +245,12 @@ pub fn rest_dur(t: NoteType, dots: u8, want: u32) -> u32 {
     if t == NoteType::Whole { want } else { t.dotted(dots) }
 }
 
+/// 休止的时值（连音里的按连音折算，同 [`chord_dur`]）。
+pub fn rest_len(r: &Rest, want: u32) -> u32 {
+    let d = rest_dur(r.ntype, r.dots, want);
+    r.tuplet.map_or(d, |t| d * t.normal as u32 / (t.actual as u32).max(1))
+}
+
 fn rest_alts() -> Vec<(Op, Alt)> {
     vec![(Op::Drop, Alt { dur: None, cost: COST_DROP_REST })]
 }
@@ -277,7 +284,7 @@ pub fn settle_system(f: &Layout, rows: &[usize], notes: &mut [RowNotes], bar_of:
             }
             for (i, r) in row.rests.iter().enumerate().filter(|(_, r)| bar_of(r.x) == j) {
                 let (ops, alts): (Vec<Op>, Vec<Alt>) = if r.pinned { (Vec::new(), Vec::new()) } else { rest_alts().into_iter().unzip() };
-                both.push((Item { x: r.x, y: r.y, dur: rest_dur(r.ntype, r.dots, want), up: None, alts }, Target::Rest(i), ops));
+                both.push((Item { x: r.x, y: r.y, dur: rest_len(r, want), up: None, alts }, Target::Rest(i), ops));
             }
             if both.is_empty() {
                 cells.push(None);
@@ -289,8 +296,17 @@ pub fn settle_system(f: &Layout, rows: &[usize], notes: &mut [RowNotes], bar_of:
             // 连音候选：原判不满拍、折算后正好满拍的收下（先全收，再逐个试）
             if !line.fits(want) {
                 let quarter = NoteType::Quarter.dotted(0);
-                let at = |i: usize| ops.iter().position(|(t, _)| *t == Target::Chord(i));
-                let cands: Vec<(&TupletCand, Vec<usize>)> = row.tuplets.iter().filter_map(|t| t.chords.iter().map(|&i| at(i)).collect::<Option<Vec<usize>>>().map(|ns| (t, ns))).collect();
+                let at = |t: Target| ops.iter().position(|(o, _)| *o == t);
+                // 组员（和弦与休止）在本小节序列里的位置，按 x 排好（起、收按这个次序记）
+                let cands: Vec<(&TupletCand, Vec<usize>)> = row
+                    .tuplets
+                    .iter()
+                    .filter_map(|t| {
+                        let mut ns = t.chords.iter().map(|&i| at(Target::Chord(i))).chain(t.rests.iter().map(|&i| at(Target::Rest(i)))).collect::<Option<Vec<usize>>>()?;
+                        ns.sort_unstable();
+                        Some((t, ns))
+                    })
+                    .collect();
                 let tries: Vec<Vec<usize>> = std::iter::once((0..cands.len()).collect()).chain((0..cands.len()).map(|n| vec![n])).filter(|v: &Vec<usize>| !v.is_empty()).collect();
                 for pick in tries {
                     let mut scaled = items.clone();
@@ -308,8 +324,7 @@ pub fn settle_system(f: &Layout, rows: &[usize], notes: &mut [RowNotes], bar_of:
                         for &n in &pick {
                             let (t, ns) = &cands[n];
                             for (m, &it) in ns.iter().enumerate() {
-                                let Target::Chord(i) = ops[it].0 else { continue };
-                                fixes.push(Fix { row: k, target: Target::Chord(i), op: Op::Tuplet(Tuplet { actual: t.actual, normal: t.normal, start: m == 0, stop: m + 1 == ns.len() }) });
+                                fixes.push(Fix { row: k, target: ops[it].0, op: Op::Tuplet(Tuplet { actual: t.actual, normal: t.normal, start: m == 0, stop: m + 1 == ns.len() }) });
                             }
                         }
                         (items, line) = (scaled, l);

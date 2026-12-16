@@ -9,7 +9,7 @@
 //! - 多声部谱表（闭合人声谱）上简谱只是最上面那个声部：只对各拍点的最高音，只收差一级的音高。
 use super::{JpNote, JpRow};
 use crate::notes::heads::{Head, HeadKind};
-use crate::notes::meter::{chord_dur, rest_dur};
+use crate::notes::meter::{chord_dur, rest_len};
 use crate::notes::rests::Rest;
 use crate::notes::{Chord, RowNotes};
 use dolce_omr_core::sheet::music::{Clef, Key};
@@ -219,7 +219,7 @@ pub fn apply(c: &Ctx, notes: &mut RowNotes, bounds: &[f64], wants: &[Option<u32>
             .iter()
             .map(|(_, it)| match *it {
                 It::Chord(i) => chord_dur(&notes.chords[i]),
-                It::Rest(i) => rest_dur(notes.rests[i].ntype, notes.rests[i].dots, full),
+                It::Rest(i) => rest_len(&notes.rests[i], full),
             })
             .collect();
         let mut alive = vec![true; items.len()];
@@ -238,7 +238,7 @@ pub fn apply(c: &Ctx, notes: &mut RowNotes, bounds: &[f64], wants: &[Option<u32>
                 let x = n.x + off;
                 if n.digit == 0 {
                     let y = c.st.y_of(x, 4.0);
-                    new_rests.push(Rest { staff: c.si, x, y, ntype: t, rect: (x - sp / 2.0, y - sp / 2.0, sp, sp), dots, arts: Vec::new(), measures: 0, rid: None, pinned: false });
+                    new_rests.push(Rest { staff: c.si, x, y, ntype: t, rect: (x - sp / 2.0, y - sp / 2.0, sp, sp), dots, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
                 } else {
                     let pos = dia(c.clef, 0) - (base + tonic(c.key) + n.digit as i32 - 1 + 7 * n.octave);
                     let (kind, tails) = shape_of(t);

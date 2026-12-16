@@ -592,7 +592,7 @@ impl Asm {
                 .iter()
                 .map(|&(x, ch, rest)| match (ch, rest) {
                     (Some(c), _) => (x, c.heads.iter().map(|h| h.y).sum::<f64>() / c.heads.len() as f64, meter::chord_dur(c), c.stem.map(|s| s.up)),
-                    (_, Some(r)) => (x, r.y, meter::rest_dur(r.ntype, r.dots, want), None),
+                    (_, Some(r)) => (x, r.y, meter::rest_len(r, want), None),
                     _ => unreachable!(),
                 })
                 .collect();
@@ -603,7 +603,7 @@ impl Asm {
                 let Some(ch) = ch else {
                     let r = rest.unwrap();
                     let src = vec![HeadSrc { pitch: None, src: ids.src(r.rid, RidKind::Note, Rect::new(r.rect.0, r.rect.1, r.rect.2, r.rect.3)) }];
-                    ms[j].events.push(Event { onset, voice, arts: r.arts.clone(), src, alts: meter::rest_menu(r), ..Event::new(vec![], r.ntype, r.dots, None) });
+                    ms[j].events.push(Event { onset, voice, tuplet: r.tuplet, arts: r.arts.clone(), src, alts: meter::rest_menu(r), ..Event::new(vec![], r.ntype, r.dots, None) });
                     beats.push(Anchor { x: r.x, y: r.y, bar: j, event: ms[j].events.len() - 1, voice });
                     continue;
                 };

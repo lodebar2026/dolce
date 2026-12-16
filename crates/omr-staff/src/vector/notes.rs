@@ -415,7 +415,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         if r.iter().any(|o| (o.x - s.cx()).abs() < 0.5 && (o.y - s.cy()).abs() < 0.5) {
             continue;
         }
-        r.push(Rest { staff: si, x: s.cx(), y: s.cy(), ntype, rect: (s.rect.x, s.rect.y, s.rect.w, s.rect.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false });
+        r.push(Rest { staff: si, x: s.cx(), y: s.cy(), ntype, rect: (s.rect.x, s.rect.y, s.rect.w, s.rect.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
     }
     for row in rows.iter_mut() {
         row.rests.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -546,9 +546,9 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         let mut found: Vec<crate::notes::tuplets::TupletCand> = Vec::new();
         for r in threes.iter().filter(|r| staff_of_point(f, r.cx(), r.y + r.h / 2.0) == Some(si)) {
             let g = crate::notes::tuplets::group_at(f, si, row, *r, bracket_span(ink.vp, *r));
-            if let Some(w) = g {
-                if !found.iter().any(|t| t.chords.iter().any(|i| w.contains(i))) {
-                    found.push(crate::notes::tuplets::TupletCand { chords: w, actual: 3, normal: 2 });
+            if let Some((w, rs)) = g {
+                if !found.iter().any(|t| t.chords.iter().any(|i| w.contains(i)) || t.rests.iter().any(|i| rs.contains(i))) {
+                    found.push(crate::notes::tuplets::TupletCand { chords: w, rests: rs, actual: 3, normal: 2 });
                 }
             }
         }

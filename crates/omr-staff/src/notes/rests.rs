@@ -88,6 +88,9 @@ pub struct Rest {
     /// 用户钉住的（同 [`super::Chord::pinned`]）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// 连音（满拍裁决收下的候选里有它，[`super::tuplets`]；同 [`super::Chord::tuplet`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuplet: Option<dolce_omr_core::sheet::score::Tuplet>,
 }
 
 /// 多小节休止：横条高（相对线距）、至少多宽、条心离中线不过多远；两端竖线的高与离条端多远；数字在条上方不出多远。
@@ -132,7 +135,7 @@ pub fn multi_rests(staves: &[Staff], bars: &[Rect], vsegs: &[VSeg], digits: &[(u
         if n < 2 {
             continue;
         }
-        out.push(Rest { staff: si, x: cx, y: cy, ntype: NoteType::Whole, rect: (b.x, b.y, b.w, b.h), dots: 0, arts: Vec::new(), measures: n.min(u16::MAX as u32) as u16, rid: None, pinned: false });
+        out.push(Rest { staff: si, x: cx, y: cy, ntype: NoteType::Whole, rect: (b.x, b.y, b.w, b.h), dots: 0, arts: Vec::new(), measures: n.min(u16::MAX as u32) as u16, rid: None, pinned: false, tuplet: None });
     }
     out
 }
@@ -301,7 +304,7 @@ fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
             } else {
                 &mut out
             };
-            dst.push(Rest { staff: si, x: cx, y: cy, ntype, rect: (r.x, r.y, r.w, r.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false });
+            dst.push(Rest { staff: si, x: cx, y: cy, ntype, rect: (r.x, r.y, r.w, r.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
         }
     }
     // 两块并成的，从两头各认出一次
