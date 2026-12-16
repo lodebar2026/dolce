@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// 扫的音级位置范围（第一线 0、往下每半格 +1）：谱表上下各四条加线。
 pub const POS_MIN: i32 = -9;
 pub const POS_MAX: i32 = 17;
-/// 种子框的宽高（相对线距）与要求的墨占比。
+/// 种子框的宽高（相对线距）与要求的墨占比。墨占比全局降到 0.85（救头小而斜、框只满 0.8~0.9 的）三档都退，假种子多过补回的。
 pub(crate) const SEED_W: f64 = 0.8;
 pub(crate) const SEED_H: f64 = 0.6;
 pub(crate) const SEED_FILL: f64 = 0.9;

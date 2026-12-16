@@ -103,7 +103,7 @@ pub fn page_holes(f: &PageFrame) -> Holes {
     let (w, h) = (ink.w, ink.h);
     let min_area = (f.unit.space * f.unit.space * 0.06).max(4.0) as u32;
     let rects = |img: &Binary| -> Vec<((i64, i64, i64, i64), i64)> { find_holes_area(&img.data, w, h, min_area).as_chunks::<5>().0.iter().map(|c| ((c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64), c[4] as i64)).collect() };
-    let mut first = rects(&ink);
+    let mut first = join_split(rects(&ink), f);
     // 压在谱线上、墨重的空心头：线的上下边毛在孔里，落在线宽以外，被上面还了墨，孔被劈成上下两截、各自外圈都不像。
     // 不还墨的那张图上同一处是完整一个孔：它吞下第一张图两个以上的孔、本身又不比头的内腔大（宽高不过外圈下限）时换成它
     // （间里的头在那张图上环漏了口，不成孔，不受影响）
@@ -113,7 +113,7 @@ pub fn page_holes(f: &PageFrame) -> Holes {
     let whole: Vec<_> = rects(&bare).into_iter().filter(|r| small(&r.0) && first.iter().filter(|a| inside(&a.0, &r.0)).count() >= 2).collect();
     first.retain(|a| !whole.iter().any(|r| inside(&a.0, &r.0)));
     let cross = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
-    let second: Vec<_> = rects(&f.bin).into_iter().filter(|r| !first.iter().chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
+    let second: Vec<_> = join_split(rects(&f.bin), f).into_iter().filter(|r| !first.iter().chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
     // 原图逐行补上窄白缝（横向一维闭运算）：扫描件环的下沿（上沿）印断一小截，内腔从缺口漏进谱间的空白，
     // 前两张图都找不到孔；叠成「8」字的和弦全音符，一个环开口，另一个也因找不到叠着的同伴被当成不孤立。
     // 只收与前两张图的孔都不交叠的
@@ -130,6 +130,45 @@ pub fn page_holes(f: &PageFrame) -> Holes {
     let third: Vec<_> = rects(&closed).into_iter().filter(|r| patched(r) && !first.iter().chain(second.iter()).chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
     let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(whole.into_iter().map(|(r, a)| (r, a, 3))).chain(second.into_iter().map(|(r, a)| (r, a, 1))).chain(third.into_iter().map(|(r, a)| (r, a, 2))).collect();
     Holes { imgs: [ink, f.bin.clone(), closed, bare], list }
+}
+
+/// 被一条横线劈成上下两半的孔并回一个：压在线上的空心头，线没被当谱线抹掉（墨重的头里那截线与环连成一片），
+/// 或在原图上，孔被线隔成上下两截，每截的孔心都偏开格点半格上下、外圈也只有半个头高。
+/// 两截左右相接或交叠（头是斜的，线斜着劈，两截常左右错开；二度和弦两头的孔左右隔着大半个头宽）、上下只隔一条线那么厚，隔着的那几行里至少一行在原图上是左右各横出孔外 [`GAP_LINE_OUT`] 格的线（线的上下沿毛糙，不要求每行），
+/// 并起来不比孔的上限大（[`HOLE_W`]、[`HOLE_H`]；淡印本环壁只一两像素，压线头的孔高近一格）。
+fn join_split(mut rs: Vec<((i64, i64, i64, i64), i64)>, f: &PageFrame) -> Vec<((i64, i64, i64, i64), i64)> {
+    let sp = f.unit.space;
+    let thick = f.staves.iter().flat_map(|s| s.thick.iter().copied()).fold(f.unit.thick, f64::max);
+    let max_gap = (thick + 2.0 * f.unit.thick).ceil() as i64;
+    let out = (GAP_LINE_OUT * sp).round() as i64;
+    rs.sort_by_key(|r| (r.0 .1, r.0 .0));
+    let mut gone = vec![false; rs.len()];
+    let mut add = Vec::new();
+    for i in 0..rs.len() {
+        if gone[i] {
+            continue;
+        }
+        let ((ax, ay, aw, ah), aa) = rs[i];
+        let bottom = ay + ah;
+        let pair = (i + 1..rs.len()).filter(|&j| !gone[j]).take_while(|&j| rs[j].0 .1 <= bottom + max_gap).find(|&j| {
+            let (bx, by, bw, _) = rs[j].0;
+            let over = (ax + aw).min(bx + bw) - ax.max(bx);
+            let gap = by - bottom;
+            gap >= 1 && over >= 0 && (bottom..by).any(|yy| (ax.min(bx) - out..(ax + aw).max(bx + bw) + out).all(|xx| f.bin.ink(xx, yy)))
+        });
+        let Some(j) = pair else { continue };
+        let ((bx, by, bw, bh), ba) = rs[j];
+        let (x0, x1) = (ax.min(bx), (ax + aw).max(bx + bw));
+        let r = (x0, ay, x1 - x0, by + bh - ay);
+        if r.2 as f64 > HOLE_W.1 * sp || r.3 as f64 > HOLE_H.1 * sp {
+            continue;
+        }
+        let over = (ax + aw).min(bx + bw) - ax.max(bx);
+        gone[i] = true;
+        gone[j] = true;
+        add.push((r, aa + ba + over.max(1) * (by - bottom)));
+    }
+    rs.into_iter().zip(gone).filter(|(_, g)| !g).map(|(r, _)| r).chain(add).collect()
 }
 
 /// 加线那样的细横线抹掉：所在纵向墨段不厚、所在横向墨段够长（[`LEDGER_RUN`]）的像素
@@ -449,7 +488,10 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             None => {
                 // 全音符：够宽、所在墨块就是孤立的一个环
                 let (alone, union) = isolated_ring(f, si, holes, hole, y, (left.1, right.1), half, scale, sp);
-                if outer_w >= whole_min(scale) && alone {
+                // 孔不扁（高不小于宽）的照 [`WHOLE_W`] 认、不比本页实心头：全音符的孔竖着或斜竖，二分头的孔是扁的斜椭圆
+                // （新编 045 一类：全音符外圈 1.29 格，比本页实心头窄一成）
+                let upright = hh >= hw;
+                if alone && (outer_w >= whole_min(scale) || (upright && outer_w >= WHOLE_W)) {
                     trace(hole, format!("全音符，位 {pos}"));
                     head.kind = HeadKind::Whole;
                     out.push((head, None));

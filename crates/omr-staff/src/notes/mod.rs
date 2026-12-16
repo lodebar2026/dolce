@@ -241,6 +241,23 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
             }
         }
         row.extend(seconds);
+        // 两声部差二度、上声部朝上的干与下声部朝下的干印在同一列，两个头却都挂上了同一根干（读成和弦）：
+        // 离干端远的那个头（共一根朝下的干时是上头）在那一列反方向另有一根至少 `MIN_LEN` 的干，改挂那根。
+        // 和弦的干只往一边伸，越过远端那个头再伸出一整根干长的是另一声部的干（新编 009 一类：G4 朝上、F4 朝下）
+        let tol = (sp / 4.0).round() as i64;
+        let split: Vec<(usize, Stem)> = row
+            .iter()
+            .enumerate()
+            .filter(|(_, (h, hs))| row.iter().any(|(g, gs)| (g.pos - h.pos).abs() == 1 && (gs.x - hs.x).abs() <= tol && gs.up == hs.up && hs.up == (h.y > g.y)))
+            .filter_map(|(i, (h, hs))| {
+                let st = stems::second_stem(&f.stem_ink(), h, sp, f.unit.thick, hs, &bar)?;
+                let len = if st.up { h.y - st.top as f64 } else { st.bottom as f64 - h.y };
+                (len >= stems::MIN_LEN * sp).then_some((i, st))
+            })
+            .collect();
+        for (i, st) in split {
+            row[i].1 = st;
+        }
         // 挂不上干的：同一列上差三度到五度的邻头已挂上干、这个头在那根干的头端那一侧（干朝上、头在邻头下方，反之亦然），
         // 是和弦里叠着的头、两头之间那截干印断了（新编 236 一类淡印本，干在头与头之间、过线处常断开一格上下）
         let mut stacked = Vec::new();
