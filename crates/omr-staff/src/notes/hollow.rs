@@ -134,7 +134,8 @@ pub fn page_holes(f: &PageFrame) -> Holes {
 
 /// 被一条横线劈成上下两半的孔并回一个：压在线上的空心头，线没被当谱线抹掉（墨重的头里那截线与环连成一片），
 /// 或在原图上，孔被线隔成上下两截，每截的孔心都偏开格点半格上下、外圈也只有半个头高。
-/// 两截左右相接或交叠（头是斜的，线斜着劈，两截常左右错开；二度和弦两头的孔左右隔着大半个头宽）、上下只隔一条线那么厚，隔着的那几行里至少一行在原图上是左右各横出孔外 [`GAP_LINE_OUT`] 格的线（线的上下沿毛糙，不要求每行），
+/// 两截左右相接或交叠（头是斜的，线斜着劈，两截常左右错开；二度和弦两头的孔左右隔着大半个头宽）、上下只隔一条线那么厚，隔着的那几行里至少一行在原图上是盖住两截、总长比孔宽多出两个 [`GAP_LINE_OUT`] 格的线（线的上下沿毛糙，不要求每行；
+/// 不要求左右各横出那么多：斜头的孔贴着头的一侧，加线在那一侧只横出孔外不到 0.4 格，新编 016 一类），
 /// 并起来不比孔的上限大（[`HOLE_W`]、[`HOLE_H`]；淡印本环壁只一两像素，压线头的孔高近一格）。
 fn join_split(mut rs: Vec<((i64, i64, i64, i64), i64)>, f: &PageFrame) -> Vec<((i64, i64, i64, i64), i64)> {
     let sp = f.unit.space;
@@ -154,7 +155,13 @@ fn join_split(mut rs: Vec<((i64, i64, i64, i64), i64)>, f: &PageFrame) -> Vec<((
             let (bx, by, bw, _) = rs[j].0;
             let over = (ax + aw).min(bx + bw) - ax.max(bx);
             let gap = by - bottom;
-            gap >= 1 && over >= 0 && (bottom..by).any(|yy| (ax.min(bx) - out..(ax + aw).max(bx + bw) + out).all(|xx| f.bin.ink(xx, yy)))
+            let (x0, x1) = (ax.min(bx), (ax + aw).max(bx + bw));
+            gap >= 1 && over >= 0 && (bottom..by).any(|yy| (x0..x1).all(|xx| f.bin.ink(xx, yy)) && {
+                let (mut l, mut r) = (x0, x1);
+                while l - x0 > -(x1 - x0) - 2 * out && f.bin.ink(l - 1, yy) { l -= 1; }
+                while r - x1 < (x1 - x0) + 2 * out && f.bin.ink(r, yy) { r += 1; }
+                r - l >= x1 - x0 + 2 * out
+            })
         });
         let Some(j) = pair else { continue };
         let ((bx, by, bw, bh), ba) = rs[j];

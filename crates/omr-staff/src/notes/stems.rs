@@ -27,6 +27,10 @@ const STEM_RESUME: f64 = 0.3;
 /// 再放到 0.75 格（新编 236 淡印本干在线间断 0.64 格）：新编略好、合唱净涨，不放；和弦里叠头之间的断干改由同列邻头借干救。
 const STEM_BREAK_LONG: f64 = 0.6;
 const STEM_LONG_SIDE: f64 = 0.5;
+/// 断口贴着头（这头只有头和谱线、没有细墨）的最宽（相对线距）与那头细墨至少连着多长：淡印本干在头与上一条线之间印断
+/// （新编 236、238 一类，断 0.6~0.65 格；干在线间那段印淡，贴着头的那段最先断）。
+const STEM_BREAK_HEAD: f64 = 0.75;
+const STEM_HEAD_FAR: f64 = 1.5;
 /// 松阈值图上整段有墨的断口最宽（相对线距）：扫描件干靠头那段印得淡（新编 263 断 12~14 像素）。
 const STEM_BREAK_SOFT: f64 = 1.0;
 /// 干的列可以在量到的头缘之外这么多（相对线距）：斜着印的头，干接在头的下角 / 上角，量缘的那两行够不着它。
@@ -60,7 +64,7 @@ pub(crate) fn width_at<P: Probe + ?Sized>(ink: &P, x: i64, y: i64, cap: i64) -> 
 /// `wide`：扫描件的干常断成几截（头与干之间、干中段），断口宽过 `gap`、不过 `wide.0` 像素时，
 /// 断口这头是细墨（顺着干走过来的）就接；这头是头的，那头接着的要是细墨（横向墨宽不过 `wide.1`；看 `wide.2` 行，那截先断了的要有两行以上）才接上——接着的是另一个头（上下贴着的两个头之间的缝）不接。
 #[allow(clippy::too_many_arguments)]
-fn run_end<P: Probe + ?Sized>(ink: &P, x0: i64, y: i64, dir: i64, cy: i64, half: i64, gap: i64, max_drift: i64, wide: (i64, i64, i64), long: (i64, i64, i64)) -> (i64, i64) {
+fn run_end<P: Probe + ?Sized>(ink: &P, x0: i64, y: i64, dir: i64, cy: i64, half: i64, gap: i64, max_drift: i64, wide: (i64, i64, i64), long: (i64, i64, i64, i64, i64)) -> (i64, i64) {
     let mut end = y;
     let mut cur = y;
     let mut x = x0;
@@ -117,8 +121,13 @@ fn run_end<P: Probe + ?Sized>(ink: &P, x0: i64, y: i64, dir: i64, cy: i64, half:
         let next = next.or(soft).or_else(|| {
             if (gap + 2..=wide.0 + 1).map(|d| cur + dir * d).all(|yy| ink.at(x, yy) == BG) {
                 // 长断口：两头都是长的细墨
-                let yy = (wide.0 + 2..=long.0 + 1).map(|d| cur + dir * d).find(|&yy| ink.at(x, yy) != BG)?;
-                return (thin_run(x, cur, -dir) >= wide.2 && thin_run(x, yy, dir) >= long.1).then_some(yy);
+                let yy = (wide.0 + 2..=long.0.max(long.3) + 1).map(|d| cur + dir * d).find(|&yy| ink.at(x, yy) != BG)?;
+                let d = (yy - cur) * dir - 1;
+                if d <= long.0 && thin_run(x, cur, -dir) >= wide.2 && thin_run(x, yy, dir) >= long.1 {
+                    return Some(yy);
+                }
+                // 断口贴着头（这头没有细墨，只有头和压着的谱线）：那头要连着 `long.4` 行以上的细墨
+                return (d <= long.3 && thin_run(x, cur, -dir) < wide.2 && thin_run(x, yy, dir) >= long.4).then_some(yy);
             }
             let yy = (gap + 2..=wide.0 + 1).map(|d| cur + dir * d).find(|&yy| ink.at(x, yy) != BG)?;
             // 断口这头是细墨（顺着干走过来）：那头接着什么都接（干断开后接着和弦的另一个头）
@@ -223,7 +232,7 @@ fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, 
     let thin_w = ((THIN_W * sp) as i64).max((thick * 2.5) as i64);
     let half = (0.5 * sp).round() as i64;
     let wide = ((STEM_BREAK * sp) as i64, thin_w, ((STEM_RESUME * sp).round() as i64).max(2));
-    let long = ((STEM_BREAK_LONG * sp) as i64, ((STEM_LONG_SIDE * sp).round() as i64).max(3), (STEM_BREAK_SOFT * sp) as i64);
+    let long = ((STEM_BREAK_LONG * sp) as i64, ((STEM_LONG_SIDE * sp).round() as i64).max(3), (STEM_BREAK_SOFT * sp) as i64, (STEM_BREAK_HEAD * sp) as i64, (STEM_HEAD_FAR * sp).round() as i64);
     // (细段长, 干)
     let mut best: Option<(i64, Stem)> = None;
     let out = ((EDGE_OUT * sp).round() as i64).max(1);
