@@ -586,7 +586,7 @@ const STEM_WIDE: f64 = 1.5;
 const OPEN_FILL: (f64, f64) = (0.3, 0.75);
 /// 开口内腔收出的头盒（相对线距，照本页头的放大倍数放大）。
 const OPEN_HEAD: (f64, f64) = (1.25, 1.0);
-/// 上下隔着这么多格以内（且多于一格）有实心头、横向又相交的：内腔是弯回符干的八分符尾围出来的。
+/// 上下隔着这么多格以内（且多于一格）有实心头、横向又相交、内腔落在它那根干的上下范围里的：内腔是弯回符干的八分符尾围出来的。
 const FLAG_REACH: f64 = 7.0;
 
 /// 干在头外那一截的墨宽中位（像素）：从头心起 0.8 格往干梢量到梢前 0.3 格。
@@ -720,12 +720,14 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
             continue;
         }
         // 已认出的头盖着的不收；上下隔一格多有实心头、横向相交的，这「内腔」是弯回干的符尾
-        let clash = taken.iter().chain(out.iter()).any(|(h, _)| {
+        // （符尾贴着干弯回：内腔在那根干上下的范围以外的，是另一声部背着干的头旁边的白，不排）
+        let toward = |_: &Head, st: &Option<Stem>| st.as_ref().is_none_or(|st| cy >= st.top as f64 - 0.5 * sp && cy <= st.bottom as f64 + 0.5 * sp);
+        let clash = taken.iter().chain(out.iter()).any(|(h, st)| {
             if h.staff != si {
                 return false;
             }
             let (dx, dy) = ((h.x - cx).abs(), (h.y - cy).abs());
-            (dx < hw as f64 * 0.8 && dy < sp * 0.6) || (h.kind == HeadKind::Filled && dx < hw as f64 && dy >= sp && dy <= FLAG_REACH * sp)
+            (dx < hw as f64 * 0.8 && dy < sp * 0.6) || (h.kind == HeadKind::Filled && dx < hw as f64 && dy >= sp && dy <= FLAG_REACH * sp && toward(h, st))
         });
         let dbg2 = std::env::var("OMR_OPEN_DEBUG").is_ok_and(|v| v == "2");
         if clash {

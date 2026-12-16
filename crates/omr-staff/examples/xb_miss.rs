@@ -68,6 +68,9 @@ fn main() {
         let Some(page) = recognize_page(src, None) else { return };
         let frame = dolce_omr_staff::page::frame_page(src, None).unwrap();
         let f = &frame;
+        if verbose {
+            println!("@页 {key} {} {}", f.ink.w, f.ink.h);
+        }
         let solid = f.ink.sealed((dolce_omr_staff::notes::hollow::SLIT_AREA * f.unit.space * f.unit.space).round() as usize);
         let sum = InkSum::new(&solid);
         let holes = page_holes(f);
@@ -195,7 +198,25 @@ fn main() {
                     let seed = seeds(f, &solid, &sum, si, x0).into_iter().find(|h| inside(h.x, h.y));
                     match seed {
                         Some(h) => format!("没有孔，有实心种子（满 {:.1}）", (h.fill * 10.0).round() / 10.0),
-                        None => "没有孔也没有种子".into(),
+                        None => {
+                            if std::env::var_os("OMR_ASCII").is_some() {
+                                // 头一带四张找孔图的字符画（# 墨，. 白；四张并排：去线符号墨 / 原图 / 补缝 / 不还墨）
+                                let (cx, cy) = (((x0 + x1) / 2.0).round() as i64, s.y_of((x0 + x1) / 2.0, pos as f64).round() as i64);
+                                let (rx, ry) = ((1.2 * sp) as i64, (0.9 * sp) as i64);
+                                println!("  ascii {key} m{} {}{}", ms.m, ms.pitch.step_name(), ms.pitch.octave);
+                                for y in cy - ry..=cy + ry {
+                                    let mut line = String::new();
+                                    for img in &holes.imgs {
+                                        for x in cx - rx..=cx + rx {
+                                            line.push(if img.ink(x, y) { '#' } else { '.' });
+                                        }
+                                        line.push_str("   ");
+                                    }
+                                    println!("  {line}");
+                                }
+                            }
+                            "没有孔也没有种子".into()
+                        }
                     }
                 })
             } else {
@@ -239,7 +260,7 @@ fn main() {
                 (false, false) => "〔按小节〕实心",
             };
             if verbose {
-                println!("{key} P{} m{} {}{} {kind}：{why}（x {x0:.0}–{x1:.0}，行 {si}，位 {pos}{}）", ms.part, ms.m, ms.pitch.step_name(), ms.pitch.octave, if ms.same { "，同时" } else { "" });
+                println!("{key} P{} m{} {}{} {kind}：{why}（x {x0:.0}–{x1:.0}，y {:.0}，行 {si}，位 {pos}{}）", ms.part, ms.m, ms.pitch.step_name(), ms.pitch.octave, s.y_of((x0 + x1) / 2.0, pos as f64), if ms.same { "，同时" } else { "" });
             }
             *tally.entry(format!("{kind} {why}")).or_default() += 1;
         }
