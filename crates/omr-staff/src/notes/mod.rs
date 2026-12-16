@@ -34,6 +34,10 @@ pub const SAME_ONSET: f64 = 0.8;
 pub(crate) const HEAD_W: f64 = 1.25;
 /// 挂不上干的种子借同列邻头的干：两头最多差几个音级（和弦里按三度叠，五度以内）。
 const CHORD_STACK: i32 = 4;
+/// 差到六度、八度（`CHORD_STACK_FAR` 个音级）的也借，但两头之间那段干的列上墨要占 `STACK_INK` 以上：
+/// 隔得远，两头之间那截干印断的多半还剩大半截（新编 238 一类），空着的是另一声部恰好同列的头
+const CHORD_STACK_FAR: i32 = 7;
+const STACK_INK: f64 = 0.6;
 /// 同列：两个头的中心横向相差不过这么多（相对线距）。
 const STACK_DX: f64 = 0.3;
 
@@ -258,13 +262,21 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
         for (i, st) in split {
             row[i].1 = st;
         }
-        // 挂不上干的：同一列上差三度到五度的邻头已挂上干、这个头在那根干的头端那一侧（干朝上、头在邻头下方，反之亦然），
+        // 挂不上干的：同一列上差三度到五度（两头之间干的列上墨够多的到八度）的邻头已挂上干、这个头在那根干的头端那一侧（干朝上、头在邻头下方，反之亦然），
         // 是和弦里叠着的头、两头之间那截干印断了（新编 236 一类淡印本，干在头与头之间、过线处常断开一格上下）
         let mut stacked = Vec::new();
         for (h, _) in seeds.iter().filter(|(_, st)| st.is_none()) {
             let found = row
                 .iter()
-                .filter(|(g, gs)| (2..=CHORD_STACK).contains(&(g.pos - h.pos).abs()) && (g.x - h.x).abs() <= STACK_DX * sp && gs.up == (h.y > g.y))
+                .filter(|(g, gs)| {
+                    let d = (g.pos - h.pos).abs();
+                    (2..=CHORD_STACK_FAR).contains(&d) && (g.x - h.x).abs() <= STACK_DX * sp && gs.up == (h.y > g.y) && (d <= CHORD_STACK || {
+                        // 差六度到八度：两头之间那段干的列上要多半是墨（容左右一列）
+                        let (a, b) = ((g.y.min(h.y) + FILLED_HALF_W * sp / 2.0) as i64, (g.y.max(h.y) - FILLED_HALF_W * sp / 2.0) as i64);
+                        let ink = (a..b).filter(|&y| (gs.x - 1..=gs.x + 1).any(|x| f.bin.ink(x, y))).count();
+                        b > a && ink as f64 >= STACK_INK * (b - a) as f64
+                    })
+                })
                 .min_by_key(|(g, _)| (g.pos - h.pos).abs())
                 .map(|(_, gs)| {
                     let mut st = *gs;
