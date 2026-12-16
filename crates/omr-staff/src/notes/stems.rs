@@ -200,6 +200,19 @@ pub fn unison_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, ed
     (ok && (other.x - st.x).abs() > tol).then_some(other)
 }
 
+/// 两声部差二度、上声部朝上的干与下声部朝下的干印在同一列（上头的右缘 = 下头的左缘）：邻头已挂上干 `st`，
+/// 这个头在 `st` 那一列找反方向、往远离邻头那边伸的干，长度放到 [`UNISON_MIN_LEN`]——这种干常被上一行的词挤短，
+/// 而往邻头那边又被两头之间的斜白缝截断，照 [`MIN_LEN`] 两头都不够。回那根干；不是这种排法回 None。
+pub fn second_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, st: &Stem, taken: &dyn Fn(i64) -> bool) -> Option<Stem> {
+    let cy = h.y.round() as i64;
+    let tol = (sp / 4.0).round() as i64;
+    let other = scan_stem(ink, cy, sp, thick, st.x - tol, st.x + tol, Some(!st.up), 0, UNISON_MIN_LEN, taken)?;
+    let half = (0.5 * sp).round() as i64;
+    // 只往远离邻头那边伸：朝上的下端、朝下的上端都在头里
+    let ok = if other.up { other.bottom <= cy + half } else { other.top >= cy - half };
+    ok.then_some(other)
+}
+
 /// 在 `[xl, xr]`（外扩 [`EDGE_OUT`]）的列里找干；`want`：只要这个朝向的（细段在头的那一侧）。
 #[allow(clippy::too_many_arguments)]
 fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, xr: i64, want: Option<bool>, max_drift: i64, min_len: f64, taken: &dyn Fn(i64) -> bool) -> Option<Stem> {

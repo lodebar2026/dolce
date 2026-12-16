@@ -214,13 +214,19 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
                 used = used.max(j + 1);
             }
         }
-        // 并进了不相干的东西（谱号正上方的小节号、排练号）而判不出的：拿里面最高的那一块单独判
+        // 并进了不相干的东西（谱号正上方的小节号、排练号）而判不出的：以里面最高的那一块为主，
+        // 只并回与它竖向真交叠的碎块（谱号被谱线切下的尾巴与主体上下错开却有交叠；小节号整个在主体上方）。
+        // 只取最高那一块不够：断成两截的谱号单剩主体，下沿够不到末线下方（望十架第 2 页第二系统，小节号「16」贴着谱号顶）
         let alone;
         let u = if clef_shape(f, &whole, sp).is_none() && whole.ids.len() > 1 {
-            let tallest = whole.ids.iter().filter_map(|&id| f.blobs.iter().find(|b| b.id as i32 == id)).max_by(|a, b| a.rect.h.total_cmp(&b.rect.h));
-            match tallest {
-                Some(b) => {
-                    alone = single(s, b.rect, b.id as i32, b.area as f64);
+            let blobs: Vec<_> = whole.ids.iter().filter_map(|&id| f.blobs.iter().find(|b| b.id as i32 == id)).collect();
+            match blobs.iter().max_by(|a, b| a.rect.h.total_cmp(&b.rect.h)) {
+                Some(t) => {
+                    let mut m = single(s, t.rect, t.id as i32, t.area as f64);
+                    for b in blobs.iter().filter(|b| b.id != t.id && b.rect.y < t.rect.bottom() && b.rect.bottom() > t.rect.y) {
+                        m = merged(s, &m, &single(s, b.rect, b.id as i32, b.area as f64));
+                    }
+                    alone = m;
                     &alone
                 }
                 None => &whole,

@@ -210,11 +210,33 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     let mut samples: Vec<(f64, f64, f64)> = Vec::new();
     for si in 0..f.staves.len() {
         let sp = f.staves[si].space();
-        let row: Vec<(Head, Stem)> = heads::seeds(f, &solid, &sum, si, x_from(f, attrs, si))
+        let bar = |x: i64| claims.bar_col(si, x);
+        let seeds: Vec<(Head, Option<Stem>)> = heads::seeds(f, &solid, &sum, si, x_from(f, attrs, si))
             .into_iter()
             .filter(|h| ledgers::ledger_ok(f, h, FILLED_HALF_W * sp))
-            .filter_map(|h| stems::find_stem(&f.stem_ink(), &h, sp, f.unit.thick, None, &|x| claims.bar_col(si, x)).map(|st| (h, st)))
+            .map(|h| {
+                let st = stems::find_stem(&f.stem_ink(), &h, sp, f.unit.thick, None, &bar);
+                (h, st)
+            })
             .collect();
+        // 挂不上干的：差二度的邻头已挂上干、两根干印在同一列的，在那一列找反方向的短干（见 `stems::second_stem`）
+        let mut row: Vec<(Head, Stem)> = seeds.iter().filter_map(|(h, st)| st.map(|st| (h.clone(), st))).collect();
+        let mut seconds = Vec::new();
+        for (h, _) in seeds.iter().filter(|(_, st)| st.is_none()) {
+            let found = row.iter().filter(|(g, _)| (g.pos - h.pos).abs() == 1 && (g.x - h.x).abs() <= HEAD_W * sp).find_map(|(g, gs)| {
+                // 邻头的干朝着远离这个头的那边（这个头在上、邻头干朝下，反之亦然）
+                if gs.up != (h.y > g.y) {
+                    return None;
+                }
+                let st = stems::second_stem(&f.stem_ink(), h, sp, f.unit.thick, gs, &bar)?;
+                let others: Vec<&Head> = row.iter().map(|(g, _)| g).collect();
+                short_stem_clear(f, h, &st, sp, FILLED_HALF_W * sp, &others).then_some(st)
+            });
+            if let Some(st) = found {
+                seconds.push((h.clone(), st));
+            }
+        }
+        row.extend(seconds);
         samples.extend(heads::fullest(row.iter().map(|(h, _)| h.clone()).collect(), sp).iter().map(|h| (h.x, h.y, sp)));
         cands.extend(row);
     }
@@ -234,6 +256,22 @@ fn scale_of(tpl: &Template) -> f64 {
 
 /// 空心头半宽（相对线距，照本页头的放大倍数放大）：找同音共头的另一根干时当头的左右缘。
 const UNISON_HALF_W: f64 = 0.6;
+
+/// 短于 [`stems::MIN_LEN`] 的干（共头的第二根、差二度共列的那根）可信：远端不落在同谱表另一个头里（`hw`：与头横向相距多远内算），
+/// 伸出头外那段两旁 0.4 格的列上有墨的行不到五分之一（相邻的头或头上小环的壁连成的竖墨两旁多在四分之一以上，真的短干几乎全空）。
+fn short_stem_clear(f: &PageFrame, h: &Head, st: &Stem, sp: f64, hw: f64, others: &[&Head]) -> bool {
+    let far = if st.up { st.top } else { st.bottom } as f64;
+    if others.iter().any(|g| g.staff == h.staff && g.pos != h.pos && (g.x - h.x).abs() <= hw && (g.y - far).abs() <= 0.75 * sp) {
+        return false;
+    }
+    let side = if st.up { -1.0 } else { 1.0 };
+    let d = (0.4 * sp).round() as i64;
+    let (r0, r1) = ((h.y + side * 0.6 * sp).round() as i64, far as i64);
+    let (lo, hi) = (r0.min(r1), r0.max(r1));
+    let n = (hi - lo + 1).max(1);
+    let k = (lo..=hi).filter(|&r| f.ink.at(st.x - d, r) != BG || f.ink.at(st.x + d, r) != BG).count() as i64;
+    k * 5 < n
+}
 
 /// 一页各行谱的音符（与 `staves` 同序）。
 pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<RowNotes> {
@@ -292,17 +330,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
                 if h.kind != heads::HeadKind::Filled {
                     return None;
                 }
-                let hw = UNISON_HALF_W * scale * sp;
-                if all.iter().any(|(g, _)| g.staff == h.staff && g.pos != h.pos && (g.x - h.x).abs() <= hw && (g.y - far).abs() <= 0.75 * sp) {
-                    return None;
-                }
-                let side = if other.up { -1.0 } else { 1.0 };
-                let d = (0.4 * sp).round() as i64;
-                let (r0, r1) = ((h.y + side * 0.6 * sp).round() as i64, far as i64);
-                let (lo, hi) = (r0.min(r1), r0.max(r1));
-                let n = (hi - lo + 1).max(1);
-                let k = (lo..=hi).filter(|&r| f.ink.at(other.x - d, r) != BG || f.ink.at(other.x + d, r) != BG).count() as i64;
-                if k * 5 >= n {
+                let others: Vec<&Head> = all.iter().map(|(g, _)| g).collect();
+                if !short_stem_clear(f, h, &other, sp, UNISON_HALF_W * scale * sp, &others) {
                     return None;
                 }
             }

@@ -100,6 +100,20 @@ fn fit(t: &StaffProfile, s: &Slot, labels: bool) -> f64 {
     v
 }
 
+/// 相邻两槽位谱号、花括号、有无词都一样，音域中位只差一级的，量不出区别（中位差一级是选哪几小节的事），音域拉平，
+/// 让行数少的系统按 `place` 的打平规矩落到下面那个槽位。不拉平的话差的这一级决定全曲：望十架满档系统多一行女高一部
+/// （只在那一系统出现），单行系统的音域中位恰在两槽之间，修好一个系统的谱号、槽位中位挪一级，全曲单行系统就整体翻到女高一部。
+fn twin_pitch(slots: &mut [Slot]) {
+    for j in 1..slots.len() {
+        let (a, b) = (&slots[j - 1], &slots[j]);
+        if let (Some(pa), Some(pb)) = (a.pitch, b.pitch) {
+            if a.clef == b.clef && a.brace == b.brace && a.lyric == b.lyric && (pa - pb).abs() <= 1 {
+                slots[j - 1].pitch = Some(pb);
+            }
+        }
+    }
+}
+
 /// 一个系统的 k 行保序落进 n 个槽位（一维 DP，分高者胜；打平时往下面的槽位放——少印的多半是上面的人声行，伴奏在最下）。
 fn place(rows: &[StaffProfile], slots: &[Slot], labels: bool) -> Vec<usize> {
     let (k, n) = (rows.len(), slots.len());
@@ -195,6 +209,7 @@ pub fn auto_slots(profiles: &[Vec<StaffProfile>]) -> Vec<Vec<usize>> {
             }
         })
         .collect();
+    twin_pitch(&mut slots);
     let run = |slots: &[Slot], labels: bool| -> Vec<Vec<usize>> { rows.iter().map(|r| place(r, slots, labels)).collect() };
     let first = run(&slots, false);
     // 槽位定名
@@ -229,6 +244,7 @@ pub fn auto_slots(profiles: &[Vec<StaffProfile>]) -> Vec<Vec<usize>> {
             slot.pitch = Some(p);
         }
     }
+    twin_pitch(&mut slots);
     run(&slots, labels)
 }
 

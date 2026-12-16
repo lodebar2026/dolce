@@ -295,6 +295,26 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             trace(hole, "有一侧没有环壁".into());
             continue;
         }
+        // 一侧的壁是旁边已认出的实心头挂的干、上下都穿出孔外半格：那是别的音的干与斜笔（弧、杠头）、谱线围出的空当，
+        // 不是环——空心头的壁最多往一头接自己的干。望十架第 2 页：上加线的实心头朝下的干、斜弧与第二线夹出的楔形白认成过假二分。
+        // 那个实心头若与孔同高、横向紧贴孔（一格内），不算：要么是和弦里叠着的空心头外圈本身被种子当成了实心（同一根干上下挂两个二分，
+        // 干自然穿出各自的孔外），要么是两声部同音一实一空并排、干立在两头之间（交给下面的并排判据）。
+        // 楔形白的实心头总在竖向远处（干从头上伸过来）；只比左右不够，朝下的干在头左边、干右的楔形白正在那头的左右范围里。
+        // 试过不比横向、同高就放：新编净亏（隔着别的音、同高的实心头旁的楔形白又放回来了）。
+        // 试过左右两壁都薄（不过 0.3 格）的当整环放过：新编、望十架都净亏。
+        let reach = (0.5 * sp).round() as i64;
+        let tol = (f.unit.thick.ceil() as i64).max(1);
+        if let Some((b, _)) = beside.iter().find(|(b, st)| {
+            st.is_some_and(|st| {
+                let wall_col = (hx - left.1 - tol..hx + tol).contains(&st.x) || (hx + hw - tol..hx + hw + right.1 + tol).contains(&st.x);
+                let level = (b.y - (hy as f64 + hh as f64 / 2.0)).abs() < hh as f64 / 2.0 + 0.5 * sp;
+                let near = b.x >= (hx - left.1) as f64 - sp && b.x <= (hx + hw + right.1) as f64 + sp;
+                b.staff == si && b.kind == HeadKind::Filled && !(level && near) && wall_col && st.top <= hy - reach && st.bottom >= hy + hh + reach
+            })
+        }) {
+            trace(hole, format!("一侧的壁是位 {} 实心头的干、上下都穿出孔外", b.pos));
+            continue;
+        }
         // 左右的壁厚到顶的不是环：那是一个实心头与旁边的竖笔、上下两条谱线围出的空当。
         // 只有一侧厚、那一侧贴着同音级的实心头且它的干立在两头之间的，是两声部同音一实一空并排：
         // 厚的那侧按另一侧的壁量外圈，空心头挂同一列上朝反方向的那段干
