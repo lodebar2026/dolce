@@ -32,6 +32,10 @@ const TPL_DROP: f64 = 0.2;
 pub const SAME_ONSET: f64 = 0.8;
 /// 常见字体的实心头宽（相对线距，按模板过中心那一行量）。
 pub(crate) const HEAD_W: f64 = 1.25;
+/// 挂不上干的种子借同列邻头的干：两头最多差几个音级（和弦里按三度叠，五度以内）。
+const CHORD_STACK: i32 = 4;
+/// 同列：两个头的中心横向相差不过这么多（相对线距）。
+const STACK_DX: f64 = 0.3;
 
 impl Chord {
     /// 头型（同干的头按第一个算）。
@@ -237,6 +241,29 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
             }
         }
         row.extend(seconds);
+        // 挂不上干的：同一列上差三度到五度的邻头已挂上干、这个头在那根干的头端那一侧（干朝上、头在邻头下方，反之亦然），
+        // 是和弦里叠着的头、两头之间那截干印断了（新编 236 一类淡印本，干在头与头之间、过线处常断开一格上下）
+        let mut stacked = Vec::new();
+        for (h, _) in seeds.iter().filter(|(_, st)| st.is_none()) {
+            let found = row
+                .iter()
+                .filter(|(g, gs)| (2..=CHORD_STACK).contains(&(g.pos - h.pos).abs()) && (g.x - h.x).abs() <= STACK_DX * sp && gs.up == (h.y > g.y))
+                .min_by_key(|(g, _)| (g.pos - h.pos).abs())
+                .map(|(_, gs)| {
+                    let mut st = *gs;
+                    let edge = (FILLED_HALF_W * sp).round() as i64;
+                    if st.up {
+                        st.bottom = st.bottom.max(h.y.round() as i64 + edge);
+                    } else {
+                        st.top = st.top.min(h.y.round() as i64 - edge);
+                    }
+                    st
+                });
+            if let Some(st) = found {
+                stacked.push((h.clone(), st));
+            }
+        }
+        row.extend(stacked);
         samples.extend(heads::fullest(row.iter().map(|(h, _)| h.clone()).collect(), sp).iter().map(|h| (h.x, h.y, sp)));
         cands.extend(row);
     }

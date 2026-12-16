@@ -185,14 +185,21 @@ fn main() {
                     }
                 }
             } else if ms.hollow {
-                let mut r: Option<String> = None;
+                // 那一处所有孔（几张找孔图各一个）的原因，去掉读数、去重后并列
+                let mut why: Vec<String> = Vec::new();
                 hollow_heads_traced(f, &holes, &claims, si, x0, scale, &[], &mut |(hx, hy, hw, hh), w| {
                     // 谱线之间的大空当（两条小节线 / 干之间）不是头的孔，不算
-                    if (hw as f64) < sp * 1.6 && inside(hx as f64 + hw as f64 / 2.0, hy as f64 + hh as f64 / 2.0) && r.is_none() {
-                        let cat: String = w.chars().take_while(|c| !c.is_ascii_digit() && *c != '（' && *c != '-' && *c != '(').collect();
-                        r = Some(format!("孔：{}", cat.trim()));
+                    if (hw as f64) < sp * 1.6 && inside(hx as f64 + hw as f64 / 2.0, hy as f64 + hh as f64 / 2.0) {
+                        if verbose {
+                            println!("  孔 {key} m{} {}{} {w}", ms.m, ms.pitch.step_name(), ms.pitch.octave);
+                        }
+                        let c = category(&w);
+                        if !why.contains(&c) {
+                            why.push(c);
+                        }
                     }
                 });
+                let r = (!why.is_empty()).then(|| format!("孔：{}", why.join(" / ")));
                 r.unwrap_or_else(|| {
                     // 没有孔：那一处的实心种子（填死的空心头）
                     let seed = seeds(f, &solid, &sum, si, x0).into_iter().find(|h| inside(h.x, h.y));
@@ -228,7 +235,7 @@ fn main() {
                                 if verbose {
                                     println!("  开口 {key} m{} {}{} {w} {:?}", ms.m, ms.pitch.step_name(), ms.pitch.octave, c);
                                 }
-                                let cat: String = w.chars().take_while(|c| !c.is_ascii_digit() && *c != '（' && *c != '-' && *c != '(').collect();
+                                let cat = category(&w);
                                 format!("没有孔也没有种子，开口内腔：{}", cat.trim())
                             });
                             let r = r.unwrap_or_else(|| "没有孔也没有种子，也没有开口内腔".into());
@@ -309,4 +316,23 @@ fn main() {
     for (k, n) in v {
         println!("{n:6}  {k}");
     }
+}
+
+/// 原因去掉读数（数字、括号里的说明）当分类。
+fn category(w: &str) -> String {
+    let w = w.split(['（', '(', '：']).next().unwrap_or(w);
+    let mut out = String::new();
+    let mut num = false;
+    for c in w.chars() {
+        if c.is_ascii_digit() || c == '.' || c == '-' {
+            if !num {
+                out.push('#');
+            }
+            num = true;
+        } else {
+            num = false;
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
 }
