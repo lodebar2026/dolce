@@ -161,7 +161,26 @@ fn main() {
             // 已认出：最终音里那一处有头
             let got = page.notes[si].chords.iter().any(|c| c.heads.iter().any(|h| inside(h.x, h.y)));
             let why = if got {
-                "页里已认出（拼整曲时丢）".to_string()
+                // 细分：页里同一处已有两个头（拼整曲时丢）/ 头上另有一根反向的干（共头判据没收）/ 只有一根干（谱面只印了一个音）
+                let hits: Vec<(&dolce_omr_staff::notes::Chord, &dolce_omr_staff::notes::heads::Head)> =
+                    page.notes[si].chords.iter().flat_map(|c| c.heads.iter().filter(|h| inside(h.x, h.y)).map(move |h| (c, h))).collect();
+                if hits.len() >= 2 {
+                    "页里已认出两个（拼整曲时丢）".to_string()
+                } else {
+                    let (c, h) = hits[0];
+                    let other = c.stem.as_ref().and_then(|st| {
+                        let edges = (h.kind != dolce_omr_staff::notes::heads::HeadKind::Filled).then(|| {
+                            let hw = 0.6 * scale * sp;
+                            ((h.x - hw).round() as i64, (h.x + hw).round() as i64)
+                        });
+                        dolce_omr_staff::notes::stems::unison_stem(&f.stem_ink(), h, sp, f.unit.thick, edges, st, &|x| claims.bar_col(si, x))
+                    });
+                    match (c.stem.is_some(), other) {
+                        (_, Some(o)) => format!("页里已认出一个，头上另有反向干（共头没收，干长 {:.1} 格）", ((if o.up { o.top } else { o.bottom }) as f64 - h.y).abs() / sp),
+                        (true, None) => "页里已认出一个，只有一根干".to_string(),
+                        (false, None) => "页里已认出一个，没有干".to_string(),
+                    }
+                }
             } else if ms.hollow {
                 let mut r: Option<String> = None;
                 hollow_heads_traced(f, &holes, &claims, si, x0, scale, &[], &mut |(hx, hy, hw, hh), w| {
