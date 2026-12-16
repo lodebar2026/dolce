@@ -316,6 +316,11 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
             all.extend(more);
         }
     }
+    // 挂着空心头的干上，孔、开口内腔两路都没认出的空心头
+    if std::env::var("OMR_NO_ALONG").is_err() {
+        let more = hollow::along_stem_heads(f, &holes, scale_of(&tpl), &all);
+        all.extend(more);
+    }
 
     // 两声部同音共用一个头（上下各一根干）：一个头出两个音，各挂各的干
     let scale = scale_of(&tpl);

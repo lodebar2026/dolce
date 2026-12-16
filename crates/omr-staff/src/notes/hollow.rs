@@ -4,6 +4,8 @@
 //! 孔照样是完整的一个（头的环与谱线交叉处纵向墨段长，是墨，环不断）。
 //! 孔落在音级格点上、外圈（孔加上下左右的环壁）像符头那么大的才要：升降还原号的孔外圈窄，字母的孔在谱表外没有加线作证。
 //! 有干的是二分音符；没干、所在墨块就是孤立一个环的是全音符。
+//! 孔认不出的两路补：环有缺口、内腔漏出去的按「四向碰墨」的白认（[`open_cavity_heads`]）；
+//! 挂着空心头的干上别的头照参照头的墨比（[`along_stem_heads`]）。
 use super::heads::{band, Head, HeadKind, POS_MAX, POS_MIN};
 use super::ledgers::ledger_ok;
 use super::resolve::Claims;
@@ -607,6 +609,12 @@ fn stem_width(f: &PageFrame, h: &Head, st: &Stem, sp: f64) -> f64 {
 /// 内腔不论形状（缺口那一侧常连着头与干之间的一截），改按头盒里的墨像环、要挂得上干、不是符尾围出来的收。
 /// `taken`：已认出的头，盖住的不再收。
 pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usize, x_from: f64, scale: f64, taken: &[(Head, Option<Stem>)]) -> Vec<(Head, Option<Stem>)> {
+    open_cavity_heads_traced(f, holes, claims, si, x_from, scale, taken, &mut |_, _| {})
+}
+
+/// 同 [`open_cavity_heads`]，够大小的每个开口内腔在哪一关被丢（或留下）报给 `trace(内腔, 说明)`：排查用。
+#[allow(clippy::too_many_arguments)]
+pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: usize, x_from: f64, scale: f64, taken: &[(Head, Option<Stem>)], trace: &mut dyn FnMut((i64, i64, i64, i64), String)) -> Vec<(Head, Option<Stem>)> {
     let s = &f.staves[si];
     let sp = s.space();
     let img = &holes.imgs[0];
@@ -700,40 +708,39 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
             }
         }
         let (cw, ch) = ((bx - ax + 1) as f64 / sp, (by - ay + 1) as f64 / sp);
-        if n < min_area || cw < OPEN_HOLE.0 || cw > HOLE_W.1 * scale || ch < OPEN_HOLE.1 || ch > HOLE_H.1 * scale {
-            continue;
-        }
         let cav = (x0 + ax as i64, y0 + ay as i64, (bx - ax + 1) as i64, (by - ay + 1) as i64);
-        if std::env::var("OMR_OPEN_DEBUG").is_ok_and(|v| v == "2") {
-            eprintln!("  内腔 行{si} {cav:?}");
+        if n < min_area || cw < OPEN_HOLE.0 || cw > HOLE_W.1 * scale || ch < OPEN_HOLE.1 || ch > HOLE_H.1 * scale {
+            if n >= min_area {
+                trace(cav, format!("大小 {cw:.2} × {ch:.2} 格"));
+            }
+            continue;
         }
         // 封闭的孔归 [`hollow_heads`] 管：它那里丢了的（升降号、实心墨夹出的空当）这里不再捡
         // （盖住内腔大半的才算：压线的头，原图上被线切出的半截孔也是头那么大，内腔却从缺口漏了出去）
         let inter = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| ((a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0)).max(0) * ((a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1)).max(0);
         // （补缝补出的孔不算：它只认全音符，带干的头还得这里收）
         if holes.list.iter().any(|(r, _, which)| *which != 2 && (r.2 as f64) <= HOLE_W.1 * scale * sp && (r.3 as f64) <= HOLE_H.1 * scale * sp && inter(r, &cav) as f64 >= OPEN_COVERED * (cav.2 * cav.3) as f64) {
+            trace(cav, "封闭的孔盖住".into());
             continue;
         }
         let (cx, cy) = (cav.0 as f64 + cav.2 as f64 / 2.0, cav.1 as f64 + cav.3 as f64 / 2.0);
         let pos = s.pos(cx, cy).round() as i32;
         if !(POS_MIN..=POS_MAX).contains(&pos) {
+            trace(cav, format!("位 {pos} 出界"));
             continue;
         }
         // 已认出的头盖着的不收；上下隔一格多有实心头、横向相交的，这「内腔」是弯回干的符尾
         // （符尾贴着干弯回：内腔在那根干上下的范围以外的，是另一声部背着干的头旁边的白，不排）
         let toward = |_: &Head, st: &Option<Stem>| st.as_ref().is_none_or(|st| cy >= st.top as f64 - 0.5 * sp && cy <= st.bottom as f64 + 0.5 * sp);
-        let clash = taken.iter().chain(out.iter()).any(|(h, st)| {
+        let clash = taken.iter().chain(out.iter()).find(|(h, st)| {
             if h.staff != si {
                 return false;
             }
             let (dx, dy) = ((h.x - cx).abs(), (h.y - cy).abs());
             (dx < hw as f64 * 0.8 && dy < sp * 0.6) || (h.kind == HeadKind::Filled && dx < hw as f64 && dy >= sp && dy <= FLAG_REACH * sp && toward(h, st))
         });
-        let dbg2 = std::env::var("OMR_OPEN_DEBUG").is_ok_and(|v| v == "2");
-        if clash {
-            if dbg2 {
-                eprintln!("    撞已认出的头");
-            }
+        if let Some((h, _)) = clash {
+            trace(cav, format!("撞已认出的头（{:?} 位 {}，dy {:.1} 格）", h.kind, h.pos, (h.y - cy) / sp));
             continue;
         }
         let (bx0, by0) = ((cx - hw as f64 / 2.0).round() as i64, (cy - hh as f64 / 2.0).round() as i64);
@@ -745,13 +752,12 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
         }
         let fill = n_ink as f64 / (hw * hh).max(1) as f64;
         if fill < OPEN_FILL.0 || fill > OPEN_FILL.1 {
-            if dbg2 {
-                eprintln!("    墨 {fill:.2}");
-            }
+            trace(cav, format!("头盒墨 {fill:.2}"));
             continue;
         }
         let head = Head { staff: si, x: cx, y: cy, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
         if !ledger_ok(f, &head, hw as f64 / 2.0) {
+            trace(cav, format!("位 {pos} 加线不成"));
             continue;
         }
         let Some(st) = find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((bx0, bx0 + hw - 1)), &|x| claims.bar_col(si, x)) else {
@@ -761,33 +767,115 @@ pub fn open_cavity_heads(f: &PageFrame, holes: &Holes, claims: &Claims, si: usiz
             let (l, r) = (run(cav.0, -1), run(cav.0 + cav.2 - 1, 1));
             let outer_w = (cav.2 + l + r) as f64 / sp;
             if l == 0 || r == 0 || outer_w < whole_min(scale) || outer_w > OUTER_W.1 * scale {
-                if dbg2 {
-                    eprintln!("    无干，壁 {l}/{r} 外圈宽 {outer_w:.2} 放大 {scale:.2}");
-                }
+                trace(cav, format!("无干，壁 {l}/{r} 外圈宽 {outer_w:.2}"));
                 continue;
             }
             let (alone, _) = isolated_ring(f, si, holes, cav, y, (l, r), half, scale, sp);
             if !alone {
-                if dbg2 {
-                    eprintln!("    无干，不孤立");
-                }
+                trace(cav, "无干，不孤立".into());
                 continue;
             }
-            if std::env::var("OMR_OPEN_DEBUG").is_ok() {
-                eprintln!("开口内腔全音符 行{si} 孔 {cav:?} 位 {pos} 墨 {fill:.2} 外圈宽 {outer_w:.2}");
-            }
+            trace(cav, format!("收：全音符 位 {pos}"));
             out.push((Head { kind: HeadKind::Whole, ..head }, None));
             continue;
         };
         // 挂上的干要像本行的干那么细：粗笔记号（花括号、大号字）两笔夹出的白，「干」是它自己的粗笔
         let stw = stem_width(f, &head, &st, sp);
         if stw > (STEM_WIDE * stem_med).max(stem_med + 1.0) {
+            trace(cav, format!("干宽 {stw} / {stem_med}"));
             continue;
         }
-        if std::env::var("OMR_OPEN_DEBUG").is_ok() {
-            eprintln!("开口内腔 行{si} 孔 {cav:?} 位 {pos} 墨 {fill:.2} 干 {st:?} 干宽 {stw} / {stem_med}");
-        }
+        trace(cav, format!("收：位 {pos}"));
         out.push((head, Some(st)));
     }
     out
 }
+
+/// **沿干找空心头**：一根干上挂着认出的空心头，这根干上别的头也只能是空心（一根干不会一半空一半实）。
+/// 孔、开口内腔两路都认不出的（环缺一段、内腔被加线劈开、两个圈连成「8」字），在干的上下范围里、参照头那一侧，
+/// 逐个音级拿参照头的墨（抹掉细横线的那张图，干那几列不算）比交并比，像的收。
+pub fn along_stem_heads(f: &PageFrame, holes: &Holes, scale: f64, taken: &[(Head, Option<Stem>)]) -> Vec<(Head, Option<Stem>)> {
+    along_stem_heads_traced(f, holes, scale, taken, &mut |_, _| {})
+}
+
+/// 同 [`along_stem_heads`]，每个比过的位置报给 `trace(头盒, 说明)`：排查用。
+pub fn along_stem_heads_traced(f: &PageFrame, holes: &Holes, scale: f64, taken: &[(Head, Option<Stem>)], trace: &mut dyn FnMut((i64, i64, i64, i64), String)) -> Vec<(Head, Option<Stem>)> {
+    let img = &holes.imgs[0];
+    let mut out: Vec<(Head, Option<Stem>)> = Vec::new();
+    for (h, st) in taken {
+        let Some(st) = st else { continue };
+        if h.kind != HeadKind::Half {
+            continue;
+        }
+        let s = &f.staves[h.staff];
+        let sp = s.space();
+        // 越出本行谱上下带、伸进邻行的是跨谱表的竖线（连谱号、小节线），不是干
+        let (lo, hi) = band(f, h.staff);
+        if (st.top as f64) < lo || (st.bottom as f64) > hi {
+            continue;
+        }
+        let (hw, hh) = ((OPEN_HEAD.0 * scale * sp).round() as i64, (0.9 * sp).round() as i64);
+        let skip = (f.unit.thick.ceil() as i64) + 1;
+        let jit = ((0.15 * sp).round() as i64).max(1);
+        // 参照头的墨（干那几列不算）
+        let patch = |cx: i64, cy: i64| -> Vec<bool> {
+            let mut v = Vec::with_capacity((hw * hh) as usize);
+            for y in cy - hh / 2..cy - hh / 2 + hh {
+                for x in cx - hw / 2..cx - hw / 2 + hw {
+                    v.push((x - st.x).abs() > skip && img.ink(x, y));
+                }
+            }
+            v
+        };
+        let r = patch(h.x.round() as i64, h.y.round() as i64);
+        let nr = r.iter().filter(|&&b| b).count();
+        if nr == 0 {
+            continue;
+        }
+        let p0 = s.pos(h.x, st.top as f64 - 0.6 * sp).ceil() as i32;
+        let p1 = s.pos(h.x, st.bottom as f64 + 0.6 * sp).floor() as i32;
+        for pos in p0.max(POS_MIN)..=p1.min(POS_MAX) {
+            // 本和弦（同一根干）与别的已认出的头差一级以内的不找
+            if (pos - h.pos).abs() <= 1 {
+                continue;
+            }
+            let yc = s.y_of(h.x, pos as f64);
+            let near = |g: &Head| g.staff == h.staff && (g.x - h.x).abs() < hw as f64 * 0.8 && (g.y - yc).abs() < 0.6 * sp;
+            if taken.iter().chain(out.iter()).any(|(g, _)| near(g)) {
+                continue;
+            }
+            let (mut best, mut bx, mut by) = (0.0f64, 0i64, 0i64);
+            for dy in -jit..=jit {
+                for dx in -jit..=jit {
+                    let (cx, cy) = (h.x.round() as i64 + dx, yc.round() as i64 + dy);
+                    let c = patch(cx, cy);
+                    let (mut i, mut u) = (0usize, 0usize);
+                    for (a, b) in r.iter().zip(&c) {
+                        i += (*a && *b) as usize;
+                        u += (*a || *b) as usize;
+                    }
+                    let iou = i as f64 / u.max(1) as f64;
+                    if iou > best {
+                        (best, bx, by) = (iou, cx, cy);
+                    }
+                }
+            }
+            let bbox = (bx - hw / 2, by - hh / 2, hw, hh);
+            if best < ALONG_IOU {
+                trace(bbox, format!("像 {best:.2}"));
+                continue;
+            }
+            let head = Head { staff: h.staff, x: bx as f64, y: yc, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
+            if !ledger_ok(f, &head, hw as f64 / 2.0) {
+                trace(bbox, format!("像 {best:.2}，加线不成"));
+                continue;
+            }
+            trace(bbox, format!("收：像 {best:.2}"));
+            out.push((head, Some(*st)));
+        }
+    }
+    out
+}
+
+/// 沿干找空心头的交并比门槛：与参照头比，环缺一段、被细横线劈开的真头多在门槛以上，空着的干段只有干旁零星的墨。
+const ALONG_IOU: f64 = 0.5;

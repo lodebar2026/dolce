@@ -14,7 +14,7 @@ mod common;
 use common::*;
 use dolce_omr_core::sheet::music::Pitch;
 use dolce_omr_staff::notes::heads::{seeds, InkSum};
-use dolce_omr_staff::notes::hollow::{hollow_heads_traced, page_holes};
+use dolce_omr_staff::notes::hollow::{along_stem_heads_traced, hollow_heads_traced, open_cavity_heads_traced, page_holes};
 use dolce_omr_staff::notes::ledgers::ledger_ok;
 use dolce_omr_staff::notes::stems::find_stem;
 use dolce_omr_staff::page::recognize_page;
@@ -215,7 +215,46 @@ fn main() {
                                     println!("  {line}");
                                 }
                             }
-                            "没有孔也没有种子".into()
+                            // 开口内腔那一路在哪一关丢的
+                            let taken: Vec<(dolce_omr_staff::notes::heads::Head, Option<dolce_omr_staff::notes::stems::Stem>)> =
+                                page.notes.iter().flat_map(|r| r.chords.iter().flat_map(|c| c.heads.iter().map(move |h| (h.clone(), c.stem)))).collect();
+                            let mut best: Option<((i64, i64, i64, i64), String)> = None;
+                            open_cavity_heads_traced(f, &holes, &claims, si, x0, scale, &taken, &mut |c, w| {
+                                if inside(c.0 as f64 + c.2 as f64 / 2.0, c.1 as f64 + c.3 as f64 / 2.0) && best.as_ref().is_none_or(|b| b.0 .2 * b.0 .3 < c.2 * c.3) {
+                                    best = Some((c, w));
+                                }
+                            });
+                            let r = best.map(|(c, w)| {
+                                if verbose {
+                                    println!("  开口 {key} m{} {}{} {w} {:?}", ms.m, ms.pitch.step_name(), ms.pitch.octave, c);
+                                }
+                                let cat: String = w.chars().take_while(|c| !c.is_ascii_digit() && *c != '（' && *c != '-' && *c != '(').collect();
+                                format!("没有孔也没有种子，开口内腔：{}", cat.trim())
+                            });
+                            let r = r.unwrap_or_else(|| "没有孔也没有种子，也没有开口内腔".into());
+                            // 旁边有没有已认出的干（漏的头可能挂在上面）：干列在头宽内、头心在干上下端外一格以内
+                            let yc = s.y_of((x0 + x1) / 2.0, pos as f64);
+                            let near = page.notes[si].chords.iter().find(|c| {
+                                c.stem.as_ref().is_some_and(|st| {
+                                    (st.x as f64) >= x0 - 0.8 * sp && (st.x as f64) <= x1 + 0.8 * sp && yc >= st.top as f64 - sp && yc <= st.bottom as f64 + sp
+                                })
+                            });
+                            let tag = match near {
+                                None => "，无干",
+                                Some(c) if c.heads.iter().any(|h| h.kind != dolce_omr_staff::notes::heads::HeadKind::Filled) => "，干上有空心",
+                                Some(_) => "，干上只实心",
+                            };
+                            // 沿干那一路比出来多像
+                            let mut along: Option<String> = None;
+                            along_stem_heads_traced(f, &holes, scale, &taken, &mut |c, w| {
+                                if along.is_none() && inside(c.0 as f64 + c.2 as f64 / 2.0, c.1 as f64 + c.3 as f64 / 2.0) {
+                                    along = Some(w);
+                                }
+                            });
+                            if verbose {
+                                println!("  沿干 {key} m{} {}{} {}", ms.m, ms.pitch.step_name(), ms.pitch.octave, along.as_deref().unwrap_or("-"));
+                            }
+                            format!("{r}{tag}")
                         }
                     }
                 })
