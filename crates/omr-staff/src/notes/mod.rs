@@ -273,6 +273,17 @@ fn short_stem_clear(f: &PageFrame, h: &Head, st: &Stem, sp: f64, hw: f64, others
     k * 5 < n
 }
 
+/// 空心头短的第二根干那一侧、离头一格上下另有一个孔（和弦里差三度的空心头，认没认出来都算）：那根「干」是那个头的外圈侧壁
+/// 接着本头外圈连成的竖墨，不是干。孔中心横向在头半宽 `hw` 以内、纵向离头心 0.5~1.75 格、在干伸出的那一边。
+fn hole_on_stem_side(holes: &hollow::Holes, h: &Head, st: &Stem, sp: f64, hw: f64) -> bool {
+    let side = if st.up { -1.0 } else { 1.0 };
+    holes.list.iter().any(|&((x, y, w, hh), _, _)| {
+        let (cx, cy) = (x as f64 + w as f64 / 2.0, y as f64 + hh as f64 / 2.0);
+        let dy = (cy - h.y) * side;
+        (cx - h.x).abs() <= hw && (0.5 * sp..=1.75 * sp).contains(&dy)
+    })
+}
+
 /// 一页各行谱的音符（与 `staves` 同序）。
 pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<RowNotes> {
     let claims = Claims::new(f);
@@ -318,8 +329,9 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
                 ((h.x - hw).round() as i64, (h.x + hw).round() as i64)
             });
             let other = stems::unison_stem(&f.stem_ink(), h, sp, f.unit.thick, edges, st, &|x| claims.bar_col(h.staff, x))?;
-            // 短于 MIN_LEN 的第二根干只收实心头上的（真的是本子把共头朝上的干印短，远端悬空、两旁空白），假的几种：
-            // - 空心头：外圈接着和弦里差三度那个空心头的侧壁，连成一格半的竖墨，侧壁旁是对方的空腔，看不出不是干；
+            // 短于 MIN_LEN 的第二根干（真的是本子把共头那根干印短，远端悬空、两旁空白；空心头上的也有，只伸出一格八九），假的几种：
+            // - 空心头：外圈接着和弦里差三度那个空心头的侧壁，连成一格半的竖墨，侧壁旁是对方的空腔，看不出不是干——
+            //   按那一侧离头一格上下另有孔排除（[`hole_on_stem_side`]；原先空心头一律不收，漏掉印短的共头干）；
             // - 远端落在同谱表另一个已认的头里；
             // - 伸出头外那段两旁 0.4 格的列上有五分之一以上的行有墨：相邻那个头（本身可能漏认）或头上小环的壁。
             //   真的短干两旁几乎全空（读到最多一两行），假的多在四分之一以上
@@ -327,7 +339,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
             // 斜着收进头里的弧端（远端悬空、两旁空白）仍会当成短干
             let far = if other.up { other.top } else { other.bottom } as f64;
             if (h.y - far).abs() < stems::MIN_LEN * sp {
-                if h.kind != heads::HeadKind::Filled {
+                if h.kind != heads::HeadKind::Filled && hole_on_stem_side(&holes, h, &other, sp, UNISON_HALF_W * scale * sp) {
                     return None;
                 }
                 let others: Vec<&Head> = all.iter().map(|(g, _)| g).collect();
