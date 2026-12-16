@@ -384,6 +384,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     let mut rows = build_rows(f, ink, all);
     for (si, row) in rows.iter_mut().enumerate() {
         stemless_chords(row, f.staves[si].space());
+        second_pairs(row, f.staves[si].space());
         tremolo_pairs(ink.vp, row, f.staves[si].space());
     }
     // 休止
@@ -724,6 +725,41 @@ fn stemless_chords(row: &mut RowNotes, sp: f64) {
             }
         }
         i += 1;
+    }
+}
+
+/// 全音符与旁边的音差二度、并排时头心横距不到这么多格（相对线距）：中间可能夹着下行干，头不一定贴着。
+/// 全音符占满整小节，同一行里紧跟在它两格以内的不会是先后的下一拍。
+const WHOLE_SECOND_DX: f64 = 2.0;
+
+/// 两声部差二度、头左右错开：两个和弦各有一个头与对方差二度、横向挨着——都带干的朝向相反、头心横距不过一个头宽 [`HEAD_W`]
+///（下声部朝下的在左、上声部朝上的在右，两根干各在外侧，头贴着头；朝下的头要在下，两声部交叉的是先后两音）；一方是不带干的全音符的，横距不到 [`WHOLE_SECOND_DX`]。
+/// 是同一拍点，两个和弦的 x 都取左边那个的，不然按 x 排时间线时排成先后两拍、小节超拍。
+/// 同向带干的先后两音差二度，矢量分谱量到最近也有一格半多；朝上在左、朝下在右共一列的另见 `notes::same_column`。
+fn second_pairs(row: &mut RowNotes, sp: f64) {
+    let n = row.chords.len();
+    for i in 0..n {
+        for j in 0..n {
+            let (a, b) = (&row.chords[i], &row.chords[j]);
+            if i == j || a.x >= b.x || a.heads[0].staff != b.heads[0].staff {
+                continue;
+            }
+            let lim = match (a.stem, b.stem) {
+                (Some(p), Some(q)) if p.up != q.up => crate::notes::HEAD_W,
+                (None, None) => continue,
+                (None, _) if a.heads.iter().all(|h| h.kind == HeadKind::Whole) => WHOLE_SECOND_DX,
+                (_, None) if b.heads.iter().all(|h| h.kind == HeadKind::Whole) => WHOLE_SECOND_DX,
+                _ => continue,
+            };
+            // 都带干的：朝下的那个头在下（音级大）——两声部上下不交叉；朝下的在上、朝上的在下是先后两音（分谱量到挨得也这么近）
+            let order = |ha: &crate::notes::heads::Head, hb: &crate::notes::heads::Head| match (a.stem, b.stem) {
+                (Some(p), Some(_)) => (ha.pos > hb.pos) == !p.up,
+                _ => true,
+            };
+            if a.heads.iter().any(|ha| b.heads.iter().any(|hb| (ha.pos - hb.pos).abs() == 1 && hb.x - ha.x < lim * sp && order(ha, hb))) {
+                row.chords[j].x = row.chords[i].x;
+            }
+        }
     }
 }
 
