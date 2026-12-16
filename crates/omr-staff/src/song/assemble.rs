@@ -508,7 +508,11 @@ impl Asm {
             if j > 0 && ms[j].attrs.is_empty() && ch.x - sc.bs[j - 1].x < f.unit.space * 4.0 {
                 ms[j].attrs = ch.attrs;
             } else {
-                ms[j].mid.push(ch.attrs);
+                // 换在哪一刻：右边第一个音（休止）的起拍；右边没有音的（小节末印的谱号，管下一小节起）记小节末
+                let es = &ms[j].events;
+                let right = beats.iter().filter(|b| b.bar == j && b.x > ch.x).filter_map(|b| es.get(b.event)).map(|e| e.onset).min();
+                let onset = right.unwrap_or_else(|| es.iter().map(|e| e.onset + e.divisions()).max().unwrap_or(0));
+                ms[j].mid.push(Attrs { onset: (onset > 0).then_some(onset), ..ch.attrs });
             }
         }
         // 核对几何：印着的各小节（多小节休止展开之前）的右线与里面各音的框

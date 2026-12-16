@@ -160,12 +160,12 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                 if let Some(k) = c.key {
                     let ok = if alone { k.fifths.abs() > 1 || c.naturals > 0 } else { others().any(|o| o.key.is_some()) };
                     if ok {
-                        changes.push(Change { x: c.bar + 0.5, attrs: Attrs { clef: None, key: Some(k), time: None, staff: 0 } });
+                        changes.push(Change { x: c.bar + 0.5, attrs: Attrs { clef: None, key: Some(k), time: None, staff: 0, onset: None } });
                     }
                 }
                 if let Some((t, l, r)) = c.time {
                     if !alone && others().any(|o| o.time.is_some_and(|o| o.0 == t)) {
-                        changes.push(Change { x: c.bar + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0 } });
+                        changes.push(Change { x: c.bar + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0, onset: None } });
                         // 拍号列里的头、休止是数字（整列常被认成一个四分休止）认出来的
                         let n = &mut notes[si];
                         for ch in n.chords.iter_mut() {

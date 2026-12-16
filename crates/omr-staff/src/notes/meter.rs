@@ -12,6 +12,8 @@ use dolce_omr_core::sheet::score::{Choice, EventAlt, NoteType, Tuplet};
 
 /// 各种改动的花费（越大越不情愿；只用来在几种改法之间排先后）：加一条符尾、删休止、删和弦。
 const COST_TAIL: f64 = 1.2;
+/// 同组邻干的断杠朝它伸过来、它又没有附点（[`Chord::hooked`]）时加一条符尾的花费。
+const COST_TAIL_HOOKED: f64 = 0.6;
 const COST_DROP_REST: f64 = 1.5;
 const COST_DROP: f64 = 2.0;
 /// 模板分比本页中位数低 `LOW_SPAN` 的实心头，删它的花费降到 `COST_DROP_LOW`（之间线性）；
@@ -141,7 +143,9 @@ fn chord_alts(c: &Chord, med: f64) -> Vec<(Op, Alt)> {
     if c.tails < 3 {
         let mut t = c.clone();
         t.tails += 1;
-        v.push((Op::Tails(t.tails), Alt { dur: Some(chord_dur(&t)), cost: COST_TAIL }));
+        // 邻干的断杠朝它伸、它又没有附点来解释那截断杠：加的这一层多半就是那截印了一半的杠，花费打折
+        let cost = if c.hooked > c.tails && c.dots == 0 { COST_TAIL_HOOKED } else { COST_TAIL };
+        v.push((Op::Tails(t.tails), Alt { dur: Some(chord_dur(&t)), cost }));
     }
     let low = lowness(c, med);
     if low > 0.5 {

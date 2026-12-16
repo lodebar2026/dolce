@@ -141,6 +141,10 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
                     break;
                 }
                 for (ib, &yb) in left[b].1.iter().enumerate() {
+                    // 那头这一层已有别的杠连着：这头又一层斜着摸过去（半截副杠的端头离那头的主杠不远）不算
+                    if left_used[b][ib] {
+                        continue;
+                    }
                     if connected(ink, (right[a].0, ya), (left[b].0, yb), sp) {
                         full[a].push(ya);
                         full[b].push(yb);
@@ -207,9 +211,12 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         }
         group[k] = group[r];
     }
+    // 各干没连上的断杠朝哪边伸：(朝右, 朝左)
+    let mut stub_side = vec![(false, false); stemmed.len()];
     for (k, &(r, i, sp)) in stemmed.iter().enumerate() {
         let c = &mut rows[r].chords[i];
         c.beam = group[k];
+        c.hooked = 0;
         if full[k].is_empty() {
             // 没有符杠：右侧的厚墨段是符尾；PROBE 处变细漏掉时再贴近干根部探一次，并确认外侧仍有实墨
             // 符尾只往干右边伸；左侧探列同一高度也有墨的是横穿干端的一笔（干端插进歌词行碰着字的横画，欢然颂主「圣」），
@@ -231,11 +238,30 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         // 层：连上的，加没连上的断杠；左右两侧的同一条只算一层
         let mut layers = full[k].clone();
         let stubs = right[k].1.iter().zip(&right_used[k]).chain(left[k].1.iter().zip(&left_used[k])).filter(|(_, u)| !**u).map(|(y, _)| *y);
+        stub_side[k] = (right_used[k].iter().any(|u| !u), left_used[k].iter().any(|u| !u));
         layers.extend(stubs);
         layers.sort_by(f64::total_cmp);
         layers.dedup_by(|a, b| (*a - *b).abs() < SAME_LAYER * sp);
         c.tails = layers.len().min(4) as u8;
         c.beamed = true;
+    }
+    // 断杠朝着同组的邻干伸、邻干层数少：记到邻干上（满拍裁决把它当「短一档」的证据，见 `Chord::hooked`）
+    for (k, &(r, i, _)) in stemmed.iter().enumerate() {
+        let (to_right, to_left) = stub_side[k];
+        let g = group[k];
+        if g == 0 {
+            continue;
+        }
+        let n = rows[r].chords[i].tails;
+        let next = (k + 1..stemmed.len()).find(|&m| group[m] == g);
+        let prev = (0..k).rev().find(|&m| group[m] == g);
+        for m in [to_right.then_some(next).flatten(), to_left.then_some(prev).flatten()].into_iter().flatten() {
+            let (rm, im, _) = stemmed[m];
+            let c = &mut rows[rm].chords[im];
+            if c.tails < n {
+                c.hooked = c.hooked.max(n);
+            }
+        }
     }
 }
 

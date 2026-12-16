@@ -60,6 +60,21 @@ fn staff_of(f: &Layout, s: &VSym, lo: f64, hi: f64) -> Option<usize> {
         .min_by(|&a, &b| (f.staves[a].pos(cx, cy) - 4.0).abs().total_cmp(&(f.staves[b].pos(cx, cy) - 4.0).abs()))
 }
 
+/// 头的位置可以比 [`POS_MIN`] / [`POS_MAX`]（四条加线）再远这么多条加线：矢量的头是字形，不靠扫，远处的头（柳琴、高胡的高音区）
+/// 只要真印着加线就收（[`far_ledger`]）。
+const FAR_LEDGERS: i32 = 2;
+
+/// 超出四条加线的头：靠谱表那一侧最外的一条加线在头左右两边都有墨（加线比头宽，两头各探出去一截）。
+fn far_ledger(ink: &VecInk, st: &dolce_omr_core::sheet::staff::Staff, x: f64, pos: i32) -> bool {
+    let sp = st.space();
+    // 头在线上就是那条线，在间里取靠谱表那条
+    let l = if pos % 2 == 0 { pos } else if pos < 0 { pos + 1 } else { pos - 1 };
+    let y = st.y_of(x, l as f64);
+    let dx = (HEAD_W / 2.0 + 0.15) * sp;
+    let hit = |x: f64| (-1..=1).any(|d| dolce_omr_core::sheet::element::Probe::at(ink, x.round() as i64, y.round() as i64 + d) == dolce_omr_core::sheet::element::INK);
+    hit(x - dx) && hit(x + dx)
+}
+
 fn clef_of(name: &str, f: &Layout, si: usize, s: &VSym) -> Option<Clef> {
     Some(match name {
         "gClef" => Clef::TREBLE,
@@ -221,7 +236,7 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
         for s in mine.iter().filter(|s| s.rect.x > right + sp * 0.5) {
             if let Some(c) = clef_of(s.name, f, si, s) {
                 cur_clef = Some(c);
-                changes.push(Change { x: s.cx(), attrs: Attrs { clef: Some(c), key: None, time: None, staff: 0 } });
+                changes.push(Change { x: s.cx(), attrs: Attrs { clef: Some(c), key: None, time: None, staff: 0, onset: None } });
             }
         }
         if let Some(c) = cur_clef.or(clef).map(key_clef) {
@@ -259,15 +274,15 @@ pub fn page_attrs(f: &Layout, syms: &[VSym], lead: Option<&dyn Fn(usize) -> RowA
                     continue;
                 }
                 if n != 0 || !nat.is_empty() {
-                    changes.push(Change { x: b.x + 0.5, attrs: Attrs { clef: None, key: Some(Key { fifths: n }), time: None, staff: 0 } });
+                    changes.push(Change { x: b.x + 0.5, attrs: Attrs { clef: None, key: Some(Key { fifths: n }), time: None, staff: 0, onset: None } });
                     if let Some((t, _, _)) = time_at(f, si, &after, r - sp * 0.2, r + sp * TIME_GAP) {
-                        changes.push(Change { x: b.x + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0 } });
+                        changes.push(Change { x: b.x + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0, onset: None } });
                     }
                 } else if let Some(t) = time_at(f, si, &after, start, start + sp * TIME_GAP)
                     .map(|(t, _, _)| t)
                     .or_else(|| mid_time.filter(|_| fell).and_then(|g| g(si, start, (start + sp * TIME_GAP).min(stop))))
                 {
-                    changes.push(Change { x: b.x + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0 } });
+                    changes.push(Change { x: b.x + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0, onset: None } });
                 }
             }
         }
@@ -302,8 +317,13 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     let is_grace = |s: &VSym| s.em < grace_em || grace_h.iter().any(|&(n, h)| n == s.name && s.rect.h < h);
     let mut grace_heads: Vec<(usize, f64, i32)> = Vec::new();
     for s in syms.iter().filter(|s| is_head(s.name)) {
-        let Some(si) = staff_of(f, s, POS_MIN as f64 - 0.5, POS_MAX as f64 + 0.5) else { continue };
+        let far = (FAR_LEDGERS * 2) as f64;
+        let Some(si) = staff_of(f, s, POS_MIN as f64 - far - 0.5, POS_MAX as f64 + far + 0.5) else { continue };
         let st = &f.staves[si];
+        let p = st.pos(s.cx(), s.cy()).round() as i32;
+        if !(POS_MIN..=POS_MAX).contains(&p) && !far_ledger(ink, st, s.cx(), p) {
+            continue;
+        }
         let from = attrs.get(si).map_or(st.left, |a| a.lead_end);
         if s.cx() < from {
             continue;
@@ -360,6 +380,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         all.push((h, Some(stem)));
     }
     wrong_side_stems(f, ink, &claims, &mut all);
+    unison_twins(f, ink, &claims, &mut all);
     let mut rows = build_rows(f, ink, all);
     for (si, row) in rows.iter_mut().enumerate() {
         stemless_chords(row, f.staves[si].space());
@@ -408,7 +429,13 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
             let n = syms
                 .iter()
                 .filter(|s| s.name.starts_with("flag"))
-                .filter(|s| s.rect.x >= st.x as f64 - sp * 0.3 && s.rect.x <= st.x as f64 + sp * 0.3 && tip >= s.rect.y - sp * 0.5 && tip <= s.rect.bottom() + sp * 0.5)
+                // 尾字形的根就在干端；干端若被找干时接到了贴着干端的别的墨（干上方的波音、颤音），干端探出了尾字形的外头，
+                // 这时尾字形仍贴着干身、朝向与干一致，也是这根干的尾
+                .filter(|s| s.rect.x >= st.x as f64 - sp * 0.3 && s.rect.x <= st.x as f64 + sp * 0.3)
+                .filter(|s| {
+                    (tip >= s.rect.y - sp * 0.5 && tip <= s.rect.bottom() + sp * 0.5)
+                        || (s.name.ends_with(if st.up { "Up" } else { "Down" }) && s.rect.y < st.bottom as f64 && s.rect.bottom() > st.top as f64 && (s.rect.y - tip).abs().min((s.rect.bottom() - tip).abs()) <= sp * 1.5)
+                })
                 .map(|s| match s.name {
                     n if n.starts_with("flag8th") => 1,
                     n if n.starts_with("flag16th") => 2,
@@ -587,7 +614,7 @@ fn wrong_side_stems(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut [(Head,
         let (h, Some(st)) = (&all[i].0, all[i].1) else { continue };
         let sp = f.staves[h.staff].space();
         let group: Vec<&Head> = all.iter().filter(|(g, s)| g.staff == h.staff && s.is_some_and(|s| same(&s, &st, sp))).map(|(g, _)| g).collect();
-        if group.len() < 2 {
+        if group.is_empty() {
             continue;
         }
         let hi = group.iter().map(|g| g.y).fold(f64::MAX, f64::min);
@@ -595,21 +622,61 @@ fn wrong_side_stems(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut [(Head,
         let up = hi - st.top as f64 >= st.bottom as f64 - lo;
         let wrong = |g: &Head| if up { g.x > st.x as f64 } else { g.x < st.x as f64 };
         if wrong(h) {
-            redo.push((i, st.x, group.iter().any(|g| !wrong(g) && (g.pos - h.pos).abs() == 1)));
+            // 单独一个头挂在反侧（二度一上一下共一列时，下头右缘贴着右邻共头音朝下的干）：重找的干也要在正侧才换，同二度错开
+            redo.push((i, st.x, group.len() < 2 || group.iter().any(|g| !wrong(g) && (g.pos - h.pos).abs() == 1)));
         }
     }
-    let tol = |si: usize| (crate::notes::SAME_STEM * f.staves[si].space()).round() as i64;
+    // 避开的只是那一根干的宽度：矢量干的列是准的，二度错开的两根干（上头朝上的、下头朝下的）可能只隔不到 [`SAME_STEM`] 格，
+    // 按「同一根干」的容差避开会连这个头自己那根一起避掉
+    let tol = |si: usize| ((f.unit.thick.ceil() as i64) + 1).min((crate::notes::SAME_STEM * f.staves[si].space()).round() as i64);
     for (i, sx, second) in redo {
         let h = all[i].0.clone();
         let (si, sp, t) = (h.staff, f.staves[h.staff].space(), tol(h.staff));
         let edges = Some(((h.x - HEAD_W * sp / 2.0).floor() as i64, (h.x + HEAD_W * sp / 2.0).ceil() as i64));
-        let other = find_stem(ink, &h, sp, f.unit.thick, edges, &|x| claims.bar_col(si, x) || (x - sx).abs() <= t);
+        let avoid = |x: i64| claims.bar_col(si, x) || (x - sx).abs() <= t;
+        let other = find_stem(ink, &h, sp, f.unit.thick, edges, &avoid);
         if !second {
             all[i].1 = other;
-        } else if let Some(o) = other.filter(|o| if o.up { o.x as f64 > h.x } else { (o.x as f64) < h.x }) {
+            continue;
+        }
+        // 正侧：朝上的干在头右、朝下的在头左。整头找到的是反侧的（左边邻头朝上的干更长，先被挑走），就两半各找一遍
+        let proper = |o: &Stem| if o.up { o.x as f64 > h.x } else { (o.x as f64) < h.x };
+        let (l, r, c) = (edges.unwrap().0, edges.unwrap().1, h.x.round() as i64);
+        let found = other
+            .filter(proper)
+            .or_else(|| find_stem(ink, &h, sp, f.unit.thick, Some((c, r)), &avoid).filter(|o| o.up && proper(o)))
+            .or_else(|| find_stem(ink, &h, sp, f.unit.thick, Some((l, c)), &avoid).filter(|o| !o.up && proper(o)));
+        if let Some(o) = found {
             all[i].1 = Some(o);
         }
     }
+}
+
+/// 两声部同音共用一个头（上下各一根干）：头的另一侧还有一根反方向、只往远离头那边伸的干，就再出一个音挂那根干
+///（位图同一份 `unison_stem`）。别的头已挂的干不算：二度一上一下共一列、右邻共头音朝下的干贴着左邻头的右缘，
+/// 那根干是右邻头的，左邻头挂的是它自己左缘那根（[`wrong_side_stems`]）。
+fn unison_twins(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut Vec<(Head, Option<Stem>)>) {
+    let mut twins = Vec::new();
+    for (i, (h, st)) in all.iter().enumerate() {
+        let Some(st) = st else { continue };
+        let sp = f.staves[h.staff].space();
+        let tol = (crate::notes::SAME_STEM * sp).round() as i64;
+        let near = |s: &Stem| s.top as f64 <= h.y + sp && s.bottom as f64 >= h.y - sp;
+        let owned: Vec<i64> = all.iter().enumerate().filter(|&(j, (g, _))| j != i && g.staff == h.staff).filter_map(|(_, (_, s))| s.filter(near).map(|s| s.x)).collect();
+        let edges = Some(((h.x - HEAD_W * sp / 2.0).floor() as i64, (h.x + HEAD_W * sp / 2.0).ceil() as i64));
+        let taken = |x: i64| claims.bar_col(h.staff, x) || owned.iter().any(|&o| (o - x).abs() <= tol);
+        if let Some(other) = crate::notes::stems::unison_stem(ink, h, sp, f.unit.thick, edges, st, &taken) {
+            // 反方向那根伸过去的那段还压着同谱表别的头：这个头不是和弦在那一侧的端头，那截竖墨是叠着的空心头的侧壁
+            //（二度错开叠起来的二分和弦，左列空心头的左壁连成一截竖墨）
+            let (a, b) = (other.top as f64, other.bottom as f64);
+            let crossed = all.iter().any(|(g, _)| g.staff == h.staff && g.pos != h.pos && (g.x - h.x).abs() < HEAD_W * sp && g.y > a && g.y < b);
+            if crossed {
+                continue;
+            }
+            twins.push((h.clone(), Some(other)));
+        }
+    }
+    all.extend(twins);
 }
 
 /// 没有干的全音符头各成一个和弦，到整曲装配时并排的会拆成两个声部。本行不是两声部写法的

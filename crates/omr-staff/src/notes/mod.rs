@@ -78,6 +78,11 @@ pub struct Chord {
     pub beam: u32,
     /// 附点数。
     pub dots: u8,
+    /// 同组邻干上一截没连上的断杠朝这根干伸过来、那根干的层数（[`beams`]；0 = 没有）。
+    /// 断杠本来朝着同组那个长一些的音（多半是附点音）伸；这根干层数比它少、又没有附点的，多半是半截杠印到一半断了，
+    /// 这个音其实跟那个音同样短。满拍裁决给它加符尾的花费打折（[`meter`]）。
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub hooked: u8,
     /// 贴头奏法（[`artics`]）。
     #[serde(default)]
     pub arts: Vec<dolce_omr_core::sheet::score::Art>,
@@ -93,6 +98,10 @@ pub struct Chord {
 }
 
 fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u8(n: &u8) -> bool {
     *n == 0
 }
 
@@ -469,7 +478,7 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
     for (h, st) in all {
         let sp = f.staves[h.staff].space();
         let row = &mut rows[h.staff];
-        let hit = st.and_then(|st| row.chords.iter_mut().find(|c| c.stem.is_some_and(|cs| (cs.x - st.x).abs() as f64 <= SAME_STEM * sp && cs.top <= st.bottom && st.top <= cs.bottom)));
+        let hit = st.and_then(|st| row.chords.iter_mut().find(|c| c.stem.is_some_and(|cs| (cs.x - st.x).abs() as f64 <= SAME_STEM * sp && cs.top <= st.bottom && st.top <= cs.bottom && !opposed(&cs, &st, sp))));
         match (hit, st) {
             (Some(c), Some(st)) => {
                 let cs = c.stem.as_mut().unwrap();
@@ -477,7 +486,7 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
                 cs.bottom = cs.bottom.max(st.bottom);
                 c.heads.push(h);
             }
-            _ => row.chords.push(Chord { x: h.x, heads: vec![h], stem: st, tails: 0, beamed: false, beam: 0, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }),
+            _ => row.chords.push(Chord { x: h.x, heads: vec![h], stem: st, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }),
         }
     }
     for row in rows.iter_mut() {
@@ -493,18 +502,34 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
     rows
 }
 
+/// 列差不到 [`SAME_STEM`]、纵向交叠的两根干，一根朝上一根朝下、各往自己那头伸出对方一格以上：是二度错开的两个头各自的干
+///（上头朝上的干在它右缘、下头朝下的干在它左缘，两列只隔一两个线宽），不是同一根。同一根干从和弦里各头量出来，两端差不了这么多
+fn opposed(a: &Stem, b: &Stem, sp: f64) -> bool {
+    let (u, d) = match (a.up, b.up) {
+        (true, false) => (a, b),
+        (false, true) => (b, a),
+        _ => return false,
+    };
+    ((d.top - u.top) as f64) > sp && ((d.bottom - u.bottom) as f64) > sp
+}
+
 /// 两声部同音一实一空各挂一根干并排（[`unison_pairs`]）：头心横距范围（相对线距）。空心头的干立在两头之间时两头隔开到两格多
 /// （新编 064 量 1.5、2.1 格）；同一行先后两个四分至少隔两格半。
 const UNISON_DX: (f64, f64) = (0.6, 2.2);
 
-/// 两声部的干立在同一列、一上一下（上声部的头在左、下声部的头在右，如同音一实一空并排）：是同一拍点，两个和弦的 x 都取干那一列。
+/// 两声部的干立在同一列、一上一下（上声部的头在左、下声部的头在右，如同音一实一空并排、二度错开）：是同一拍点，两个和弦的 x 都取干那一列。
 /// 头心相距一个头宽，过了 [`SAME_ONSET`]，不然按 x 排时间线时排成先后两拍。
 fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
     for i in 0..chords.len() {
         for j in 0..chords.len() {
             let (Some(a), Some(b)) = (chords[i].stem, chords[j].stem) else { continue };
             let sp = sp_of(chords[i].heads[0].staff);
-            if a.up && !b.up && (a.x - b.x).abs() as f64 <= SAME_STEM * sp && a.bottom < b.top && chords[i].x < chords[j].x {
+            // 两头差三度以内（同音、二度错开；三度的两头竖着对齐也不撞，手写体与一些排版仍把下声部的头往右错开），或下声部有头和上声部
+            // 某个头竖着对齐（上声部和弦里带二度、有头翻到干右边）：同一拍的两声部，两根干才落到同一列。差得远、头又不对齐的
+            // （上头在干左、下头在干右）是先后两拍：一组朝上带杠的末音、紧接着下一组朝下带杠的首音（矢量分谱量到差六、七度）
+            let near = |a: &Chord, b: &Chord| b.heads.iter().map(|h| h.pos).min().unwrap_or(i32::MAX) - a.heads.iter().map(|h| h.pos).max().unwrap_or(i32::MIN) <= 2;
+            let stacked = |a: &Chord, b: &Chord| a.heads.iter().any(|ha| b.heads.iter().any(|hb| (ha.x - hb.x).abs() < HEAD_W * sp / 2.0));
+            if a.up && !b.up && (a.x - b.x).abs() as f64 <= SAME_STEM * sp && a.bottom < b.top && chords[i].x < chords[j].x && (near(&chords[i], &chords[j]) || stacked(&chords[i], &chords[j])) {
                 chords[i].x = a.x as f64;
                 chords[j].x = a.x as f64;
             }
@@ -573,7 +598,7 @@ pub fn head_near(f: &PageFrame, attrs: &[RowAttrs], si: usize, x: f64, y: f64) -
     let (score, hx, hy, pos) = best.filter(|b| b.0 >= floor)?;
     let head = Head { staff: si, x: hx, y: hy, pos, kind: heads::HeadKind::Filled, fill: 1.0, score, acc: None, cross: false, rid: None };
     let stem = stems::find_stem(&f.stem_ink(), &head, sp, f.unit.thick, None, &|_| false);
-    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() };
+    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() };
     let tails = beams::lone_tails(&f.ink, &chord, sp, f.unit.thick);
     Some((head, stem, tails))
 }

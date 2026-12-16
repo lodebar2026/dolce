@@ -16,6 +16,10 @@ pub struct Attrs {
     /// 谱号属于第几谱表（多谱表的声部；0 / 1 都是第一谱表）。
     #[serde(default)]
     pub staff: u8,
+    /// 只对 [`Measure::mid`] 有意义：换在本小节哪一刻（右边第一个音的起拍；右边没有音的是小节末）。
+    /// `None` 即小节起头（写在小节内容之前）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onset: Option<u32>,
 }
 
 impl Attrs {
@@ -290,7 +294,7 @@ pub struct Measure {
     /// 其余谱表在小节起头印的谱号（多谱表的声部；`staff` 记第几谱表）。
     #[serde(default)]
     pub staff_attrs: Vec<Attrs>,
-    /// 小节中途换的（按谱面次序；现都排在小节内容之前；`staff` 记第几谱表）。
+    /// 小节中途换的（按谱面次序；`staff` 记第几谱表，`onset` 记换在哪一刻）。
     pub mid: Vec<Attrs>,
     /// 音与休止（各带起拍时刻与声部）。
     pub events: Vec<Event>,

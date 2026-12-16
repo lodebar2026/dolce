@@ -502,7 +502,11 @@ impl Builder {
             }
             barlines.push(b);
         }
-        for a in attrs_of(&m.attrs, &m.staff_attrs, mi == 0, (mi == 0 && multi).then_some(p.staves)).into_iter().chain(m.mid.iter().filter_map(|a| attrs_of(a, &[], false, None))) {
+        // 小节中途换的：换在起头的并进小节起头的属性，其余按起拍时刻插在第一个声部里（`later_attrs`）
+        let (head_mid, mut later_mid): (Vec<&os::Attrs>, Vec<&os::Attrs>) = m.mid.iter().partition(|a| a.onset.is_none());
+        later_mid.sort_by_key(|a| a.onset);
+        let mut later_mid = later_mid.into_iter().peekable();
+        for a in attrs_of(&m.attrs, &m.staff_attrs, mi == 0, (mi == 0 && multi).then_some(p.staves)).into_iter().chain(head_mid.into_iter().filter_map(|a| attrs_of(a, &[], false, None))) {
             merge_attrs(out.attrs.get_or_insert_with(MeasureAttrs::default), a);
         }
         if m.multi_rest > 1 {
@@ -519,6 +523,14 @@ impl Builder {
         let mut voices: Vec<u8> = m.events.iter().map(|e| e.voice.max(1)).collect();
         voices.sort_unstable();
         voices.dedup();
+        let first_voice = voices.first().copied();
+        let push_later = |out: &mut Measure, a: &os::Attrs, end: f64| {
+            if let Some(ma) = attrs_of(a, &[], false, None) {
+                let o = a.onset.unwrap_or(0) as f64;
+                let later = LaterAttrs { after_elements: out.elements.len() as f64, onset: (o != end).then_some(o), attrs: ma };
+                out.later_attrs.get_or_insert_with(Vec::new).push(later);
+            }
+        };
         for v in voices {
             let mut es: Vec<&os::Event> = m.events.iter().filter(|e| e.voice.max(1) == v).collect();
             es.sort_by_key(|e| e.onset);
@@ -531,6 +543,11 @@ impl Builder {
                     reach = reach.max(cursor);
                 } else {
                     cursor = onset;
+                }
+                if Some(v) == first_voice {
+                    while let Some(a) = later_mid.next_if(|a| a.onset.is_some_and(|o| o <= e.onset)) {
+                        push_later(&mut out, a, end);
+                    }
                 }
                 let staff = multi.then_some(e.staff.max(1));
                 let at = Cursor { len: out.elements.len(), cursor, end, staff };
@@ -575,6 +592,15 @@ impl Builder {
                     self.place(d, &at, &mut harmonies, &mut directions);
                 }
             }
+            // 第一个声部之后才换的（小节末印的谱号等）跟在它的音后面
+            if Some(v) == first_voice {
+                for a in later_mid.by_ref() {
+                    push_later(&mut out, a, end);
+                }
+            }
+        }
+        for a in later_mid {
+            push_later(&mut out, a, end);
         }
         // 小节末尾还欠着的和弦记号：挂在 `y` 占位符上
         for (harmony, o) in harmonies {
@@ -791,7 +817,7 @@ mod tests {
 
     #[test]
     fn skeleton() {
-        let mut m1 = OMeasure { attrs: Attrs { clef: Some(OClef::TREBLE_8VB), key: Some(OKey { fifths: -2 }), time: Some(OTime { beats: 4, beat_type: 4, symbol: TimeSymbol::Common }), staff: 0 }, ..Default::default() };
+        let mut m1 = OMeasure { attrs: Attrs { clef: Some(OClef::TREBLE_8VB), key: Some(OKey { fifths: -2 }), time: Some(OTime { beats: 4, beat_type: 4, symbol: TimeSymbol::Common }), staff: 0, onset: None }, ..Default::default() };
         m1.right = Some(OBar::LightLight);
         let m2 = OMeasure { repeat_end: true, new_system: true, ..Default::default() };
         let s = Score { title: Some("a<b".into()), ..one(vec![m1, m2]) };
