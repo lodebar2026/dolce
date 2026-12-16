@@ -27,8 +27,9 @@ const STEM_RESUME: f64 = 0.3;
 /// 再放到 0.75 格（新编 236 淡印本干在线间断 0.64 格）：新编略好、合唱净涨，不放；和弦里叠头之间的断干改由同列邻头借干救。
 const STEM_BREAK_LONG: f64 = 0.6;
 const STEM_LONG_SIDE: f64 = 0.5;
-/// 断口贴着头（这头只有头和谱线、没有细墨）的最宽（相对线距）与那头细墨至少连着多长：淡印本干在头与上一条线之间印断
-/// （新编 236、238 一类，断 0.6~0.65 格；干在线间那段印淡，贴着头的那段最先断）。
+/// 断口近头的最宽（相对线距）与断口两头细墨合起来至少多长：淡印本干在头上方一两格内印断
+/// （新编 236、238 一类，断 0.6~0.65 格；干在线间那段印淡，贴着头的那段最先断；236 m3 头与断口之间还隔着一条线和三分之一格干，
+/// 干顶离断口只 1.2 格，单看哪一头都不够长）。
 const STEM_BREAK_HEAD: f64 = 0.75;
 const STEM_HEAD_FAR: f64 = 1.5;
 /// 松阈值图上整段有墨的断口最宽（相对线距）：扫描件干靠头那段印得淡（新编 263 断 12~14 像素）。
@@ -126,8 +127,10 @@ fn run_end<P: Probe + ?Sized>(ink: &P, x0: i64, y: i64, dir: i64, cy: i64, half:
                 if d <= long.0 && thin_run(x, cur, -dir) >= wide.2 && thin_run(x, yy, dir) >= long.1 {
                     return Some(yy);
                 }
-                // 断口贴着头（这头没有细墨，只有头和压着的谱线）：那头要连着 `long.4` 行以上的细墨
-                return (d <= long.3 && thin_run(x, cur, -dir) < wide.2 && thin_run(x, yy, dir) >= long.4).then_some(yy);
+                // 断口近头（这头细墨不到 `long.1` 行，只有头、压着的谱线和一小截干）：两头细墨合起来要有 `long.4` 行以上、那头至少 `long.1` 行；
+                // 这头细墨已长的不收（那是 0.6~0.75 格的普通长断口，合唱净涨）
+                let (near, far) = (thin_run(x, cur, -dir), thin_run(x, yy, dir));
+                return (d <= long.3 && near < long.1 && far >= long.1 && near + far >= long.4).then_some(yy);
             }
             let yy = (gap + 2..=wide.0 + 1).map(|d| cur + dir * d).find(|&yy| ink.at(x, yy) != BG)?;
             // 断口这头是细墨（顺着干走过来）：那头接着什么都接（干断开后接着和弦的另一个头）
