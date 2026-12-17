@@ -601,13 +601,15 @@ pub fn read_time_at(f: &PageFrame, s: &Staff, us: &[&Unit], ocr: Option<&dyn Dig
 /// 调号没读全时拍号前面还隔着几个没认出的记号，所以不只看紧跟着的那一列。
 pub fn read_time(f: &PageFrame, s: &Staff, us: &[Unit], start: f64, end: f64, ocr: Option<&dyn DigitReader>) -> Option<TimeHit> {
     let sp = s.space();
-    let on_staff = |u: &Unit| u.bottom >= -1.5 && u.top <= 9.5 && u.rect.cx() > start && u.rect.right() < end && !(u.h(sp) < 1.2 && u.w(sp) < 1.0);
+    let near = |u: &Unit| u.bottom >= -1.5 && u.top <= 9.5 && u.rect.cx() > start && u.rect.right() < end;
+    let on_staff = |u: &Unit| near(u) && !(u.h(sp) < 1.2 && u.w(sp) < 1.0);
     let mut first = true;
     for u in us.iter().filter(|u| on_staff(u)) {
-        // 同一列的其余单元：上下两个数字没并成一个的、C 断成左右两截的（横向挨着不过 0.4 格、合起来不宽过 2.4 格）
+        // 同一列的其余单元：上下两个数字没并成一个的、C 断成左右两截的（横向挨着不过 0.4 格、合起来不宽过 2.4 格）。
+        // 小块不当起点、但并得进来：C 右上的圆头贴着谱线，存疑像素一剥就同那道弧断开，自己只有半格见方（破碎 p1 行首）
         let mut col: Vec<&Unit> = vec![u];
         let (mut xa, mut xb) = (u.rect.x, u.rect.right());
-        for v in us.iter().filter(|v| on_staff(v) && !std::ptr::eq(*v, u)) {
+        for v in us.iter().filter(|v| near(v) && !std::ptr::eq(*v, u)) {
             if v.rect.x <= xb + sp * 0.4 && v.rect.right() >= xa - sp * 0.4 && v.rect.right().max(xb) - v.rect.x.min(xa) <= sp * 2.4 {
                 xa = xa.min(v.rect.x);
                 xb = xb.max(v.rect.right());

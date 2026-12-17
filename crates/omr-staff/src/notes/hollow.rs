@@ -53,6 +53,10 @@ const WHOLE_STACK_H: f64 = 3.2;
 /// 两声部同音一实一空并排（上声部四分、下声部二分，同一音级错开一个头）：两头中心横向相距的范围（相对线距）。
 /// 两头的干在同一列上一上一下（贴着的两缘），实心头把空心头那一侧的壁撑到顶。
 const BESIDE_DX: (f64, f64) = (0.6, 1.6);
+
+/// 同一根干上二度错开的两个空心头：干立在两头之间，离（厚的一侧）孔缘不过这么多格——中间只隔一道环壁与半根干
+const CHORD_STEM_GAP: f64 = 0.5;
+
 /// 空心头那段反向的干至少多长（相对线距，自头心量）。
 const BESIDE_STEM: f64 = 2.0;
 /// 二度错开时让出实心头的干再找到的干，头这一端最多越过头心几格（头半高约半格，干端贴着头边起笔）。
@@ -372,6 +376,10 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 琶音波线与实心和弦之间夹出的竖长空当也是一侧薄一侧厚、旁边有差一级的实心头
         let flat = hw as f64 >= FLAT * hh as f64;
         let mut second = false;
+        // 同一根干上二度错开的两个空心头（和弦里差一级的两个音左右分在干两边）：厚的一侧是干连着另一个头的环，
+        // 那个头的孔就在厚的一侧、差一个音级。照样按另一侧的壁量外圈；它们共干，干长不限，但得找到干（同 `second`），
+        // 且干立在厚的一侧、紧贴孔缘外（[`CHORD_STEM_GAP`]）。记下厚的是不是左侧
+        let mut chord_second: Option<bool> = None;
         if (left.0 >= wall_max) != (right.0 >= wall_max) {
             let on_left = left.0 >= wall_max;
             // 薄的那侧得是弯的环壁：壁里有一列竖着贯通孔高、上下各穿出半格的，是小节线、别的干（或琶音波线）
@@ -383,13 +391,18 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 let n = hh + 2 * reach;
                 span.filter(|&r| img.ink(c, r)).count() as i64 * 10 >= n * 9
             });
-            if flat && !through && beside_second(beside, si, pos, cx, on_left, sp) {
-                if on_left {
-                    left = right;
-                } else {
-                    right = left;
+            if flat && !through {
+                second = beside_second(beside, si, pos, cx, on_left, sp);
+                if !second && hole_second(holes, hole, |x, y| s.pos(x, y), pos, on_left, sp, scale) {
+                    chord_second = Some(on_left);
                 }
-                second = true;
+                if second || chord_second.is_some() {
+                    if on_left {
+                        left = right;
+                    } else {
+                        right = left;
+                    }
+                }
             }
         }
         if left.0 >= wall_max || right.0 >= wall_max {
@@ -487,11 +500,17 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             Some(st) if second && (st.bottom - st.top) as f64 > SECOND_STEM * sp => {
                 trace(hole, format!("位 {pos} 与二度错开的实心头相贴，干长 {:.1} 格不像单个声部的干", (st.bottom - st.top) as f64 / sp))
             }
+            // 调号里并排的两个升号，格子也是一侧厚一侧薄、差一级的两个孔，竖笔从格子上下穿出、立在孔的正中
+            Some(st) if chord_second.is_some_and(|on_left| {
+                let gap = if on_left { hx - st.x } else { st.x - (hx + hw - 1) } as f64;
+                !(0.0..=CHORD_STEM_GAP * sp).contains(&gap)
+            }) => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，干 {} 不贴厚的一侧孔缘", st.x)),
             Some(st) => {
                 trace(hole, format!("二分，位 {pos}，干 {st:?}"));
                 out.push((head, Some(st)))
             }
             None if second => trace(hole, format!("位 {pos} 与二度错开的实心头相贴，没有干")),
+            None if chord_second.is_some() => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，没有干")),
             None => {
                 // 全音符：够宽、所在墨块就是孤立的一个环
                 let (alone, union) = isolated_ring(f, si, holes, hole, y, (left.1, right.1), half, scale, sp);
@@ -540,6 +559,20 @@ fn beside_second(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64, 
     beside.iter().any(|(b, _)| {
         let dx = if on_left { cx - b.x } else { b.x - cx };
         b.staff == si && b.kind == HeadKind::Filled && (b.pos - pos).abs() == 1 && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp
+    })
+}
+
+/// 孔 `hole` 的 `on_left` 一侧另有一个头那么大的孔、差一个音级、孔心横向相距在 [`BESIDE_DX`] 内：同一根干上二度错开的两个空心头。
+#[allow(clippy::too_many_arguments)]
+fn hole_second(holes: &Holes, hole: (i64, i64, i64, i64), pos_at: impl Fn(f64, f64) -> f64, pos: i32, on_left: bool, sp: f64, scale: f64) -> bool {
+    let cx = hole.0 as f64 + hole.2 as f64 / 2.0;
+    holes.list.iter().any(|&((ox, oy, ow, oh), _, _)| {
+        let (w, h) = (ow as f64 / sp, oh as f64 / sp);
+        let head_like = (HOLE_W.0..=HOLE_W.1 * scale).contains(&w) && (HOLE_H.0..=HOLE_H.1 * scale).contains(&h);
+        let (ocx, ocy) = (ox as f64 + ow as f64 / 2.0, oy as f64 + oh as f64 / 2.0);
+        let dx = if on_left { cx - ocx } else { ocx - cx };
+        let at = pos_at(ocx, ocy);
+        head_like && (ox, oy, ow, oh) != hole && (at - at.round()).abs() <= GRID_TOL && (at.round() as i32 - pos).abs() == 1 && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp
     })
 }
 

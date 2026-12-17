@@ -141,8 +141,12 @@ pub fn base_line(items: &[Item], same_dx: f64) -> Line {
 }
 
 /// 在备选里找一组使本小节满 `want` 份的取舍：至多动两个元素，花费（备选花费 + 与 `peers` 对不上的处数折价）最小的那组。
+/// 与 `peers` 对不上的处数比原判还多的取舍不要：原判超了拍、却与别的行一处处对得上的，多半是时间线没排对
+/// （钢琴左手一个声部的二分里插着另一声部朝上的四分、中间的休止没印，时间线排成先后、多出一拍），不是时值认错，
+/// 硬凑满拍只会把前头对得好好的音改短。
 /// 原判已经满拍的不该来问；找不到回 None（保持原判、由调用方记可疑）。
 pub fn solve(items: &[Item], want: u32, same_dx: f64, peers: &[(f64, u32)]) -> Option<Solved> {
+    let base_mis = base_line(items, same_dx).misaligned(peers, same_dx);
     let alts: Vec<(usize, usize, f64)> = items.iter().enumerate().flat_map(|(i, it)| it.alts.iter().enumerate().map(move |(k, a)| (i, k, a.cost))).collect();
     let mut best: Option<Solved> = None;
     let mut pick = vec![None; items.len()];
@@ -151,10 +155,11 @@ pub fn solve(items: &[Item], want: u32, same_dx: f64, peers: &[(f64, u32)]) -> O
             return;
         }
         let line = line_of(items, pick, same_dx);
-        if !line.fits(want) {
+        let mis = line.misaligned(peers, same_dx);
+        if !line.fits(want) || mis > base_mis {
             return;
         }
-        let cost = cost + ALIGN_COST * line.misaligned(peers, same_dx) as f64;
+        let cost = cost + ALIGN_COST * mis as f64;
         if best.as_ref().is_none_or(|b| cost < b.cost) {
             *best = Some(Solved { pick: pick.to_vec(), cost, line });
         }
@@ -216,5 +221,8 @@ mod tests {
         // 别的行在 x=10 处起拍时刻是 36：改第一个成附点才对得上
         let s = solve(&items, 72, 3.0, &[(10.0, 36)]).unwrap();
         assert_eq!(s.pick, vec![Some(0), None, None]);
+        // 原判与别的行处处对得上（末一个对着别的行 x=20 处的 48）：凑满拍得挪动对得上的拍点，不改
+        let items = vec![mk(0.0, 24, vec![Alt { dur: Some(12), cost: 1.0 }]), mk(10.0, 24, vec![Alt { dur: Some(12), cost: 1.0 }]), mk(20.0, 48, vec![])];
+        assert!(solve(&items, 72, 3.0, &[(10.0, 24), (20.0, 48)]).is_none());
     }
 }
