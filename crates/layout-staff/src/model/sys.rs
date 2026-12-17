@@ -47,6 +47,9 @@ pub fn cubic_max_y(p0: f64, p1: f64, p2: f64, p3: f64) -> f64 {
 /// 和弦指法图与和弦名之间的空（tenths）
 pub const HARMONY_FRAME_GAP: f64 = 3.0;
 
+/// 房号横线（线宽 1）之上再留的空（tenths）：上一行歌词的字身下沿与横线之间不贴死
+pub const ENDING_LINE_CLEAR: f64 = 2.0;
+
 /// 谱表横向轮廓的分段宽（tenths，约一个符头）
 pub const SKYLINE_BIN: f64 = 8.0;
 
@@ -852,6 +855,17 @@ impl<'d> StaffLayout<'d> {
         // 混排的房号排在简谱层之上（`drawEnding`：竖脚 20 + 离简谱层 16 + 房号与横线的余量），行距要给它留出来
         if has_ending && mixed {
             max_y += MIXED_ENDING_BAND;
+        }
+        // 纯五线谱、没有和弦行：房号线在谱表上方 `50 − yPos`（`ending_place`，与 `pages.rs` 记的占位框同口径），
+        // 不算进来时换行后从房子起头的一行，横线压上一行歌词的下沿（issue 48）。有和弦行的在下面随和弦加 25
+        if has_ending && !mixed && !stf.has_harmony && sub == 0 {
+            for &e in &self[pt].endings {
+                if !self.sys_overlap(s, &self[e].span) {
+                    continue;
+                }
+                let y = crate::render::ending_place(self, e, s, false).y_pos.unwrap_or(0.0);
+                max_y = js::max(max_y, 50.0 - y + ENDING_LINE_CLEAR);
+            }
         }
         let first = sys.first_measure;
         let cnt = sys.measures.len();
