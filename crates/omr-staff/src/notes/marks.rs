@@ -23,6 +23,8 @@ const PAIR_EDGE: f64 = 0.45;
 const FUSED_W: f64 = 0.45;
 const FUSED_REACH: f64 = 1.6;
 const FUSED_BAND: f64 = 0.5;
+/// 记号块并进了前一个音的块、右边又不碰自己的头：块右缘到头左缘最多隔这么多（相对线距），记号贴着头排。
+const FUSED_NEXT: f64 = 1.0;
 /// 记号断成两块时，两块之间隔着的那截谱线最长这么多（相对线距）。
 const ACC_SLIT: f64 = 0.4;
 /// 附点的宽高范围（相对线距）、宽高比、占包围盒的比例。
@@ -79,12 +81,34 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
             continue;
         }
         // 含着头的单元是音符自己；只有排得太挤、记号贴上了头时，从各个头左缘往左切一条下来当记号认
-        let mut edges: Vec<(f64, f64)> = row.chords.iter().flat_map(|c| c.heads.iter()).filter(|h| h.x >= r.x && h.x <= r.right() && h.y >= r.y && h.y <= r.bottom()).map(|h| (h.x - HEAD_HALF * sp, h.y)).collect();
+        let mut edges: Vec<(f64, f64, usize)> = row
+            .chords
+            .iter()
+            .enumerate()
+            .flat_map(|(ci, c)| c.heads.iter().map(move |h| (ci, h)))
+            .filter(|(_, h)| h.x >= r.x && h.x <= r.right() && h.y >= r.y && h.y <= r.bottom())
+            .map(|(ci, h)| (h.x - HEAD_HALF * sp, h.y, ci))
+            .collect();
+        // 块里含着头的，块右缘外紧挨着（[`FUSED_NEXT`] 格内）的别的头也试：记号经谱线上的一截墨连到前一个音的干上、并进前一组的块里，
+        // 右边却不碰自己的头
+        if !edges.is_empty() {
+            let next = row
+                .chords
+                .iter()
+                .enumerate()
+                .flat_map(|(ci, c)| c.heads.iter().map(move |h| (ci, h)))
+                .map(|(ci, h)| (h.x - HEAD_HALF * sp, h.y, ci))
+                .filter(|&(e, hy, _)| e > r.right() && e - r.right() <= FUSED_NEXT * sp && hy >= r.y && hy <= r.bottom())
+                .collect::<Vec<_>>();
+            edges.extend(next);
+        }
         let parts: Vec<(Unit, Acc)> = if !edges.is_empty() {
             edges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
             let mut got: Vec<(Unit, Acc)> = Vec::new();
-            for &(e, hy) in &edges {
-                if let Some(p) = fused_acc(f, s, &u, e, hy, sp) {
+            for &(e, hy, ci) in &edges {
+                // 别的和弦的干（前一个音朝上的干常被记号的横笔碰上）
+                let stems: Vec<i64> = row.chords.iter().enumerate().filter(|&(cj, _)| cj != ci).filter_map(|(_, c)| c.stem).filter(|st| (st.top as f64) <= hy && (st.bottom as f64) >= hy).map(|st| st.x).collect();
+                if let Some(p) = fused_acc(f, s, &u, e, hy, &stems, sp) {
                     // 和弦里几个头切出的是同一条
                     if !got.iter().any(|g| g.0.rect.x == p.0.rect.x && g.0.rect.y == p.0.rect.y) {
                         got.push(p);
@@ -123,6 +147,7 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
         .map(|l| (l.0, l.1, l.2))
         .collect();
     attach_acc_stacked(row, &mut placed, loose, sp);
+    whole_beside(row, &placed, sp);
     // 附点
     let dots = f.blobs.iter().filter_map(|b| {
         let (w, h) = (b.rect.w / sp, b.rect.h / sp);
@@ -157,21 +182,33 @@ fn split_pair(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64
 /// 从头左缘 `edge` 往左找在头那一高（头心 `hy` 上下 [`FUSED_BAND`] 格）没有本块墨的列——与前一个音之间的空当
 /// （整列空不了：上方常有杠横过去），两者之间切一条下来、竖向只留连着头那一高的一段（甩掉杠），像个记号、认得出才算。
 /// 往左最多找 [`FUSED_REACH`] 格（找不着空当是记号与前面也连着，或者根本不是记号）；条至少 [`FUSED_W`] 格宽（窄了是头左边伸出的干、杠头之类）。
-fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f64, hy: f64, sp: f64) -> Option<(Unit, Acc)> {
+/// 前一个音朝上的干横过这一高、记号的横笔又碰着它的（一串十六分里的升号），照空当切不出来时那根干（`stems`）就当空当：条从干右边起。
+fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f64, hy: f64, stems: &[i64], sp: f64) -> Option<(Unit, Acc)> {
     // 头左缘往右取整：宁可带进头的一丝边，别切掉记号贴头的那一笔（取墨最少的一列会落在还原号两笔之间）
     let right = (edge.ceil() as i64).min(u.rect.right().ceil() as i64);
     let reach = (right as f64 - FUSED_REACH * sp).floor() as i64;
     let (ya, yb) = (((hy - FUSED_BAND * sp).floor() as i64).max(0), ((hy + FUSED_BAND * sp).ceil() as i64).min(f.ink.h as i64 - 1));
     let mine = |x: i64| x >= 0 && (x as usize) < f.ink.w && (ya..=yb).any(|y| u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]));
-    let left = (reach..right).rev().find(|&x| !mine(x))? + 1;
-    if ((right - left) as f64) < FUSED_W * sp {
-        return None;
+    let gap = (reach..right).rev().find(|&x| !mine(x)).map(|x| x + 1);
+    let strip = |left: i64| -> Option<(Unit, Acc)> {
+        if ((right - left) as f64) < FUSED_W * sp {
+            return None;
+        }
+        let rest = if left as f64 > u.rect.x { split_at(f, s, u, left as f64)?.1 } else { u.clone() };
+        // 条右界就是块右缘（记号块在右边并进前一组、不碰自己的头）时不必再切
+        let a = if (right as f64) < rest.rect.right() { split_at(f, s, &rest, right as f64)?.0 } else { rest };
+        let a = clip_rows(f, s, &a, hy, ((ACC_SLIT * sp).round() as i64).max(2))?;
+        let k = acc_sized(&a, sp).then(|| acc_kind(f, &a, sp)).flatten()?;
+        Some((a, k))
+    };
+    if let Some(got) = gap.and_then(strip) {
+        return Some(got);
     }
-    let rest = if left as f64 > u.rect.x { split_at(f, s, u, left as f64)?.1 } else { u.clone() };
-    let a = split_at(f, s, &rest, right as f64)?.0;
-    let a = clip_rows(f, s, &a, hy, ((ACC_SLIT * sp).round() as i64).max(2))?;
-    let k = acc_sized(&a, sp).then(|| acc_kind(f, &a, sp)).flatten()?;
-    Some((a, k))
+    // 别的和弦的干（`stems`，横过头那一高的）：照空当切不出记号时，条从空当以右最靠右的那根干右边起再切一次。
+    // 试过一律从干右边起切：干穿过记号（记号竖笔被认成别的和弦的干）的，记号被切掉一半，合唱谱丢了六处原本认得的记号
+    let thick = f.unit.thick.ceil().max(1.0) as i64;
+    let wall = stems.iter().copied().filter(|&x| x >= gap.unwrap_or(reach) - thick && x + thick < right).max()?;
+    strip(wall + thick)
 }
 
 /// 一个临时记号（外框 `r`、指着的音级 `pos`）挂到它右边紧挨着、音级对得上的头。两种证据共用；挂上了回那个和弦的下标。
@@ -233,6 +270,57 @@ pub fn attach_acc_stacked(row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr
         row.chords[ci].heads[hi].acc = Some(kind.alter());
         placed.push((ci, r));
     }
+}
+
+/// [`whole_beside`]：全音符头半宽（相对线距；全音符比实心头宽，约一格半宽）。
+const WHOLE_HALF: f64 = 0.8;
+/// [`whole_beside`]：全音符右缘到右边那个和弦最左的墨（它的临时记号或头的左缘）最多隔这么多（相对线距）。
+/// 让开二度时右边的声部紧贴着全音符排，中间只夹着它自己的记号（破碎量 0.5 格）；
+/// 全音符是长音，后面接着的下一拍总留出两三格以上。
+const WHOLE_BESIDE_GAP: f64 = 1.0;
+
+/// 两声部差二度以内、一个是无干的全音符：摆在一列头就撞上，另一个声部的和弦往旁边让开一个头宽，
+/// 和弦还带临时记号的，记号夹在两者之间、把和弦推得更远（头心隔到快三格，过了 [`super::SAME_ONSET`]，排时间线时排成先后两拍，
+/// 一小节里全音符后头又接两个二分，撑爆小节）。
+/// 判据：相邻两者音级差不到两级（撞头），带干的那个干朝外（在全音符下方的朝下、上方的朝上，是另一声部），
+/// 左边的右缘到右边那个最左的墨（右边的是和弦就算上它挂着的记号）不过 [`WHOLE_BESIDE_GAP`]。认作同一拍点，x 都取全音符那一列。
+fn whole_beside(row: &mut RowNotes, placed: &[(usize, dolce_omr_core::image::Rect)], sp: f64) {
+    let whole = |c: &super::Chord| c.stem.is_none() && c.heads.iter().all(|h| h.kind == super::heads::HeadKind::Whole);
+    let mut moves: Vec<(usize, f64)> = Vec::new();
+    for wi in 0..row.chords.len() {
+        let w = &row.chords[wi];
+        if !whole(w) {
+            continue;
+        }
+        let (wtop, wbot) = (w.heads.iter().map(|h| h.pos).min().unwrap(), w.heads.iter().map(|h| h.pos).max().unwrap());
+        for (ci, c) in row.chords.iter().enumerate() {
+            let Some(st) = c.stem else { continue };
+            if c.heads[0].staff != w.heads[0].staff {
+                continue;
+            }
+            let (ctop, cbot) = (c.heads.iter().map(|h| h.pos).min().unwrap(), c.heads.iter().map(|h| h.pos).max().unwrap());
+            // 音级往下增大：和弦在全音符下方（顶头比全音符底头低不到两级）干朝下，上方的干朝上
+            let below = ctop >= wtop && ctop - wbot <= 1 && !st.up;
+            let above = cbot <= wbot && wtop - cbot <= 1 && st.up;
+            if !below && !above {
+                continue;
+            }
+            let c_left = placed.iter().filter(|p| p.0 == ci).map(|p| p.1.x).fold(c.heads.iter().map(|h| h.x).fold(f64::MAX, f64::min) - HEAD_HALF * sp, f64::min);
+            let c_right = c.heads.iter().map(|h| h.x).fold(f64::MIN, f64::max) + HEAD_HALF * sp;
+            let w_left = placed.iter().filter(|p| p.0 == wi).map(|p| p.1.x).fold(w.x - WHOLE_HALF * sp, f64::min);
+            let gap = if c.x > w.x { c_left - (w.x + WHOLE_HALF * sp) } else { w_left - c_right };
+            if gap <= WHOLE_BESIDE_GAP * sp && (c.x - w.x).abs() > super::SAME_ONSET * sp {
+                moves.push((ci, w.x));
+            }
+        }
+    }
+    if moves.is_empty() {
+        return;
+    }
+    for (ci, x) in moves {
+        row.chords[ci].x = x;
+    }
+    row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
 }
 
 /// 附点（各点的中心）挂到和弦与休止上：点落在间里——头在线上时点在上面（偶尔下面）那个间，头在间里时点与头同高；
