@@ -133,6 +133,37 @@ pub fn split_at(f: &PageFrame, s: &Staff, u: &Unit, cut: f64) -> Option<(Unit, U
     Some((half(u.rect.x.floor() as i64, c - 1)?, half(c, u.rect.right().ceil() as i64 - 1)?))
 }
 
+/// 单元只留竖向上连着 `y_seed` 那一行的一段：逐行看框里有没有自己的墨，断口不过 `gap` 行的接上（隔着谱线断开的笔画）。
+/// 从和头连成一块的墨里切出来的记号，上方常横着杠，按列切开后要把杠甩掉。`y_seed` 那行没墨就往近处找最近的有墨行起头。
+pub fn clip_rows(f: &PageFrame, s: &Staff, u: &Unit, y_seed: f64, gap: i64) -> Option<Unit> {
+    let (x0, x1) = (u.rect.x.floor().max(0.0) as usize, (u.rect.right().ceil() as usize).min(f.ink.w));
+    let (y0, y1) = (u.rect.y.floor().max(0.0) as i64, (u.rect.bottom().ceil() as i64).min(f.ink.h as i64) - 1);
+    let row = |y: i64| (x0..x1).any(|x| u.ids.contains(&f.labels[y as usize * f.ink.w + x]));
+    let seed = (y_seed.round() as i64).clamp(y0, y1);
+    let start = (0..=(y1 - y0)).flat_map(|d| [seed - d, seed + d]).find(|&y| y >= y0 && y <= y1 && row(y))?;
+    let walk = |dir: i64| {
+        let (mut end, mut y, mut miss) = (start, start, 0);
+        loop {
+            y += dir;
+            if y < y0 || y > y1 {
+                break end;
+            }
+            if row(y) {
+                end = y;
+                miss = 0;
+            } else {
+                miss += 1;
+                if miss > gap {
+                    break end;
+                }
+            }
+        }
+    };
+    let (top, bot) = (walk(-1), walk(1));
+    let rect = Rect::new(u.rect.x, top as f64, u.rect.w, (bot - top + 1) as f64);
+    Some(unit_of(s, rect, u.ids.clone(), u.area * rect.h / u.rect.h))
+}
+
 /// 单元里的通高竖笔：纵向墨段不短于单元高的 `frac` 的那些列，相邻列并成一根。回每根的 (左列, 右列, 上端, 下端)。
 pub fn stems(f: &PageFrame, u: &Unit, frac: f64) -> Vec<(i64, i64, i64, i64)> {
     let need = (u.rect.h * frac).max(2.0) as i64;
