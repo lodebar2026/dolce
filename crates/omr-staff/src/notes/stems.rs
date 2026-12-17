@@ -238,6 +238,7 @@ fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, 
     let long = ((STEM_BREAK_LONG * sp) as i64, ((STEM_LONG_SIDE * sp).round() as i64).max(3), (STEM_BREAK_SOFT * sp) as i64, (STEM_BREAK_HEAD * sp) as i64, (STEM_HEAD_FAR * sp).round() as i64);
     // (细段长, 干)
     let mut best: Option<(i64, Stem)> = None;
+    let mut wrong: Option<(i64, Stem)> = None;
     let out = ((EDGE_OUT * sp).round() as i64).max(1);
     for x in xl - out..=xr + out {
         if taken(x) {
@@ -263,9 +264,16 @@ fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, 
         if (t as f64) < MIN_THIN * sp {
             continue;
         }
-        if best.is_none_or(|(bt, _)| t > bt) {
-            best = Some((t, Stem { x, top, bottom, up: want.unwrap_or(tu >= td) }));
+        let up = want.unwrap_or(tu >= td);
+        // 朝上的干贴头右缘、朝下的贴左缘；贴错一侧的（多半是左右紧挨着的邻音的干：密排十六分里右邻头的左缘贴着左邻音朝上的干）
+        // 只在正经那一侧找不到干时才用（二度错开挂在干另一侧的头，正经一侧本来就没有干）。
+        // 两侧的列连成一笔时（扫描件粗干跨着量不准的头心中线）取最长的那列，试过：救了糊成团的传真件，新编与别的扫描件净亏。
+        // 只管不定朝向找的（[`find_stem`]，`[xl, xr]` 是头的左右缘）；定了朝向的（共头、二度同列找第二根干）窗只贴着头一侧的缘，分不出两侧
+        let side = want.is_some() || if up { 2 * x >= xl + xr } else { 2 * x <= xl + xr };
+        let slot = if side { &mut best } else { &mut wrong };
+        if slot.is_none_or(|(bt, _)| t > bt) {
+            *slot = Some((t, Stem { x, top, bottom, up }));
         }
     }
-    best.map(|b| b.1)
+    best.or(wrong).map(|b| b.1)
 }

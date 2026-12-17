@@ -361,12 +361,33 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     }
     let sample_scores: Vec<f64> = samples.iter().map(|&(x, y, sp)| tpl.best_score(&solid, x, y, sp, 1).0).collect();
     let floor = dolce_omr_core::geom::median(&sample_scores, 0.0) - TPL_DROP;
-    cands.retain(|(h, _)| h.score >= floor);
+    // 不够门槛的，按干重定头心再量一次：头一侧紧贴着别的墨（下一个音的临时记号）时，种子按连成一块的墨取中心，偏向那一侧，
+    // 模板只在种子旁一像素内找、对不上头。干在头的哪一缘是定的（朝上贴右缘、朝下贴左缘），头心离干半个头宽。
+    // 这样救回来的头先不进实心头表，等空心头几路都认完再收，和已认的头（多半是空心头）横向不到半个头宽、谱位差不过 1 的丢掉：差三度的两个空心头
+    // （二分和弦）之间，上头的下缘、谱线、下头的上缘叠成一团实墨，挪正了也像实心头（新编 065、180 把 F+A 二分认成 G 四分），先收了
+    // 它，空心头几路就当那里已有头、不再认。两头压着加线时孔不完整，按孔判夹在中间不可靠
+    let half = tpl.head_width() / 2.0;
+    let mut moved = vec![false; cands.len()];
+    for (i, (h, st)) in cands.iter_mut().enumerate().filter(|(_, (h, _))| h.score < floor) {
+        let sp = f.staves[h.staff].space();
+        let ax = st.x as f64 + if st.up { -half * sp } else { half * sp };
+        let (s, x, y) = tpl.best_score(&solid, ax, h.y, sp, 2);
+        if s > h.score {
+            (h.score, h.x, h.y) = (s, x, y);
+            moved[i] = true;
+        }
+    }
+    let (cands, moved): (Vec<(Head, Stem)>, Vec<bool>) = cands.into_iter().zip(moved).filter(|((h, _), _)| h.score >= floor).unzip();
     // 争同一处墨的相邻音级候选：取总分最高的一组（分 = 模板分高出门槛多少）
-    let hs: Vec<Head> = cands.iter().map(|(h, _)| h.clone()).collect();
-    let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
-    let keep = resolve::pick(&hs, &w, &|si| f.staves[si].space());
-    let mut all: Vec<(Head, Option<Stem>)> = keep.into_iter().map(|i| (cands[i].0.clone(), Some(cands[i].1))).collect();
+    // 救回来的另做一组：挪过的头分数涨了，和原地的候选一起争，会把原本对的头挤成上下两个邻音级
+    let pick_of = |rescue: bool| -> Vec<usize> {
+        let idx: Vec<usize> = (0..cands.len()).filter(|&i| moved[i] == rescue).collect();
+        let hs: Vec<Head> = idx.iter().map(|&i| cands[i].0.clone()).collect();
+        let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
+        resolve::pick(&hs, &w, &|si| f.staves[si].space()).into_iter().map(|k| idx[k]).collect()
+    };
+    let (kept, rescued) = (pick_of(false), pick_of(true));
+    let mut all: Vec<(Head, Option<Stem>)> = kept.into_iter().map(|i| (cands[i].0.clone(), Some(cands[i].1))).collect();
     // 空心头与全音符
     let holes = hollow::page_holes(f);
     let filled = all.clone();
@@ -386,6 +407,22 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         let more = hollow::along_stem_heads(f, &holes, scale_of(&tpl), &all);
         all.extend(more);
     }
+    // 按干重定头心救回的实心头，别的头（多半是空心头）没占那团墨、也不在别的头的干梢上的才收。干梢接符杠那一团墨挪正了也像头（新编 190）；
+    // 真要救的头（旁边贴着临时记号）在自己那根干的根上
+    let late: Vec<(Head, Option<Stem>)> = rescued
+        .into_iter()
+        .map(|i| (cands[i].0.clone(), Some(cands[i].1)))
+        .filter(|(h, st)| {
+            let sp = f.staves[h.staff].space();
+            let st = st.unwrap();
+            !all.iter().any(|(o, os)| {
+                let near = (o.x - h.x).abs() < half * sp && (o.pos - h.pos).abs() <= 1;
+                let tip = os.is_some_and(|os| (os.x - st.x).abs() as f64 <= SAME_STEM * sp && (if os.up { os.top } else { os.bottom } as f64 - h.y).abs() < 0.75 * sp);
+                o.staff == h.staff && (near || tip)
+            })
+        })
+        .collect();
+    all.extend(late);
 
     // 两声部同音共用一个头（上下各一根干）：一个头出两个音，各挂各的干
     let scale = scale_of(&tpl);
@@ -493,8 +530,10 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
         for c in row.chords.iter_mut() {
             c.heads.sort_by(|a, b| a.pos.cmp(&b.pos).then(a.x.total_cmp(&b.x)));
             c.heads.dedup_by(|a, b| a.pos == b.pos && (a.x - b.x).abs() < 1.0);
-            c.x = c.heads.iter().map(|h| h.x).sum::<f64>() / c.heads.len() as f64;
             resolve::chord_rules(f, ink, c);
+            // x 按裁完假头剩下的头算：干端贴着符杠的「头」（杠端）偏在干的另一侧，算进去会把密排十六分的单音拉向右邻，
+            // 两拍点只差不到 [`SAME_ONSET`]，排时间线时并成一个二度和弦
+            c.x = c.heads.iter().map(|h| h.x).sum::<f64>() / c.heads.len() as f64;
         }
         same_column(&mut row.chords, |si| f.staves[si].space());
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -517,8 +556,13 @@ fn opposed(a: &Stem, b: &Stem, sp: f64) -> bool {
 /// （新编 064 量 1.5、2.1 格）；同一行先后两个四分至少隔两格半。
 const UNISON_DX: (f64, f64) = (0.6, 2.2);
 
+/// [`same_column`]：上声部朝上的干在左、下声部朝下的干在右时两列最多隔这么多（相对线距）。两干各贴自己的头缘，中间隔着
+/// 一两道干宽再加印刷的留白（新编 061 量 0.32 格）；同一行先后两拍的干至少隔一格半。反过来下干在左、上干在右的只容 [`SAME_STEM`]
+const SECOND_STEM_GAP: f64 = 0.5;
+
 /// 两声部的干立在同一列、一上一下（上声部的头在左、下声部的头在右，如同音一实一空并排、二度错开）：是同一拍点，两个和弦的 x 都取干那一列。
 /// 头心相距一个头宽，过了 [`SAME_ONSET`]，不然按 x 排时间线时排成先后两拍。
+/// 二度错开的两根干各自量进对方的头里、上下交叠的，按 [`opposed`] 认（各往自己那头伸出对方一格以上）。
 fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
     for i in 0..chords.len() {
         for j in 0..chords.len() {
@@ -529,7 +573,12 @@ fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
             // （上头在干左、下头在干右）是先后两拍：一组朝上带杠的末音、紧接着下一组朝下带杠的首音（矢量分谱量到差六、七度）
             let near = |a: &Chord, b: &Chord| b.heads.iter().map(|h| h.pos).min().unwrap_or(i32::MAX) - a.heads.iter().map(|h| h.pos).max().unwrap_or(i32::MIN) <= 2;
             let stacked = |a: &Chord, b: &Chord| a.heads.iter().any(|ha| b.heads.iter().any(|hb| (ha.x - hb.x).abs() < HEAD_W * sp / 2.0));
-            if a.up && !b.up && (a.x - b.x).abs() as f64 <= SAME_STEM * sp && a.bottom < b.top && chords[i].x < chords[j].x && (near(&chords[i], &chords[j]) || stacked(&chords[i], &chords[j])) {
+            let gap = (b.x - a.x) as f64;
+            // 两干隔开过 [`SAME_STEM`] 或上下交叠的（二度错开）还要两声部不交叉：下声部的头不高过上声部。同一声部先朝上后朝下的两个四分
+            // （上干的头在下、下干的头在上）干也贴得这么近（破碎量 0.47 格）
+            let ordered = |a: &Chord, b: &Chord| b.heads.iter().map(|h| h.pos).min() >= a.heads.iter().map(|h| h.pos).max();
+            let snug = gap <= SAME_STEM * sp && a.bottom < b.top;
+            if a.up && !b.up && (-SAME_STEM * sp..=SECOND_STEM_GAP * sp).contains(&gap) && (a.bottom < b.top || opposed(&a, &b, sp)) && (snug || ordered(&chords[i], &chords[j])) && chords[i].x < chords[j].x && (near(&chords[i], &chords[j]) || stacked(&chords[i], &chords[j])) {
                 chords[i].x = a.x as f64;
                 chords[j].x = a.x as f64;
             }
