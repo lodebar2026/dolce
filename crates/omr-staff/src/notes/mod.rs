@@ -377,7 +377,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
             moved[i] = true;
         }
     }
-    let (cands, moved): (Vec<(Head, Stem)>, Vec<bool>) = cands.into_iter().zip(moved).filter(|((h, _), _)| h.score >= floor).unzip();
+    let (cands, low): (Vec<_>, Vec<_>) = cands.into_iter().zip(moved).partition(|((h, _), _)| h.score >= floor);
+    let (cands, moved): (Vec<(Head, Stem)>, Vec<bool>) = cands.into_iter().unzip();
     // 争同一处墨的相邻音级候选：取总分最高的一组（分 = 模板分高出门槛多少）
     // 救回来的另做一组：挪过的头分数涨了，和原地的候选一起争，会把原本对的头挤成上下两个邻音级
     let pick_of = |rescue: bool| -> Vec<usize> {
@@ -388,6 +389,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     };
     let (kept, rescued) = (pick_of(false), pick_of(true));
     let mut all: Vec<(Head, Option<Stem>)> = kept.into_iter().map(|i| (cands[i].0.clone(), Some(cands[i].1))).collect();
+    all.extend(displaced_seconds(f, &solid, &tpl, floor, &all, low.into_iter().map(|(c, _)| c)));
     // 空心头与全音符
     let holes = hollow::page_holes(f);
     let filled = all.clone();
@@ -488,6 +490,76 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     rows
 }
 
+/// 和弦里差二度、在干两侧错开的两个实心头斜着碰在一起：外侧那个头的模板窗口一角压着邻头的墨（加线上下各一条时更显），
+/// 分够不上门槛先被丢了（破碎 G3+♭B3+C4 的 ♭B3）。够不上门槛的候选，同一根干上已留下差二度、横向错开（不争同一处墨）的邻头时，
+/// 把已留下的头盖着的格子扣掉再量（[`heads::Template::best_score_masked`]），过了门槛才收；和已留下的头争同一处墨的不收。
+fn displaced_seconds(f: &PageFrame, solid: &crate::frame::ink::InkLayers, tpl: &Template, floor: f64, kept: &[(Head, Option<Stem>)], low: impl Iterator<Item = (Head, Stem)>) -> Vec<(Head, Option<Stem>)> {
+    let mut out: Vec<(Head, Option<Stem>)> = Vec::new();
+    for (mut h, st) in low {
+        let sp = f.staves[h.staff].space();
+        let tol = (sp / 4.0).round() as i64;
+        let on_stem = |o: &Head, os: &Option<Stem>| o.staff == h.staff && os.is_some_and(|os| os.up == st.up && (os.x - st.x).abs() <= tol);
+        let second = kept.iter().any(|(o, os)| on_stem(o, os) && (o.pos - h.pos).abs() == 1 && !heads::same_ink(o, &h, sp));
+        if !second || kept.iter().chain(out.iter()).any(|(o, _)| heads::same_ink(o, &h, sp)) {
+            continue;
+        }
+        let near: Vec<(f64, f64)> = kept.iter().filter(|(o, _)| o.staff == h.staff && (o.x - h.x).abs() < 2.0 * sp && (o.y - h.y).abs() < 1.5 * sp).map(|(o, _)| (o.x, o.y)).collect();
+        let (s, x, y) = tpl.best_score_masked(solid, h.x, h.y, sp, 1, &near);
+        if s >= floor {
+            (h.score, h.x, h.y) = (s, x, y);
+            out.push((h, Some(st)));
+        }
+    }
+    out
+}
+
+/// [`whole_seconds`]：二度错开的两个全音符头心横距上限（相对线距）。错开一个全音符宽（约一格半）；先后两个全音符之间至少隔着小节线和两三格。
+const WHOLE_SECOND_DX: f64 = 2.0;
+
+/// 和弦里二度错开的全音符：无干，摆在一列就撞上，一个往旁边让开一个头宽，头心相距过了 [`SAME_ONSET`]，按 x 排时间线时排成先后两拍。
+/// 两个无干全音符和弦有头差一级、头心横距不过 [`WHOLE_SECOND_DX`]：是同一个和弦，连同两列上另有的全音符并成一个，x 取头多的那一列。
+/// 不并的话各头单成和弦，同一拍点几个无干的全音符排时间线时分进两个声部。
+fn whole_seconds(chords: &mut Vec<Chord>, sp_of: impl Fn(usize) -> f64) {
+    let whole = |c: &Chord| c.stem.is_none() && c.heads.iter().all(|h| h.kind == HeadKind::Whole);
+    let mut moves: Vec<(usize, f64, f64)> = Vec::new();
+    for a in chords.iter() {
+        for b in chords.iter() {
+            if !whole(a) || !whole(b) || a.heads[0].staff != b.heads[0].staff || b.x <= a.x {
+                continue;
+            }
+            let sp = sp_of(a.heads[0].staff);
+            let dx = b.x - a.x;
+            if dx > SAME_ONSET * sp && dx <= WHOLE_SECOND_DX * sp && a.heads.iter().any(|p| b.heads.iter().any(|q| (p.pos - q.pos).abs() == 1)) {
+                moves.push((a.heads[0].staff, a.x, b.x));
+            }
+        }
+    }
+    for (si, ax, bx) in moves {
+        let sp = sp_of(si);
+        let col = |x: f64, c: &Chord| (c.x - x).abs() < SAME_ONSET * sp / 2.0;
+        let near = |c: &Chord| whole(c) && c.heads[0].staff == si && (col(ax, c) || col(bx, c));
+        // 和弦 x 取头多的那一列（让开的是少数）；弧端等按和弦 x 找拍点，取两列中点会偏出半个头
+        let count = |x: f64| chords.iter().filter(|c| near(c) && col(x, c)).map(|c| c.heads.len()).sum::<usize>();
+        let main = if count(ax) > count(bx) { ax } else { bx };
+        let Some(k) = chords.iter().position(near) else { continue };
+        let mut heads: Vec<Head> = Vec::new();
+        let mut n = 0;
+        chords.retain(|c| {
+            if near(c) {
+                heads.extend(c.heads.iter().cloned());
+                n += 1;
+                n == 1
+            } else {
+                true
+            }
+        });
+        heads.sort_by_key(|h| h.pos);
+        let k = k.min(chords.len() - 1);
+        chords[k].heads = heads;
+        chords[k].x = main;
+    }
+}
+
 /// 两声部同音一实一空并排（[`hollow::hollow_heads`] 的 `beside`）：两头的干在同一列上，实心头的干量出来是整列，
 /// 截到空心头那段干之前，不然两头按同一根干并成一个和弦。
 fn unpair_stems(all: &mut [(Head, Option<Stem>)]) {
@@ -536,6 +608,7 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
             c.x = c.heads.iter().map(|h| h.x).sum::<f64>() / c.heads.len() as f64;
         }
         same_column(&mut row.chords, |si| f.staves[si].space());
+        whole_seconds(&mut row.chords, |si| f.staves[si].space());
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     rows

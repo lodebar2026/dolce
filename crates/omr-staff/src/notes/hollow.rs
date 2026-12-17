@@ -47,6 +47,10 @@ fn whole_min(scale: f64) -> f64 {
     WHOLE_W.max(WHOLE_VS_BLACK * super::HEAD_W * scale)
 }
 
+/// 和弦里二度错开的两个全音符（[`isolated_ring`]）：两孔心横距、纵距范围（相对线距）。左右错开一个全音符宽（约一格半），上下差一级（半格）。
+const WHOLE_SECOND_DX: (f64, f64) = (1.0, 2.0);
+const WHOLE_SECOND_DY: (f64, f64) = (0.25, 0.8);
+
 /// 叠着的全音符（三度「8」字、几个摞着）连成的墨块最高（相对线距）。
 const WHOLE_STACK_H: f64 = 3.2;
 
@@ -610,8 +614,25 @@ fn isolated_ring(f: &PageFrame, si: usize, holes: &Holes, hole: (i64, i64, i64, 
                 && ((oy + oh) as f64) <= u.3
         })
     });
-    let max_h = if stacked { WHOLE_STACK_H } else { WHOLE_BLOB.1 };
-    (union.is_some_and(|u| ring_width(f, si, &ids, u) <= WHOLE_BLOB.0 * scale * sp && u.3 - u.1 <= max_h * scale * sp), union)
+    // 左右挨着另一个头那么大的孔、两孔心差一级（半格上下）：和弦里二度错开的两个全音符摆成左右两个环、连成一块
+    // （再挂上记号），宽与高各多出一个头 / 一级。另一个环不一定并进合框（去线后两环可能断开、只连着一截），只看孔的位置
+    let (hcx, hcy) = (hx as f64 + hw as f64 / 2.0, hole.1 as f64 + hole.3 as f64 / 2.0);
+    let second = union.is_some() && {
+        holes.list.iter().any(|&((ox, oy, ow, oh), _, _)| {
+            let (ocx, ocy) = (ox as f64 + ow as f64 / 2.0, oy as f64 + oh as f64 / 2.0);
+            let dy = (ocy - hcy).abs() / sp;
+            (ox, oy, ow, oh) != hole
+                && (ow as f64) <= HOLE_W.1 * scale * sp
+                && (oh as f64) <= HOLE_H.1 * scale * sp
+                && (ow as f64) >= HOLE_W.0 * sp
+                && (ox >= hx + hw || ox + ow <= hx)
+                && (WHOLE_SECOND_DX.0..=WHOLE_SECOND_DX.1).contains(&((ocx - hcx).abs() / sp))
+                && (WHOLE_SECOND_DY.0..=WHOLE_SECOND_DY.1).contains(&dy)
+        })
+    };
+    let max_h = if stacked { WHOLE_STACK_H } else if second { WHOLE_BLOB.1 + 0.5 } else { WHOLE_BLOB.1 };
+    let max_w = if second { WHOLE_BLOB.0 + whole_min(scale) } else { WHOLE_BLOB.0 };
+    (union.is_some_and(|u| ring_width(f, si, &ids, u) <= max_w * scale * sp && u.3 - u.1 <= max_h * scale * sp), union)
 }
 
 /// 合框 `u` 里墨块 `ids` 的横向跨度（像素），加线不算：加线上下的全音符与穿过 / 贴着它的加线连成一块，

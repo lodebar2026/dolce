@@ -258,6 +258,18 @@ impl Template {
 
     /// (cx, cy) 处与模板的吻合度（0~1）：拿得准的格子按把握加权，图上的存疑像素不计。
     pub fn score(&self, ink: &InkLayers, cx: f64, cy: f64, sp: f64) -> f64 {
+        self.score_masked(ink, cx, cy, sp, &[])
+    }
+
+    /// 模板在 (ox, oy) 处的头盖着 (x, y) 这一点（该是墨的格子）。
+    fn covers(&self, ox: f64, oy: f64, sp: f64, x: f64, y: f64) -> bool {
+        let i = ((x - ox) / sp * TPL_RES).round() as i64 + TPL_HX;
+        let j = ((y - oy) / sp * TPL_RES).round() as i64 + TPL_HY;
+        (0..TPL_W as i64).contains(&i) && (0..TPL_H as i64).contains(&j) && self.t[j as usize * TPL_W + i as usize] > 0.5
+    }
+
+    /// 同 [`Self::score`]，但落在 `others`（别的已认头的中心）的头上的格子不计：那里的墨是邻头的，不该算这个头要白的地方有墨。
+    pub fn score_masked(&self, ink: &InkLayers, cx: f64, cy: f64, sp: f64, others: &[(f64, f64)]) -> f64 {
         let (mut agree, mut total) = (0f64, 0f64);
         for j in 0..TPL_H {
             for i in 0..TPL_W {
@@ -265,6 +277,12 @@ impl Template {
                 let w = (2.0 * p - 1.0).abs();
                 if w < 0.2 {
                     continue;
+                }
+                if !others.is_empty() {
+                    let (x, y) = (cx + (i as f64 - TPL_HX as f64) / TPL_RES * sp, cy + (j as f64 - TPL_HY as f64) / TPL_RES * sp);
+                    if others.iter().any(|&(ox, oy)| self.covers(ox, oy, sp, x, y)) {
+                        continue;
+                    }
                 }
                 let v = cell(ink, cx, cy, sp, i, j);
                 if v == LINE {
@@ -281,13 +299,18 @@ impl Template {
 
     /// 在 (cx, cy) 附近挪一挪（±`r` 像素）取最高分：种子中心是按小框定的，差一两个像素。
     pub fn best_score(&self, ink: &InkLayers, cx: f64, cy: f64, sp: f64, r: i64) -> (f64, f64, f64) {
-        let mut best = (self.score(ink, cx, cy, sp), cx, cy);
+        self.best_score_masked(ink, cx, cy, sp, r, &[])
+    }
+
+    /// 同 [`Self::best_score`]，邻头盖着的格子不计（见 [`Self::score_masked`]）。
+    pub fn best_score_masked(&self, ink: &InkLayers, cx: f64, cy: f64, sp: f64, r: i64, others: &[(f64, f64)]) -> (f64, f64, f64) {
+        let mut best = (self.score_masked(ink, cx, cy, sp, others), cx, cy);
         for dy in -r..=r {
             for dx in -r..=r {
                 if dx == 0 && dy == 0 {
                     continue;
                 }
-                let s = self.score(ink, cx + dx as f64, cy + dy as f64, sp);
+                let s = self.score_masked(ink, cx + dx as f64, cy + dy as f64, sp, others);
                 if s > best.0 {
                     best = (s, cx + dx as f64, cy + dy as f64);
                 }
