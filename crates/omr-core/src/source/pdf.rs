@@ -127,6 +127,8 @@ const SEGMENT_LINETO: c_int = 0;
 const SEGMENT_BEZIERTO: c_int = 1;
 const SEGMENT_MOVETO: c_int = 2;
 const BITMAP_GRAY: c_int = 1;
+/// `FPDF_COLORSPACE_UNKNOWN`：图像掩膜没有色彩空间，元数据里报这个。
+const COLORSPACE_UNKNOWN: c_int = 0;
 const BITMAP_BGR: c_int = 2;
 const BITMAP_BGRX: c_int = 3;
 
@@ -339,7 +341,10 @@ unsafe fn image_obj(l: &Lib, page: FPDF_PAGE, obj: FPDF_PAGEOBJECT, m_page: &M) 
     let gray_fmt = l.b.FPDFBitmap_GetFormat(bmp) == BITMAP_GRAY;
     l.b.FPDFBitmap_Destroy(bmp);
     let gray = crate::pixel::preprocess::to_gray(&r.rgba, r.w, r.h, 4);
-    let kind = if meta.bits_per_pixel == 1 {
+    // 图像掩膜没有色彩空间，pdfium 报 UNKNOWN；扫描件的 1 位图带 DeviceGray
+    let kind = if meta.bits_per_pixel == 1 && meta.colorspace == COLORSPACE_UNKNOWN {
+        ImageKind::Stencil
+    } else if meta.bits_per_pixel == 1 {
         ImageKind::Mask
     } else if gray_fmt {
         ImageKind::Gray

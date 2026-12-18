@@ -166,7 +166,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     };
     if o.replay.is_none() {
         let last = out.with_file_name(format!("{}.last.json", out.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string())));
-        vs_last(&report, &last, o.area.as_deref())?;
+        vs_last(&report, &last, o.area.as_deref(), o.only.is_none())?;
     }
     Ok(code)
 }
@@ -272,7 +272,8 @@ fn row_key(r: &serde_json::Value) -> Option<String> {
 }
 
 /// 与上一次 Rust 的读数逐曲比（`runs/<档>.last.json` 存各曲最近一次的报告行，按曲合并：`--only` 跑一部分不丢别的），列出变了的，再记下这一次的。
-fn vs_last(report: &Path, last: &Path, area: Option<&str>) -> Result<(), String> {
+/// `full`（没带 `--only`、整档都跑了）：记下的只留这一次的各行——语料删了、改了目录的曲目不再赖在里面拿旧读数凑合计。
+fn vs_last(report: &Path, last: &Path, area: Option<&str>, full: bool) -> Result<(), String> {
     let now = raw_rows(report)?;
     let mut prev: BTreeMap<String, serde_json::Value> = fs::read_to_string(last).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let before = tally(&prev.values().cloned().collect::<Vec<_>>(), area);
@@ -285,6 +286,9 @@ fn vs_last(report: &Path, last: &Path, area: Option<&str>) -> Result<(), String>
         for (k, b, n) in &changed {
             println!("  {k}：{b} → {n}");
         }
+    }
+    if full {
+        prev.clear();
     }
     for r in now {
         if let Some(k) = row_key(&r) {

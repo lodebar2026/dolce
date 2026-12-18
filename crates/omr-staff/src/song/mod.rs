@@ -142,7 +142,12 @@ pub struct Song {
     pub fused: fuse::Stats,
     /// 框架与音符取自矢量层（判分按矢量档分）。
     pub vector: bool,
+    /// 干净位图（判分按干净档分）：不是矢量谱、[`CLEAN_PAGES`] 以上的页原图是图像掩膜。
+    pub clean: bool,
 }
+
+/// 算干净位图要多少成的页是图像掩膜（封面、页眉贴彩图的那页不拖累整首）。
+pub const CLEAN_PAGES: f64 = 0.8;
 
 /// 一个系统的小节边界。
 struct Bound {
@@ -339,7 +344,7 @@ impl Song {
             })
             .collect();
         let m = &self.meter;
-        o.push_str(&format!("],\"vector\":{},\"notes\":[],\"rowSp\":{{{sp}}},\"doubts\":[{}],\"meter\":{{\"checked\":{},\"fullBefore\":{},\"fullAfter\":{},\"fixed\":{}}}}}", self.vector, ds.join(","), m.checked, m.full_before, m.full_after, m.fixed));
+        o.push_str(&format!("],\"vector\":{},\"clean\":{},\"notes\":[],\"rowSp\":{{{sp}}},\"doubts\":[{}],\"meter\":{{\"checked\":{},\"fullBefore\":{},\"fullAfter\":{},\"fixed\":{}}}}}", self.vector, self.clean, ds.join(","), m.checked, m.full_before, m.full_after, m.fixed));
         o
     }
 }

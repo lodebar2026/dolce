@@ -14,7 +14,6 @@ use dolce_omr_core::image::Binary;
 use dolce_omr_core::pixel::texture::merge_horizontal;
 use dolce_omr_core::sheet::{Staff, Unit};
 use dolce_omr_core::source::raster::{fix_polarity, Binarizer, SourceImage};
-use dolce_omr_core::source::ImageKind;
 
 /// 标准阈值档。
 const K: f64 = 0.5;
@@ -68,7 +67,7 @@ fn shorter(one: &Option<(Unit, Vec<Staff>)>, big: &Option<(Unit, Vec<Staff>)>) -
 /// 一页原图成像。
 pub fn image_page(src: &SourceImage) -> Imaged {
     let mut bz = Binarizer::new(src);
-    if src.kind == ImageKind::Mask {
+    if src.kind.one_bit() {
         let mut bin = bz.binarize(&[K], 1).remove(0);
         fix_polarity(&mut bin);
         let mut found = find_staves(&bin);

@@ -150,7 +150,7 @@ fn mosaic(tiles: &[PageImage], big: &PageImage, pw: f64, ph: f64) -> SourceImage
             }
         }
     }
-    let kind = if tiles.iter().any(|t| t.kind == ImageKind::Color) { ImageKind::Color } else if tiles.iter().all(|t| t.kind == ImageKind::Mask) { ImageKind::Mask } else { ImageKind::Gray };
+    let kind = if tiles.iter().any(|t| t.kind == ImageKind::Color) { ImageKind::Color } else if tiles.iter().all(|t| t.kind == ImageKind::Stencil) { ImageKind::Stencil } else if tiles.iter().all(|t| t.kind.one_bit()) { ImageKind::Mask } else { ImageKind::Gray };
     SourceImage { w, h, gray: out, rgb, kind, rect: Rect::new(x0, y0, x1 - x0, y1 - y0), page_w: pw, page_h: ph, size_known: true }
 }
 
@@ -298,7 +298,7 @@ impl<'a> Binarizer<'a> {
     /// 按几档阈值各出一张二值图（放大 `up` 倍）；1 位原图忽略 `ks` 与 `up`，只出一张。
     pub fn binarize(&mut self, ks: &[f64], up: usize) -> Vec<Binary> {
         let (w, h) = (self.src.w, self.src.h);
-        if self.src.kind == ImageKind::Mask {
+        if self.src.kind.one_bit() {
             return vec![Binary { w, h, data: self.src.gray.iter().map(|&v| (v < 128) as u8).collect() }];
         }
         let (bw, bh) = (w * up, h * up);

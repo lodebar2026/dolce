@@ -19,12 +19,22 @@ pub struct PageContent {
 /// 内嵌图在 PDF 里的色彩形态（位图识别据此选二值化办法）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageKind {
-    /// 1 位（CCITT、JBIG2、1 位 Flate、图像掩膜）
+    /// 1 位图像（CCITT、JBIG2、1 位 Flate；扫描仪出的 1 位灰度图多是这种）
     Mask,
+    /// 图像掩膜（ImageMask，没有色彩空间的 1 位模板）：排版软件贴进去的干净位图，不是扫描件。
+    /// 识别上与 [`ImageKind::Mask`] 同样处理（见 [`ImageKind::one_bit`]），只是判分分档时算「干净位图」
+    Stencil,
     /// 8 位灰度
     Gray,
     /// 彩色（RGB / CMYK，已转成 RGB）
     Color,
+}
+
+impl ImageKind {
+    /// 1 位原图（不用二值化）。
+    pub fn one_bit(self) -> bool {
+        matches!(self, ImageKind::Mask | ImageKind::Stencil)
+    }
 }
 
 /// 一块内嵌图：**原始尺寸、不重采样**的像素 + 它在页上的位置。

@@ -30,6 +30,8 @@ pub struct Layout {
     pub tabs: Vec<crate::tab::TabRow>,
     /// 矢量页（框架与音符取自对象库）。
     pub vector: bool,
+    /// 原图是排版软件贴的图像掩膜（[`ImageKind::Stencil`](dolce_omr_core::source::model::ImageKind::Stencil)），不是扫描件。只供判分分档。
+    pub clean: bool,
     /// 工作坐标 → 页面点（写原谱版面用）。
     pub paper: Paper,
 }
@@ -154,7 +156,7 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
         }
     }
     let (ink, segs, blobs, labels, systems, bars) = got;
-    let layout = Layout { up: up as f64, unit, staves, systems, bars, bands, jianpu, tabs, vector: false, paper: Paper::of_image(src, up as f64) };
+    let layout = Layout { up: up as f64, unit, staves, systems, bars, bands, jianpu, tabs, vector: false, clean: src.kind == dolce_omr_core::source::model::ImageKind::Stencil, paper: Paper::of_image(src, up as f64) };
     Some(PageFrame { layout, bin, soft, ink, segs, blobs, labels, band_ink })
 }
 

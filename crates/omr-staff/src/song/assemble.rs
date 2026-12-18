@@ -794,11 +794,12 @@ impl Asm {
         // 曲名（`<work-title>`）取页眉认出的标题；没认出才用调用方给的（命令行、编辑器给的是文件名）
         let title = credits.iter().find(|c| c.kind == Some(dolce_omr_core::text::header::CreditType::Title)).map(|c| c.text.trim().to_string()).filter(|t| !t.is_empty()).or(title);
         let vector = pages.iter().any(|p| p.layout.vector);
+        let clean = !vector && pages.iter().filter(|p| p.layout.clean).count() as f64 >= pages.len() as f64 * super::CLEAN_PAGES;
         let layout = paper::source_layout(pages, &systems, &plan.slots_all, &slot_at);
         let mut score = Score { title, credits, parts, layout };
         crate::tab::fuse::settle(&mut score);
         apply_texts(&mut score, &plan.c.texts);
-        let mut song = Song { score, systems, pages: geom, slot_at, assignment: plan.slots_all, doubts, meter: stats, fused, vector };
+        let mut song = Song { score, systems, pages: geom, slot_at, assignment: plan.slots_all, doubts, meter: stats, fused, vector, clean };
         let gs = partbook::groups(pages);
         if gs.len() > 1 {
             // 合订切成各份后声部的行首小节与原谱系统对不上了，照自动铺排

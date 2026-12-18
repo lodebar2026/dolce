@@ -200,7 +200,7 @@ pub fn frame_vector(vp: &VecPage) -> Option<VecFrame> {
     let systems = find_systems(&ink, None, &staves, &unit);
     let bars = page_barlines(&ink, &segs, &staves, &systems, &unit);
     let paper = Paper { pt: 1.0 / vp.scale, origin: vp.origin, w: vp.origin.0 + vp.w as f64 / vp.scale, h: vp.origin.1 + vp.h as f64 / vp.scale };
-    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), tabs: Vec::new(), vector: true, paper };
+    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), tabs: Vec::new(), vector: true, clean: false, paper };
     Some(VecFrame { layout, staff_lines, segs, tabs })
 }
 
