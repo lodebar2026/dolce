@@ -60,12 +60,20 @@ pub fn merged(s: &Staff, a: &Unit, b: &Unit) -> Unit {
 
 /// 一行谱在 [x0, x1] 里、纵向落在音级位置 [pos0, pos1] 一带的单元，按左缘排序。
 pub fn units_in(f: &PageFrame, s: &Staff, x0: f64, x1: f64, pos0: f64, pos1: f64) -> Vec<Unit> {
+    units_in_but(f, s, x0, x1, pos0, pos1, |_| false)
+}
+
+/// 同 [`units_in`]，外框满足 `skip` 的墨块不要。
+pub fn units_in_but(f: &PageFrame, s: &Staff, x0: f64, x1: f64, pos0: f64, pos1: f64, skip: impl Fn(&Rect) -> bool) -> Vec<Unit> {
     let sp = s.space();
     let mut us: Vec<Unit> = f
         .blobs
         .iter()
         .filter(|b| {
             let r = &b.rect;
+            if skip(r) {
+                return false;
+            }
             let x = r.cx();
             x >= x0 && x <= x1 && r.bottom() >= s.y_of(x, pos0) && r.y <= s.y_of(x, pos1) && b.area as f64 >= sp * sp * MIN_AREA && !(r.h < sp * FLAT_H && r.w > sp * FLAT_W)
         })

@@ -66,6 +66,8 @@ impl<'a> Plan<'a> {
             }
         }
         let mut clef_reads: Vec<Vec<Option<(Clef, bool)>>> = vec![Vec::new(); nparts];
+        // 各声部各系统行中最后换成的谱号（含行末的预告谱号）：下一系统行首读数与它相同的是换过的谱号，不当孤零零的误读照前后改
+        let mut clef_ends: Vec<Vec<Option<Clef>>> = vec![Vec::new(); nparts];
         let mut sys_no = 0;
         for page in pages {
             for sys in &page.layout.systems {
@@ -77,15 +79,30 @@ impl<'a> Plan<'a> {
                 for r in clef_reads.iter_mut() {
                     r.push(None);
                 }
+                for r in clef_ends.iter_mut() {
+                    r.push(None);
+                }
                 for (k, &p) in slots_all[sys_no].iter().enumerate() {
                     if let Some(c) = ra[k].clef {
                         *clef_reads[p].last_mut().unwrap() = Some((c, ra[k].clef_sure));
+                    }
+                    if let Some(c) = ra[k].changes.iter().filter_map(|c| c.attrs.clef).next_back() {
+                        *clef_ends[p].last_mut().unwrap() = Some(c);
                     }
                 }
                 sys_no += 1;
             }
         }
         let mut clefs: Vec<Vec<Option<Clef>>> = clef_reads.iter().map(|r| settle(r, |_, _| false)).collect();
+        for (p, cs) in clefs.iter_mut().enumerate() {
+            for n in 1..cs.len() {
+                if let (Some((v, _)), Some(e)) = (clef_reads[p][n], clef_ends[p][n - 1]) {
+                    if v == e {
+                        cs[n] = Some(v);
+                    }
+                }
+            }
+        }
         for (p, cs) in clefs.iter_mut().enumerate() {
             for (n, cl) in cs.iter_mut().enumerate() {
                 if let Some(f) = c.clef_at(n, p) {

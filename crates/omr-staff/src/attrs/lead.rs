@@ -133,6 +133,48 @@ fn flat_pos(f: &PageFrame, s: &Staff, u: &Unit) -> f64 {
     u.bottom - 1.0
 }
 
+/// 单元在第 `y` 行上自己的墨分成几段（横穿的笔画数）。
+fn crossings(f: &PageFrame, u: &Unit, y: f64) -> usize {
+    let y = y.round() as i64;
+    if y < 0 || y as usize >= f.ink.h {
+        return 0;
+    }
+    let (x0, x1) = (u.rect.x.floor().max(0.0) as usize, (u.rect.right().ceil() as usize).min(f.ink.w - 1));
+    let mut n = 0;
+    let mut prev = false;
+    for x in x0..=x1 {
+        let on = u.ids.contains(&f.labels[y as usize * f.ink.w + x]);
+        if on && !prev {
+            n += 1;
+        }
+        prev = on;
+    }
+    n
+}
+
+/// **行中换谱号**：小节线前后缩小了的谱号（约行首的七成）。按单元上下沿与笔画认，`clef_shape` 照常尺寸的也收：
+/// - 高音：上端在首线上下、下端在末线下方一格上下，腰上（第二线上下半格）横穿三笔以上——螺旋与竖笔；带符尾的单音只穿两笔；
+///   上半截（首线到第三线之间）也得有一处横穿两笔（顶上的圈）——带干的空心和弦腰上同样穿三笔，往上却只剩一根干；
+/// - 低音：上端贴首线、下端在第三四间到第五线下，右边第四线上下各一点。
+/// 回 (谱号, 用到的墨的外框)。
+pub fn mid_clef(f: &PageFrame, s: &Staff, us: &[Unit], i: usize) -> Option<(Clef, Rect)> {
+    let sp = s.space();
+    let u = &us[i];
+    let (w, h) = (u.w(sp), u.h(sp));
+    let waist = |p: f64| crossings(f, u, s.y_of(u.rect.cx(), p));
+    if (4.0..=6.6).contains(&h) && (1.4..=3.0).contains(&w) && (-3.2..=0.8).contains(&u.top) && (8.6..=11.6).contains(&u.bottom) && waist(5.5) >= 3 && waist(6.5) >= 3 && [0.5, 1.5, 2.5].iter().any(|&p| waist(p) >= 2) {
+        return Some((Clef::TREBLE, u.rect));
+    }
+    if (1.9..=3.6).contains(&h) && (1.2..=2.8).contains(&w) && (-1.0..=1.0).contains(&u.top) && (3.8..=7.0).contains(&u.bottom) {
+        let dot = |p: f64| us.iter().find(|d| d.rect.x >= u.rect.x + u.rect.w * 0.6 && d.rect.x <= u.rect.right() + sp * 0.8 && d.w(sp) <= 0.7 && d.h(sp) <= 0.7 && (d.mid() - p).abs() <= 0.7);
+        if let (Some(a), Some(b)) = (dot(1.0), dot(3.0)) {
+            let right = a.rect.right().max(b.rect.right());
+            return Some((Clef::BASS, Rect::new(u.rect.x, u.rect.y, right - u.rect.x, u.rect.h)));
+        }
+    }
+    None
+}
+
 /// 认出的谱号。
 pub struct ClefHit {
     pub clef: Clef,

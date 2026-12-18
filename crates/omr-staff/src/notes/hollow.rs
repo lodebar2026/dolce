@@ -68,6 +68,18 @@ const ALT_OVERSHOOT: f64 = 0.75;
 /// 同上，那根干离头心朝它该在的一侧至少几格（头半宽约 0.65 格，干贴缘）。
 const ALT_SIDE: f64 = 0.3;
 
+/// 孔旁紧挨着的大孔（[`hollow_heads_traced`]）：孔心横距、纵距（相对线距）与面积倍数。
+/// 二度错开的两头孔心横距约一个头宽（1.2 格以上），三度叠着的纵距一格；楔形白离邻头孔心横竖都只半格上下
+const NEIGHBOR_DX: f64 = 0.6;
+const NEIGHBOR_DY: f64 = 0.75;
+const NEIGHBOR_AREA: f64 = 2.5;
+
+/// 紧挨大孔的楔形白至多多大（包围盒面积，平方线距）：量到的楔形白不过 0.4 格²上下，真头的内腔 0.55 格²以上。
+const WEDGE_AREA: f64 = 0.45;
+
+/// 楔形白对侧的壁至少多厚（相对线距）：邻头斜着的整片墨。
+const WEDGE_FAR: f64 = 0.4;
+
 /// 加线那样的细横线：纵向不比谱线厚多少、横向连着至少这么长（相对线距）。找孔前先抹掉（只在找孔用的副本里），
 /// 不然压在加线上的空心头，孔被加线劈成上下两半。头的环壁与它交叉处纵向墨段长，抹不到，环不断。
 const LEDGER_RUN: f64 = 1.2;
@@ -330,6 +342,18 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             trace(hole, format!("原图上的孔占满包围盒（{full:.2}）：是线与竖笔围出的格子"));
             continue;
         }
+        // 紧挨着一个大得多的头样孔（孔心横距不到 [`NEIGHBOR_DX`]、纵距不到 [`NEIGHBOR_DY`] 格）：同一列上差一级的两个头排不出来
+        // （二度总错到干的两边，孔心横距一个头宽），这是三度叠着的两个空心环与干之间夹出的小楔形白，不是另一个头。
+        // 楔形白本身小（包围盒不过 [`WEDGE_AREA`] 格²），真头的内腔约 0.8×0.7 格：旁边的大孔若是干、谱线与头围出的格子，这个是真头
+        let small = w * h <= WEDGE_AREA;
+        if let Some(&((ox, oy, ow, oh), _, _)) = holes.list.iter().find(|&&((ox, oy, ow, oh), oa, _)| {
+            let head_like = (ow as f64 / sp) >= HOLE_W.0 && (ow as f64 / sp) <= HOLE_W.1 * scale && (oh as f64 / sp) >= HOLE_H.0 && (oh as f64 / sp) <= HOLE_H.1 * scale;
+            let (ocx, ocy) = (ox as f64 + ow as f64 / 2.0, oy as f64 + oh as f64 / 2.0);
+            small && head_like && oa as f64 >= NEIGHBOR_AREA * area as f64 && (ocx - cx).abs() < NEIGHBOR_DX * sp && (ocy - cy).abs() < NEIGHBOR_DY * sp
+        }) {
+            trace(hole, format!("紧贴大得多的孔 {ox},{oy} {ow}×{oh}：是环与干夹出的楔形白"));
+            continue;
+        }
         let raw = s.pos(cx, cy);
         // 谱表外的：按实际量到的加线重算（扫描件加线常比外推的远或近）。偏离格点的才改音级；
         // 量到的加线位置（与外推之差 `shift`）还给下面判左右壁的行压不压线用
@@ -360,6 +384,17 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         let (mut left, mut right) = (wall(img, hx, y, -1, 0, half, hw, wall_max, &on_line), wall(img, hx + hw - 1, y, 1, 0, half, hw, wall_max, &on_line));
         if up.1 <= 0 || down.1 <= 0 || left.1 <= 0 || right.1 <= 0 {
             trace(hole, "有一侧没有环壁".into());
+            continue;
+        }
+        // 一侧的壁只是一根竖笔（不比谱线厚）、上下都穿出孔外半格：孔直接贴着干，中间没有自己的环壁。
+        // 空心头的环夹在孔与干之间，壁至少是环加干两层；这是三度叠着的两个头（内腔漏开、找不出孔）与干之间夹出的楔形白，
+        // 对侧的「壁」是邻头的整片墨（至少 [`WEDGE_FAR`] 格厚）。两侧都薄的是细环的真头（贴着干或小节线），照收
+        let bare = (f.unit.thick.ceil() as i64).max(1);
+        let pierce = (0.5 * sp).round() as i64;
+        let through_col = |c: i64| ((hy - pierce)..(hy + hh + pierce)).filter(|&r| img.ink(c, r)).count() as i64 * 10 >= (hh + 2 * pierce) * 9;
+        let thick_side = (WEDGE_FAR * sp).round() as i64;
+        if (left.1 <= bare && right.1 >= thick_side && through_col(hx - 1)) || (right.1 <= bare && left.1 >= thick_side && through_col(hx + hw)) {
+            trace(hole, format!("一侧的壁只是一根穿过的竖笔（左{} 右{}）", left.1, right.1));
             continue;
         }
         // 一侧的壁是旁边已认出的实心头挂的干、上下都穿出孔外半格：那是别的音的干与斜笔（弧、杠头）、谱线围出的空当，

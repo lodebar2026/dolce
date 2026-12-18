@@ -89,6 +89,8 @@ const HEAD_HALF: f64 = 0.6;
 const MID_TIME_GAP: f64 = 3.0;
 /// 同系统别的行在同一处读到切换：两处 x 差不过这么多格（同一根贯穿的小节线）。
 const MID_SAME_X: f64 = 1.5;
+/// 行中换谱号离小节线不过这么多格（谱号在小节线左边量右缘、在右边量左缘）。
+const MID_CLEF_GAP: f64 = 1.5;
 
 /// 行中换拍号常见的那些：分子 2、3、4、6、9、12，以二分音符为一拍的只配 2~4 拍。行中的读数噪声多（小节线后的休止、和弦列
 /// 也能被 OCR 读出两个「数」），读出 5、7 拍、7/2 这类少见的拍号多半是误读；语料里行中换拍没有这些。
@@ -116,9 +118,13 @@ struct MidCand {
 /// - 位图上单个小节线后的升降号常是第一个音的临时记号、拍号的两个数字也可能是 OCR 把别的墨读成了数，所以要**同系统别的行同一根小节线后也读到**
 ///   （调号各行可以不同——移调乐器——只要也读到切换；拍号要读数相同）。只有一行的系统：调号要有还原号串打头或升降过一个，拍号不收。
 ///
-/// 只记 `changes`，行首读数不动；谱号的行中切换没做（位图上缩小的谱号要另认字形）。
+/// - 换谱号：小节线左边贴着（管下一小节起）或右边紧跟的缩小谱号（`lead::mid_clef`），各行自己的事，不要别的行作证；
+///   谱号墨上认出的头、休止摘掉。行末小节线前的预告谱号也记上（落在最后一条小节线之后，排谱时不归这一行），下一系统行首读数与它相同时不照前后改。
+///
+/// 只记 `changes`，行首读数不动。
 pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::notes::RowNotes], ocr: Option<&dyn DigitReader>) {
     let mut cands: Vec<Vec<MidCand>> = vec![Vec::new(); f.staves.len()];
+    let mut clefs: Vec<Vec<(f64, Clef, Rect)>> = vec![Vec::new(); f.staves.len()];
     for (si, row) in rows.iter().enumerate() {
         let (Some(clef), Some(n)) = (row.clef, notes.get(si)) else { continue };
         if clef == Clef::PERCUSSION {
@@ -131,6 +137,19 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
         music.sort_by(f64::total_cmp);
         let bars = &f.bars[si];
         for b in bars.iter().filter(|b| b.x > row.lead_end + sp) {
+            // 换谱号：贴着小节线左边（管下一小节起），或紧跟在小节线后
+            // 两边分开取单元，横跨小节线的墨块（连着小节线的弧、杠）不要：小节线这一笔会把两边的东西并成一大块
+            let across = |r: &Rect| r.x <= b.x && r.right() >= b.x;
+            for us in [units::units_in_but(f, st, b.x0 - sp * (MID_CLEF_GAP + 3.0), b.x0 - 0.5, -6.0, 16.0, across), units::units_in_but(f, st, b.x1 + 0.5, b.x1 + sp * (MID_CLEF_GAP + 3.0), -6.0, 16.0, across)] {
+                for i in 0..us.len() {
+                    let Some((c, r)) = lead::mid_clef(f, st, &us, i) else { continue };
+                    if r.right() <= b.x0 + sp * 0.2 && r.right() >= b.x0 - sp * MID_CLEF_GAP {
+                        clefs[si].push((b.x + 0.4, c, r));
+                    } else if r.x >= b.x1 - sp * 0.2 && r.x <= b.x1 + sp * MID_CLEF_GAP {
+                        clefs[si].push((r.x, c, r));
+                    }
+                }
+            }
             let start = b.x1;
             let next_bar = bars.iter().map(|b2| b2.x0).filter(|&x| x > start + sp * 2.0).fold(f64::MAX, f64::min);
             let first = music.iter().copied().find(|&x| x > start).unwrap_or(f64::MAX);
@@ -178,6 +197,23 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
             }
             if std::env::var("OMR_DBG").is_ok() && !cands[si].is_empty() {
                 eprintln!("行中切换 行{si} y{:.0}：候选 {:?} → 收 {:?}", f.staves[si].top(f.staves[si].left), cands[si], changes.iter().map(|c| (c.x, c.attrs.key, c.attrs.time)).collect::<Vec<_>>());
+            }
+            for &(x, c, r) in &clefs[si] {
+                if changes.iter().any(|o| o.attrs.clef.is_some() && (o.x - x).abs() < sp) {
+                    continue;
+                }
+                changes.push(Change { x, attrs: Attrs { clef: Some(c), key: None, time: None, staff: 0, onset: None } });
+                // 谱号的螺旋、两点认成的头与休止摘掉
+                let n = &mut notes[si];
+                let inside = |x: f64, y: f64| x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom();
+                for ch in n.chords.iter_mut() {
+                    ch.heads.retain(|h| !inside(h.x, h.y));
+                }
+                n.chords.retain(|ch| !ch.heads.is_empty());
+                n.rests.retain(|x| !inside(x.x, x.y));
+            }
+            if std::env::var("OMR_DBG").is_ok() && !clefs[si].is_empty() {
+                eprintln!("行中换谱号 行{si} y{:.0}：{:?}", f.staves[si].top(f.staves[si].left), clefs[si].iter().map(|c| (c.0 as i64, c.1, c.2.y as i64)).collect::<Vec<_>>());
             }
             changes.sort_by(|a, b| a.x.total_cmp(&b.x));
             rows[si].changes = changes;

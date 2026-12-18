@@ -134,8 +134,9 @@ fn run_end<P: Probe + ?Sized>(ink: &P, x0: i64, y: i64, dir: i64, cy: i64, half:
             }
             let yy = (gap + 2..=wide.0 + 1).map(|d| cur + dir * d).find(|&yy| ink.at(x, yy) != BG)?;
             // 断口这头是细墨（顺着干走过来）：那头接着什么都接（干断开后接着和弦的另一个头）
-            // （谱线上的存疑像素横向连不成墨宽，量出来都细，不算）
-            if (0..2).all(|k| ink.at(x, cur - dir * k) == INK && width_at(ink, x, cur - dir * k, wide.1) <= wide.1) {
+            // （谱线上的存疑像素横向连不成墨宽，量出来都细，不算）。
+            // 细墨要连着 `wide.2` 行：斜杠在干端的尖角只两三行细，再往回就宽了，那是杠不是干，隔着白缝接上去会把杠上方擦过的弧算成又一层杠
+            if (0..2).all(|k| ink.at(x, cur - dir * k) == INK && width_at(ink, x, cur - dir * k, wide.1) <= wide.1) && thin_run(x, cur, -dir) >= wide.2 {
                 return Some(yy);
             }
             // 细墨连着 wide.2 行；先断了也行（干断成几小截），只要那截有两行以上、都细

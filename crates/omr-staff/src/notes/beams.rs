@@ -262,10 +262,14 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             c.beamed = false;
             continue;
         }
-        // 层：连上的，加没连上的断杠；左右两侧的同一条只算一层
+        // 层：连上的，加没连上的断杠；左右两侧的同一条只算一层。
+        // 断杠只朝组里伸（组末音的朝左、组首音的朝右）：朝组外那侧（那边没有同组的干）的「断杠」是从干端旁掠过的弧线之类
+        let (has_right, has_left) = (stemmed.iter().enumerate().skip(k + 1).any(|(m, _)| group[m] == group[k]), (0..k).any(|m| group[m] == group[k]));
         let mut layers = full[k].clone();
-        let stubs = right[k].1.iter().zip(&right_used[k]).chain(left[k].1.iter().zip(&left_used[k])).filter(|(_, u)| !**u).map(|(y, _)| *y);
-        stub_side[k] = (right_used[k].iter().any(|u| !u), left_used[k].iter().any(|u| !u));
+        let r_open = right_used[k].iter().map(|u| !u && has_right);
+        let l_open = left_used[k].iter().map(|u| !u && has_left);
+        let stubs = right[k].1.iter().zip(r_open.clone()).chain(left[k].1.iter().zip(l_open.clone())).filter(|(_, u)| *u).map(|(y, _)| *y);
+        stub_side[k] = (r_open.clone().any(|u| u), l_open.clone().any(|u| u));
         layers.extend(stubs);
         layers.sort_by(f64::total_cmp);
         layers.dedup_by(|a, b| (*a - *b).abs() < SAME_LAYER * sp);

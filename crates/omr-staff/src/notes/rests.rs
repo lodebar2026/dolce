@@ -169,6 +169,24 @@ impl Mask {
                 }
             }
         }
+        // 同一列上下夹着的存疑像素也算：谱线横穿八分休止的圆点，去线后那几行整行是线，横着补不上，圆点被切成两半凑不满方框
+        let horiz = d.clone();
+        for x in 0..w {
+            let mut y = 1;
+            while y < h {
+                if f.ink.tri[(y0 + y) * pw + x0 + x] != LINE || !horiz[(y - 1) * w + x] {
+                    y += 1;
+                    continue;
+                }
+                let a = y;
+                while y < h && f.ink.tri[(y0 + y) * pw + x0 + x] == LINE {
+                    y += 1;
+                }
+                if y < h && y - a <= slit && horiz[y * w + x] {
+                    (a..y).for_each(|yy| d[yy * w + x] = true);
+                }
+            }
+        }
         Mask { w, h, d }
     }
 
