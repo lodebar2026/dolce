@@ -132,6 +132,10 @@ fn arch_like(p: &Piece, sp: f64, slope_max: f64, perp: bool) -> bool {
         && p.shape.peak < 1.0 - PEAK_EDGE
 }
 
+/// 同两端的两条弧横向重合过窄的那条这么多、两端平均高差过这么多格（相对线距）：叠着画的两条（和弦里两个音各一条延音线），都留。
+const STACKED_OVERLAP: f64 = 0.5;
+const STACKED_DY: f64 = 0.75;
+
 pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]) -> Vec<Arc> {
     let mut out: Vec<(Arc, f64)> = Vec::new();
     for p in pieces {
@@ -218,8 +222,14 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
             }
         }
         if let Some((arc, _)) = best {
-            // 同样两端的只留最宽的一条（没接上的碎段）
-            match out.iter_mut().find(|(o, _)| o.staff == arc.staff && o.end_staff == arc.end_staff && o.start == arc.start && o.end == arc.end && o.above == arc.above) {
+            // 同样两端的只留最宽的一条（没接上的碎段）。横向大半重合、上下错开一格以上的是和弦里各音各自的延音线，不是碎段
+            let sp = f.staves[arc.staff].space();
+            let stacked = |o: &Arc| {
+                let ov = arc.b.0.min(o.b.0) - arc.a.0.max(o.a.0);
+                let dy = (arc.a.1 + arc.b.1 - o.a.1 - o.b.1).abs() / 2.0;
+                ov >= STACKED_OVERLAP * (arc.b.0 - arc.a.0).min(o.b.0 - o.a.0) && dy >= STACKED_DY * sp
+            };
+            match out.iter_mut().find(|(o, _)| o.staff == arc.staff && o.end_staff == arc.end_staff && o.start == arc.start && o.end == arc.end && o.above == arc.above && !stacked(o)) {
                 Some(o) if p.width() > o.1 => *o = (arc, p.width()),
                 Some(_) => {}
                 None => out.push((arc, p.width())),

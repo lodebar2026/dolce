@@ -17,12 +17,13 @@ use dolce_model::doc::{Element, ElementId, MarkType, Part, ScoreDoc};
 use dolce_model::edit::midi_of_pitch;
 use dolce_model::fingering::{assign_song, part_transpose};
 
-/// 一个音：实际音高、（类型, 附点）、（弦, 品）
+/// 一个音：实际音高、（类型, 附点）、（弦, 品），`m` 是所在小节号（只用来报差异，不参与比对）
 #[derive(Clone, PartialEq, Debug)]
 struct Tok {
     midi: i32,
     dur: (String, i32),
     tab: Option<(i32, i32)>,
+    m: String,
 }
 
 /// 列曲：`testdata/吉他/` 下每个有 `gt.123` 的目录一首，输入取目录里的 PDF / 图片（`gt.*` 之外）。
@@ -163,7 +164,7 @@ fn part_tokens(part: &Part, tied: &HashSet<(ElementId, usize)>) -> Vec<Tok> {
                         if tied.contains(&(c.id, k)) || n.tie.as_ref().is_some_and(|t| t.stop == Some(true) && t.start != Some(true)) {
                             return None;
                         }
-                        Some(Tok { midi: (midi_of_pitch(p) + tr).round() as i32, dur: dur.clone(), tab: n.tab.as_ref().map(|t| (t.string as i32, t.fret as i32)) })
+                        Some(Tok { midi: (midi_of_pitch(p) + tr).round() as i32, dur: dur.clone(), tab: n.tab.as_ref().map(|t| (t.string as i32, t.fret as i32)), m: m.number.clone() })
                     })
                     .collect();
                 ns.sort_by_key(|t| t.midi);
@@ -226,12 +227,27 @@ pub fn judge(song: &str, rec_xml: &Path, gt: &Path) -> Result<serde_json::Value,
     let rests = rest_steps(&rec_rests, &gt_rests);
     let s = gt_toks.len();
     let r: usize = gt_rests.iter().map(|m| m.len()).sum();
+    // 逐条差异（定位用）：没对上的音按小节列出漏 / 多，对上的列出时值、弦品不同的
+    let (ri, gi): (HashSet<usize>, HashSet<usize>) = (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect());
+    let mut ops: Vec<serde_json::Value> = Vec::new();
+    ops.extend(gt_toks.iter().enumerate().filter(|(j, _)| !gi.contains(j)).map(|(_, t)| serde_json::json!({ "m": t.m, "kind": "补音", "gt": t.midi, "dur": t.dur })));
+    ops.extend(rec_toks.iter().enumerate().filter(|(i, _)| !ri.contains(i)).map(|(_, t)| serde_json::json!({ "m": t.m, "kind": "删音", "got": t.midi, "dur": t.dur })));
+    for &(i, j) in &pairs {
+        let (a, b) = (&rec_toks[i], &gt_toks[j]);
+        if a.dur != b.dur {
+            ops.push(serde_json::json!({ "m": b.m, "kind": "改时值", "midi": b.midi, "got": a.dur, "gt": b.dur }));
+        }
+        if a.tab != b.tab {
+            ops.push(serde_json::json!({ "m": b.m, "kind": "改弦品", "midi": b.midi, "got": a.tab, "gt": b.tab }));
+        }
+    }
     Ok(serde_json::json!({
         "song": song,
         "total": notes + dur + tab + rests,
         "scratch": s * 3 + r,
         "areas": { "音符": notes, "时值": dur, "弦品": tab, "休止": rests },
         "scratchAreas": { "音符": s, "时值": s, "弦品": s, "休止": r },
+        "ops": ops,
     }))
 }
 
@@ -240,7 +256,7 @@ mod tests {
     use super::*;
 
     fn t(midi: i32) -> Tok {
-        Tok { midi, dur: ("Quarter".into(), 0), tab: None }
+        Tok { midi, dur: ("Quarter".into(), 0), tab: None, m: String::new() }
     }
 
     #[test]
@@ -254,7 +270,7 @@ mod tests {
 
     #[test]
     fn align_prefers_same_duration() {
-        let q = |d: &str| Tok { midi: 67, dur: (d.into(), 0), tab: None };
+        let q = |d: &str| Tok { midi: 67, dur: (d.into(), 0), tab: None, m: String::new() };
         // GT 八 十六 十六 八；识别漏了开头的八分：只按音高对齐会把后三个对到前三个上（时值全错），应对到后三个
         let gt = [q("Eighth"), q("N16th"), q("N16th"), q("Eighth")];
         let rec = [q("N16th"), q("N16th"), q("Eighth")];

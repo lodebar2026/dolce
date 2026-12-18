@@ -249,9 +249,17 @@ fn scan_stem<P: Probe + ?Sized>(ink: &P, cy: i64, sp: f64, thick: f64, xl: i64, 
         if taken(x) {
             continue;
         }
-        // 这一列从头里的哪一行起：量缘的两行上有墨的优先；缘外的列看头高以内离中心最近的墨
+        // 这一列从头里的哪一行起：量缘的两行上有墨的优先；缘外的列看头高以内离中心最近的墨，细墨优先——
+        // 加线上的头（Guitar Pro 两音和弦，朝上的干下端停在头心上方几行、没压到加线）从加线那行起量，往上隔着几行空白，
+        // 断口这头是宽墨接不上干
         let inside = (xl..=xr).contains(&x);
-        let r0 = rows.iter().copied().find(|&r| inside && ink.at(x, r) == INK).or_else(|| (0..=half).flat_map(|d| [cy - d, cy + d]).find(|&r| ink.at(x, r) == INK));
+        let near = || (0..=half).flat_map(|d| [cy - d, cy + d]);
+        let r0 = rows
+            .iter()
+            .copied()
+            .find(|&r| inside && ink.at(x, r) == INK)
+            .or_else(|| near().find(|&r| ink.at(x, r) == INK && width_at(ink, x, r, thin_w) <= thin_w))
+            .or_else(|| near().find(|&r| ink.at(x, r) == INK));
         let Some(r0) = r0 else { continue };
         let (top, tu) = run_end(ink, x, r0, -1, cy, half, gap, max_drift, wide, long);
         let (bottom, td) = run_end(ink, x, r0, 1, cy, half, gap, max_drift, wide, long);

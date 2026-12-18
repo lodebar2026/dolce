@@ -300,6 +300,8 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     let mut all: Vec<(Head, Option<Stem>)> = Vec::new();
     // 同一个符头印了两遍（同一字形、同一位置）只收一个
     let mut seen: Vec<(i64, i64, &str)> = Vec::new();
+    // ⊗ 头的位置（不带干也占二分，不按 [`bare_hollow_whole`] 改全音符）
+    let mut circles: Vec<(f64, f64)> = Vec::new();
     // 倚音：字号比本页符头字号的中位数小两成以上（与本页同类比，不设绝对值）；另记下来，成和弦之后挂到右边的主音上。
     // 字号相同、墨迹框比本页同名符头的中位高小两成以上的也是：Guitar Pro 导出的 PDF 倚音与主音同一字号，靠变换矩阵缩小，字号读不出差别
     let ems: Vec<f64> = syms.iter().filter(|s| is_head(s.name)).map(|s| s.em).collect();
@@ -341,6 +343,9 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         }
         seen.push(key);
         let (x, y) = (s.cx(), s.cy());
+        if s.name == "noteheadCircleX" {
+            circles.push((x, y));
+        }
         let kind = match s.name {
             "noteheadBlack" | "noteheadXBlack" => HeadKind::Filled,
             // ⊗（圈叉头，打击乐）：八段锦钢片琴吊镲印成不带干的 ⊗、占二分（头形本身模型里还没有写法，照普通头记）
@@ -380,9 +385,11 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         all.push((h, Some(stem)));
     }
     wrong_side_stems(f, ink, &claims, &mut all);
+    wall_stems(f, ink, &claims, &mut all);
     unison_twins(f, ink, &claims, &mut all);
-    let mut rows = build_rows(f, ink, all);
+    let mut rows = build_rows(f, ink, all, true);
     for (si, row) in rows.iter_mut().enumerate() {
+        bare_hollow_whole(row, &circles);
         stemless_chords(row, f.staves[si].space());
         second_pairs(row, f.staves[si].space());
         tremolo_pairs(ink.vp, row, f.staves[si].space());
@@ -668,6 +675,29 @@ fn wrong_side_stems(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut [(Head,
     }
 }
 
+/// 两端都埋在头里的「干」是叠着的空心头侧壁连成的竖墨（Guitar Pro 三度叠起来的二分和弦，右壁一列连通，
+/// 最低的头从那里往上量出一截朝上的「干」，上端落在上面那个头里；它自己那根真干从左缘往上穿过整串头、往下又伸出去，
+/// 两头差不多长，判成朝上落到反侧，反倒输给了正侧这截壁）。真干总有一端伸出这一列所有的头；避开这一列重找，找不到就是没干。
+fn wall_stems(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut [(Head, Option<Stem>)]) {
+    let buried = |all: &[(Head, Option<Stem>)], h: &Head, st: &Stem, sp: f64| {
+        let in_head = |y: f64| all.iter().any(|(g, _)| g.staff == h.staff && (g.x - h.x).abs() < HEAD_W * sp / 2.0 && (y - g.y).abs() < sp / 2.0 + 1.0);
+        in_head(st.top as f64) && in_head(st.bottom as f64)
+    };
+    for i in 0..all.len() {
+        let (h, Some(st)) = (&all[i].0, all[i].1) else { continue };
+        let sp = f.staves[h.staff].space();
+        if !buried(all, h, &st, sp) {
+            continue;
+        }
+        let si = h.staff;
+        let t = (f.unit.thick.ceil() as i64) + 1;
+        let edges = Some(((h.x - HEAD_W * sp / 2.0).floor() as i64, (h.x + HEAD_W * sp / 2.0).ceil() as i64));
+        let other = find_stem(ink, h, sp, f.unit.thick, edges, &|x| claims.bar_col(si, x) || (x - st.x).abs() <= t);
+        // 找不到伸出去的干就是没有干（四音全音符和弦，三度叠头两侧的壁都连成一截）
+        all[i].1 = other.filter(|o| !buried(all, h, o, sp));
+    }
+}
+
 /// 两声部同音共用一个头（上下各一根干）：头的另一侧还有一根反方向、只往远离头那边伸的干，就再出一个音挂那根干
 ///（位图同一份 `unison_stem`）。别的头已挂的干不算：二度一上一下共一列、右邻共头音朝下的干贴着左邻头的右缘，
 /// 那根干是右邻头的，左邻头挂的是它自己左缘那根（[`wrong_side_stems`]）。
@@ -693,6 +723,20 @@ fn unison_twins(f: &Layout, ink: &VecInk, claims: &Claims, all: &mut Vec<(Head, 
         }
     }
     all.extend(twins);
+}
+
+/// 没有干的空心头是全音符：二分音符必带干。有的字体全音符与二分头一样宽（Guitar Pro 的全音符只比实心头宽 4%），
+/// [`glyphs::hollow_heads`](super::glyphs::hollow_heads) 按宽度分不开、都记成二分头，这里按有没有干改回。
+/// 整个和弦都没有干、头都是空心二分头才改（叉形头、⊗ 不带干也照印的时值，`circles` 是 ⊗ 的位置）。
+fn bare_hollow_whole(row: &mut RowNotes, circles: &[(f64, f64)]) {
+    for c in row.chords.iter_mut().filter(|c| c.stem.is_none()) {
+        let hollow = c.heads.iter().all(|h| h.kind == HeadKind::Half && !h.cross && !circles.iter().any(|&(x, y)| (x - h.x).abs() < 1e-6 && (y - h.y).abs() < 1e-6));
+        if hollow && !c.heads.is_empty() {
+            for h in c.heads.iter_mut() {
+                h.kind = HeadKind::Whole;
+            }
+        }
+    }
 }
 
 /// 没有干的全音符头各成一个和弦，到整曲装配时并排的会拆成两个声部。本行不是两声部写法的

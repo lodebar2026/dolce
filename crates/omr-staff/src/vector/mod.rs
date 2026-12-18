@@ -182,7 +182,7 @@ pub fn frame_vector(vp: &VecPage) -> Option<VecFrame> {
     let mut segs = vsegs(vp, unit.space * VSEG_MIN);
     // 吉他谱：小节线、系统线从谱表一直画到 TAB 底（位图那边连墨一起划掉）。伸进 TAB 的竖段截在谱表末线，整段在谱表之下的丢掉
     for t in &tabs {
-        let Some(si) = crate::tab::anchor(t, &staves) else { continue };
+        let Some(si) = crate::tab::anchor(t, &tabs, &staves) else { continue };
         let st = &staves[si];
         let below = |y: f64, x: f64| y > st.bottom(x) + unit.space * 0.5;
         segs.retain_mut(|g| {

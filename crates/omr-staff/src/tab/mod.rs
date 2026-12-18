@@ -64,7 +64,10 @@ const MIN_COLS: usize = 16;
 /// 往两头验墨定左右端：至少几条弦线有墨（少一条：品位数字遮断的那条），断口容多宽（相对线距）。
 const END_GAP: f64 = 0.6;
 /// 上方谱表的末线到 TAB 首线至多这么多个谱表线距（再远是下一个系统的东西）；横向至少重叠 TAB 的这么多。
+/// 谱表与 TAB 之间印了推弦箭头与「full」、P.M. 之类的行，间距撑过 [`REACH`]（在你呼召之地 量 14.2 格）：中间没夹着别的 TAB、
+/// 这条又是那行谱表底下最近的一条 TAB 的，放到 [`REACH_FAR`] 格（一个系统一行谱表配一条 TAB，单独的六线谱底下夹着上一系统自己的 TAB，配不过去）
 const REACH: f64 = 14.0;
+const REACH_FAR: f64 = 28.0;
 const OVERLAP: f64 = 0.5;
 /// 划墨的纵向范围：首末弦线外各放这么多 TAB 线距（品位数字骑在线上，半格高出头一点）。
 const PAD: f64 = 0.75;
@@ -241,9 +244,10 @@ pub fn from_hsegs(hs: &[dolce_omr_core::sheet::prims::HSeg], lines: &[Vec<usize>
 
 /// 矢量页认领 TAB：配谱表、读品位（[`read::vector_frets`]）。矢量页不划墨：TAB 的横段记作谱线，里面的字与路径块由调用方从字形、文字候选里剔掉（[`TabRow::covers`]）。
 pub fn claim_vector(vp: &dolce_omr_core::source::vector::VecPage, tabs: Vec<TabStaff>, staves: &[Staff], pieces: &[dolce_omr_core::source::vector::GlyphPiece], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<TabRow> {
+    let all = tabs.clone();
     tabs.into_iter()
         .filter_map(|tab| {
-            let si = anchor(&tab, staves)?;
+            let si = anchor(&tab, &all, staves)?;
             let frets = read::vector_frets(vp, &tab, pieces, ocr);
             if std::env::var("OMR_TAB_DEBUG").is_ok() {
                 eprintln!("矢量 TAB y{:.0} {} 线 → 谱行 {si}；品位 {:?}", tab.ys[0], tab.ys.len(), frets.iter().map(|f| format!("{}弦{}@{:.0}", f.string, f.fret, f.x)).collect::<Vec<_>>());
@@ -262,27 +266,30 @@ impl TabRow {
     }
 }
 
-/// TAB 配给哪一行谱：末线在 TAB 首线之上、离得不过 `REACH` 格、横向重叠过半的谱表里最近的那行。
-pub(crate) fn anchor(tab: &TabStaff, staves: &[Staff]) -> Option<usize> {
+/// TAB 配给哪一行谱：末线在 TAB 首线之上、横向重叠过半的谱表里最近的那行；离得不过 [`REACH`] 格，
+/// 或不过 [`REACH_FAR`] 格且两者之间没有 `others` 里别的 TAB（`others` 可含 `tab` 自己）。
+pub(crate) fn anchor(tab: &TabStaff, others: &[TabStaff], staves: &[Staff]) -> Option<usize> {
     let xm = (tab.left + tab.right) / 2.0;
-    staves
+    let (si, s) = staves
         .iter()
         .enumerate()
         .filter(|(_, s)| {
-            let gap = tab.top(xm) - s.bottom(xm);
             let ov = s.right.min(tab.right) - s.left.max(tab.left);
-            gap > 0.0 && gap <= s.space() * REACH && ov >= (tab.right - tab.left) * OVERLAP
+            tab.top(xm) - s.bottom(xm) > 0.0 && ov >= (tab.right - tab.left) * OVERLAP
         })
-        .min_by(|a, b| (tab.top(xm) - a.1.bottom(xm)).total_cmp(&(tab.top(xm) - b.1.bottom(xm))))
-        .map(|(i, _)| i)
+        .min_by(|a, b| (tab.top(xm) - a.1.bottom(xm)).total_cmp(&(tab.top(xm) - b.1.bottom(xm))))?;
+    let gap = tab.top(xm) - s.bottom(xm);
+    let between = || others.iter().any(|o| o.top(xm) < tab.top(xm) - tab.space * 0.5 && o.top(xm) > s.bottom(xm));
+    (gap <= s.space() * REACH || (gap <= s.space() * REACH_FAR && !between())).then_some(si)
 }
 
 /// 认领一页的 TAB：找、配谱表、读品位（有 OCR 才读），再把 TAB 一带的墨（连同从谱表伸下来的小节线那一截）从 `bin`、`soft` 上划掉。
 /// 配不上谱表的 TAB 不收、也不划（单独的六线谱还不认）。
 pub fn claim(bin: &mut Binary, soft: Option<&mut Binary>, staves: &[Staff], unit: &Unit, ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<TabRow> {
     let mut rows = Vec::new();
-    for tab in find(bin) {
-        let Some(si) = anchor(&tab, staves) else {
+    let found = find(bin);
+    for tab in found.iter().cloned() {
+        let Some(si) = anchor(&tab, &found, staves) else {
             if std::env::var("OMR_TAB_DEBUG").is_ok() {
                 eprintln!("TAB y{:.0} x{:.0}~{:.0} 配不上谱表", tab.ys[0], tab.left, tab.right);
             }

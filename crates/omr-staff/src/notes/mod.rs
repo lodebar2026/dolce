@@ -460,7 +460,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         })
         .collect();
     all.extend(twins);
-    let mut rows = build_rows(&f.layout, &f.ink, all);
+    let mut rows = build_rows(&f.layout, &f.ink, all, false);
     for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of)) {
         row.rests = rs;
     }
@@ -582,12 +582,13 @@ fn unpair_stems(all: &mut [(Head, Option<Stem>)]) {
 }
 
 /// 头与各自的干成和弦（同一根干的头一次成组），再按同干假头规则裁一遍。两种证据共用。
-pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout, ink: &P, all: Vec<(Head, Option<Stem>)>) -> Vec<RowNotes> {
+/// `exact`：干的列与朝向是准的（矢量），才按 [`back_to_back`] 拆开同一列上反向的两根干。
+pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout, ink: &P, all: Vec<(Head, Option<Stem>)>, exact: bool) -> Vec<RowNotes> {
     let mut rows: Vec<RowNotes> = (0..f.staves.len()).map(|_| RowNotes::default()).collect();
     for (h, st) in all {
         let sp = f.staves[h.staff].space();
         let row = &mut rows[h.staff];
-        let hit = st.and_then(|st| row.chords.iter_mut().find(|c| c.stem.is_some_and(|cs| (cs.x - st.x).abs() as f64 <= SAME_STEM * sp && cs.top <= st.bottom && st.top <= cs.bottom && !opposed(&cs, &st, sp))));
+        let hit = st.and_then(|st| row.chords.iter_mut().find(|c| c.stem.is_some_and(|cs| (cs.x - st.x).abs() as f64 <= SAME_STEM * sp && cs.top <= st.bottom && st.top <= cs.bottom && !opposed(&cs, &st, sp) && !(exact && back_to_back(c, &cs, &h, &st)))));
         match (hit, st) {
             (Some(c), Some(st)) => {
                 let cs = c.stem.as_mut().unwrap();
@@ -612,6 +613,15 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     rows
+}
+
+/// 上声部朝下的干与下声部朝上的干背靠背立在同一列、首尾相接（Guitar Pro 导出的谱：下声部一串十六分杠在上头、上声部紧接的八分杠在下头），
+/// 从两头各量出来是同一段墨，[`opposed`] 的「各伸出对方一格」分不出。一根干上的和弦，头都在干的同一侧（二度错开的除外），
+/// 干朝上的头在干左、朝下的在干右；方向相反、各在自己那侧、又不是二度的两个头，是两个音。
+/// 只信矢量的干：位图量出的干列与朝向不够准，「各在自己那侧」常误判，试过在位图上开，独唱、合唱扫描、新编都净亏
+fn back_to_back(c: &Chord, cs: &Stem, h: &Head, st: &Stem) -> bool {
+    let own_side = |x: f64, s: &Stem| if s.up { x < s.x as f64 } else { x > s.x as f64 };
+    cs.up != st.up && own_side(h.x, st) && c.heads.iter().all(|o| own_side(o.x, cs) && (o.pos - h.pos).abs() > 1)
 }
 
 /// 列差不到 [`SAME_STEM`]、纵向交叠的两根干，一根朝上一根朝下、各往自己那头伸出对方一格以上：是二度错开的两个头各自的干
