@@ -23,6 +23,8 @@ const PAIR_EDGE: f64 = 0.45;
 const FUSED_W: f64 = 0.45;
 const FUSED_REACH: f64 = 1.6;
 const FUSED_BAND: f64 = 0.5;
+/// 头的半高（相对线距）。
+const HEAD_HALF_H: f64 = 0.5;
 /// 记号块并进了前一个音的块、右边又不碰自己的头：块右缘到头左缘最多隔这么多（相对线距），记号贴着头排。
 const FUSED_NEXT: f64 = 1.0;
 /// 记号断成两块时，两块之间隔着的那截谱线最长这么多（相对线距）。
@@ -147,6 +149,7 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
         .map(|l| (l.0, l.1, l.2))
         .collect();
     attach_acc_stacked(row, &mut placed, loose, sp);
+    stacked_fused(f, s, row, &mut placed, &used, sp);
     whole_beside(row, &placed, sp);
     // 附点
     let dots = f.blobs.iter().filter_map(|b| {
@@ -269,6 +272,52 @@ pub fn attach_acc_stacked(row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr
         let (r, _, kind) = left.remove(li);
         row.chords[ci].heads[hi].acc = Some(kind.alter());
         placed.push((ci, r));
+    }
+}
+
+/// 错开排的外列记号粘上了别的音（破碎 m80：E♭4 的降号排在 F♯4 升号外侧，竖笔顶端碰着前一和弦二分头的下缘）：
+/// 记号并进前一和弦的块，块里含着头，切条只从块里的头左缘起切，够不着；块右缘又远在后面，「块右缘外紧挨着的头」也不试。
+/// 已挂上记号的和弦，对还没带记号的头，从这个和弦记号列左缘往左 [`STACK_GAP`] 上限之内、头那一高（[`FUSED_BAND`]）找没用过的墨，
+/// 最靠右的一列当记号右缘，照贴头记号那样往左切条认（[`fused_acc`]）；音级对得上这个头才挂。
+fn stacked_fused(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr_core::image::Rect)>, used: &[i32], sp: f64) {
+    for ci in 0..row.chords.len() {
+        for hi in 0..row.chords[ci].heads.len() {
+            let h = &row.chords[ci].heads[hi];
+            if h.acc.is_some() {
+                continue;
+            }
+            let Some(edge) = placed.iter().filter(|p| p.0 == ci).map(|p| p.1.x).reduce(f64::min) else { continue };
+            let (hy, hpos) = (h.y, h.pos as f64);
+            let (ya, yb) = (((hy - FUSED_BAND * sp).floor() as i64).max(0), ((hy + FUSED_BAND * sp).ceil() as i64).min(f.ink.h as i64 - 1));
+            let right = (edge.floor() as i64 - 1).min(f.ink.w as i64 - 1);
+            let reach = ((edge - STACK_GAP.1 * sp).floor() as i64).max(0);
+            let hit = (reach..=right).rev().find_map(|x| {
+                (ya..=yb).map(|y| f.labels[y as usize * f.ink.w + x as usize]).find(|&l| l > 0 && !used.contains(&l)).map(|l| (x, l))
+            });
+            let Some((x, id)) = hit else { continue };
+            let Some(b) = f.blobs.iter().find(|b| b.id as i32 == id) else { continue };
+            // 记号不会压着别的音的头：块竖向截到条那几列上下最近的别的头（头心上下 [`HEAD_HALF_H`] 格）之间，甩掉粘上的头和它的干
+            let (sx0, sx1) = (x as f64 - FUSED_REACH * sp, x as f64);
+            let others = row.chords.iter().enumerate().filter(|&(cj, _)| cj != ci).flat_map(|(_, c)| c.heads.iter()).filter(|o| o.x + HEAD_HALF * sp >= sx0 && o.x - HEAD_HALF * sp <= sx1);
+            let (mut top, mut bot) = (b.rect.y, b.rect.bottom());
+            for o in others {
+                if o.y < hy {
+                    top = top.max(o.y + HEAD_HALF_H * sp);
+                } else {
+                    bot = bot.min(o.y - HEAD_HALF_H * sp);
+                }
+            }
+            if bot <= top {
+                continue;
+            }
+            let u = single(s, dolce_omr_core::image::Rect::new(b.rect.x, top, b.rect.w, bot - top), id, b.area as f64);
+            let Some((p, kind)) = fused_acc(f, s, &u, (x + 1) as f64, hy, &[], sp) else { continue };
+            if (acc_pos(&p, kind) - hpos).abs() > ACC_POS_TOL {
+                continue;
+            }
+            row.chords[ci].heads[hi].acc = Some(kind.alter());
+            placed.push((ci, p.rect));
+        }
     }
 }
 

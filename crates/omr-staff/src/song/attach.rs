@@ -6,8 +6,9 @@ use super::*;
 /// 时间线排得通（两个声部排到同一处）的照时间线：并排的两个各归一个声部，共用的干与休止记在声部 1。
 /// 排不通的（漏了音、时值读错）不硬套时刻：横向挨着的算一个拍点，拍点依次往后排（每个占其中最短的时值），
 /// 并排的第一个（干朝上的）归声部 1、其余归声部 2——次序与各自的时值都照谱面留着。
-pub(super) fn voices(items: &[(f64, f64, u32, Option<bool>)], same_dx: f64) -> Vec<(u32, u8)> {
-    let line = timeline(items, same_dx);
+/// `beams`：各元素的杠组号（见 [`dolce_omr_core::sheet::meter::same_onset`]）。
+pub(super) fn voices(items: &[(f64, f64, u32, Option<bool>)], beams: &[u32], same_dx: f64) -> Vec<(u32, u8)> {
+    let line = timeline(items, beams, same_dx);
     if line.even().is_some() {
         return line.place.iter().map(|&(t, v)| (t, if v == SHARED || v == 0 { 1 } else { 2 })).collect();
     }
@@ -15,7 +16,7 @@ pub(super) fn voices(items: &[(f64, f64, u32, Option<bool>)], same_dx: f64) -> V
     let (mut i, mut t) = (0, 0);
     while i < items.len() {
         let mut j = i + 1;
-        while j < items.len() && items[j].0 - items[j - 1].0 < same_dx {
+        while j < items.len() && same_onset(items, beams, j, same_dx) {
             j += 1;
         }
         let rank = |e: &(f64, f64, u32, Option<bool>)| match e.3 {

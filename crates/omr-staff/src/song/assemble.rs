@@ -596,7 +596,8 @@ impl Asm {
                     _ => unreachable!(),
                 })
                 .collect();
-            let place = voices(&tl, dx);
+            let beams: Vec<u32> = items[n0..n1].iter().map(|&(_, ch, _)| ch.filter(|c| c.beamed).map_or(0, |c| c.beam)).collect();
+            let place = voices(&tl, &beams, dx);
             // 临时记号在本小节内对同一音名同一八度一直有效
             let mut held: std::collections::HashMap<(u8, i8), i8> = std::collections::HashMap::new();
             for (&(_, ch, rest), &(onset, voice)) in items[n0..n1].iter().zip(&place) {

@@ -164,12 +164,13 @@ fn join_split(mut rs: Vec<((i64, i64, i64, i64), i64)>, f: &PageFrame) -> Vec<((
             let over = (ax + aw).min(bx + bw) - ax.max(bx);
             let gap = by - bottom;
             let (x0, x1) = (ax.min(bx), (ax + aw).max(bx + bw));
-            gap >= 1 && over >= 0 && (bottom..by).any(|yy| (x0..x1).all(|xx| f.bin.ink(xx, yy)) && {
+            let at_ledger = on_ledger(f, (x0 + x1) as f64 / 2.0, (bottom + by) as f64 / 2.0);
+            gap >= 1 && over >= 0 && (bottom..by).any(|yy| (x0..x1).all(|xx| f.bin.ink(xx, yy)) && (at_ledger || {
                 let (mut l, mut r) = (x0, x1);
                 while l - x0 > -(x1 - x0) - 2 * out && f.bin.ink(l - 1, yy) { l -= 1; }
                 while r - x1 < (x1 - x0) + 2 * out && f.bin.ink(r, yy) { r += 1; }
                 r - l >= x1 - x0 + 2 * out
-            })
+            }))
         });
         let Some(j) = pair else { continue };
         let ((bx, by, bw, bh), ba) = rs[j];
@@ -184,6 +185,16 @@ fn join_split(mut rs: Vec<((i64, i64, i64, i64), i64)>, f: &PageFrame) -> Vec<((
         add.push((r, aa + ba + over.max(1) * (by - bottom)));
     }
     rs.into_iter().zip(gone).filter(|(_, g)| !g).map(|(r, _)| r).chain(add).collect()
+}
+
+/// `(x, y)` 正落在离它最近那行谱表外的加线位置上（偶数音级、离格点不过 [`GRID_TOL`]）：[`join_split`] 里劈开孔的那条线是加线，
+/// 不必再量它比孔宽出多少。加线只比头宽一点，两个压着加线的二分头上下摞着（三度和弦）时，两条加线各自只横出孔外半格上下
+///（破碎 m82 钢琴右手 C♯4、A3），量横出多少分不出线与别的横笔。
+fn on_ledger(f: &PageFrame, x: f64, y: f64) -> bool {
+    let Some(s) = f.staves.iter().min_by(|a, b| (a.y_of(x, 4.0) - y).abs().total_cmp(&(b.y_of(x, 4.0) - y).abs())) else { return false };
+    let at = s.pos(x, y);
+    let pos = (at / 2.0).round() * 2.0;
+    (at - pos).abs() <= GRID_TOL && !(-1.0..=9.0).contains(&pos)
 }
 
 /// 加线那样的细横线抹掉：所在纵向墨段不厚、所在横向墨段够长（[`LEDGER_RUN`]）的像素

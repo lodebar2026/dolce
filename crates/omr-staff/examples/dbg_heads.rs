@@ -56,11 +56,14 @@ fn main() {
                     println!("  和弦 x {:.0} 头 [{}] 干 {:?} 尾 {} 附点 {}", c.x, hs.join(" "), c.stem, c.tails, c.dots);
                 }
             }
-            hollow_heads_traced(f, &holes, &claims, si, from, scale, &[], &mut |(hx, hy, hw, hh), why| {
+            let got = hollow_heads_traced(f, &holes, &claims, si, from, scale, &[], &mut |(hx, hy, hw, hh), why| {
                 if (hx as f64 + hw as f64 / 2.0 - x).abs() <= r * sp && (hy as f64 + hh as f64 / 2.0 - y).abs() <= r * sp {
                     println!("  孔 {hx},{hy} {hw}×{hh}：{why}");
                 }
             });
+            for (h, _) in got.iter().filter(|(h, _)| (h.x - x).abs() <= r * sp && (h.y - y).abs() <= r * sp) {
+                println!("  空心头 ({:.0}, {:.0}) 位 {} {:?}", h.x, h.y, h.pos, h.kind);
+            }
         }
     });
 }

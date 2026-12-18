@@ -210,7 +210,12 @@ pub fn unison_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, ed
     let half = (0.5 * sp).round() as i64;
     // 反方向那根不越过头：朝下的上端、朝上的下端都在头里
     let ok = if other.up { other.bottom <= cy + half } else { other.top >= cy - half };
-    (ok && (other.x - st.x).abs() > tol).then_some(other)
+    // 还得贴着头：头高以内至少一行从干那一列到头缘全是实墨（谱线上的存疑墨不算）。下面一个头的升号、还原号，竖笔上端
+    // 只够到这个头的下沿，在头外一点立着，「不越过头」挡不住（破碎 m101 钢琴右手 C♯4 的升号右竖笔，给上面三度的 F4 另配成一个声部）
+    let edge = if other.up { xr } else { xl };
+    let (ya, yb) = if other.up { (cy - half, other.bottom.min(cy + half)) } else { (other.top.max(cy - half), cy + half) };
+    let touch = (ya..=yb).any(|yy| (other.x.min(edge)..=other.x.max(edge)).all(|xx| ink.at(xx, yy) == INK));
+    (ok && touch && (other.x - st.x).abs() > tol).then_some(other)
 }
 
 /// 两声部差二度、上声部朝上的干与下声部朝下的干印在同一列（上头的右缘 = 下头的左缘）：邻头已挂上干 `st`，

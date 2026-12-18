@@ -41,7 +41,11 @@ const CROSS_OVER: f64 = 2.0;
 type Joined = (usize, usize, (i64, f64), (i64, f64));
 
 /// 列 `x` 上 [y0, y1] 里够厚的墨段的中心 y。
-fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, line: f64) -> Vec<f64> {
+///
+/// 墨段还得**贴着干**（[`attached`]）。行末小节线与谱线交叉处常胖出一像素，
+/// 探测列正落在小节线左缘时，那一像素上下夹着谱线的存疑墨也够得上厚度下限，横向却只靠谱线连到干，不是杠
+/// （破碎 m64、m89、m97 系统末一组十六分多数一层读成三十二分）。杠、断杠、符尾都从干上长出来，实墨连得到干。
+fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, line: f64, stem_x: i64) -> Vec<f64> {
     let min_t = (THICK.0 * sp).max(OVER_LINE * line + 1.0);
     let mut out = Vec::new();
     let mut y = y0;
@@ -59,12 +63,35 @@ fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, lin
         }
         let t = (b - a + 1) as f64;
         let has_ink = (a..=b).any(|yy| ink.at(x, yy) == INK);
-        if has_ink && t >= min_t && t <= THICK.1 * sp && a >= y0 && b <= y1 {
+        if has_ink && t >= min_t && t <= THICK.1 * sp && a >= y0 && b <= y1 && attached(ink, x, (a, b), stem_x) {
             out.push((a + b) as f64 / 2.0);
         }
         y = b + 1;
     }
     out
+}
+
+/// 墨段 [a, b]（列 `x`）贴着干（`stem_x`）：两条任一成立。
+/// - 段里有一行从干那一列横贯到 `x` 全是实墨。符尾、平杠靠这一条（符尾近干处往外张，逐列追时中心偏得多）。
+/// - 段里的实墨逐列往干追：每列留下与上一列留下的行竖向相邻（差一行以内）的实墨，追到干旁一列不断，
+///   且追到的墨中心离起点竖向偏不过杠的最陡斜率（[`SLOPE_MAX`]）乘列数。斜杠靠这一条：在探测列与干之间升降过一个杠厚，
+///   没有一行横贯（只要横贯，矢量扬琴谱的斜杠成片丢层）；只追到干旁一列，是因为矢量页的干细过一像素，按格心取样时干那一列常取不到墨。
+///   偏移上限挡的是陡的细弧横过干：竖着量也够厚，逐列又追得过去（破碎 m48）。
+/// 只隔着谱线（存疑墨）相连的，两条都在那里断开。
+fn attached<P: Probe + ?Sized>(ink: &P, x: i64, (a, b): (i64, i64), stem_x: i64) -> bool {
+    if (a..=b).any(|yy| (stem_x.min(x)..=stem_x.max(x)).all(|xx| ink.at(xx, yy) == INK)) {
+        return true;
+    }
+    let mut cur: Vec<i64> = (a..=b).filter(|&yy| ink.at(x, yy) == INK).collect();
+    let step = if stem_x < x { -1 } else { 1 };
+    let mut xx = x;
+    while (xx - stem_x).abs() > 1 && !cur.is_empty() {
+        xx += step;
+        let (lo, hi) = (cur[0] - 1, cur[cur.len() - 1] + 1);
+        cur = (lo..=hi).filter(|&yy| ink.at(xx, yy) == INK && cur.iter().any(|&c| (c - yy).abs() <= 1)).collect();
+    }
+    let mid = |v: &[i64]| (v[0] + v[v.len() - 1]) as f64 / 2.0;
+    !cur.is_empty() && (mid(&cur) - (a + b) as f64 / 2.0).abs() <= SLOPE_MAX * (xx - x).abs() as f64 + 0.5
 }
 
 /// 从 (xa, ya) 到 (xb, yb) 沿直线一路有墨。
@@ -97,7 +124,7 @@ fn probe_at<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, d: i64) -
     };
     // 从干端起一层挨一层
     let tip = if st.up { st.top } else { st.bottom } as f64;
-    let mut runs = thick_runs(ink, x, y0, y1, sp, line);
+    let mut runs = thick_runs(ink, x, y0, y1, sp, line, st.x);
     runs.sort_by(|a, b| (a - tip).abs().total_cmp(&(b - tip).abs()));
     let mut prev = tip;
     let mut keep = 0;

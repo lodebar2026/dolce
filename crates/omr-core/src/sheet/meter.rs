@@ -25,6 +25,8 @@ pub struct Item {
     pub dur: u32,
     /// 声部线索：符干朝上（上声部）/ 朝下；没有干的为 None，按上下位置分。
     pub up: Option<bool>,
+    /// 杠组号（0 = 不在杠上）：同组相邻两个元素是一道杠上的两根干，见 [`same_onset`]。
+    pub beam: u32,
     pub alts: Vec<Alt>,
 }
 
@@ -60,13 +62,22 @@ impl Line {
     }
 }
 
-/// 排时间线。`items`：`(x, y, 份数, 声部线索)`，按 x 排好；横向相隔不到 `same_dx` 的算同一拍点。
-pub fn timeline(items: &[(f64, f64, u32, Option<bool>)], same_dx: f64) -> Line {
+/// 按 x 排好的第 `j - 1`、`j` 两个元素是不是同一拍点：横向相隔不到 `same_dx`，且不是同一道杠上的两根干
+/// （`beams` 为各元素的杠组号，0 = 不在杠上；空切片即不看杠）。
+/// 一个和弦只有一根干，杠上的干各占一个拍点；密排的十六分、三度跳进的两个头横距可以不到一个头宽
+/// （破碎 m81 钢琴右手 D5、♭B4 两干只隔 0.75 线距），只看横距会并成一个和弦。
+pub fn same_onset(items: &[(f64, f64, u32, Option<bool>)], beams: &[u32], j: usize, same_dx: f64) -> bool {
+    let beamed = beams.len() > j && beams[j] != 0 && beams[j] == beams[j - 1];
+    items[j].0 - items[j - 1].0 < same_dx && !beamed
+}
+
+/// 排时间线。`items`：`(x, y, 份数, 声部线索)`，按 x 排好；同一拍点按 [`same_onset`]（`beams` 见那里）。
+pub fn timeline(items: &[(f64, f64, u32, Option<bool>)], beams: &[u32], same_dx: f64) -> Line {
     let mut line = Line::default();
     let mut i = 0;
     while i < items.len() {
         let mut j = i + 1;
-        while j < items.len() && items[j].0 - items[j - 1].0 < same_dx {
+        while j < items.len() && same_onset(items, beams, j, same_dx) {
             j += 1;
         }
         let mut g: Vec<&(f64, f64, u32, Option<bool>)> = items[i..j].iter().collect();
@@ -124,15 +135,15 @@ pub struct Solved {
 }
 
 fn line_of(items: &[Item], pick: &[Option<usize>], same_dx: f64) -> Line {
-    let v: Vec<(f64, f64, u32, Option<bool>)> = items
+    let (v, beams): (Vec<(f64, f64, u32, Option<bool>)>, Vec<u32>) = items
         .iter()
         .zip(pick)
         .filter_map(|(it, p)| match p {
-            None => Some((it.x, it.y, it.dur, it.up)),
-            Some(k) => it.alts[*k].dur.map(|d| (it.x, it.y, d, it.up)),
+            None => Some(((it.x, it.y, it.dur, it.up), it.beam)),
+            Some(k) => it.alts[*k].dur.map(|d| ((it.x, it.y, d, it.up), it.beam)),
         })
-        .collect();
-    timeline(&v, same_dx)
+        .unzip();
+    timeline(&v, &beams, same_dx)
 }
 
 /// 原判的时间线。
@@ -192,7 +203,7 @@ mod tests {
 
     #[test]
     fn single_voice_adds_up() {
-        let l = timeline(&[it(0.0, 24, Some(true)), it(10.0, 12, Some(true)), it(20.0, 12, Some(true)), it(30.0, 48, None)], 3.0);
+        let l = timeline(&[it(0.0, 24, Some(true)), it(10.0, 12, Some(true)), it(20.0, 12, Some(true)), it(30.0, 48, None)], &[], 3.0);
         assert!(l.fits(96));
         assert_eq!(l.onsets.iter().map(|o| o.1).collect::<Vec<_>>(), vec![0, 24, 36, 48]);
     }
@@ -200,7 +211,7 @@ mod tests {
     #[test]
     fn two_voices_interleave() {
         // 上声部：附点四分 + 八分；下声部：四分 + 四分
-        let l = timeline(&[it(0.0, 36, Some(true)), it(1.0, 24, Some(false)), it(10.0, 24, Some(false)), it(15.0, 12, Some(true))], 3.0);
+        let l = timeline(&[it(0.0, 36, Some(true)), it(1.0, 24, Some(false)), it(10.0, 24, Some(false)), it(15.0, 12, Some(true))], &[], 3.0);
         assert!(l.fits(48));
         assert_eq!(l.onsets.iter().map(|o| o.1).collect::<Vec<_>>(), vec![0, 24, 36]);
         assert_eq!(l.place, vec![(0, 0), (0, 1), (24, 1), (36, 0)]);
@@ -208,7 +219,7 @@ mod tests {
 
     #[test]
     fn solve_picks_cheapest_fix() {
-        let mk = |x: f64, dur: u32, alts: Vec<Alt>| Item { x, y: 0.0, dur, up: Some(true), alts };
+        let mk = |x: f64, dur: u32, alts: Vec<Alt>| Item { x, y: 0.0, dur, up: Some(true), beam: 0, alts };
         // 3/4：四分 + 四分 + 八分，差一个八分；末一个改四分最便宜
         let items = vec![
             mk(0.0, 24, vec![Alt { dur: Some(36), cost: 1.0 }]),
