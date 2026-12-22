@@ -23,6 +23,8 @@ pub(super) struct SpanRec {
     pub(super) b: End,
     pub(super) above: bool,
     pub(super) adjacent: bool,
+    /// 矢量页来的：几何与音高都是准的，不替认错音高的和弦留余地（[`mark_spans`]）。
+    pub(super) exact: bool,
     /// 认出时发的号（种类等定了延音线 / 圆滑线再改）与框。
     pub(super) src: Src,
 }
@@ -33,7 +35,17 @@ pub(super) struct Pending {
     pub(super) above: bool,
     pub(super) sys: usize,
     pub(super) last: bool,
+    /// 下一个系统没有续段时改收在这里：起端之后本行最后一个音（只有矢量页给）。
+    pub(super) alt: Option<End>,
     pub(super) src: Src,
+}
+
+impl Pending {
+    /// 没等到续段：弧尾拖到行末小节线的圆滑线（矢量页的弧不会漏认续段），收在本行最后一个音上。
+    pub(super) fn settle(self) -> Option<SpanRec> {
+        let b = self.alt?;
+        Some(SpanRec { a: self.end, b, above: self.above, adjacent: false, exact: true, src: self.src })
+    }
 }
 
 /// 多小节休止展开：`extra` 是 (系统内第 j 小节, 要补几个)；补的小节各一个整小节休止，第 j 小节的右线（样式、反复结束）挪到补的最后一个上，
@@ -62,8 +74,8 @@ pub(super) fn expand_multi_rests(ms: &mut Vec<Measure>, extra: &[(usize, usize)]
                 }
             }
         }
-        for q in pending.iter_mut().filter(|q| q.end.measure > at) {
-            q.end.measure += k;
+        for e in pending.iter_mut().flat_map(|q| std::iter::once(&mut q.end).chain(q.alt.as_mut())).filter(|e| e.measure > at) {
+            e.measure += k;
         }
     }
 }
@@ -94,8 +106,10 @@ pub(super) fn arc_rect(arc: &Arc, sp: f64) -> Rect {
 
 /// 一行谱的弧挂到事件上：两端都有的直接记；画到行尾的留给下一个系统同一声部从行首来的那半条接。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure], from: usize, sp: f64, sys: usize, pending: &mut Vec<Pending>, recs: &mut Vec<SpanRec>, ids: &mut Ids) {
-    pending.retain(|p| p.sys + 1 >= sys);
+pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure], from: usize, sp: f64, exact: bool, sys: usize, pending: &mut Vec<Pending>, recs: &mut Vec<SpanRec>, ids: &mut Ids) {
+    let (keep, stale) = std::mem::take(pending).into_iter().partition(|p| p.sys + 1 >= sys);
+    *pending = keep;
+    recs.extend(stale.into_iter().filter_map(Pending::settle));
     let find = |c: ChordRef| find_anchor(anchors, c, sp);
     let end = |i: usize| {
         let a = &anchors[i];
@@ -105,19 +119,28 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
     let same = |i: usize, j: usize| anchors[i].bar == anchors[j].bar && anchors[i].event == anchors[j].event;
     // 一段拍点里有没有与第 i 个同声部的别的音
     let voiced = |range: std::ops::Range<usize>, i: usize| range.into_iter().any(|k| anchors[k].voice == anchors[i].voice && !same(k, i));
+    // 起端的音正好响到止端才收：中间那些音是同时响着的另一层（左手长低音上面的四分音符，与它归在同一个声部里），不算隔着。
+    // 只看矢量页：位图的时值会读错，小节长也跟着错
+    let len = |bar: usize| ms[bar].events.iter().map(|e| e.onset + e.divisions()).max().unwrap_or(0);
+    let held = |i: usize, j: usize| {
+        let (a, b) = (&anchors[i], &anchors[j]);
+        let (e, g) = (&ms[a.bar].events[a.event], &ms[b.bar].events[b.event]);
+        let until = e.onset + e.divisions();
+        exact && !e.pitches.is_empty() && (a.bar == b.bar && until == g.onset || a.bar + 1 == b.bar && g.onset == 0 && until == len(a.bar))
+    };
     for &(ak, arc) in arcs {
         let rect = arc_rect(arc, sp);
         match (arc.start.and_then(find), arc.end.and_then(find)) {
             (Some(i), Some(j)) if i < j && !same(i, j) => {
-                let adjacent = !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
-                recs.push(SpanRec { a: end(i), b: end(j), above: arc.above, adjacent, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
+                let adjacent = held(i, j) || !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
+                recs.push(SpanRec { a: end(i), b: end(j), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
             }
-            (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end(i), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
+            (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end(i), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
             (None, Some(j)) if arc.start.is_none() => {
                 let from_prev = |p: &Pending| p.sys + 1 == sys;
                 let Some(n) = pending.iter().position(|p| from_prev(p) && p.above == arc.above).or_else(|| pending.iter().position(from_prev)) else { continue };
                 let p = pending.remove(n);
-                recs.push(SpanRec { a: p.end, b: end(j), above: arc.above, adjacent: p.last && !voiced(0..j, j), src: p.src });
+                recs.push(SpanRec { a: p.end, b: end(j), above: arc.above, adjacent: p.last && !voiced(0..j, j), exact, src: p.src });
             }
             _ => {}
         }
@@ -148,7 +171,7 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
     // 已记的延音线：(起端事件, 止端事件, 起端的音, 止端的音)
     type Tied = ((usize, usize), (usize, usize), Pitch, Pitch);
     let mut tied: Vec<Tied> = Vec::new();
-    let mut slurred: Vec<((usize, usize), (usize, usize))> = Vec::new();
+    let mut slurred: Vec<((usize, usize), (usize, usize), bool)> = Vec::new();
     for r in &recs {
         let (ka, kb) = ((r.a.measure, r.a.event), (r.b.measure, r.b.event));
         let mut shared: Vec<Pitch> = r.a.pitches.iter().filter(|p| r.b.pitches.contains(p)).copied().filter(|p| !tied.iter().any(|t| t.0 == ka && t.1 == kb && (t.2 == *p || t.3 == *p))).collect();
@@ -167,7 +190,8 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             let p = if r.above { shared[shared.len() - 1] } else { shared[0] };
             Some((p, p))
         } else if grouped {
-            free(&r.a, true).zip(free(&r.b, false))
+            // 矢量页的音高是准的：剩下的音不在同一线间上，就是并着画的圆滑线（两个声部一个留音、一个换音）
+            free(&r.a, true).zip(free(&r.b, false)).filter(|(p, q)| !r.exact || (p.step, p.octave) == (q.step, q.octave))
         } else {
             None
         };
@@ -176,13 +200,14 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             tied.push((ka, kb, pa, pb));
             (SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: r.above, pitch: Some(pa), src: src(RidKind::Tie) }, Some(pb))
         } else {
-            if slurred.contains(&(ka, kb)) || grouped {
+            // 同两端又来一条：位图上多半是同一条弧的碎段；矢量页上画在另一侧的是另一条（上下两个声部各一条）
+            if slurred.contains(&(ka, kb, r.above)) || !r.exact && (grouped || slurred.contains(&(ka, kb, !r.above))) {
                 continue;
             }
             open.retain(|o| o.1 >= key(&r.a));
             let Some(number) = (1..=SLUR_NUMBERS).find(|n| !open.iter().any(|o| o.0 == *n)) else { continue };
             open.push((number, key(&r.b)));
-            slurred.push((ka, kb));
+            slurred.push((ka, kb, r.above));
             (SpanMark { kind: SpanKind::Slur, start: true, number, above: r.above, pitch: None, src: src(RidKind::Slur) }, None)
         };
         part.measures[r.a.measure].events[r.a.event].spans.push(mark);

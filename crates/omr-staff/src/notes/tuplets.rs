@@ -113,7 +113,7 @@ pub fn group_at(f: &crate::page::Layout, si: usize, row: &RowNotes, r: Rect, spa
         near.extend(row.rests.iter().enumerate().filter(|(_, q)| q.measures == 0 && inside(q.x)).filter_map(|(i, q)| side(q.rect.1, q.rect.1 + q.rect.3).map(|(up, g)| (true, i, q.x, up, g, q.ntype, q.dots))));
         near.sort_by(|a, b| a.2.total_cmp(&b.2));
     }
-    near.windows(3)
+    let equal = near.windows(3)
         .filter(|w| {
             w.iter().all(|e| e.3 == w[0].3)
                 && w.iter().any(|e| !e.0)
@@ -128,5 +128,25 @@ pub fn group_at(f: &crate::page::Layout, si: usize, row: &RowNotes, r: Rect, spa
         .map(|w| (((w[0].2 + w[2].2) / 2.0 - cx).abs(), w))
         .filter(|(d, _)| *d <= CENTER_DX * sp)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, w)| (w.iter().filter(|e| !e.0).map(|e| e.1).collect(), w.iter().filter(|e| e.0).map(|e| e.1).collect()))
+        .map(|(_, w)| w.to_vec());
+    // 括线底下时值不一的一组（「二分 + 四分」占一个二分的三连音）：括线罩着的全算组员，合起来是三个同样的时值
+    let mixed = || {
+        span?;
+        let n = near.len();
+        let total: u32 = near.iter().map(|e| e.5.dotted(e.6)).sum();
+        let unit = total / 3;
+        let whole = NoteType::Whole.divisions();
+        ((2..=5).contains(&n)
+            && total % 3 == 0
+            && unit > 0
+            && whole % unit == 0
+            && (whole / unit).is_power_of_two()
+            && near.iter().all(|e| e.3 == near[0].3 && e.5.divisions() <= 2 * unit)
+            && near.iter().any(|e| !e.0)
+            && near.iter().map(|e| e.4).fold(f64::MAX, f64::min) <= NEAR * sp
+            && !bar_between(near[0].2, near[n - 1].2))
+        .then(|| near.clone())
+    };
+    let w = equal.or_else(mixed)?;
+    Some((w.iter().filter(|e| !e.0).map(|e| e.1).collect(), w.iter().filter(|e| e.0).map(|e| e.1).collect()))
 }

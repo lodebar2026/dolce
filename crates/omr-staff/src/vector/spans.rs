@@ -5,10 +5,11 @@
 //! 同一条弧画两遍（填充的月牙 + 描边加粗）的，对象库已并成一组（`twin_of`），这里按组取外沿：只出一条笔画。
 //! 曲线对象来的笔画标 [`Piece::curve`]（本身就是曲线，判弧不靠拱高与宽之比）；两个紧挨着的符头之间挤窄画的 U / ∩ 形延音线
 //! 过不了普通弧判据，按对象形状另认（[`squeezed`]）。
+use crate::spans::arcs::THICK_MAX;
 use crate::spans::Piece;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::curves::Stroke;
-use dolce_omr_core::source::vector::{VKind, VLine, VObj, VecPage};
+use dolce_omr_core::source::vector::{ObjSrc, VKind, VLine, VObj, VecPage};
 
 /// 细：直线段线宽不过这么多（相对线距；同位图的细墨上限）。更厚的是符杠、粗小节线。
 const THIN: f64 = 0.45;
@@ -80,15 +81,59 @@ const CHAIN_GAP: f64 = 0.12;
 /// 一条弧的两条边：外框横向交叠占窄的那个的这么多，纵向也交叠。
 const EDGE_OVERLAP: f64 = 0.6;
 
+/// 两个对象在共同的横向范围里（取五处）墨心的纵向距离，取中位。一条弧的上下两沿相隔不过弧厚；
+/// 和弦里叠着的两条延音线外框也交叠，但上下错开约一格，不能并。
+fn edge_gap(a: &VObj, b: &VObj) -> f64 {
+    let (x0, x1) = (a.rect.x.max(b.rect.x), a.rect.right().min(b.rect.right()));
+    let mid = |o: &VObj, x: f64| obj_extent(o, x).map(|(t, u)| (t + u) / 2.0);
+    let v: Vec<f64> = (1..=5).filter_map(|k| x_at(x0, x1, k)).filter_map(|x| Some((mid(a, x)? - mid(b, x)?).abs())).collect();
+    dolce_omr_core::geom::median(&v, 0.0)
+}
+
+fn x_at(x0: f64, x1: f64, k: usize) -> Option<f64> {
+    (x1 > x0).then(|| x0 + (x1 - x0) * k as f64 / 6.0)
+}
+
 /// 折线的两个端点。
 fn ends(o: &VObj) -> Option<[(f64, f64); 2]> {
     let r = o.rings.first()?;
     Some([*r.first()?, *r.last()?])
 }
 
+/// 一个描边对象里装着几条弧的半截（八段锦叠着的延音线：上一条的收口与下一条的左半画在同一个对象里，外框又高又窄，
+/// 归类成了字形）：按子路径拆开，外框挨着的归一块，扁平的各块当曲线。
+fn split_curves(vp: &VecPage) -> Vec<VObj> {
+    let mut out = Vec::new();
+    for o in vp.objs.iter().filter(|o| o.kind == VKind::Glyph && o.curved && !o.fill && o.rings.len() >= 2 && matches!(o.src, ObjSrc::Path(_))) {
+        let closed = |g: &Vec<(f64, f64)>| g.first() == g.last();
+        if o.rings.iter().any(closed) {
+            continue;
+        }
+        let mut parts: Vec<(Rect, Vec<Vec<(f64, f64)>>)> = Vec::new();
+        for g in &o.rings {
+            let (x0, x1) = g.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+            let (y0, y1) = g.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+            // 收口的短竖线不成弧
+            if x1 - x0 < y1 - y0 {
+                continue;
+            }
+            let r = Rect::new(x0, y0, x1 - x0, y1 - y0);
+            match parts.iter_mut().find(|(q, _)| q.x <= r.right() && q.right() >= r.x && q.y <= r.bottom() && q.bottom() >= r.y) {
+                Some(q) => {
+                    q.0 = q.0.union(&r);
+                    q.1.push(g.clone());
+                }
+                None => parts.push((r, vec![g.clone()])),
+            }
+        }
+        out.extend(parts.into_iter().map(|(rect, rings)| VObj { kind: VKind::Curve, rect, subpaths: rings.len(), rings, twin_of: None, ..o.clone() }));
+    }
+    out
+}
+
 /// 曲线对象分组（并查）：画两遍的（`twin_of`）、外框大半交叠的（一条弧的上下两条边）、端点相接的（一段接一段）归一组。
-fn curve_groups(vp: &VecPage, sp: f64) -> Vec<Vec<&VObj>> {
-    let cs: Vec<&VObj> = vp.objs.iter().filter(|o| o.kind == VKind::Curve).collect();
+fn curve_groups<'a>(vp: &'a VecPage, split: &'a [VObj], sp: f64) -> Vec<Vec<&'a VObj>> {
+    let cs: Vec<&VObj> = vp.objs.iter().chain(split).filter(|o| o.kind == VKind::Curve).collect();
     let mut up: Vec<usize> = (0..cs.len()).collect();
     fn root(up: &mut [usize], mut i: usize) -> usize {
         while up[i] != i {
@@ -109,7 +154,7 @@ fn curve_groups(vp: &VecPage, sp: f64) -> Vec<Vec<&VObj>> {
             let twin = a.twin_of == Some(b.id) || b.twin_of == Some(a.id);
             let xo = a.rect.right().min(b.rect.right()) - a.rect.x.max(b.rect.x);
             let yo = a.rect.bottom().min(b.rect.bottom()) - a.rect.y.max(b.rect.y);
-            let edges = !a.fill && !b.fill && xo >= EDGE_OVERLAP * a.rect.w.min(b.rect.w) && yo > 0.0;
+            let edges = !a.fill && !b.fill && xo >= EDGE_OVERLAP * a.rect.w.min(b.rect.w) && yo > 0.0 && edge_gap(a, b) <= THICK_MAX * sp;
             let chain = match (ends(a), ends(b)) {
                 (Some(ea), Some(eb)) if !a.fill && !b.fill => ea.iter().any(|p| eb.iter().any(|q| (p.0 - q.0).hypot(p.1 - q.1) <= tol)),
                 _ => false,
@@ -132,7 +177,8 @@ fn curve_groups(vp: &VecPage, sp: f64) -> Vec<Vec<&VObj>> {
 pub fn pieces(vp: &VecPage, staff_lines: &[usize], sp: f64) -> Vec<Piece> {
     let mut out: Vec<(Stroke, bool)> = Vec::new();
     // 曲线对象：画两遍的（填充 + 描边）、一条弧的上下两条边、一段接一段拼起来的，并成一组按组取外沿
-    for g in curve_groups(vp, sp) {
+    let split = split_curves(vp);
+    for g in curve_groups(vp, &split, sp) {
         let (x0, x1) = (g.iter().map(|o| o.rect.x).fold(f64::MAX, f64::min), g.iter().map(|o| o.rect.right()).fold(f64::MIN, f64::max));
         if x1 - x0 < MIN_PIECE * sp {
             continue;

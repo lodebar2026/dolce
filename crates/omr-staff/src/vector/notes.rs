@@ -89,6 +89,11 @@ fn clef_of(name: &str, f: &Layout, si: usize, s: &VSym) -> Option<Clef> {
     })
 }
 
+/// 琶音的波纹字：专用字形，或颤音波纹同一个字竖着叠起来印（Maestro 的 `g`）——竖长的是琶音，横长的是颤音后的波纹线。
+fn is_arpeggio(s: &VSym) -> bool {
+    s.name.starts_with("wiggleArpeggiato") || s.name == "wiggleTrill" && s.rect.h > s.rect.w
+}
+
 fn acc_of(name: &str) -> Option<Acc> {
     match name {
         "accidentalSharp" => Some(Acc::Sharp),
@@ -467,6 +472,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
     // 临时记号（调号与行中调号串用掉的不算：它们在行首区之内或紧跟小节线，右边挂不上头）、附点、奏法；
     // 挂不上主音的临时记号留着，认出倚音后再挂倚音头
     let mut loose: Vec<(usize, dolce_omr_core::image::Rect, f64, Acc)> = Vec::new();
+    let mut stray_arts: Vec<(usize, Art, &VSym)> = Vec::new();
     for (si, row) in rows.iter_mut().enumerate() {
         let st = &f.staves[si];
         let sp = st.space();
@@ -507,10 +513,12 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
                 _ => continue,
             };
             let (dx, gap) = art_reach(kind);
-            attach_art(row, sp, kind, s.cx(), s.cy(), s.rect, dx, gap, true);
+            if !attach_art(row, sp, kind, s.cx(), s.cy(), s.rect, dx, gap, true) {
+                stray_arts.push((si, kind, s));
+            }
         }
-        // 琶音：竖着一段接一段的波纹字（`wiggleArpeggiato*`）并成一列，挂到右边紧挨着、头的纵向范围与这一列交叠的和弦
-        let mut wig: Vec<dolce_omr_core::image::Rect> = syms.iter().filter(|s| s.name.starts_with("wiggleArpeggiato") && s.cx() > from && staff_of(f, s, -12.0, 20.0) == Some(si)).map(|s| s.rect).collect();
+        // 琶音：竖着一段接一段的波纹字（[`is_arpeggio`]）并成一列，挂到右边紧挨着、头的纵向范围与这一列交叠的和弦
+        let mut wig: Vec<dolce_omr_core::image::Rect> = syms.iter().filter(|s| is_arpeggio(s) && s.cx() > from && staff_of(f, s, -12.0, 20.0) == Some(si)).map(|s| s.rect).collect();
         wig.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
         let mut cols: Vec<dolce_omr_core::image::Rect> = Vec::new();
         for r in wig {
@@ -546,6 +554,16 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
                 }
             }
         }
+    }
+    // 奏法按离得近归行，夹在两行谱之间的会归错（上面那行的干长、重音印在干头下面时离下面那行更近）：
+    // 本行挂不上的，再试同系统相邻的行
+    for (si, kind, s) in stray_arts {
+        let Some(sys) = f.systems.iter().find(|y| y.staves.contains(&si)) else { continue };
+        let Some(k) = sys.staves.iter().position(|&i| i == si) else { continue };
+        let above = s.cy() < f.staves[si].ys[2];
+        let Some(&other) = (if above { k.checked_sub(1) } else { Some(k + 1) }).and_then(|j| sys.staves.get(j)) else { continue };
+        let (dx, gap) = art_reach(kind);
+        attach_art(&mut rows[other], f.staves[other].space(), kind, s.cx(), s.cy(), s.rect, dx, gap, true);
     }
     // 连音：文字层里的「3」（正文字体）或音乐字体的 tuplet3，按位图同一份成组规则找正对着的三个和弦
     let threes: Vec<dolce_omr_core::image::Rect> = vp_threes(ink.vp).into_iter().chain(syms.iter().filter(|s| s.name == "tuplet3").map(|s| s.rect)).collect();

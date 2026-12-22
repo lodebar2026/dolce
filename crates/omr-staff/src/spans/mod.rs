@@ -118,7 +118,7 @@ pub fn page_spans(f: &PageFrame, attrs: &[RowAttrs], notes: &[RowNotes], text: &
 
 /// 细笔画 → 弧、松叶、房子（像素页、矢量页同一份判据；`ink` 是回看墨迹的探针）。
 pub fn judge(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], notes: &[RowNotes], ps: Vec<Piece>) -> PageSpans {
-    let wedges = wedges::wedges(f, &ps);
+    let wedges = wedges::wedges(f, attrs, &ps);
     let voltas = voltas::voltas(f, ink, attrs, &ps);
     let arcs = arcs::arcs(f, attrs, notes, &ps);
     PageSpans { arcs, wedges, voltas }

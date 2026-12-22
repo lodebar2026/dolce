@@ -7,6 +7,8 @@ use dolce_omr_core::geom::mode;
 pub struct StaffProfile {
     pub clef: Option<Clef>,
     pub brace: Option<BraceHalf>,
+    /// 在不在行首的方括号里；这一系统没画方括号的为 None。
+    pub bracket: Option<bool>,
     pub lyric: bool,
     /// 音域中位（全音阶级数，`C4` = 28）；没有音为 None。
     pub pitch: Option<i32>,
@@ -31,12 +33,17 @@ pub(super) fn profiles(pages: &[Page]) -> Vec<Vec<StaffProfile>> {
                         let clef = page.attrs[i].clef;
                         // 音域：按行首谱号折算各头的全音阶级数取中位（谱号没认出就不量，免得 F 谱号的行按 G 算）
                         let pitch = clef.and_then(|c| median(page.notes[i].chords.iter().flat_map(|ch| ch.heads.iter()).map(|h| c.pitch_at(h.pos)).map(|p| p.octave as i32 * 7 + p.step as i32).collect()));
-                        StaffProfile { clef, brace: None, lyric: !page.text.rows[i].lyrics.is_empty(), pitch, label: None }
+                        StaffProfile { clef, brace: None, bracket: None, lyric: !page.text.rows[i].lyrics.is_empty(), pitch, label: None }
                     })
                     .collect();
             for &k in &sys.braces {
                 rows[k].brace = Some(BraceHalf::Top);
                 rows[k + 1].brace = Some(BraceHalf::Bottom);
+            }
+            if !sys.bracketed.is_empty() {
+                for (r, i) in rows.iter_mut().zip(&sys.staves) {
+                    r.bracket = Some(sys.bracketed.contains(i));
+                }
             }
             out.push(rows);
         }
@@ -64,6 +71,7 @@ const PITCH_CAP: f64 = 4.0;
 struct Slot {
     clef: Option<Clef>,
     brace: Option<BraceHalf>,
+    bracket: Option<bool>,
     lyric: bool,
     pitch: Option<i32>,
     label: Option<String>,
@@ -88,6 +96,12 @@ fn fit(t: &StaffProfile, s: &Slot, labels: bool) -> f64 {
     match (t.brace, s.brace) {
         (Some(a), Some(b)) => v += if a == b { BRACE_HIT } else { BRACE_MISS },
         (Some(_), None) => v += BRACE_MISS,
+        _ => {}
+    }
+    match (t.bracket, s.bracket) {
+        (Some(a), Some(b)) => v += if a == b { BRACE_HIT } else { BRACE_MISS },
+        // 这一系统没画方括号（只剩独唱一行、一行人声的常不画）：不像是括号里的那几个声部，但不否决
+        (None, Some(b)) => v += if b { -LYRIC_HIT } else { LYRIC_HIT },
         _ => {}
     }
     v += if t.lyric == s.lyric { LYRIC_HIT } else { -LYRIC_HIT };
@@ -220,6 +234,7 @@ pub(super) fn auto_slots(profiles: &[Vec<StaffProfile>]) -> (Vec<Vec<usize>>, Ve
             Slot {
                 clef: mode(full.iter().filter_map(|r| r[k].clef)).map(|c| c.0),
                 brace: if braces.len() * 2 > full.len() { mode(braces).map(|b| b.0) } else { None },
+                bracket: mode(full.iter().filter_map(|r| r[k].bracket)).map(|b| b.0),
                 lyric: full.iter().filter(|r| r[k].lyric).count() * 2 >= full.len(),
                 pitch: median(full.iter().filter_map(|r| r[k].pitch).collect()),
                 label: None,

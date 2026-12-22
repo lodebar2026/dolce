@@ -417,7 +417,12 @@ unsafe fn text_chars(l: &Lib, page: FPDF_PAGE, h: f64, outlines: bool) -> Vec<Te
     let mut objs: Vec<usize> = Vec::with_capacity(n as usize);
     let mut names: Vec<(usize, String, bool)> = Vec::new();
     for i in 0..n {
-        let unicode = l.b.FPDFText_GetUnicode(tp, i);
+        // 行尾的连字符 PDFium 换成 U+0002 交出来（给取文字的人续词用）：还原成连字符。不还原的话下游当成没有码位映射的字，
+        // 连累整个字体都判成不可靠、歌词全去裁条重读
+        let unicode = match l.b.FPDFText_GetUnicode(tp, i) {
+            2 if l.b.FPDFText_IsHyphen(tp, i) == 1 => '-' as u32,
+            u => u,
+        };
         let generated = l.b.FPDFText_IsGenerated(tp, i) == 1;
         let size = l.b.FPDFText_GetFontSize(tp, i);
         let (mut ox, mut oy) = (0 as c_double, 0 as c_double);

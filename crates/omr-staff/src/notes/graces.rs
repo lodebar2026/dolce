@@ -59,6 +59,7 @@ pub fn attach(row: &mut RowNotes, sp: f64, graces: &[Grace]) -> usize {
     let mut n = 0;
     for g in gs {
         let Some(ci) = (0..row.chords.len()).filter(|&i| row.chords[i].x > g.anchor && row.chords[i].x - g.anchor <= sp * REACH).min_by(|&a, &b| row.chords[a].x.total_cmp(&row.chords[b].x)) else { continue };
+        row.chords[ci].grace_x.push(g.x);
         row.chords[ci].graces.push(g.pos.into_iter().zip(g.acc).collect());
         n += 1;
     }

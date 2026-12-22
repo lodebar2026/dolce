@@ -179,10 +179,10 @@ fn direction_of(d: &Dir, staff: Option<u8>) -> Option<Direction> {
             x.span_type = Some(if t == "stop" { SpanType::Stop } else { SpanType::Start });
             x.placement = Some(Placement::Below);
         }
-        Dir::Metronome { per_minute, circa } => {
+        Dir::Metronome { per_minute, circa, unit, paren } => {
             x.kind = "metronome".into();
             x.placement = Some(Placement::Above);
-            let mut m = Metronome { beat_unit: Some(NoteType::Quarter), ..Metronome::default() };
+            let mut m = Metronome { beat_unit: Some(NoteType::parse(unit.xml())), parentheses: paren.then_some(true), ..Metronome::default() };
             if *circa {
                 m.per_minute_text = Some(format!("c. {per_minute}"));
             } else {
@@ -194,6 +194,9 @@ fn direction_of(d: &Dir, staff: Option<u8>) -> Option<Direction> {
     }
     Some(x)
 }
+
+/// 倚音弧的编号（MusicXML 圆滑线编号 1~6 的最后一个）。
+const GRACE_SLUR: f64 = 6.0;
 
 /// 跨元素记号的一端（收齐一个小节再配对）。
 struct Pending {
@@ -560,8 +563,10 @@ impl Builder {
                     self.place(d, &at, &mut harmonies, &mut directions);
                 }
                 // 倚音：带斜杠的小音符，不占拍，排在它修饰的那个音前面
+                let mut grace_from = None;
                 for g in &e.graces {
                     let id = self.ids.next();
+                    grace_from.get_or_insert(id);
                     let mut gc = Chord { id, duration: Duration { divisions: 0.0, kind: Some(NoteType::Eighth), dots: 0.0, time_mod: None }, voice: e.voice.max(1) as f64, staff: if multi { e.staff.max(1) as f64 } else { 1.0 }, ..Chord::default() };
                     gc.oid = self.oid();
                     gc.grace = Some(GraceInfo { slash: Some(true), ..Default::default() });
@@ -572,6 +577,12 @@ impl Builder {
                     out.elements.push(Element::Chord(gc));
                 }
                 let mut ch = self.chord_of(e, *perc, multi, cursor);
+                // 倚音到主音的弧：同一时刻一起一收，用最大的号，不与音上的圆滑线（从 1 号用起）混
+                if let Some(from) = grace_from.filter(|_| e.grace_slur) {
+                    for (start, id) in [(true, from), (false, ch.id)] {
+                        self.pending.push(Pending { t: cursor, staff: ch.staff, voice: ch.voice, start, kind: MarkType::Slur, number: GRACE_SLUR, id, note: 0.0, pitch: None, placement: None, orientation: None, rid: None });
+                    }
+                }
                 ch.beams = bv;
                 if cursor != end {
                     ch.onset = Some(cursor);

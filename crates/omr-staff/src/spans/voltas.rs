@@ -21,6 +21,8 @@ const HOOK_NEAR: f64 = 0.5;
 const BAR_NEAR: f64 = 1.5;
 /// 钩底也往右拉着这么长横墨的是文字框（相对线距）。
 const BOX_RUN: f64 = 2.0;
+/// 括线中间让开一个连音数字的空当至多这么宽（相对线距）。
+const DIGIT_GAP: f64 = 3.0;
 
 /// 一个房子：归哪一行谱、横线的范围与高度、右端有没有收口的钩。
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +79,16 @@ pub fn voltas(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], pieces: &[Piece])
         let first_bar = f.bars[si].iter().map(|b| b.x).filter(|&x| x > lead).fold(f64::MAX, f64::min);
         let at_bar = f.bars[si].iter().any(|b| (b.x - hx as f64).abs() <= BAR_NEAR * sp);
         if !at_bar && !((hx as f64) < first_bar && hx as f64 >= lead - 2.0 * sp) {
+            continue;
+        }
+        // 行首第一拍的三连音括线，中间让开数字断成两截：右边同高接着一截，那一截的右端带钩、却不收在小节线上（房子都收在小节线上）
+        let level = |q: &Piece| (q.mid_y() - p.mid_y()).abs() <= DEV * sp;
+        let tuplet = !at_bar
+            && pieces.iter().any(|q| {
+                let (qa, qb) = (q.shape.a, q.shape.b);
+                level(q) && qa.0 > b.0 && qa.0 - b.0 <= DIGIT_GAP * sp && !f.bars[si].iter().any(|l| (l.x - qb.0).abs() <= BAR_NEAR * sp) && hook(ink, qb.0 as i64, qb.1.round() as i64, sp).is_some()
+            });
+        if tuplet {
             continue;
         }
         // 钩底也往右拉着横线的是文字框

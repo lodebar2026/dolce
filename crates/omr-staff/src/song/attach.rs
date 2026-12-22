@@ -133,9 +133,9 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
         let mut post = false;
         let at = match m.dir {
             // 排练号管小节起点：取左端右边一个拍点宽处那一小节的第一个拍点（音或休止）。
-            // 它印在小节线上（左端越过小节线一点）或紧挨着小节线、比第一个音略靠右，都落在这一小节
-            Dir::Rehearsal(_) if pts.iter().chain(rests).any(|a| bar_of(a.x) == bar_of(m.x + same_dx)) => {
-                let j = bar_of(m.x + same_dx);
+            // 它印在小节线上（左端越过小节线一点，或方框骑在小节线上——看中心）或紧挨着小节线、比第一个音略靠右，都落在这一小节
+            Dir::Rehearsal(_) if pts.iter().chain(rests).any(|a| bar_of(a.x) == bar_of((m.x + same_dx).max(m.rect.cx()))) => {
+                let j = bar_of((m.x + same_dx).max(m.rect.cx()));
                 *pts.iter().chain(rests).filter(|a| bar_of(a.x) == j).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
             }
             // 文字指示、节拍器从它的左端起管：取左端右边（容一个拍点宽）第一个音；容差不越过小节线
@@ -147,10 +147,14 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
                 if k.is_some_and(|k| xs[k] < m.x && bar_of(xs[k]) != bar_of(m.x + same_dx)) {
                     k = xs.iter().position(|&x| x >= m.x);
                 }
-                let note = k.map(|k| pts[k]);
+                // 整条文字都印在这一小节里、右边的音却在后面的小节（全音符中途的「rit.」）：管这一小节，不挂到后面小节头上
+                let inside = bar_of(m.x + same_dx) == bar_of(m.rect.right()) && bar_of(m.x) == bar_of(m.rect.right());
+                let note = k.map(|k| pts[k]).filter(|p| !inside || p.bar == bar_of(m.x));
                 let head = |r: &Anchor| ms[r.bar].events[r.event].onset == 0;
-                let rest = rests.iter().filter(|r| r.x >= m.x && note.map_or(head(r), |n| (r.bar == n.bar || head(r)) && r.x < n.x)).min_by(|a, b| a.x.total_cmp(&b.x)).copied();
-                rest.or(note).unwrap_or(pts[xs.len() - 1])
+                let rest = rests.iter().filter(|r| r.x >= m.x && note.map_or(head(r) && (!inside || r.bar == bar_of(m.x)), |n| (r.bar == n.bar || head(r)) && r.x < n.x)).min_by(|a, b| a.x.total_cmp(&b.x)).copied();
+                // 右边什么都没有的（靠右印的「D.S. al Coda」）记在它那一小节最后一个拍点上，这小节可以整个是休止
+                let last = || pts.iter().chain(rests).filter(|a| bar_of(a.x) == bar_of(m.x)).max_by(|a, b| a.x.total_cmp(&b.x)).copied();
+                rest.or(note).or_else(last).unwrap_or(pts[xs.len() - 1])
             }
             // 𝄋 / ⊕ 管它右边的第一个拍点：印在行中小节线上的（小节线落在字形左端与右端外一个拍点宽之间；双线记的位置偏右）落在后一小节头；
             // 右边没有拍点的（印在行末那道线上）落在本小节末，记在最后一个拍点后
@@ -166,6 +170,11 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
                     }
                     (None, None) => pts[nearest()],
                 }
+            }
+            // 和弦从印着的那一拍起管：印在休止上方的（右手空半拍才进来）落在休止上，不挪到后面的音上；力度同此
+            Dir::Harmony(_) | Dir::Dynamics(_) => {
+                let p = pts[nearest()];
+                rests.iter().filter(|r| r.bar == p.bar || bar_of(m.x) == r.bar).min_by(|a, b| (a.x - m.x).abs().total_cmp(&(b.x - m.x).abs())).filter(|r| (r.x - m.x).abs() < (p.x - m.x).abs()).copied().unwrap_or(p)
             }
             _ => pts[nearest()],
         };
@@ -203,7 +212,12 @@ pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measur
         let (j, after) = match next {
             Some(n) => (n, false),
             None => match anchors.iter().rposition(|a| a.x < w.x1 - WEDGE_END * sp) {
-                Some(n) => (n, true),
+                // 末音拖得长（全音符），右端收在它的头后不远、离小节末还远的，管到这个音为止，不是管到小节末
+                Some(n) => {
+                    let a = &anchors[n];
+                    let mirror = 2.0 * w.x1 - a.x;
+                    (n, n == i || bar_of(w.x1) != a.bar || mirror >= right || bar_of(mirror) != a.bar)
+                }
                 None => continue,
             },
         };

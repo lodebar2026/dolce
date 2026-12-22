@@ -40,6 +40,9 @@ pub struct System {
     /// 花括号括着的两行：上面那行在 `staves` 里的下标（下面那行是它的下一个）。
     #[serde(default)]
     pub braces: Vec<usize>,
+    /// 行首方括号括着的谱行（页内谱行下标）：人声组、乐器组。只有矢量路线认，位图路线恒空（＝没有这项证据）。
+    #[serde(default)]
+    pub bracketed: Vec<usize>,
 }
 
 /// 左端那一处的首末线 y。
@@ -90,7 +93,7 @@ pub fn find_systems<P: Probe + ?Sized>(bin: &P, soft: Option<&Binary>, staves: &
             groups.push(vec![i]);
         }
     }
-    let mut out = join_by_gap(groups.into_iter().map(|g| System { linked: g.len() > 1, staves: g, braces: Vec::new() }).collect(), staves);
+    let mut out = join_by_gap(groups.into_iter().map(|g| System { linked: g.len() > 1, staves: g, braces: Vec::new(), bracketed: Vec::new() }).collect(), staves);
     for sys in out.iter_mut().filter(|s| s.linked) {
         sys.braces = (0..sys.staves.len() - 1).filter(|&k| is_brace(bin, &staves[sys.staves[k]], &staves[sys.staves[k + 1]])).collect();
     }

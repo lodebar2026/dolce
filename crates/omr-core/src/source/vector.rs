@@ -460,18 +460,25 @@ fn merge_redrawn(mut ls: Vec<VLine>, tol: f64) -> Vec<VLine> {
             }
             used[i] = true;
             let (mut k0, mut k1, mut p0, mut p1, mut w) = (key(&v[i]), key(&v[i]), lo(&v[i]), hi(&v[i]), v[i].w);
+            let mut alone = true;
             for j in i + 1..v.len() {
                 if key(&v[j]) - k1 >= tol {
                     break;
                 }
                 if !used[j] && lo(&v[j]) < p1 && hi(&v[j]) > p0 {
                     used[j] = true;
+                    alone = false;
                     k1 = k1.max(key(&v[j]));
                     k0 = k0.min(key(&v[j]));
                     p0 = p0.min(lo(&v[j]));
                     p1 = p1.max(hi(&v[j]));
                     w = w.max(v[j].w);
                 }
+            }
+            // 没有第二遍的照原样留：压成正横会把长松叶的两条臂（斜率常不到 1:20）变成两条平行线
+            if alone {
+                out.push(v[i]);
+                continue;
             }
             let c = (k0 + k1) / 2.0;
             let w = w.max(k1 - k0 + w.min(1.0));

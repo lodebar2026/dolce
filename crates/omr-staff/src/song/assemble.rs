@@ -509,7 +509,7 @@ impl Asm {
         anchors.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.voice.cmp(&b.voice)));
         let sp_row = f.staves[i].space();
         let arcs: Vec<(usize, &Arc)> = page.spans.arcs.iter().enumerate().filter(|(_, a)| a.staff == i && a.end_staff == i).collect();
-        row_arcs(&arcs, &anchors, &ms, sc.from, sp_row, sc.sys_i, &mut self.pending[p], &mut self.span_recs[p], &mut self.ids);
+        row_arcs(&arcs, &anchors, &ms, sc.from, sp_row, f.vector, sc.sys_i, &mut self.pending[p], &mut self.span_recs[p], &mut self.ids);
         let sys_anchors = anchors.clone();
         // 吉他谱：TAB 的品位按 x 配给同一列的音
         if let Some(tr) = page.layout.tabs.iter().find(|t| t.staff == i) {
@@ -681,6 +681,7 @@ impl Asm {
                         e.pitches.append(&mut ps);
                         e.src.append(&mut hs);
                         e.graces.append(&mut gs);
+                        e.grace_slur |= ch.grace_slur;
                         e.stem_up = None;
                         n
                     }
@@ -690,7 +691,7 @@ impl Asm {
                             let h = &ch.heads[0];
                             self.doubts.push(Doubt { rid: hs[0].src.rid, ..Doubt::new(at, ids.at(head_rect(h.x, h.y, sp)).rect, codes::HEAD_WEAK) });
                         }
-                        ms[j].events.push(Event { onset, voice, tuplet: ch.tuplet, src: hs, graces: gs, alts: meter::chord_menu(ch, head_med), beam: beam_id(pn, ch.beam), ..Event::new(ps, ch.ntype(), ch.dots, ch.stem.map(|s| s.up)) });
+                        ms[j].events.push(Event { onset, voice, tuplet: ch.tuplet, src: hs, graces: gs, grace_slur: ch.grace_slur, alts: meter::chord_menu(ch, head_med), beam: beam_id(pn, ch.beam), ..Event::new(ps, ch.ntype(), ch.dots, ch.stem.map(|s| s.up)) });
                         ms[j].events.len() - 1
                     }
                 };
@@ -808,9 +809,10 @@ impl Asm {
 
     /// 全曲拼完：弧定类、行末提示记号、弱起与劈开小节、合大谱表、曲名与版面、分谱合订切开。
     pub(super) fn finish(self, plan: Plan, title: Option<String>) -> Song {
-        let Asm { mut parts, span_recs, cross_spans, mut doubts, stats, fused, geom, systems, .. } = self;
+        let Asm { mut parts, span_recs, pending, cross_spans, mut doubts, stats, fused, geom, systems, .. } = self;
         let pages = plan.pages;
-        for (part, recs) in parts.iter_mut().zip(span_recs) {
+        for ((part, mut recs), left) in parts.iter_mut().zip(span_recs).zip(pending) {
+            recs.extend(left.into_iter().filter_map(spans::Pending::settle));
             mark_spans(part, recs);
         }
         drop_warning_signs(&mut parts);

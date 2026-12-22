@@ -197,7 +197,8 @@ pub fn frame_vector(vp: &VecPage) -> Option<VecFrame> {
             true
         });
     }
-    let systems = find_systems(&ink, None, &staves, &unit);
+    let mut systems = find_systems(&ink, None, &staves, &unit);
+    mark_brackets(vp, &staves, &mut systems);
     let bars = page_barlines(&ink, &segs, &staves, &systems, &unit);
     let paper = Paper { pt: 1.0 / vp.scale, origin: vp.origin, w: vp.origin.0 + vp.w as f64 / vp.scale, h: vp.origin.1 + vp.h as f64 / vp.scale };
     let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), tabs: Vec::new(), stray_tabs: Vec::new(), vector: true, clean: false, paper };
@@ -391,7 +392,8 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         t
     } else {
         let tiles = dolce_omr_core::source::raster::side_tiles(pc, None);
-        let mut lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs);
+        let over: Vec<&glyphs::VSym> = syms.iter().filter(|s| s.name.starts_with("dynamic")).collect();
+        let mut lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs, &over);
         // TAB 上的品位数字不是文字
         for l in lines.iter_mut() {
             l.segs.retain(|s| !f.layout.tabs.iter().any(|t| t.covers(&s.rect)));
@@ -401,6 +403,8 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         let (running, footer) = text::margins(&f.layout, &vp, &lines, 1.0);
         let labels = crate::text::staff_labels(&f.layout, &lines);
         let lines = crate::text::strip_labels(&f.layout, lines);
+        let mut lines = lines;
+        let rehearsals = text::take_rehearsals(&f.layout, &mut lines, &text::boxes(&vp, sp));
         let bands = text::bands(&f.layout, lines);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for b in &bands {
@@ -414,6 +418,10 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         }
         let mut rows = crate::text::classify::classify(&f.layout, &bands, true);
         text::dynamics(&f.layout, &syms, &mut rows);
+        for (si, m) in rehearsals {
+            rows[si].marks.push(m);
+        }
+        text::beat_units(&vp, &syms, rendered, &mut rows);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for (i, r) in rows.iter().enumerate() {
                 let hs: Vec<String> = r.marks.iter().map(|m| format!("{:?}@{:.0}", m.dir, m.x)).collect();
@@ -431,6 +439,8 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
             eprintln!("直笔画 x{}-{} a{:.0?} b{:.0?} 厚{:.1} 斜{:.2} sp{sp:.1}", p.stroke.x0, p.stroke.x1(), p.shape.a, p.shape.b, p.shape.thick, p.shape.slope());
         }
     }
+    let mut notes = notes;
+    crate::spans::arcs::grace_slurs(&f.layout, &mut notes, &ps);
     let mut spans = crate::spans::judge(&f.layout, &ink, &attrs, &notes, ps);
     // 两个紧挨着的符头之间挤窄画的延音线（窄而深的 U / ∩）过不了普通弧判据，按对象形状另认；两端与已有的弧重了不再记
     for (r, above) in spans::squeezed(&vp.objs, f.layout.unit.space) {
@@ -445,4 +455,26 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         eprintln!("矢量线性符号 弧{} 松叶{} 房子{}", spans.arcs.len(), spans.wedges.len(), spans.voltas.len());
     }
     Some(crate::page::Page { layout: f.layout, attrs, notes, text, spans })
+}
+
+/// 方括号的竖线至少这么粗（相对线距；系统左端那道竖线与谱线一般细）、离谱表左端多远（相对线距）。
+const BRACKET_W: f64 = 0.3;
+const BRACKET_X: (f64, f64) = (0.25, 2.0);
+
+/// 行首的方括号：谱表左端外一道粗竖线，从某一行的首线画到同一系统下面某一行（或同一行）的末线。
+fn mark_brackets(vp: &VecPage, staves: &[dolce_omr_core::sheet::staff::Staff], systems: &mut [crate::frame::systems::System]) {
+    for sys in systems {
+        for l in vp.lines.iter().filter(|l| (l.a.0 - l.b.0).abs() < 0.5) {
+            let (x, y0, y1) = (l.a.0, l.a.1.min(l.b.1), l.a.1.max(l.b.1));
+            for &i in &sys.staves {
+                let s = &staves[i];
+                let sp = s.space();
+                let out = s.left - x;
+                if l.w >= BRACKET_W * sp && out >= BRACKET_X.0 * sp && out <= BRACKET_X.1 * sp && y0 <= s.ys[0] + 0.5 * sp && y1 >= s.ys[4] - 0.5 * sp && !sys.bracketed.contains(&i) {
+                    sys.bracketed.push(i);
+                }
+            }
+        }
+        sys.bracketed.sort_unstable();
+    }
 }

@@ -2,9 +2,10 @@
 //! `text::classify`（歌词、和弦、力度、跳转、术语的分类与归属）与 `omr-core::text::header`（页眉分类）。
 //!
 //! 文字层的字是确定的，不用切条、不用 OCR、不用补词间空格：PDFium 按字距补出的空格（`generated`）就是词界。
-//! 音乐字体里的力度字形（`dynamicMF` 等）身份确定，直接出力度记号，归最近的那行谱。
+//! 音乐字体里的力度字形（`dynamicMF` 等）身份确定，直接出力度记号，归哪行谱同松叶。
 use super::glyphs::{music_family, VSym};
 use crate::page::Layout;
+use crate::spans::wedges::owner_row;
 use crate::text::classify::{mark_of, Mark, RowText, MARK_REACH};
 use crate::text::header::header_line_ok;
 use crate::text::lines::{Band, GeoLine, Seg};
@@ -34,8 +35,12 @@ const TILE_GAP: f64 = 2.0;
 const TILE_DESC: f64 = 0.1;
 /// 词界：两边的字隔开至少这么多个字号（PDFium 补出的空格要过它才算；没写空格的空当过它也算）。
 const GEN_GAP: f64 = 0.25;
+/// 挤着排的行词距也不到 [`GEN_GAP`]：补出的空格处的空当有这么多个字号、又是本段字母间最宽空当的两倍以上，也是词界。
+const GEN_TIGHT: f64 = 0.15;
 /// 渲染图 / 小图拼条上算墨的灰度门槛。
 const INK_GRAY: u8 = 128;
+/// 不到一像素宽的细线抗锯齿后至少有这么黑。
+const HAIR_GRAY: u8 = 224;
 /// 力度字形离所归谱行不过这么多格。
 const DYN_REACH: f64 = 7.0;
 
@@ -57,8 +62,17 @@ struct TC {
 /// 文字层逐字成行（工作坐标）。音乐字体的字、页边外的不要。
 /// `extra`：要插进字行的音乐字形（和弦里的升降号，记成 `b` / `#`）与外框；只并进纵向交叠、横向贴着（一个字号内）的行。
 /// `tiles`：谱面大图以外的小图（页面坐标，逐字贴的汉字图），按行拼条送 `ocr` 读，字并进同基线的文字层行。
-/// `rendered`：文字层有不可靠字体时的整页渲染图，那几段从它裁条重读。
-pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<&Gray>, tiles: &[PageImage], extra: &[(char, Rect)]) -> Vec<GeoLine> {
+/// `rendered`：文字层有不可靠字体时的整页渲染图，那几段从它裁条重读。`over`：可能压在字上的力度字形。
+pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<&Gray>, tiles: &[PageImage], extra: &[(char, Rect)], over: &[&VSym]) -> Vec<GeoLine> {
+    // 压在字上的音乐记号（力度贴着歌词印）先从渲染图上抹掉，不然裁条里两样墨混成别的字
+    let clean = rendered.filter(|_| !over.is_empty()).map(|g| {
+        let mut g = g.clone();
+        for s in over {
+            erase_rings(&mut g, &vp.objs[s.obj as usize].rings, &s.rect);
+        }
+        g
+    });
+    let rendered = clean.as_ref().or(rendered);
     let reread = rendered.zip(ocr);
     let bad_fonts = dolce_omr_core::source::vector::unreliable_fonts_of(&vp.chars);
     let mut cs: Vec<TC> = Vec::new();
@@ -143,6 +157,8 @@ pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<
                 let mut prev_read = false;
                 // 这一段自己写了空格的信它的空格；一个都没写的才按空当补词界
                 let spaced = cur.iter().any(|t| t.space && !t.gen);
+                // 本段里挨着的两个字母（没有空格隔着；连字符、句点两边的空当不算）之间最宽的空当
+                let loose = cur.windows(2).filter(|w| w[0].ch.is_alphabetic() && w[1].ch.is_alphabetic()).map(|w| w[1].rect.x - w[0].rect.right()).fold(0.0, f64::max);
                 for (k, t) in cur.iter().enumerate() {
                     if t.space && chars.last().is_none_or(|c| c.ch == ' ') {
                         continue;
@@ -151,7 +167,8 @@ pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<
                     if t.space && t.gen {
                         let prev = chars.last().map_or(t.rect.x, |c| c.x1);
                         let next = cur[k + 1..].iter().find(|u| !u.space).map_or(prev, |u| u.rect.x);
-                        if next - prev < GEN_GAP * t.size {
+                        let gap = next - prev;
+                        if gap < GEN_GAP * t.size && !(gap >= GEN_TIGHT * t.size && gap > 2.0 * loose) {
                             continue;
                         }
                     }
@@ -309,7 +326,7 @@ pub fn merge_credits(ocr: Vec<Credit>, layer: Vec<Credit>) -> Vec<Credit> {
     out
 }
 
-/// 音乐字体的力度字形 → 力度记号、𝄋 / ⊕ 字形 → 跳转落点，归最近的那行谱（上下 `DYN_REACH` 格内）。分开画的字母（Doremi 的 m、f）挨着的拼成一个词。
+/// 音乐字体的力度字形 → 力度记号、𝄋 / ⊕ 字形 → 跳转落点，归哪行谱同松叶（[`row_of`]）。分开画的字母（Doremi 的 m、f）挨着的拼成一个词。
 pub fn dynamics(f: &Layout, syms: &[VSym], rows: &mut [RowText]) {
     let letter = |n: &str| -> Option<&'static str> {
         Some(match n.strip_prefix("dynamic")? {
@@ -351,37 +368,189 @@ pub fn dynamics(f: &Layout, syms: &[VSym], rows: &mut [RowText]) {
             r = Rect::new(x0, y0, r.right().max(s.rect.right()) - x0, r.bottom().max(s.rect.bottom()) - y0);
         }
         let Some(d) = dolce_omr_core::text::words::dynamic(&text) else { continue };
-        if let Some(si) = nearest_row(f, &r) {
+        if let Some(si) = row_of(f, &r) {
             rows[si].marks.push(Mark { x: r.cx(), rect: r, dir: Dir::Dynamics(d.to_string()) });
         }
     }
-    // 𝄋 / ⊕ 字形：同样归最近的那行谱
+    // 𝄋 / ⊕ 字形：同样
+    use dolce_omr_core::text::words::Jump;
     for s in syms {
         let dir = match s.name {
             "segno" => Dir::Segno,
             "coda" => Dir::Coda,
             _ => continue,
         };
-        if let Some(si) = nearest_row(f, &s.rect) {
+        // 夹在「To Coda ⊕」「D.S. 𝄋 al Coda ⊕」一行字里的是文字的一部分，不是落点
+        let inline = rows.iter().flat_map(|r| r.marks.iter()).any(|m| {
+            matches!(m.dir, Dir::Words { jump: Some(Jump::DalSegno | Jump::DaCapo | Jump::ToCoda), .. })
+                && s.cy() > m.rect.y - 0.5 * m.rect.h
+                && s.cy() < m.rect.bottom() + 0.5 * m.rect.h
+                && s.rect.right() > m.rect.x - m.rect.h
+                && s.rect.x < m.rect.right() + 1.5 * m.rect.h
+        });
+        if inline {
+            continue;
+        }
+        if let Some(si) = row_of(f, &s.rect) {
             rows[si].marks.push(Mark { x: s.rect.cx(), rect: s.rect, dir });
         }
     }
 }
 
-/// 字形框归哪行谱：横向在谱表范围内、上下离谱表 `DYN_REACH` 格内最近的那行。
-fn nearest_row(f: &Layout, r: &Rect) -> Option<usize> {
+/// 字形框归哪行谱：同松叶（[`owner_row`]），上下离谱表 `DYN_REACH` 格内。
+fn row_of(f: &Layout, r: &Rect) -> Option<usize> {
     let (cx, cy) = (r.cx(), r.y + r.h / 2.0);
-    (0..f.staves.len())
-        .filter(|&i| cx >= f.staves[i].left - f.staves[i].space() && cx <= f.staves[i].right + f.staves[i].space())
-        .map(|i| {
-            let st = &f.staves[i];
-            let x = cx.clamp(st.left, st.right);
-            let d = if cy < st.top(x) { st.top(x) - cy } else if cy > st.bottom(x) { cy - st.bottom(x) } else { 0.0 };
-            (d / st.space(), i)
-        })
-        .filter(|&(d, _)| d <= DYN_REACH)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, i)| i)
+    let i = owner_row(f, cx, cy, DYN_REACH)?;
+    let st = &f.staves[i];
+    let x = cx.clamp(st.left, st.right);
+    ((st.top(x) - cy).max(cy - st.bottom(x)) <= DYN_REACH * st.space()).then_some(i)
+}
+
+/// 方框的边长（线距）：框一两个字的排练号。
+const BOX_SIDE: (f64, f64) = (1.5, 8.0);
+
+/// 方框（框起来的排练号）：直边的路径，环都是轴向矩形——描边的一个环，或填充的套着的两个环（框线画成回字形）。
+pub fn boxes(vp: &VecPage, sp: f64) -> Vec<Rect> {
+    let rect_ring = |g: &[(f64, f64)]| {
+        let (x0, x1) = g.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (y0, y1) = g.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        let tol = 0.05 * sp;
+        let near = |v: f64, a: f64, b: f64| (v - a).abs() <= tol || (v - b).abs() <= tol;
+        g.len() >= 4 && x1 - x0 > tol && y1 - y0 > tol && g.iter().all(|p| near(p.0, x0, x1) && near(p.1, y0, y1))
+    };
+    let side = |v: f64| v >= BOX_SIDE.0 * sp && v <= BOX_SIDE.1 * sp;
+    vp.objs
+        .iter()
+        .filter(|o| !o.curved && matches!(o.src, dolce_omr_core::source::vector::ObjSrc::Path(_)) && side(o.rect.w) && side(o.rect.h))
+        .filter(|o| (if o.fill { o.rings.len() == 2 } else { !o.rings.is_empty() }) && o.rings.iter().all(|g| rect_ring(g)))
+        .map(|o| o.rect)
+        .collect()
+}
+
+/// 方框里一两个字、大写字母打头的段（「A」「B1」，再现段带撇的「A'」）是排练号：从字行里取出来（不再当和弦、文字指示）。回 (下面那行谱, 记号)，x 取框左缘。
+pub fn take_rehearsals(f: &Layout, lines: &mut Vec<GeoLine>, boxes: &[Rect]) -> Vec<(usize, Mark)> {
+    let mut out = Vec::new();
+    for l in lines.iter_mut() {
+        l.segs.retain(|s| {
+            let t = s.text().trim().to_string();
+            let t = t.replace(['’', '′'], "'");
+            let core = t.trim_end_matches('\'');
+            let letters = (1..=2).contains(&core.chars().count()) && core.starts_with(|c: char| c.is_ascii_uppercase()) && core.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+            let Some(b) = boxes.iter().find(|b| letters && s.rect.x >= b.x && s.rect.right() <= b.right() && s.rect.cy() > b.y && s.rect.cy() < b.bottom()) else { return true };
+            let below = (0..f.staves.len()).filter(|&i| f.staves[i].ys[0] > b.y).min_by(|&p, &q| f.staves[p].ys[0].total_cmp(&f.staves[q].ys[0]));
+            let Some(si) = below else { return true };
+            out.push((si, Mark { x: b.x, rect: *b, dir: Dir::Rehearsal(t) }));
+            false
+        });
+    }
+    lines.retain(|l| !l.segs.is_empty());
+    out
+}
+
+/// 节拍器的拍单位：等号左边的音符字形。音乐字体的字按身份；混在文字字体里的（码位自编）看轮廓：竖长、符头套着一个孔的是二分；
+/// 连轮廓也取不出的字体（逐字都是缺字方框）看渲染图。
+pub fn beat_units(vp: &VecPage, syms: &[VSym], rendered: Option<&Gray>, rows: &mut [RowText]) {
+    use dolce_omr_core::sheet::score::NoteType;
+    let bad = dolce_omr_core::source::vector::unreliable_fonts_of(&vp.chars);
+    for m in rows.iter_mut().flat_map(|r| r.marks.iter_mut()) {
+        let Dir::Metronome { unit, .. } = &mut m.dir else { continue };
+        let r = m.rect;
+        let level = |q: &Rect| q.cy() > r.y - 0.5 * r.h && q.cy() < r.bottom() + 0.5 * r.h;
+        // 音乐字体的音符不在字行里：贴在这一段的左边，或段内
+        let sym = syms.iter().filter(|s| s.name.starts_with("metNote") && level(&s.rect) && s.rect.right() > r.x - 2.0 * r.h && s.rect.x < r.right()).max_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        if let Some(s) = sym {
+            *unit = match s.name {
+                "metNoteHalfUp" => NoteType::Half,
+                "metNote8thUp" => NoteType::Eighth,
+                _ => NoteType::Quarter,
+            };
+            continue;
+        }
+        let first = vp.objs.iter().filter(|o| matches!(o.src, dolce_omr_core::source::vector::ObjSrc::Char(_)) && level(&o.rect) && o.rect.cx() >= r.x && o.rect.x < r.right()).min_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        let Some(o) = first.filter(|o| o.curved && o.rings.len() == 2 && o.rect.h >= 1.5 * o.rect.w) else {
+            // 字体的码位也是乱的（音符自己就占着「=」的码位），不找等号，直接看这一段打头的那块墨
+            let messy = first.and_then(|o| match o.src {
+                dolce_omr_core::source::vector::ObjSrc::Char(k) => vp.chars.get(k as usize),
+                _ => None,
+            });
+            if let (true, Some(g), Some(o)) = (messy.is_some_and(|c| bad.contains(&c.font)), rendered, first) {
+                // 从第一个字的左缘起看：这一段的左缘是按字数摊出来的，会带进前一个词的尾巴
+                if opens_with_half(g, &Rect::new(o.rect.x - 1.0, r.y, r.right() - o.rect.x + 1.0, r.h)) {
+                    *unit = NoteType::Half;
+                }
+            }
+            continue;
+        };
+        let b = |g: &Vec<(f64, f64)>| (g.iter().map(|p| p.1).fold(f64::MAX, f64::min), g.iter().map(|p| p.1).fold(f64::MIN, f64::max));
+        let (p, q) = (b(&o.rings[0]), b(&o.rings[1]));
+        let (outer, hole) = if p.1 - p.0 >= q.1 - q.0 { (p, q) } else { (q, p) };
+        // 孔在下半截（符头），干占着上半截
+        if hole.1 <= outer.1 && hole.0 >= outer.0 + 0.5 * (outer.1 - outer.0) {
+            *unit = NoteType::Half;
+        }
+    }
+}
+
+/// 渲染图上 `r` 里打头的那块墨是不是空心带干的音符：竖长、被墨围住的白孔全在下半截。
+fn opens_with_half(g: &Gray, r: &Rect) -> bool {
+    let (x0, x1) = (r.x.max(0.0) as usize, (r.right().max(0.0) as usize).min(g.w));
+    let (y0, y1) = ((r.y - 0.25 * r.h).max(0.0) as usize, ((r.bottom() + 0.25 * r.h).max(0.0) as usize).min(g.h));
+    // 沾一点灰就算墨：细小音符的轮廓线不到一像素宽，按半灰切会断开、孔漏成外面
+    let ink = |x: usize, y: usize| g.data[y * g.w + x] < HAIR_GRAY;
+    let col = |x: usize| (y0..y1).any(|y| ink(x, y));
+    let Some(a) = (x0..x1).find(|&x| col(x)) else { return false };
+    let b = (a..x1).find(|&x| !col(x)).unwrap_or(x1);
+    let row = |y: usize| (a..b).any(|x| ink(x, y));
+    let (Some(t), Some(d)) = ((y0..y1).find(|&y| row(y)), (y0..y1).rev().find(|&y| row(y))) else { return false };
+    let (w, h) = (b - a, d + 1 - t);
+    if (h as f64) < 1.5 * w as f64 {
+        return false;
+    }
+    // 从框外一圈的白灌进来，灌不到的白就是孔
+    let (pw, ph) = (w + 2, h + 2);
+    let mut out = vec![false; pw * ph];
+    let mut st = vec![(0usize, 0usize)];
+    out[0] = true;
+    while let Some((x, y)) = st.pop() {
+        for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+            if nx >= pw || ny >= ph || out[ny * pw + nx] {
+                continue;
+            }
+            if (1..=w).contains(&nx) && (1..=h).contains(&ny) && ink(a + nx - 1, t + ny - 1) {
+                continue;
+            }
+            out[ny * pw + nx] = true;
+            st.push((nx, ny));
+        }
+    }
+    let holes: Vec<usize> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| !out[(y + 1) * pw + x + 1] && !ink(a + x, t + y)).map(|(_, y)| y).collect();
+    !holes.is_empty() && holes.iter().all(|&y| 2 * y >= h)
+}
+
+/// 渲染图上把一组轮廓盖住的地方涂白（扫描线求交，奇偶填充；左右上下各让出一像素的抗锯齿边）。
+fn erase_rings(g: &mut Gray, rings: &[Vec<(f64, f64)>], r: &Rect) {
+    let (y0, y1) = ((r.y - 1.0).max(0.0) as usize, ((r.bottom() + 2.0).max(0.0) as usize).min(g.h));
+    for y in y0..y1 {
+        for dy in [-0.5, 0.5, 1.5] {
+            let v = y as f64 + dy;
+            let mut xs: Vec<f64> = Vec::new();
+            for ring in rings {
+                for (i, &p) in ring.iter().enumerate() {
+                    let q = ring[(i + 1) % ring.len()];
+                    if (p.1 <= v) != (q.1 <= v) {
+                        xs.push(p.0 + (v - p.1) / (q.1 - p.1) * (q.0 - p.0));
+                    }
+                }
+            }
+            xs.sort_by(f64::total_cmp);
+            for c in xs.chunks_exact(2) {
+                let (a, b) = ((c[0] - 1.0).max(0.0) as usize, ((c[1] + 1.0).max(0.0).ceil() as usize).min(g.w));
+                for x in a..b {
+                    g.data[y * g.w + x] = 255;
+                }
+            }
+        }
+    }
 }
 
 /// 从渲染图（与工作坐标对齐）裁一段字的条送 OCR，字位折回工作坐标。

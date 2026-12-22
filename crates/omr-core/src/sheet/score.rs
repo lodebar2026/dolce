@@ -161,8 +161,8 @@ pub enum Dir {
     Words { text: String, above: bool, jump: Option<Jump> },
     /// 力度（`mf`）。
     Dynamics(String),
-    /// 节拍器：四分音符每分钟多少拍；`circa` 即印着 `c.`。
-    Metronome { per_minute: u32, circa: bool },
+    /// 节拍器：每分钟多少个 `unit`（拍单位）；`circa` 即印着 `c.`。
+    Metronome { per_minute: u32, circa: bool, unit: NoteType, paren: bool },
     /// 排练号（照谱面连括号记，如 `【A】`）。
     Rehearsal(String),
     /// 𝄋 / ⊕ 字形（跳转的落点）。
@@ -265,6 +265,9 @@ pub struct Event {
     /// 挂在前面的倚音（自左而右；每个是一个小音符或倚音和弦的各音；写出成带斜杠的小音符）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graces: Vec<Vec<Pitch>>,
+    /// 倚音与主音之间连着一条弧（从第一个倚音到主音）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grace_slur: bool,
     /// 六线谱上与这个和弦同一列的品位（`pitch` 是配上的那个音）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frets: Vec<TabFret>,
@@ -275,7 +278,7 @@ pub struct Event {
 
 impl Event {
     pub fn new(pitches: Vec<Pitch>, ntype: NoteType, dots: u8, stem_up: Option<bool>) -> Self {
-        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), grace_shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), frets: Vec::new(), beam: 0 }
+        Event { pitches, ntype, dots, stem_up, onset: 0, voice: 1, staff: 1, arts: Vec::new(), tuplet: None, lyrics: Vec::new(), pre: Vec::new(), post: Vec::new(), spans: Vec::new(), shown: Vec::new(), grace_shown: Vec::new(), cross: Vec::new(), src: Vec::new(), alts: Vec::new(), graces: Vec::new(), grace_slur: false, frets: Vec::new(), beam: 0 }
     }
 
     /// 这个音（休止为 None）的识别出处。

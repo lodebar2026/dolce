@@ -236,7 +236,7 @@ impl Session {
 /// 两个系统并成一个（花括号各自留着，跨两个系统的那一处不算）。
 pub fn merge_systems(a: &System, b: &System) -> System {
     let n = a.staves.len();
-    System { staves: a.staves.iter().chain(&b.staves).copied().collect(), linked: true, braces: a.braces.iter().copied().chain(b.braces.iter().map(|k| k + n)).collect() }
+    System { staves: a.staves.iter().chain(&b.staves).copied().collect(), linked: true, braces: a.braces.iter().copied().chain(b.braces.iter().map(|k| k + n)).collect(), bracketed: a.bracketed.iter().chain(&b.bracketed).copied().collect() }
 }
 
 /// 在第 `row` 行之前拆开（`row` 在 1..行数）。
@@ -246,7 +246,7 @@ pub fn split_system(s: &System, row: usize) -> Option<(System, System)> {
     }
     let part = |r: std::ops::Range<usize>| {
         let staves = s.staves[r.clone()].to_vec();
-        System { linked: staves.len() > 1, braces: s.braces.iter().filter(|&&k| k >= r.start && k + 1 < r.end).map(|k| k - r.start).collect(), staves }
+        System { linked: staves.len() > 1, braces: s.braces.iter().filter(|&&k| k >= r.start && k + 1 < r.end).map(|k| k - r.start).collect(), bracketed: s.bracketed.iter().copied().filter(|i| staves.contains(i)).collect(), staves }
     };
     Some((part(0..row), part(row..s.staves.len())))
 }
@@ -264,7 +264,7 @@ fn without(s: &System, hidden: &[usize]) -> Option<System> {
         let (a, b) = (keep.iter().position(|&x| x == k)?, keep.iter().position(|&x| x == k + 1)?);
         (b == a + 1).then_some(a)
     });
-    Some(System { staves: keep.iter().map(|&k| s.staves[k]).collect(), linked: keep.len() > 1, braces: braces.collect() })
+    Some(System { staves: keep.iter().map(|&k| s.staves[k]).collect(), linked: keep.len() > 1, braces: braces.collect(), bracketed: s.bracketed.iter().copied().filter(|i| !hidden.contains(i)).collect() })
 }
 
 #[cfg(test)]
@@ -272,7 +272,7 @@ mod tests {
     use super::*;
 
     fn sys(staves: &[usize], braces: &[usize]) -> System {
-        System { staves: staves.to_vec(), linked: staves.len() > 1, braces: braces.to_vec() }
+        System { staves: staves.to_vec(), linked: staves.len() > 1, braces: braces.to_vec(), bracketed: Vec::new() }
     }
 
     #[test]

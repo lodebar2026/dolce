@@ -95,6 +95,12 @@ pub struct Chord {
     /// 挂在前面的倚音，自左而右；每个倚音是一根干上的几个头（谱位与前面印的临时记号；倚音和弦不止一个）。混排页取自简谱行，`mixed::fuse::attach_graces`。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graces: Vec<Vec<(i32, Option<i8>)>>,
+    /// 各倚音的 x（与 `graces` 一一对应；从简谱行接来的没有）：圆滑线的一端可以落在倚音上（[`spans::arcs`](crate::spans::arcs)）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grace_x: Vec<f64>,
+    /// 倚音与主音之间连着一条弧。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grace_slur: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -596,7 +602,7 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
                 cs.bottom = cs.bottom.max(st.bottom);
                 c.heads.push(h);
             }
-            _ => row.chords.push(Chord { x: h.x, heads: vec![h], stem: st, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() }),
+            _ => row.chords.push(Chord { x: h.x, heads: vec![h], stem: st, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new(), grace_x: Vec::new(), grace_slur: false }),
         }
     }
     for row in rows.iter_mut() {
@@ -730,7 +736,7 @@ pub fn head_near(f: &PageFrame, attrs: &[RowAttrs], si: usize, x: f64, y: f64) -
     let (score, hx, hy, pos) = best.filter(|b| b.0 >= floor)?;
     let head = Head { staff: si, x: hx, y: hy, pos, kind: heads::HeadKind::Filled, fill: 1.0, score, acc: None, cross: false, rid: None };
     let stem = stems::find_stem(&f.stem_ink(), &head, sp, f.unit.thick, None, &|_| false);
-    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new() };
+    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new(), grace_x: Vec::new(), grace_slur: false };
     let tails = beams::lone_tails(&f.ink, &chord, sp, f.unit.thick);
     Some((head, stem, tails))
 }

@@ -84,7 +84,7 @@ fn tempo_mark(t: &str) -> Option<Dir> {
     let tail = &t[eq..];
     let tail = &tail[..tail.find(dolce_omr_core::text::chars::is_han).unwrap_or(tail.len())];
     let (per_minute, circa) = words::metronome(tail)?;
-    Some(Dir::Metronome { per_minute, circa })
+    Some(Dir::Metronome { per_minute, circa, unit: dolce_omr_core::sheet::score::NoteType::Quarter, paren: false })
 }
 
 /// 页眉候选行要不要：没有汉字、拉丁字母不到三个、也没有数字的不要；离谱表 `NEAR` 格以内（`gap`，格）像和弦 / 节拍器 / 力度 / 速度术语的不要。

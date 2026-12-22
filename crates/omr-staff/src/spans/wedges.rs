@@ -1,5 +1,6 @@
 //! 松叶（渐强 / 渐弱）：两条直的细笔画，一头挨着、另一头张开。整条连着尖的松叶在追踪时已在尖处分成两条边。
 use super::Piece;
+use crate::attrs::RowAttrs;
 use crate::page::Layout;
 
 /// 一条边：宽度下限（相对线距）、离两端连线最远不过这么多（弧拱得高）、斜率上限、墨厚上限。
@@ -14,6 +15,9 @@ const TIP_MAX: f64 = 0.5;
 const OPEN_MIN: f64 = 0.55;
 const OPEN_MAX: f64 = 3.2;
 const OPEN_RATIO: f64 = 2.0;
+/// 续画的松叶离行首区右缘 / 谱表右端不过这么多格，纵向离那行谱不过这么多格。
+const CUT_EDGE: f64 = 3.0;
+const CUT_DY: f64 = 14.0;
 /// 松叶在上面那行谱底线之下这么远（相对线距）以内，归上面那行。
 const ABOVE_FAR: f64 = 14.0;
 const BELOW_NEAR: f64 = 0.5;
@@ -28,12 +32,35 @@ pub struct Wedge {
     pub cresc: bool,
 }
 
-pub fn wedges(f: &Layout, pieces: &[Piece]) -> Vec<Wedge> {
+fn y0_near(s: &dolce_omr_core::sheet::staff::Staff, y: f64) -> bool {
+    y >= s.ys[0] - CUT_DY * s.space() && y <= s.ys[4] + CUT_DY * s.space()
+}
+
+/// 印在两行谱之间的力度、松叶归哪一行：归上面那行（`far` 格以内；印在所属谱表的下方、歌词那一层），
+/// 贴着下面那行谱（离它不到离上面那行的 [`BELOW_NEAR`]，声乐谱印在谱表上方的）归下面，上面没有谱表的也归下面。
+/// 大谱表的两行之间不看贴着谁：左手自己的力度印在下面那行的下方，两行之间的都是整个声部的，记在上面那行。
+/// 试过取最近的一行：大谱表两行正中的力度、与歌词并排的力度一多半归错。
+pub fn owner_row(f: &Layout, x: f64, y: f64, far: f64) -> Option<usize> {
+    let over = |k: &usize| x >= f.staves[*k].left - f.staves[*k].space() && x <= f.staves[*k].right + f.staves[*k].space();
+    let at = |k: usize| x.clamp(f.staves[k].left, f.staves[k].right);
+    let (top, bottom) = (|k: usize| f.staves[k].top(at(k)), |k: usize| f.staves[k].bottom(at(k)));
+    let above = (0..f.staves.len()).filter(over).filter(|&k| bottom(k) < y && y - bottom(k) <= far * f.staves[k].space()).max_by(|&p, &q| bottom(p).total_cmp(&bottom(q)));
+    let below = (0..f.staves.len()).filter(over).filter(|&k| top(k) > y).min_by(|&p, &q| top(p).total_cmp(&top(q)));
+    let grand = |a: usize, b: usize| f.systems.iter().any(|s| s.braces.iter().any(|&k| s.staves.get(k) == Some(&a) && s.staves.get(k + 1) == Some(&b)));
+    match (above, below) {
+        (Some(a), Some(b)) if grand(a, b) => Some(a),
+        (Some(a), Some(b)) if top(b) - y < BELOW_NEAR * (y - bottom(a)) => Some(b),
+        (Some(a), _) => Some(a),
+        (None, b) => b,
+    }
+}
+
+pub fn wedges(f: &Layout, attrs: &[RowAttrs], pieces: &[Piece]) -> Vec<Wedge> {
     let sp = f.unit.space;
-    // 谱表里的直笔画（没标成存疑的谱线残段、加粗的线）不当边
+    // 谱表里的直笔画（没标成存疑的谱线残段、加粗的线）不当边：两端都在谱表里才算——贴着谱表印的松叶，张开的那头会伸进谱表
     let in_staff = |p: &Piece| {
-        let (x, y) = ((p.shape.a.0 + p.shape.b.0) / 2.0, p.mid_y());
-        f.staves.iter().any(|s| x >= s.left && x <= s.right && s.covers(x, y, 0.3))
+        let x = (p.shape.a.0 + p.shape.b.0) / 2.0;
+        f.staves.iter().any(|s| x >= s.left && x <= s.right && [p.shape.a, p.shape.b].iter().all(|q| s.covers(q.0, q.1, 0.3)))
     };
     let arms: Vec<&Piece> = pieces
         .iter()
@@ -58,23 +85,21 @@ pub fn wedges(f: &Layout, pieces: &[Piece]) -> Vec<Wedge> {
                 continue;
             }
             let (tip, open) = (ga.min(gb), ga.max(gb));
-            if tip > TIP_MAX * sp || open < OPEN_MIN * sp || open > OPEN_MAX * sp || open < OPEN_RATIO * tip {
+            // 跨行的松叶在行首、行尾截断，尖的那头本来就张着口：那头落在行首区之后 / 谱表右端附近的不限尖端间距（开口仍要是它的 `OPEN_RATIO` 倍）
+            let tip_x = if ga < gb { u.x0.min(l.x0) } else { u.x1().max(l.x1()) } as f64;
+            let cut = f.staves.iter().enumerate().any(|(k, s)| {
+                let lead = attrs.get(k).map_or(s.left, |r| r.lead_end.max(s.left));
+                let near = |e: f64| (tip_x - e).abs() <= CUT_EDGE * s.space();
+                (if ga < gb { near(lead) } else { near(s.right) }) && y0_near(s, u.mid(xa))
+            });
+            if tip > TIP_MAX * sp && !cut || open < OPEN_MIN * sp || open > OPEN_MAX * sp || open < OPEN_RATIO * tip {
                 continue;
             }
             let (x0, x1) = (u.x0.min(l.x0) as f64, u.x1().max(l.x1()) as f64);
             let y = (u.mid(xa) + l.mid(xa) + u.mid(xb) + l.mid(xb)) / 4.0;
             let mx = (x0 + x1) / 2.0;
             // 归它上面那行谱（松叶印在所属谱表的下方、歌词之上）；上面没有谱表的归下面最近的
-            let over = |k: &usize| mx >= f.staves[*k].left && mx <= f.staves[*k].right;
-            let above = (0..f.staves.len()).filter(over).filter(|&k| f.staves[k].bottom(mx) < y && y - f.staves[k].bottom(mx) <= ABOVE_FAR * f.staves[k].space()).max_by(|&p, &q| f.staves[p].bottom(mx).total_cmp(&f.staves[q].bottom(mx)));
-            let below = (0..f.staves.len()).filter(over).filter(|&k| f.staves[k].top(mx) > y).min_by(|&p, &q| f.staves[p].top(mx).total_cmp(&f.staves[q].top(mx)));
-            // 贴着下面那行谱（离它不到离上面那行的 [`BELOW_NEAR`]）的归下面
-            let staff = match (above, below) {
-                (Some(a), Some(b)) if (f.staves[b].top(mx) - y) < BELOW_NEAR * (y - f.staves[a].bottom(mx)) => b,
-                (Some(a), _) => a,
-                (None, Some(b)) => b,
-                _ => continue,
-            };
+            let Some(staff) = owner_row(f, mx, y, ABOVE_FAR) else { continue };
             used[i] = true;
             used[j] = true;
             out.push(Wedge { staff, x0, x1, y, cresc: ga < gb });

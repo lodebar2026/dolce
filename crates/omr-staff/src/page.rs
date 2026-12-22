@@ -209,7 +209,7 @@ pub fn recognize_source(src: &PageSource, ocr: Option<&dyn DigitReader>) -> Opti
                 let scale = p.layout.up * r.w as f64 / r.rect.w.max(1e-9);
                 let vp = dolce_omr_core::source::vector::VecPage::build(pc, scale, (r.rect.x, r.rect.y));
                 let tiles = dolce_omr_core::source::raster::side_tiles(pc, Some(&r.rect));
-                let lines = crate::vector::text::text_lines(&vp, ocr, None, &tiles, &[]);
+                let lines = crate::vector::text::text_lines(&vp, ocr, None, &tiles, &[], &[]);
                 let pt = if r.size_known { r.pt_per_px() } else { 1.0 };
                 let layer = crate::vector::text::header(&p.layout, &vp, &lines, pt);
                 if std::env::var("OMR_VEC_DEBUG").is_ok() {

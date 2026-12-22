@@ -133,7 +133,7 @@ const SONATA: Table = &[(0x6b, "flag16thUp")];
 const DOREMI: Table = &[
     (0x47, "gClef"), (0x46, "fClef"), (0xab, "rest8th"), (0x3b, "fermataAbove"), (0x27, "articStaccatoAbove"),
     (0x3e, "articAccentAbove"), (0x25, "segno"), (0xde, "coda"), (0x66, "dynamicForte"), (0x6d, "dynamicMezzo"), (0x70, "dynamicPiano"),
-    (0xc7, "tremolo1"),
+    (0xc7, "tremolo1"), (0xd0, "wiggleArpeggiatoUp"),
 ];
 
 /// Anastasia（Finale 一系的中文版式）：U+00E6 是一个字画三道的震音；反复记号照 Sonata 编码（`%` 是 segno、`Þ` 是 coda，
