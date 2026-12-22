@@ -23,16 +23,19 @@ Lyrics sit directly under the notes.
 | 🍎 | **[macOS download](https://github.com/lodebar2026/dolce/releases/latest)** (`.dmg`, Apple Silicon) | If macOS says the app "is damaged", see [below](#install) |
 | 🪟 | **[Windows download](https://github.com/lodebar2026/dolce/releases/latest)** (`x64-setup.exe`) | Installer for Windows 10/11 x64 |
 
-The interface is available in **English and Chinese**: it follows your browser language and can be switched any time in **Settings → Other → Language**. English landing page: <https://lodebar2026.github.io/dolce/en/>.
+The interface is available in **English and Chinese**: it follows your browser language and can be switched any time in **Settings → Language**. English landing page: <https://lodebar2026.github.io/dolce/en/>.
 
 ![A recognized staff-notation hymn side by side with its source image](docs/screenshot-en.png)
 
-<sub>A four-part hymn (<i>Holy, Holy, Holy</i>, public-domain score from the Open Hymnal Project) right after staff recognition, in <b>Side by side</b>: the source image on the left, the engraved score on the right; selecting a note boxes it on both.</sub>
+<sub>A four-part hymn (<i>Holy, Holy, Holy</i>, public-domain score from the Open Hymnal Project) as it appears right after recognition: the source image on the left, the recognized score in the middle, and the spots worth checking listed on the right; selecting a note boxes it on both.</sub>
 
 ## Features
 
 **Editing**
-- **Source on the left, live score on the right.** The score is re-typeset as you type. Five text formats are
+- **Three sections: Edit, Layout, Export.** The tool row, symbol library and shortcuts adapt to jianpu, staff and guitar
+  scores (digits are scale degrees in jianpu, durations in staff notation, frets in tablature). Light and dark themes
+  follow the system, and it works on phones. You can also start a **new** jianpu, staff or guitar score.
+- **Edit on the score, or open Source** and the score is re-typeset as you type. These text formats are
   supported, each with syntax highlighting and diagnostics:
   - **123**, the project's own jianpu format (see below)
   - **JP-Word `.jpwabc`**
@@ -43,7 +46,7 @@ The interface is available in **English and Chinese**: it follows your browser l
   - **Muse `.jcx`**, the script format of the Muse score editor (an ABC dialect)
 - **Visual editing.** Select, insert and change notes and marks directly on the score: scale degree or note name, step / semitone / octave, accidentals,
   duration, extension dashes, barlines, slurs and ties, fermatas, accents, and line and page breaks. You can use
-  the keyboard, a context menu or a symbol palette, in the jianpu, staff and mixed views alike. Every edit is
+  the keyboard, the tool row, a context menu or a searchable symbol library, in the jianpu, staff and mixed views alike. Every edit is
   written back to the source text and shares one undo history with the code editor. Key bindings follow common
   notation software (↑↓ diatonic step, Alt+↑↓ semitone, Ctrl/⌘+↑↓ octave).
 - **Measure operations.** Insert, append and delete measures, merge or split them, change key, time signature and
@@ -53,7 +56,7 @@ The interface is available in **English and Chinese**: it follows your browser l
   `R` to repeat a selection; jump by measure or to a measure number; transpose the whole piece or a selection.
 - **Selection readout.** Shows the part, measure and beat, pitch name and scale degree, and duration of the
   selected element.
-- **Parts panel (choral scores).** Add, remove, reorder and rename parts, set clefs and transposing instruments,
+- **Parts (left panel, choral scores).** Add, remove, reorder and rename parts, set clefs and transposing instruments,
   set up stringed instruments (tuning, capo, staff / tab / both),
   split a closed score into separate parts (by voice or by chord) or merge them back, copy lyrics between parts,
   hide parts in the staff and mixed views; mute, solo (for part practice) and per-part volume for playback; choose
@@ -73,29 +76,27 @@ The interface is available in **English and Chinese**: it follows your browser l
   123. The result includes notes, durations, lyrics aligned syllable by syllable, and the title, credits and key.
   Four-part scores are split into their voices. Everything runs locally in the browser or desktop app, and
   images are never uploaded.
-- **Edit while reviewing.** Notes can be edited directly on the source-image overlay; changed, deleted and inserted
-  notes are marked in place. Notes and syllables the recognizer is unsure about are **highlighted in yellow**, and
-  you can step through them one by one (`F8` also visits measures with wrong beats, each red box showing the difference).
+- **Straight to the result, next to the original.** Pick an image and the recognized score appears beside it. Compare
+  side by side (left / right or top / bottom, with selection linked both ways) or overlay the result on the image; you
+  can edit and play back in either, and the overlay marks changed, deleted and inserted notes in place.
+- **To-check list.** Measures whose beats don't add up, uncertain notes and syllables, and AI suggestions are listed on
+  the right. Click one to jump there and see the original enlarged, or step through with `F8`. Fixed items disappear on
+  their own; mark the rest as correct. You can save or export without finishing the list.
 - **Fixing recognition, the score-scanner way.** Move dynamics, text, lyric syllables and slur ends with `Alt+←/→`
   or by **dragging them onto another note** (a whole run of offset lyrics is one step); re-read pitches in place after
   correcting a misread **clef or key**; `Shift+G` selects a beamed group to add or remove a beam level; `Alt`+click the
   source image to **add a missed note or barline**; right-click a staff in the staff overlay to **merge or split systems**,
   with your edits put back note by note after the rebuild.
-- **Side by side.** Back in the typeset view, an optional "source snippet" window shows the original line of the
-  selected note, or a **side-by-side** panel shows the whole source page with selection linked both ways; the source
-  pane can be hidden so the image and the score split the screen.
-- **Source pages.** Before or after recognition, reorder, add, remove, rotate (90°) and crop the source images,
-  then recognize the whole piece again. If recognition fails, the start page offers "rotate / crop and retry".
-- **Source-image review.** Recognized symbols are overlaid on the binarized source image at their original
-  positions, so you can check note by note. Clicking a symbol jumps to its source text, and you can play the
-  score back in this view.
+- **Source pages.** If a photo is crooked or the notation type was misjudged, reorder, add, remove, rotate (90°) or crop
+  the images or change the type in the left panel, then recognize again. If recognition fails you stay on the original
+  image with the reason, and can adjust it and retry.
 - **Staff-notation recognition.** Staff PDFs with an intact text layer, as well as scanned or photographed staff
   images and PDFs, are recognized into MusicXML, which opens in the staff and mixed views and can be edited on the
   score. The source is shown as **ABC** by default (grand staves, chords and multiple voices included; anything ABC
   can't hold switches to 123 etc. with a notice), and the format menu above the source switches between ABC, 123, the
   jianpu formats and the MusicXML original at any time without re-recognizing; compare-with-original keeps working in
   every format. Dropped images are routed to jianpu or staff recognition automatically (by looking for five-line staves),
-  or you can choose explicitly. If staves are assigned to the wrong parts, fix the mapping in the parts panel and
+  or you can choose explicitly. If staves are assigned to the wrong parts, fix the mapping in the Parts panel and
   the score is rebuilt without re-recognizing.
 - **AI review (desktop, optional, off by default).** Once you pick an AI agent in Settings (Claude, Gemini or a custom
   ACP command), uncertain spots in staff recognition (clef / key / time at line starts, measures with wrong beats,
@@ -186,7 +187,7 @@ In the lyrics, CJK characters take one note each and need no spaces. Latin words
 (`A-ma-zing`), and `_` holds a syllable over the next note.
 
 - Full specification (in Chinese): [docs/格式/123格式.md](docs/格式/123格式.md)
-- In the app, **Help → 123 format** walks through each construct with live-rendered examples.
+- In the app, **Help → Format reference** walks through each construct with live-rendered examples.
 
 ## Supported formats
 
@@ -200,7 +201,7 @@ In the lyrics, CJK characters take one note each and need no spaces. Latin words
 | MIDI | `.mid` `.midi` | Quantized to notation | — | — | Standard MIDI files (Type 0/1): pick a grid on opening (1/16 and triplets, best fit per beat; or 1/16, 1/32) and take key and meter from the file or set them; one part per track and channel, keeping chords, voices, ties across bar lines and the first tempo, then converted to an editing format as set for opening MusicXML. Tempo changes are flattened; pedal, controllers, pitch bends and percussion are not transcribed; velocities are not kept |
 | Guitar Pro | `.gp3` `.gp4` `.gp5` `.gpx` `.gp` | Converted to notation | — | Save As `.gp5` / `.gp` | GP3 through GP8: one part per track; guitars, basses and the like get tablature (tuning, capo, string and fret per note), keeping voices, tuplets, grace notes, repeats and endings, section markers, chord diagrams, lyrics, tempo and dynamics, and techniques such as hammer-ons and pull-offs, slides, bends, harmonics, dead notes and strums; then converted to an editing format as set for opening MusicXML. Percussion tracks and mixer / sound settings are not transcribed. Saving as GP5 / GP7 writes vocal, piano and other parts as tracks too (piano as two), and lists what Guitar Pro can't hold (slurs, octave lines, headers and footers, singing order…) for confirmation first |
 | Image / PDF | `.png` `.jpg` `.webp` `.pdf` | OMR | — | — | Jianpu images and scanned PDFs; staff PDFs, scanned or photographed staff notation |
-| jianpu-ly | `.jly` | ✅ | ✅ | ✅ (Save; use Export to write `.jly`, Save As does not offer it) | Upstream [jianpu-ly](https://github.com/ssb22/jianpu-ly) text scores: opened and edited as jianpu — notes, durations, octaves, accidentals, marks, lyrics and line breaks can be changed on the score (measures and chord names in the source pane); export hands the file to the upstream preprocessor for LilyPond (`.ly`) |
+| jianpu-ly | `.jly` | ✅ | ✅ | ✅ (Save; use Export to write `.jly`, Save As does not offer it) | Upstream [jianpu-ly](https://github.com/ssb22/jianpu-ly) text scores: opened and edited as jianpu — notes, durations, octaves, accidentals, marks, lyrics and line breaks can be changed on the score (measures and chord names in the source); export hands the file to the upstream preprocessor for LilyPond (`.ly`) |
 | Muse jianpu | `.jcx` | ✅ | ✅ | ✅ | Muse score editor scripts (an ABC dialect): reads files from old and new Muse versions (GBK / BIG5 / UTF-8) and saves GBK files that both can open, so recognition can output Muse jianpu directly (click-to-compare with the source image still works) and the checked score can be handed to Muse. Only jianpu and staff tracks are read |
 | Recognition project | `.dolce` | ✅ | ✅ | ✅ | Source images + recognition result + the score being edited; reopens without recognizing again |
 

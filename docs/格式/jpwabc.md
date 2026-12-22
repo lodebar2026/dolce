@@ -12,7 +12,7 @@
 |---|---|
 | `crates/model/src/formats/jpw/lex.rs` | **唯一形式定义**：`.Voice` 段的词法规则（沿用原 JP-Word 的 ANTLR 文法，见 §4 词法表） |
 | `crates/model/src/formats/jpw/file.rs` | **段落层规范**：哪些段头合法、各段的行语法 |
-| `src/editor/help.ts` 的 `NOTATION` | 面向用户的记谱法说明（帮助「JPWABC 记谱」页） |
+| `src/help/fmtjpw.ts` | 面向用户的记谱法说明（帮助「格式参考」） |
 | `crates/model/src/formats/jpw/write.rs` / `read.rs` | **事实上的可用子集**：写出端只产生哪些记号、读入端只处理哪些 |
 
 - 文件头签名：`// ************** JPW-ABC File Ver 1.0 (for JP-Word v5.50m) **************`

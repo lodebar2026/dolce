@@ -28,7 +28,7 @@
 | `crates/model/src/formats/targets.rs`、`capability.rs` | 输出格式表里的 `gp5` / `gp`（二进制，`write` 出字节）；能力表 `GP_GONE` 列 GP 装不下的特性 |
 | `crates/wasm/src/textformats.rs` | wasm `gpImport` / `gpExport`（dolce-wasm 的 `gp` 特性，缺省开；为什么不单出一份 wasm 见 `scripts/build-wasm.mjs` 注释） |
 | `src/editor/gp-import.ts` | 编辑器门面与打开流程 `openGp`：`gpImport` → `toxml` → `importBytes`；写出门面 `scoreDocToGp` |
-| `src/editor/filesession.ts` | `saveAsGp`：列丢失清单、确认、写文件，写时略去的报在状态栏；另存为对话框里的两项在 `export.ts::saveAsItems` |
+| `src/editor/filesession.ts` | `saveAsGp`：列丢失清单、确认、写文件，写时略去的报在状态栏；「导出」里的两项在 `export.ts::saveAsItems` |
 | `src/common/filetypes.ts` | `GP_EXT`，与 MIDI 一起归 `isConvertedFile`；打开对话框、拖入走 `App.openConverted` |
 | `crates/cli/src/convert.rs` | 命令行 `InFormat::Gp`（`.gp` `.gpx` `.gp5` `.gp4` `.gp3`，`--from=gp`）；输出 `-f gp5|gp` 或按 `-o` 扩展名，必须落盘 |
 

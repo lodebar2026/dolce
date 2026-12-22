@@ -1,7 +1,7 @@
     <title>Dolce — Free Jianpu, Staff Notation &amp; Guitar Tab Editor · Image-to-Score Recognition · Guitar Pro · Playback &amp; Export</title>
     <meta
       name="description"
-      content="Free, open-source editor for jianpu (Chinese numbered musical notation), staff notation and guitar tablature. Type on the left and see the score update live, or edit notes, lyrics and chords right on the score, transpose, and manage choir parts. Turn photos, screenshots and PDFs — even four-part scores — into editable jianpu or staff notation on your own device (nothing is uploaded), then proofread side by side with the original. Write guitar tab as staff + TAB, TAB only or jianpu + TAB with chord diagrams, and open or save Guitar Pro files. Supports 123, JP-Word (.jpwabc), Fanqie and Shigeben text jianpu, ABC, MusicXML and Guitar Pro; switch between jianpu and staff notation, play it back with loop and metronome, and export PPTX, PDF, PNG, MIDI and MusicXML. Runs in the browser, with Windows and macOS desktop apps, in English and Chinese."
+      content="Free, open-source editor for jianpu (Chinese numbered musical notation), staff notation and guitar tablature. Edit notes, lyrics and chords right on the score, or type the source and see it update live, transpose, and manage choir parts. Turn photos, screenshots and PDFs — even four-part scores — into editable jianpu or staff notation on your own device (nothing is uploaded), then proofread side by side with the original. Write guitar tab as staff + TAB, TAB only or jianpu + TAB with chord diagrams, and open or save Guitar Pro files. Supports 123, JP-Word (.jpwabc), Fanqie and Shigeben text jianpu, ABC, MusicXML and Guitar Pro; switch between jianpu and staff notation, play it back with loop and metronome, and export PPTX, PDF, PNG, MIDI and MusicXML. Runs in the browser, with Windows and macOS desktop apps, in English and Chinese."
     />
     <meta
       name="keywords"
@@ -57,14 +57,14 @@
           "screenshot": "https://lodebar2026.github.io/dolce/og-image.png",
           "description": "Free, open-source editor for jianpu (Chinese numbered musical notation), staff notation and guitar tablature: live typesetting as you type and direct editing on the score (lyrics, chords, dynamics, transposition, measure operations, a parts panel for choir scores); on-device recognition of jianpu and staff-notation photos, screenshots and PDFs, proofread over or beside the original image and saved as recognition projects; guitar tab (staff + TAB, TAB only, jianpu + TAB, chord diagrams, tuning and capo) and recognition of staff + TAB guitar scores; 123, JP-Word (.jpwabc), Fanqie and Shigeben text jianpu, ABC, MusicXML and Guitar Pro (GP3–GP8) with conversion between them; jianpu, staff and mixed views; playback; export to PPTX, PDF, PNG, MIDI and MusicXML. Runs in the browser and on Windows / macOS, with English and Chinese interfaces.",
           "featureList": [
-            "Live layout: type on the left, see the score on the right; click the score to jump to the code",
+            "Edit on the score or type the source, re-typeset live; click a note to find it in the source",
             "Visual editing: change degrees, octaves, accidentals, durations, slurs and line breaks right on the score, via shortcuts (matching common notation software), a context menu or a symbol palette",
             "Entry and editing: lyrics syllable by syllable, chord names, text and dynamics, tuplets; copy, paste and repeat; transpose the whole piece or a selection; jump to a measure",
             "Measure operations: insert, append and delete measures; change key, time signature and tempo; barline styles, endings and jump marks",
             "Parts panel for choir scores: add, reorder, rename, clefs, transposing instruments, split or merge closed scores, copy lyrics, hide parts; mute, solo and per-part volume",
             "Image recognition: turn photos, screenshots and PDFs into editable jianpu on your device (nothing is uploaded), with lyrics aligned syllable by syllable and four-part scores split into voices",
             "Compare view: proofread the result overlaid on the original image, with doubtful notes and syllables highlighted; click to jump to the code, edit in place and play it back",
-            "Side by side: the whole source page next to the typeset score with linked selection; the source pane can be hidden",
+            "Compare with the original side by side or overlaid, with linked selection, and a to-check list of uncertain spots",
             "Source pages: reorder, add, remove, rotate and crop the source images, then recognize again",
             "Recognition projects (.dolce) keep the source images, result and edited score together; drafts are autosaved and can be restored",
             "Staff recognition: staff PDFs with a text layer and scanned or photographed staff notation become MusicXML in the Staff / Mixed views; the staff-to-part mapping can be fixed without re-recognizing",
@@ -77,7 +77,7 @@
             "Beat check: measures that don't match the time signature are highlighted",
             "Playback with pause, seeking, click-a-note-to-play, speed control, loop and metronome, in jianpu and staff views",
             "Export to vector PPTX, PDF, PNG, MIDI and MusicXML",
-            "Re-break lines by phrase, paper and header font settings, songbook style sheets, Simplified/Traditional Chinese conversion",
+            "Re-break lines by phrase, paper and header font settings, a separate setup for each layout, Simplified/Traditional Chinese conversion",
             "English and Chinese interface; browser version plus Windows / macOS desktop apps"
           ],
           "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -92,7 +92,7 @@
               "name": "What is Dolce?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Dolce (悦谱) is a free, open-source editor and typesetter for jianpu — the numbered musical notation widely used in China — staff notation and guitar tablature. You type the score on the left and see it typeset live on the right, or click the score to edit notes directly. It can recognize jianpu images into editable scores, switch between jianpu, staff and mixed views, play the music back, and export PPTX, PDF, PNG, MIDI and MusicXML. It runs in the browser and as a Windows / macOS desktop app, in English or Chinese."
+                "text": "Dolce (悦谱) is a free, open-source editor and typesetter for jianpu — the numbered musical notation widely used in China — staff notation and guitar tablature. You click the score to edit notes directly, or open the source and see it typeset live as you type. It can recognize jianpu images into editable scores, switch between jianpu, staff and mixed views, play the music back, and export PPTX, PDF, PNG, MIDI and MusicXML. It runs in the browser and as a Windows / macOS desktop app, in English or Chinese."
               }
             },
             {
@@ -108,7 +108,7 @@
               "name": "Can I turn a photo or screenshot of jianpu into an editable score?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. Click “Recognize image” on the start page or drag an image or PDF onto the window. Notes, lyrics, title, key and time signature are recognized into an editable score in seconds to a few dozen seconds. Recognition runs entirely on your device, so nothing is uploaded. You can proofread the result overlaid on the original image (doubtful spots are highlighted in yellow, measures with wrong beat counts are circled) or beside it in the side-by-side view, and rotate, crop or reorder the source images and recognize again. Staff notation (PDFs, scans and photos) is recognized into MusicXML."
+                "text": "Yes. Click “Recognize image” on the start page or drag an image or PDF onto the window. Notes, lyrics, title, key and time signature are recognized into an editable score in seconds to a few dozen seconds. Recognition runs entirely on your device, so nothing is uploaded. The result opens next to the original image: compare side by side or overlaid, edit right there, and go through the to-check list of doubtful notes, syllables and measures with wrong beat counts. You can also rotate, crop or reorder the source images and recognize again. Staff notation (PDFs, scans and photos) is recognized into MusicXML."
               }
             },
             {
@@ -156,7 +156,7 @@
               "name": "How do I transpose a jianpu score?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Use Transpose on the score. Transposing the whole piece changes the key while jianpu digits stay the same (jianpu uses movable do); ABC and MusicXML notes move with it. You can also move just the selected notes up or down by semitones. It can be undone."
+                "text": "Open the ⋯ menu and choose “Transpose or rewrite”. Transposing the whole piece changes the key while jianpu digits stay the same (jianpu uses movable do); ABC and MusicXML notes move with it. You can also move just the selected notes up or down by semitones. It can be undone."
               }
             },
             {

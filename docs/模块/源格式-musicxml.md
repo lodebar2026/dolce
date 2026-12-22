@@ -5,7 +5,7 @@
 MusicXML 是五线谱主格式，双向：
 
 - **导入**：`.xml` / `.musicxml` 读成 `ScoreDoc`，简谱档、五线谱 / 混排、成书共用。简谱档与成书先经 `jianpuproject::project_for_jianpu` 投成简谱形状，再由 `view::slots::doc_view` 直出（不经 123 文本）。
-- **导出**：只有一份写出端 `toxml`。工具栏「导出 → MusicXML」、`.musicxml` 改动后存回、识别核对文本存到 XML 路径都走它。目标是把简谱来源交给 MuseScore、Finale、Sibelius 这类软件时**尽可能不丢信息**。
+- **导出**：只有一份写出端 `toxml`。「导出」里的 MusicXML、`.musicxml` 改动后存回、识别核对文本存到 XML 路径都走它。目标是把简谱来源交给 MuseScore、Finale、Sibelius 这类软件时**尽可能不丢信息**。
 
 `.abc` 原生解析，不经 MusicXML（见 [源格式-abc家族](源格式-abc家族.md)）。简谱识别直出 `ScoreDoc`、写成 `.123`，也不经 MusicXML。
 
