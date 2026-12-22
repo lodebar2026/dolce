@@ -1,18 +1,12 @@
-// 可视化编辑的**右键菜单**与**记号面板**：给不熟悉快捷键的人用。
+// 可视化编辑的**右键菜单**，以及工具行、符号库按钮上写什么（按钮本身见 `ui/shell/ActionButton.tsx`）。
 //
-// 两者都从动作表（`keys.ts::VISUAL_ACTIONS`）生成——动作名、快捷键提示、在哪种模式下可用都取自那一份，
+// 都从动作表（`keys.ts::VISUAL_ACTIONS`）生成——动作名、快捷键提示、在哪种模式下可用都取自那一份，
 // 点了调的是控制器同一个 `run`，不另写一套逻辑。
 
-import { groupLabel, DUR_KEYS, type KeySet, keyTextFor, keyTextOf, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
+import { DUR_KEYS, type KeySet, keyTextOf, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
 import { t } from "../../i18n";
 import { popMenu, type PopItem } from "../popmenu";
 import { inMode, menuPlan, type MenuTarget } from "./menuplan";
-
-/** 面板里不列的：移动、轮换这类纯键盘操作，和面板自己的开关 */
-const KEYBOARD_ONLY = new Set(["nav.prev", "nav.next", "nav.extendPrev", "nav.extendNext", "nav.home", "nav.end", "mark.next", "mark.prev",
-  "nav.measPrev", "nav.measNext", "nav.extendMeasPrev", "nav.extendMeasNext",
-  // 输品位要先进六线谱输入、按数字键（面板上点不出要输的那个数）
-  "tab.fret", "tab.noteUp", "tab.noteDown", "play.toggle"]);
 
 /** 时值按钮画的音符：64 分到全音符 */
 const DUR_FACE: Record<string, string> = {
@@ -40,24 +34,9 @@ export interface MenuRunner {
   refocus(): void;
 }
 
-/** 提示：名称（键）：说明；没有键就不写括号 */
-const tip = (name: string, key: string, help: string): string => `${name}${key ? `（${key}）` : ""}：${help}`;
-const listed = (): VisualAction[] => VISUAL_ACTIONS.filter((a) => !KEYBOARD_ONLY.has(a.id));
 const usable = (a: VisualAction, mode: VisualMode): boolean => inMode(a.modes, mode);
 
-function button(label: string, title: string, onPick: () => void, cls = ""): HTMLButtonElement {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = cls;
-  b.textContent = label;
-  b.title = title;
-  // 按下时不抢谱面的焦点
-  b.addEventListener("mousedown", (e) => e.preventDefault());
-  b.addEventListener("click", onPick);
-  return b;
-}
-
-// ───────────────────────── 记号面板 ─────────────────────────
+// ───────────────────────── 按钮上的短名 ─────────────────────────
 
 /** 面板上每个按钮显示什么：尽量用谱面上看得到的那个符号（缺省用动作名）。完整名称与快捷键在按钮的提示里。
  *  八度点、减时线、附点用组合字符叠在「1」上，与谱面上的样子一致。 */
@@ -120,50 +99,6 @@ export const STAFF_SHORT: Record<string, string> = {
   "sus.add": "\u2669+", // ♩+ 多一拍
   "oct.up": "8\u2191", "oct.down": "8\u2193",
 };
-
-/** 把面板建进 `root`；返回刷新函数（模式一变，按钮可用与否跟着变）。 */
-export function buildPalette(root: HTMLElement, r: MenuRunner): () => void {
-  root.replaceChildren();
-  const entries: { a: VisualAction; el: HTMLButtonElement }[] = [];
-  const groups = new Map<string, HTMLElement>();
-  for (const a of listed()) {
-    let g = groups.get(a.group);
-    if (!g) {
-      g = document.createElement("div");
-      g.className = "visual-palette-group";
-      g.dataset.group = a.group;
-      g.dataset.label = groupLabel(a.group);
-      groups.set(a.group, g);
-      root.appendChild(g);
-    }
-    const row = ROWS[a.id];
-    if (row) {
-      for (const d of row.keys) {
-        const el = button(row.label(d), tip(row.title(d), keyTextFor(a, r.keySet, d), a.help), () => {
-          r.run(a, d);
-          r.refocus();
-        }, "visual-palette-digit");
-        g.appendChild(el);
-        entries.push({ a, el });
-      }
-      continue;
-    }
-    const el = button(SHORT[a.id] ?? a.label, tip(a.label, keyTextOf(a, r.keySet), a.help), () => {
-      r.run(a);
-      r.refocus();
-    });
-    g.appendChild(el);
-    entries.push({ a, el });
-  }
-  return () => {
-    const staff = r.surface === "staff";
-    for (const { a, el } of entries) {
-      el.disabled = !usable(a, r.mode) || r.available?.(a) === false;
-      const alt = STAFF_SHORT[a.id];
-      if (alt && !ROWS[a.id]) el.textContent = staff ? alt : SHORT[a.id] ?? a.label;
-    }
-  };
-}
 
 // ───────────────────────── 右键菜单 ─────────────────────────
 

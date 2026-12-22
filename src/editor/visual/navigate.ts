@@ -188,6 +188,18 @@ export class Navigator {
     return true;
   }
 
+  /** 跳到第 `si` 首第一声部的第 `mi` 个小节（都从 0 数，弱起也算一个） */
+  gotoMeasureAt(si: number, mi: number): boolean {
+    if (!this.ctl.host.syncFresh()) void this.ctl.host.reloadNow();
+    const m = this.ctl.host.syncDoc()?.songs[si]?.parts[0]?.measures[mi];
+    const ids = new Set(m?.elements.map((e) => e.id));
+    const hit = this.navigable().find((e) => e.kind === "note" && ids.has(e.id));
+    if (!hit) return false;
+    const span = this.ctl.noteSel(hit);
+    this.ctl.select(span.from, span.to);
+    return true;
+  }
+
   /** 跳到第 `n` 小节（按模型的小节数，从 1 数；多声部时在选区所在声部里数）。 */
   gotoMeasure(n: number): boolean {
     const doc = this.ctl.host.syncDoc();

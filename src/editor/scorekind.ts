@@ -4,6 +4,7 @@
 import type { ScoreDoc } from "../model/doc";
 import type { DocFormatId } from "./formats";
 import type { ViewMode } from "./app";
+import type { SymbolGroup } from "./visual/symbols";
 
 export type ScoreKind = "jianpu" | "staff" | "guitar";
 
@@ -14,6 +15,8 @@ export interface KindConfig {
   readonly views: readonly ViewMode[];
   /** 工具行：动作 id（`visual/keys.ts`），`id:键` 是带键的那种（唱名 5、音名 C），`|` 隔开一组。做不了的不显示 */
   readonly tools: readonly string[];
+  /** 符号库里排在最前、先展开的几组；其余的跟在后面、收着 */
+  readonly symbols: readonly SymbolGroup[];
 }
 
 const words = (s: string): readonly string[] => s.trim().split(/\s+/);
@@ -22,13 +25,13 @@ const LINES = "| slur.toggle tie.toggle tuplet.toggle";
 const TEXT = "| lyric.entry chord.entry";
 
 export const KIND_CONFIG: Readonly<Record<ScoreKind, KindConfig>> = {
-  jianpu: { defaultView: "original", views: ["original", "expanded", "staff", "mixed"],
+  jianpu: { defaultView: "original", views: ["original", "expanded", "staff", "mixed"], symbols: ["bars", "marks", "text"],
     tools: words(`note.digit:1 note.digit:2 note.digit:3 note.digit:4 note.digit:5 note.digit:6 note.digit:7 note.digit:0
       | oct.up oct.down | dur.halve dur.double dur.dot sus.add | acc.sharp acc.flat acc.natural ${LINES} ${TEXT}`) },
-  staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"],
+  staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"], symbols: ["text", "marks", "meas"],
     tools: words(`${DURATIONS} | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
       | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 ${TEXT}`) },
-  guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"],
+  guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"], symbols: ["tab", "text", "bars"],
     tools: words(`tab.focus tab.stringUp tab.stringDown | ${DURATIONS} ${LINES}
       | tech.legato tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },
 };

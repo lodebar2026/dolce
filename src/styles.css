@@ -189,28 +189,6 @@ button:focus-visible, select:focus-visible {
 .cm-vis-break { color: rgb(var(--ink-mark)); background: rgb(var(--ink-mark) / 0.12); border-radius: 2px; }
 .vis-inline { position: fixed; z-index: 40; padding: 0 4px; border: 1px solid rgb(var(--ink-select)); border-radius: 3px; background: var(--surface); color: var(--text); outline: none; box-shadow: var(--shadow-2); }
 .visual-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
-.modal-box.parts-box { width: auto; min-width: min(520px, calc(100vw - 32px)); max-width: min(1100px, calc(100vw - 32px)); }
-.parts-body { overflow: auto; max-height: calc(100vh - 180px); }
-.parts-table { border-collapse: collapse; font-size: 13px; }
-.parts-table th { font-weight: 600; text-align: left; padding: 4px 6px; opacity: 0.75; white-space: nowrap; }
-.parts-table td { padding: 3px 6px; vertical-align: middle; }
-.parts-idx { opacity: 0.6; }
-.parts-input { width: 9em; }
-.parts-abbr { width: 4em; }
-.parts-pitch { width: 3.2em; }
-.parts-capo { width: 3.5em; }
-.parts-strings td { padding-top: 0; }
-.parts-vol { width: 80px; }
-.parts-ops { white-space: nowrap; }
-.parts-btn { font-size: 12px; padding: 2px 6px; margin-right: 2px; }
-.parts-btn:disabled { opacity: 0.35; }
-.parts-select { font-size: 13px; }
-.parts-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
-.parts-sep { width: 12px; }
-.parts-label { opacity: 0.75; font-size: 13px; }
-.parts-assign { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
-.parts-assign-title { font-weight: 600; margin-bottom: 6px; }
-.parts-note { opacity: 0.75; font-size: 13px; margin: 0 0 8px; }
 .vis-marquee { position: fixed; z-index: 30; pointer-events: none; border: 1px dashed rgb(var(--ink-select)); background: rgb(var(--ink-select) / 0.08); }
 .vis-overlay .vis-beat { fill: rgb(var(--ink-error) / 0.12); stroke: rgb(var(--ink-error) / 0.55); stroke-dasharray: 3 2; pointer-events: all; }
 .omr-beat .omr-beat-tag { fill: rgb(var(--ink-error)); stroke: none; font-weight: 600; pointer-events: none; }
@@ -397,16 +375,6 @@ button:focus-visible, select:focus-visible {
 
 .settings-form { display: flex; flex-direction: column; gap: 12px; }
 /* 按歌词生成演唱顺序（dialogs.ts::showSingDialog）：比设置框宽些，歌词框、预览都随框宽 */
-.modal-box.sing-box { width: min(640px, calc(100vw - 32px)); }
-.sing-form { gap: 8px; }
-.sing-form > * { min-width: 0; }
-.sing-hint { font-size: 12px; line-height: 1.6; }
-.sing-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
-.sing-form > button { align-self: flex-start; }
-.sing-result { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.sing-result pre { margin: 0; padding: 6px 8px; background: var(--surface-sunken); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sing-result ul { margin: 0; padding-left: 18px; max-height: 9em; overflow: auto; }
-.sing-error { color: var(--danger); }
 .settings-pane[hidden] { display: none; }
 /* 各页高度不一，固定一个下限，切页时确定/取消按钮不跳 */
 .settings-pane { min-height: 280px; }

@@ -4,7 +4,6 @@
 // ABC 的音名是绝对的，按新调号把每个音重写一遍（解析出的唱名不变、换个调号写回去就是移过去的音名）。
 // 选区：音移几个半音、调号不动（`ops.ts::shiftSemitones`）。MusicXML 两样都在模型上改（`model/edit.ts`）。
 
-import { labeled, showFormDialog } from "../dialogs";
 import { type MsgKey, t as tr } from "../../i18n";
 import { transposeFifths } from "../../model/edit";
 import { type EditCtx, type EditOutcome, noteCtx, rewriteToken } from "./ops";
@@ -94,43 +93,9 @@ export function transposeText(ctx: EditCtx, n: number): EditOutcome {
 
 const INTERVALS = ["", "m2", "M2", "m3", "M3", "P4", "A4", "P5", "m6", "M6", "m7", "M7", "P8"] as const;
 
-/**
- * 移调对话框。`fifths` 是现在的主调号（标出移过去是几调）；`hasSelection` 时可选「只移选中的音」。
- * 确定后回调 `run(全曲?, 半音数)`。
- */
-export function showTransposeDialog(fifths: number, hasSelection: boolean, run: (whole: boolean, n: number) => void): void {
-  const body = document.createElement("div");
-  body.className = "settings-form";
-  const scope = document.createElement("select");
-  for (const [v, label] of [["all", tr("tp.all")], ["sel", tr("tp.sel")]] as const) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = label;
-    if (v === "sel") o.disabled = !hasSelection;
-    scope.append(o);
-  }
-  if (hasSelection) scope.value = "sel";
-  const by = document.createElement("select");
-  const fill = (): void => {
-    const keep = by.value;
-    by.replaceChildren();
-    for (const dir of [1, -1]) {
-      for (let k = 1; k <= 12; k++) {
-        const n = dir * k;
-        const o = document.createElement("option");
-        o.value = String(n);
-        const to = scope.value === "all" && k < 12 ? `　→ 1=${tonicName(transposeFifths(fifths, n))}` : "";
-        o.textContent = tr("tp.option", { dir: tr(dir > 0 ? "tp.up" : "tp.down"), iv: tr(`tp.iv.${INTERVALS[k]!}` as MsgKey), k, to });
-        by.append(o);
-      }
-    }
-    by.value = keep || "2";
-  };
-  fill();
-  scope.addEventListener("change", fill);
-  const hint = document.createElement("div");
-  hint.style.cssText = "margin-top:8px;opacity:0.75;font-size:12px;line-height:1.6";
-  hint.textContent = tr("tp.hint", { key: tonicName(fifths) });
-  body.append(labeled(tr("tp.scope"), scope), labeled(tr("tp.by"), by), hint);
-  showFormDialog(tr("tp.title"), body, () => run(scope.value === "all", Number(by.value)));
+/** `n` 个半音（±1–12）怎么称呼：「往上 大二度（2 个半音）」；给了现在的主调号就再写出移过去是几调。 */
+export function intervalText(n: number, fifths?: number): string {
+  const k = Math.abs(n);
+  const to = fifths !== undefined && k < 12 ? `　→ 1=${tonicName(transposeFifths(fifths, n))}` : "";
+  return tr("tp.option", { dir: tr(n > 0 ? "tp.up" : "tp.down"), iv: tr(`tp.iv.${INTERVALS[k]!}` as MsgKey), k, to });
 }

@@ -6,15 +6,10 @@
 // - MusicXML 没有代码区：改模型后整份重写（`convertScoreDoc` + `App.editScoreDoc`）。
 // - 文本格式**只改原文里文字所在的位置**（`convertSourceText`）：有源区间的按区间，没有的按原字符串在原文里认领；
 //   改完重新解析，逐片与期望对照，对不上的那处撤回——注释、空白、代码、中文键名（123 的 `标题：`）一字不动。
-import type { HanConv, HanDirection } from "../common/hanconv";
+import type { HanConv } from "../common/hanconv";
 import type { ScoreDoc } from "./doc";
 import { dolce } from "../common/dolce";
 import { adopt, call, docJson, replaceDoc } from "./rustdoc";
-
-/** 所有文字拼起来过一遍繁→简词表：被改动说明含繁体字形 → 转简；否则（纯简体或无中文）→ 转繁。 */
-export function detectHanDirection(doc: ScoreDoc, t2s: HanConv): HanDirection {
-  return JSON.parse(call(() => dolce().modelHanDirection(docJson(doc).json, t2s))) as HanDirection;
-}
 
 /** 就地转换模型里的文字（没有代码区的 MusicXML 用，转完整份重写）。返回改动的片数。 */
 export function convertScoreDoc(doc: ScoreDoc, conv: HanConv): number {

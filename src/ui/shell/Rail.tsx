@@ -1,11 +1,10 @@
 // 左栏：一列图标，点开一项、再点收起；一次只开一项。
-import { useEffect, useRef } from "preact/hooks";
-import { effect } from "@preact/signals";
 import { CodeXml, Images, Shapes, UsersRound, type LucideIcon } from "lucide-preact";
 import type { App } from "../../editor/app";
-import { buildPalette } from "../../editor/visual/menu";
-import { t, lang } from "../lang";
-import { Panel } from "../kit/controls";
+import { t } from "../lang";
+import { PartsPanel } from "../panels/PartsPanel";
+import { SingPanel } from "../panels/SingPanel";
+import { SymbolsPanel } from "../panels/SymbolsPanel";
 import { showSource } from "./source";
 
 export function Rail({ app }: { app: App }) {
@@ -22,7 +21,7 @@ export function Rail({ app }: { app: App }) {
   return (
     <>
       {item("btn-palette", Shapes, t("ui.symbols"), t("ui.symbols.title"), panel === "symbols", () => task.togglePanel("symbols"))}
-      {item("btn-parts", UsersRound, t("ui.parts"), t("toolbar.parts.title"), false, () => app.showParts())}
+      {item("btn-parts", UsersRound, t("ui.parts"), t("toolbar.parts.title"), panel === "parts", () => task.togglePanel("parts"))}
       {item("btn-code", CodeXml, t("ui.source"), t("pane.code"), app.codeVisible(), () => {
         if (app.codeVisible()) task.setPanel("none");
         else void showSource(app);
@@ -33,23 +32,14 @@ export function Rail({ app }: { app: App }) {
   );
 }
 
-/** 符号库。按钮由 `buildPalette` 建（与右键菜单同一张动作表），这里只给壳与刷新时机 */
-export function SymbolPanel({ app }: { app: App }) {
-  const box = useRef<HTMLDivElement>(null);
-  const l = lang.value;
-  useEffect(() => {
-    const refresh = buildPalette(box.current!, app.visual.runner);
-    return effect(() => {
-      void app.visual.tick.value;
-      void app.revision.value;
-      refresh();
-    });
-  }, [l]);
-  return (
-    <Panel title={t("ui.symbols.title")} onClose={() => app.task.setPanel("none")}>
-      <div id="visual-palette" class="visual-palette" ref={box} />
-    </Panel>
-  );
+/** 左栏正文：开着哪一项就是哪一项 */
+export function SidePanelHost({ app }: { app: App }) {
+  switch (app.task.panel.value) {
+    case "symbols": return <SymbolsPanel app={app} />;
+    case "parts": return <PartsPanel app={app} />;
+    case "sing": return <SingPanel app={app} />;
+    default: return null;
+  }
 }
 
 /** 源码栏的标题：格式下拉（没有可切的只写格式名）、转换丢了什么 */

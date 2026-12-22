@@ -78,6 +78,21 @@ export class PartSession {
     if (this.app.mode === "mixed") void this.app._renderMixedPages();
   }
 
+  /** 记下按声部的会话设置；调用返回的函数就还原（撤销增删声部时用） */
+  sessionSnapshot(): () => void {
+    const { playback } = this.app;
+    const hidden = [...this.hiddenParts], { melodyPart, lyricPart } = this, mix = playback.mixSnapshot();
+    return () => {
+      this.hiddenParts.clear();
+      for (const i of hidden) this.hiddenParts.add(i);
+      this.melodyPart = melodyPart;
+      this.lyricPart = lyricPart;
+      mix();
+      void this.app.reloadNow();
+      if (this.app.mode === "mixed") void this.app._renderMixedPages();
+    };
+  }
+
   setPartVisible(i: number, on: boolean): void {
     if (on) this.hiddenParts.delete(i);
     else this.hiddenParts.add(i);

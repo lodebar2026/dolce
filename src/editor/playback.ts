@@ -201,6 +201,16 @@ export class PlaybackController {
     this.solo = null;
   }
 
+  mixSnapshot(): () => void {
+    const muted = [...this.partMuted], vol = [...this.partVolumes], solo = this.solo;
+    return () => {
+      this.partMuted.splice(0, Infinity, ...muted);
+      this.partVolumes.splice(0, Infinity, ...vol);
+      this.solo = solo;
+      this.remix();
+    };
+  }
+
   /** 声部增删、排序了：静音、独奏、音量跟着声部走（`map` 旧序号 → 新序号，删掉的为 -1）。 */
   remapParts(map: (i: number) => number): void {
     const vol = [...this.partVolumes];

@@ -1,0 +1,37 @@
+/* 左栏各面板（声部、演唱顺序、移调）。通用控件在 kit.css。 */
+.p-parts { margin: 0 0 var(--sp-2); padding: 0; list-style: none; }
+.p-part { border-bottom: 1px solid var(--border); }
+.p-part-head { display: flex; align-items: center; gap: 2px; min-height: var(--h-large); }
+.p-part-name { flex: 1 1 0; min-width: 0; font-weight: var(--fw-medium); }
+.p-part-head .p-part-name.k-input { border-color: transparent; background: none; padding: 0 var(--sp-1); margin-left: calc(-1 * var(--sp-1)); }
+.p-part-head .p-part-name.k-input:is(:hover, :focus) { border-color: var(--border-strong); background: var(--surface); }
+.p-more svg { transition: transform 120ms; }
+.p-part.open .p-more svg { transform: rotate(180deg); }
+.p-part-body { padding-bottom: var(--sp-3); }
+.p-part-ops { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-2); }
+.p-volume { width: 100%; min-width: 0; accent-color: var(--accent); }
+.p-tuning { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); }
+.p-tuning .k-input { width: 100%; min-width: 0; padding: 0 var(--sp-1); text-align: center; }
+.p-assign fieldset { margin: 0 0 var(--sp-2); padding: 0; border: 0; }
+.p-assign legend { padding: 0; font-size: var(--fs-small); font-weight: var(--fw-medium); }
+
+.p-search { width: 100%; margin-bottom: var(--sp-2); }
+.p-symbols { display: flex; flex-wrap: wrap; gap: 2px; }
+.p-symbol { min-width: var(--h-control); height: var(--h-small); padding: 0 6px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--fs-title); line-height: 1; cursor: pointer; }
+.p-symbol[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.p-hit { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--h-control); padding: 0 var(--sp-2); border: 0; border-radius: var(--radius); background: none; color: var(--text); font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.p-hit b { flex: 0 0 44px; overflow: hidden; font-size: var(--fs-title); font-weight: var(--fw-normal); text-align: center; white-space: nowrap; }
+.p-hit span { flex: 1; min-width: 0; }
+.p-hit kbd { color: var(--text-muted); font: inherit; font-size: var(--fs-small); }
+:is(.p-symbol, .p-hit):hover:not(:disabled) { background: var(--surface-hover); }
+:is(.p-symbol, .p-hit):disabled { color: var(--text-disabled); cursor: default; }
+
+.p-sing textarea { width: 100%; box-sizing: border-box; }
+.p-sing-pass { display: flex; flex-wrap: wrap; gap: var(--sp-1) 0; margin: 0 0 var(--sp-2); padding: 0; list-style: none; font-size: var(--fs-body); }
+.p-sing-pass li:not(:last-child)::after { content: "→"; margin: 0 var(--sp-1); color: var(--text-muted); }
+.p-sing-notes { margin: 0 0 var(--sp-3); padding: 0; list-style: none; }
+.p-sing-notes button { width: 100%; padding: var(--sp-1) var(--sp-2); border: 0; border-left: 2px solid var(--warn); background: none; color: var(--text); font-size: var(--fs-body); line-height: 1.5; text-align: left; cursor: pointer; }
+.p-sing-notes button:hover { background: var(--surface-hover); }
+.p-sing-notes small { display: block; color: var(--text-muted); font-size: var(--fs-small); }
+.p-sing-actions { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-3) 0; }
+#pitch-dialog .k-seg { margin-bottom: var(--sp-3); }

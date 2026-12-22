@@ -27,14 +27,15 @@ import { halvingsOfKey, keyHit, type KeySet, VISUAL_ACTIONS, type VisualAction, 
 import { type Clip, clipFor } from "./clipboard";
 import { showConfirmDialog } from "../dialogs";
 import { moveAttachedText, moveSlurText, shiftLyricText } from "./moves";
-import { showTransposeDialog, transposeText } from "./transpose";
+import { transposeText } from "./transpose";
 import { selectionInfo } from "./selinfo";
 import { inlineEditing, openInlineEditor } from "./inline";
 import { measureEdit } from "./measureops";
 import { runModelAction, transposeModel, type ModelActionCtx } from "./modelops";
 import { clearOverlay, hitThroughOverlay } from "./overlay";
 import { t as tr } from "../../i18n";
-import { FIXED_C_PRESET_ID, loadTranscriptionSettings, runTranscription, type TranscriptionPreset } from "../transcription";
+import type { TranscriptionOptions } from "../../model/transcribe";
+import { FIXED_C_PRESET_ID, loadTranscriptionSettings, runTranscription, type TranscriptionPreset, type TranscriptionSettings } from "../transcription";
 import type { DocFormatId } from "../formats";
 import { diffRegion } from "../../common/lines";
 import { CaretGeom } from "./caretgeom";
@@ -133,6 +134,15 @@ const STAFF_BRIDGED = new Set(["meas.append", "meas.insert", "meas.delete", "mea
 
 /** 数字键固定成哪一种；`auto` = 按谱种类 */
 export type DigitKeys = "auto" | "jianpu" | "staff";
+
+/** 要开「移调与转记」表单时的情形 */
+export interface PitchRequest {
+  tab: "transpose" | "transcribe";
+  /** 现在的主调号（写出移过去是几调） */
+  fifths: number;
+  /** 选中了音：可以只移选中的 */
+  hasSelection: boolean;
+}
 
 export class VisualEditController {
   /** 鼠标与触摸：点选、框选、拖动（pointer.ts） */
@@ -624,8 +634,8 @@ export class VisualEditController {
       case "edit.cut": return this.clips.cut();
       case "edit.paste": return this.clips.paste(clipFor(null), null);
       case "edit.repeat": return this.clips.repeat();
-      case "edit.transpose": return this.transpose();
-      case "edit.transcribe": return runTranscription(this.host, this, () => this.editCtx(true));
+      case "edit.transpose": return this.openPitch("transpose");
+      case "edit.transcribe": return this.openPitch("transcribe");
       case "lyric.entry": return this.entry.startLyrics();
       case "chord.entry": return this.entry.startChords();
       case "text.entry": return this.entry.startAttached("annotation");
@@ -722,26 +732,43 @@ export class VisualEditController {
     return [...new Set(this.selectedEntries().filter((e) => e.kind === "note").map((e) => e.id))];
   }
 
-  /** 移调对话框：全曲换调或选中的音移几个半音（`transpose.ts`）。 */
-  private transpose(): boolean {
-    const doc = this.host.syncDoc();
-    const song = doc?.songs[0];
-    const fifths = song?.key?.fifths ?? song?.parts[0]?.measures[0]?.attrs?.key?.fifths ?? 0;
-    const sel = this.host.view.state.selection.main;
-    const hasSel = !sel.empty && this.selectedEntries().some((e) => e.kind === "note");
-    showTransposeDialog(fifths, hasSel, (whole, n) => {
-      this.host.scorePane.focus({ preventScroll: true });
-      if (!this.host.syncFresh()) void this.host.reloadNow();
-      if (this.host.modelEditing()) {
-        transposeModel(this.modelCtx, whole, n);
-        return;
-      }
-      const c = this.editCtx();
-      if (!c) return;
-      if (whole) this.apply(transposeText(c, n));
-      else this.editNotes((cc, f, t) => shiftSemitones(cc, f, t, n), true);
-    });
+  /** 要开「移调与转记」：界面层看到就弹表单（`ui/panels/PitchDialog.tsx`） */
+  readonly pitchRequest = signal<PitchRequest | null>(null);
+
+  private openPitch(tab: PitchRequest["tab"]): boolean {
+    const song = this.host.syncDoc()?.songs[0];
+    this.pitchRequest.value = {
+      tab,
+      fifths: song?.key?.fifths ?? song?.parts[0]?.measures[0]?.attrs?.key?.fifths ?? 0,
+      hasSelection: !this.host.view.state.selection.main.empty && this.selectedEntries().some((e) => e.kind === "note"),
+    };
     return true;
+  }
+
+  /** 全曲换调，或选中的音移几个半音（`transpose.ts`） */
+  applyTranspose(whole: boolean, n: number): void {
+    this.host.scorePane.focus({ preventScroll: true });
+    if (!this.host.syncFresh()) void this.host.reloadNow();
+    if (this.host.modelEditing()) {
+      transposeModel(this.modelCtx, whole, n);
+      return;
+    }
+    const c = this.editCtx();
+    if (!c) return;
+    if (whole) this.apply(transposeText(c, n));
+    else this.editNotes((cc, f, t) => shiftSemitones(cc, f, t, n), true);
+  }
+
+  /** 只换记谱的调号，音高不变（`transcription.ts`） */
+  applyTranscription(options: TranscriptionOptions): void {
+    this.host.scorePane.focus({ preventScroll: true });
+    runTranscription(this.host, options, () => this.editCtx(true));
+  }
+
+  saveTranscriptionPresets(s: TranscriptionSettings): void {
+    this.transcriptionPresets = s.transcriptionPresets;
+    this.transcriptionPreset = s.transcriptionPreset;
+    this.host.saveSettings();
   }
 
   /** 撤销/重做之后马上重排（谱面与索引跟上）。 */

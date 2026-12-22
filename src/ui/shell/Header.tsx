@@ -2,7 +2,7 @@
 import { useComputed, useSignal } from "@preact/signals";
 import { CircleHelp, Ellipsis, House, LoaderCircle, Metronome, Pause, Play, Redo2, Repeat, Save, Settings, Square, Undo2 } from "lucide-preact";
 import type { App } from "../../editor/app";
-import { showHanConvDialog, showOptionsDialog, showSingDialog } from "../../editor/dialogs";
+import { showOptionsDialog } from "../../editor/dialogs";
 import { showAboutDialog, showHelpDialog } from "../../editor/help";
 import type { OpenFlow } from "../../editor/openflow";
 import { fmtTime } from "../../editor/playback";
@@ -25,8 +25,12 @@ function openMenu(app: App, anchor: Element): void {
     { kind: "item", label: `${t("header.saveAs")}…`, run: () => { app.task.board.value = "export"; } },
     { kind: "sep" },
     { kind: "item", label: t("ui.menu.transpose"), run: () => void visual.runById("edit.transpose") },
-    { kind: "item", label: t("ui.menu.hanzi"), run: () => showHanConvDialog(app) },
-    { kind: "item", label: t("ui.menu.sing"), run: () => showSingDialog(app) },
+    { kind: "sub", label: t("ui.menu.hanzi"), items: (["t2s", "s2t"] as const).map((d): PopItem => (
+      { kind: "item", label: t(`han.${d}`), run: () => void app.conv.convertHanzi(d) })) },
+    { kind: "item", label: t("ui.menu.sing"), run: () => {
+      app.task.board.value = "edit";
+      app.task.setPanel("sing");
+    } },
     { kind: "sep" },
     { kind: "item", label: t("ui.menu.marks"), checked: visual.showFormatMarks, run: () => visual.toggleFormatMarks() },
     { kind: "item", label: t("ui.menu.beats"), checked: visual.beatCheck, run: () => visual.toggleBeatCheck() },

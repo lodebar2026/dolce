@@ -5,10 +5,11 @@ import { render, type ComponentChild } from "preact";
 import type { App } from "../../editor/app";
 import type { OpenFlow } from "../../editor/openflow";
 import { t } from "../lang";
+import { mountPitchDialog } from "../panels/PitchDialog";
 import { ExportPage } from "./ExportPage";
 import { Header } from "./Header";
 import { LayoutPanel } from "./LayoutPanel";
-import { CodeHeading, Rail, SymbolPanel } from "./Rail";
+import { CodeHeading, Rail, SidePanelHost } from "./Rail";
 import { Progress, StartScreen } from "./StartScreen";
 import { StatusBar } from "./StatusBar";
 import { Toolbar } from "./Toolbar";
@@ -26,7 +27,7 @@ export function mountShell(app: App, flow: OpenFlow): void {
   put("app-header", <Header app={app} flow={flow} />);
   put("toolbar", <Toolbar app={app} />);
   put("rail", <Rail app={app} />);
-  put("side-panel", <SymbolPanel app={app} />);
+  put("side-panel", <SidePanelHost app={app} />);
   put("code-heading", <CodeHeading app={app} />);
   put("view-bar", <ViewBar app={app} />);
   put("inspector", <LayoutPanel app={app} />);
@@ -34,6 +35,7 @@ export function mountShell(app: App, flow: OpenFlow): void {
   put("start-screen", <StartScreen app={app} flow={flow} />);
   put("recognition-progress", <Progress app={app} />);
   put("statusbar", <StatusBar app={app} />);
+  mountPitchDialog(app);
 
   const root = byId("app"), body = byId("body");
   effect(() => {
@@ -45,7 +47,8 @@ export function mountShell(app: App, flow: OpenFlow): void {
     byId("toolbar").hidden = start || board !== "edit";
     byId("statusbar").hidden = start || board === "export";
     byId("rail").hidden = board !== "edit";
-    byId("side-panel").hidden = board !== "edit" || task.panel.value !== "symbols";
+    byId("side-panel").hidden = board !== "edit" || task.panel.value === "none" || task.panel.value === "code";
+    byId("side-panel").dataset.panel = task.panel.value;
     byId("inspector").hidden = board !== "layout";
     byId("export-page").hidden = board !== "export";
   });

@@ -1,0 +1,40 @@
+// 动作表（editor/visual/keys.ts）里一个动作的按钮：工具行与符号库共用。
+import type { App } from "../../editor/app";
+import { halvingsOfKey, keyTextFor, keyTextOf, VISUAL_ACTIONS } from "../../editor/visual/keys";
+import { ROWS, SHORT, STAFF_SHORT } from "../../editor/visual/menu";
+import { inMode } from "../../editor/visual/menuplan";
+import { t } from "../lang";
+
+export const ACTIONS = new Map(VISUAL_ACTIONS.map((a) => [a.id, a]));
+/** 有的动作名太长，按钮上写短的（全名在提示里） */
+const FACE: Record<string, "ui.tool.lyric" | "ui.tool.chord"> = { "lyric.entry": "ui.tool.lyric", "chord.entry": "ui.tool.chord" };
+
+/** 这份谱做得了 */
+export function canDo(app: App, id: string): boolean {
+  const a = ACTIONS.get(id);
+  return !!a && app.visual.runner.available?.(a) !== false;
+}
+
+/** 按钮上写什么、叫什么、是什么键。`key`：唱名 5、音名 C 这类成排的动作里是哪一个 */
+export function actionText(app: App, id: string, key?: string): { face: string; name: string; keyText: string } {
+  const a = ACTIONS.get(id)!, r = app.visual.runner;
+  const row = key === undefined ? undefined : ROWS[id];
+  if (row) return { face: row.label(key!), name: row.title(key!), keyText: keyTextFor(a, r.keySet, key!) };
+  const staff = app.surfaceKind() === "staff" ? STAFF_SHORT[id] : undefined;
+  return { face: staff ?? SHORT[id] ?? (FACE[id] ? t(FACE[id]) : a.label), name: a.label, keyText: keyTextOf(a, r.keySet) };
+}
+
+/** 现在的模式用不上的变灰；做不了的由调用方先滤掉（`canDo`）。`wide`：字后面写全名（搜索结果） */
+export function ActionButton({ app, id, k, class: cls, wide }: { app: App; id: string; k?: string; class: string; wide?: boolean }) {
+  const a = ACTIONS.get(id)!, r = app.visual.runner;
+  const { face, name, keyText } = actionText(app, id, k);
+  // 输入模式下当前时值是哪个，亮着
+  const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(k!) : undefined;
+  return (
+    <button type="button" class={cls} data-act={k === undefined ? id : `${id}:${k}`} title={`${name}${keyText ? `（${keyText}）` : ""}：${a.help}`} aria-label={name}
+      aria-pressed={pressed} disabled={!inMode(a.modes, r.mode)} onMouseDown={(e) => e.preventDefault()}
+      onClick={() => { r.run(a, k); r.refocus(); }}>
+      {wide ? <><b>{face}</b><span>{name}</span>{keyText && <kbd>{keyText}</kbd>}</> : face}
+    </button>
+  );
+}

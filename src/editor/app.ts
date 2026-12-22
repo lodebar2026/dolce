@@ -197,7 +197,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
 
   /** OmrHost：打开「声部」 */
   showParts(): void {
-    void import("./parts").then((m) => m.showPartsPanel(this));
+    this.task.board.value = "edit";
+    this.task.setPanel("parts");
   }
 
   /** 简谱档换纸（「长图」也是其中一档）。 */
@@ -918,7 +919,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     if (this.docFormat === format) return;
     this.docFormat = format;
     // 换成 123 时挂着的演唱顺序已随转换写进原文；换成别的格式按元素位置照样对得上，留着
-    if (format === "123") this.conv._singOverlay = null;
+    if (format === "123") this.conv.dropOverlays();
     this.view.dispatch({
       effects: this._highlightCompartment.reconfigure(this.adapter.highlighter),
     });
@@ -997,7 +998,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
 
   /** 换了一份文档（打开、导入、识别落地、转格式）：弱起重新认、简谱旋律回到第一声部、静音独奏作废。 */
   _documentLoaded(): void {
-    this.conv._singOverlay = null;
+    this.conv.dropOverlays();
     this.visual.documentLoaded();
     this.parts.melodyPart = 0;
     this.parts.lyricPart = null;

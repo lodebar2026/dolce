@@ -2,6 +2,7 @@ import "./ui/tokens.css";
 import "./styles.css";
 import "./ui/kit/kit.css";
 import "./ui/shell/shell.css";
+import "./ui/panels/panels.css";
 import { MetaData } from "./smufl/smufl";
 import { recordMeasure, setMeasureBackend } from "./common/measure";
 import { browserMeasure, ensureFontsReady } from "./common/measure.browser";
