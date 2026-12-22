@@ -244,7 +244,7 @@ export const zh = {
   "settings.staffSize": "谱表大小（mm）",
   "settings.lyricSize": "歌词字号（pt）",
   "settings.staffNote": "谱表大小是五条线的总高度，字号随之按比例看起来变小/变大；留空跟随文件。换了纸或谱表大小，就按新版面重新铺排，谱里原来的分行坐标不再用。",
-  "settings.noteSound": "改音时发声",
+  "settings.noteSound": "点选和改音时发声",
   "settings.pairPages": "两段歌词排在一页",
   "settings.noIntro": "不排前奏",
   "settings.noteFont": "音符字体",

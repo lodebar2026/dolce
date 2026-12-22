@@ -260,6 +260,11 @@ export class ScoreIndex {
     return list?.[list.length - 1] ?? null;
   }
 
+  /** 同 `syllable`，画了几处给几处（投影每遍一份）。 */
+  syllableHits(id: ElementId, verse = 0): readonly Hit[] {
+    return this.syllables.get(`${id}:${verse}`) ?? [];
+  }
+
   /** 简谱各页的页眉项（`hdr` 类名的节点），按页面树顺序。 */
   headerNodes(): readonly (readonly IndexNode[])[] {
     return this.hdrNodes;

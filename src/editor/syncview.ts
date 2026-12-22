@@ -118,6 +118,12 @@ export class SyncView {
       if (entry.kind === "mark" && entry.markKind === "harmony" && el !== host.painter.entryEl(entry.id, 0)) el.classList.add("vis-chord");
       // 投影档里音符与它的歌词共用一个 `<g>`，先来的音符条目占住它（`all()` 已排好序）
       if (!this._els.has(el)) this._els.set(el, entry);
+      // 投影里同一个字每遍各画一份，点哪一份都是它
+      if (entry.kind === "lyric") {
+        const copies = host.painter.lyricCopies(entry.id, entry.verse ?? 0);
+        if (copies.length > 1) this._headerEls.set(entry, copies);
+        for (const c of copies) if (!this._els.has(c)) this._els.set(c, entry);
+      }
     }
     // 兜底第二趟：`.jpwabc` 的增时线写在音符 token 里、没有自己的条目，它那几个「-」格于是谁也不指——
     // 指到宿主音符上，点中了才有得选（点的是第几条由控制器按格认，见 `VisualHost.inlineSustainEls`）。
@@ -414,9 +420,22 @@ export class SyncView {
     for (const el of this._headerEls.get(entry) ?? [this._elOf.get(entry)]) if (el) this._mark(el);
   }
 
+  private _still = false;
+
+  /** 处理谱面上的点击：点到的本来就看得见，期间不滚。投影里同一个音每遍各画一份，滚到的会是头一份，
+   *  双击的第二下就落到别处去了。 */
+  clicking<T>(run: () => T): T {
+    this._still = true;
+    try {
+      return run();
+    } finally {
+      this._still = false;
+    }
+  }
+
   /** 需要的话翻页并滚动到可视区（复用播放高亮那一套做法）。 */
   private _scrollIntoView(el: Element | undefined, entry: SyncEntry): void {
-    if (!el) return;
+    if (!el || this._still) return;
     const page = this.host.painter.pageOf(entry.id);
     if (page !== null && page !== this.host.pageIndex) this.host.pageIndex = page;
     el.scrollIntoView({ block: "nearest", inline: "nearest" });

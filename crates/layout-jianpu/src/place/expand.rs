@@ -736,6 +736,7 @@ fn row_of(src: &Src, pass: &Pass, no: usize, a: usize, b: usize, pos: &PosOf, ba
     // 这一遍的歌词：各符号取它那一行里段号区间罩住本遍遍号的那行词
     let mut syllables: Vec<LyricSyllable> = vec![];
     let mut owners: Vec<Option<i64>> = vec![];
+    let mut syl_rows: Vec<usize> = vec![];
     let mut any = false;
     for i in a..b {
         let s = pass.slots[i];
@@ -764,11 +765,13 @@ fn row_of(src: &Src, pass: &Pass, no: usize, a: usize, b: usize, pos: &PosOf, ba
                 }
                 syllables.push(bare_syllable(x));
                 let j = line.unwrap();
+                syl_rows.push(j);
                 owners.push(src.rows[s.0].owners.get(j).and_then(|o| o.get(k as usize).copied().flatten()));
             }
             None => {
                 syllables.push(LyricSyllable { text: String::new(), trailing_punctuation: None, source: first.line.source });
                 owners.push(None);
+                syl_rows.push(0);
             }
         }
     }
@@ -788,6 +791,7 @@ fn row_of(src: &Src, pass: &Pass, no: usize, a: usize, b: usize, pos: &PosOf, ba
     let line = ScoreLine { elements, marks: out_marks, lyrics, ..first.line.clone() };
     let mut row = LRow::new(line, first.part, first.measures.clone(), refs, ids);
     row.owners = if any { vec![owners] } else { vec![] };
+    row.syl_rows = any.then_some(syl_rows);
     row.passes = Some(pass.verses[a..b].to_vec());
     row.slot0 = Some((no as u32, a as u32));
     Rc::new(row)
@@ -803,7 +807,7 @@ fn laid_natural(row: &ScoreLine, m: &JianpuGrid, ink: &Ink, meter: Option<&Meter
     for it in laid.items.iter_mut() {
         it.syllables = vec![None; row.lyrics.len()];
     }
-    assign_lyrics(&mut laid.items, &row.lyrics, &[]);
+    assign_lyrics(&mut laid.items, &row.lyrics, &[], None);
     let nat = natural_columns(&[SpacedLine::main(&laid.items, &laid.pad)], m, ink, 0.0);
     (laid, nat)
 }

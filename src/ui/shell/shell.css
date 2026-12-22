@@ -35,6 +35,7 @@
 .sh-tool-group { display: flex; }
 .sh-tool-group + .sh-tool-group { margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--border); }
 .sh-tool { min-width: var(--h-small); height: var(--h-small); padding: 0 6px; overflow: hidden; border: 0; border-radius: var(--radius); background: none; color: var(--text); font-size: var(--fs-title); line-height: 1; white-space: nowrap; cursor: pointer; }
+.sh-act-icon { display: inline-block; vertical-align: middle; }
 .sh-tool:hover:not(:disabled) { background: var(--surface-hover); }
 .sh-tool[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .sh-tool:disabled { color: var(--text-disabled); cursor: default; }
@@ -121,7 +122,12 @@ button.sh-num { cursor: pointer; }
 .sh-start { width: min(760px, calc(100% - 48px)); margin: 0 auto; padding: min(11vh, 96px) 0 var(--sp-6); }
 .sh-start h1 { margin: 0; font-size: var(--fs-display); font-weight: var(--fw-bold); }
 .sh-start .sh-lead { margin: var(--sp-2) 0 var(--sp-4); color: var(--text-secondary); }
-.sh-start #btn-resume { margin: 0 0 var(--sp-3) calc(-1 * var(--sp-2)); color: var(--accent-text); }
+/* 从编辑中点主页过来：回去的路放在最上面，一整行，免得以为谱没了 */
+.sh-resume { display: flex; align-items: center; gap: var(--sp-3); width: 100%; margin-bottom: var(--sp-6); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.sh-resume:hover { background: var(--surface-hover); }
+.sh-resume svg { flex: 0 0 auto; }
+.sh-resume > span { display: grid; gap: 2px; min-width: 0; }
+.sh-resume small { overflow: hidden; color: var(--text-secondary); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
 .sh-start-main { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .sh-entry { display: flex; flex-direction: column; gap: var(--sp-1); padding: 20px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); font-size: var(--fs-body); text-align: left; cursor: pointer; }
 .sh-entry svg { margin-bottom: var(--sp-2); color: var(--accent-text); }
@@ -167,7 +173,7 @@ button.sh-list-row:hover { background: var(--surface-hover); }
 .sh-export-item strong { flex: 0 0 auto; font-weight: var(--fw-medium); }
 .sh-export-item small { color: var(--text-muted); font-size: var(--fs-small); }
 
-:is(.sh-tool, .sh-rail-item, .sh-card, .sh-entry, .sh-list-row, .sh-export-item, .sh-issue, .sh-time, .sh-num, .sh-views button, .visual-palette button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.sh-resume, .sh-tool, .sh-rail-item, .sh-card, .sh-entry, .sh-list-row, .sh-export-item, .sh-issue, .sh-time, .sh-num, .sh-views button, .visual-palette button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .sh-phone { display: none; }
 /* 窄窗口：先省说明文字，再让播放的展开部分缩短 */

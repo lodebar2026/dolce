@@ -16,6 +16,8 @@ use crate::view::{LGroup, LRow};
 pub struct Syl {
     pub syl: LyricSyllable,
     pub owner: Option<i64>,
+    /// 原文那一行的第几段（行内 0 起）
+    pub verse: usize,
 }
 
 /// 一个占位的谱面符号（音符 / 增时线 / 小节线）

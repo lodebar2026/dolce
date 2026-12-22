@@ -5,7 +5,7 @@ import { dismiss } from "./ask";
 import type { BeatIssue } from "../model/beatcheck";
 import { batch, computed, signal } from "@preact/signals-core";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { Compartment, EditorState, MapMode, Prec } from "@codemirror/state";
+import { Compartment, EditorState, MapMode } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, insertTab } from "@codemirror/commands";
 import { type Dialect } from "../fanqie/dialect";
 import type { Diagnostic, ElementId, LayoutSpec, ScoreDoc } from "../model/doc";
@@ -385,11 +385,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
           keymap.of([...defaultKeymap, ...historyKeymap]),
           // Tab 插真制表符（`%%footer` 分左中右栏要用）；要移出焦点先按 Esc 再按 Tab（CodeMirror 自带），Shift+Tab 照旧往回移
           keymap.of([{ key: "Tab", run: insertTab }]),
-          // 双击歌词 / 页眉进来改字时的回车：按格式换行或结束改字（不是文字时照旧插换行）
-          Prec.highest(keymap.of([
-            { key: "Enter", run: () => this.visual.entry.textEnter(false) },
-            { key: "Shift-Enter", run: () => this.visual.entry.textEnter(true) },
-          ])),
           this._highlightCompartment.of(this.adapter.highlighter),
           updateListener,
           visualCursorExtension,
@@ -819,7 +814,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   visualClick(ev: MouseEvent): void {
     const target = hitThroughOverlay(ev);
     const entry = this.syncView.entryAt(target);
-    if (this.visual.pointer.handleClick(ev, entry)) return;
+    if (this.syncView.clicking(() => this.visual.pointer.handleClick(ev, entry))) return;
     if (entry) this.syncView.scoreToCursor(entry);
   }
 
@@ -1057,7 +1052,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     this.playback.stop();
   }
 
-  /** 代码区现在看得见（左栏开着「源码」，且这种格式有代码区）。双击改字据此决定去代码区还是就地输入 */
+  /** 代码区现在看得见（左栏开着「源码」，且这种格式有代码区）。左栏按钮与外壳布局按它 */
   codeVisible(): boolean {
     return this.task.panel.value === "code" && this.task.board.value === "edit" && this.hasCodePane() && this.omr.run.failed.value === null;
   }

@@ -70,6 +70,7 @@ export function ReviewPanel({ app }: { app: App }) {
   return (
     <>
       <Look app={app} item={cur} />
+      <div class="p-review-list">
       {pending.length > 1 && <Button id="btn-ai-accept-all" size="small" onClick={() => void ai.accept(pending.map((x) => x.ai!))}>{t("omr.llm.acceptAll", { n: pending.length })}</Button>}
       <ul class="p-review" ref={list}>
         {items.map((x) => (
@@ -92,6 +93,7 @@ export function ReviewPanel({ app }: { app: App }) {
           <button id="btn-review-restore" type="button" class="k-link" onClick={() => review.setConfirmed([])}>{t("review.restore")}</button>
         </p>
       )}
+      </div>
     </>
   );
 }

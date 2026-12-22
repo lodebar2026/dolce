@@ -476,9 +476,11 @@ export function chordOnset(doc: ScoreDoc, id: ElementId): number | null {
   return l ? onsets(l.measure).get(l.chord) ?? null : null;
 }
 
-/** 选中音的 MIDI 音高（按键发声用）。 */
-export function midiOf(doc: ScoreDoc, id: ElementId): number | null {
-  const p = locate(doc, id)?.chord.notes[0]?.pitch;
+/** 选中音的 MIDI 音高（按键发声用）；和弦取从低到高第 `index` 个，没给取头一个。 */
+export function midiOf(doc: ScoreDoc, id: ElementId, index?: number): number | null {
+  const notes = locate(doc, id)?.chord.notes ?? [];
+  const pitches = notes.flatMap((n) => (n.pitch ? [n.pitch] : []));
+  const p = index === undefined ? notes[0]?.pitch : pitches.sort((a, b) => midiOfPitch(a) - midiOfPitch(b))[index];
   return p ? midiOfPitch(p) : null;
 }
 

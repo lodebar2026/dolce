@@ -7,7 +7,7 @@ import {
 import { textsOf } from "./xmltext";
 import { CaretGeom, union } from "./caretgeom";
 import type { VisualEditController } from "./controller";
-import { isText, isChordName, textShift, thin, plump } from "./entries";
+import { isText, textShift, thin, plump } from "./entries";
 
 export class EditOverlay {
   constructor(private readonly ctl: VisualEditController) {
@@ -82,8 +82,7 @@ export class EditOverlay {
 
   /** 光标落在文字条目（歌词、页眉字段）里或两端：谱面上画在那串字里对应的位置。画了返回 true。 */
   private drawTextCaret(head: number): boolean {
-    // 和弦名只在双击进来的改字会话里画字里的光标：平时光标停在它两端是在音符之间
-    const e = this.ctl.host.sync.ordered().find((x) => (isText(x) || (this.ctl.entry.textEditing && isChordName(x))) && head >= x.from && head <= x.to);
+    const e = this.ctl.host.sync.ordered().find((x) => isText(x) && head >= x.from && head <= x.to);
     if (!e) return false;
     const src = this.ctl.host.view.state.doc.sliceString(e.from, e.to);
     const texts = this.ctl.host.textEls(e).flatMap(textsOf);
@@ -107,14 +106,14 @@ export class EditOverlay {
     return true;
   }
 
-  /** 文字 / 和弦名里的光标与音符间的光标同一个样子：线宽取这一页音符光标的（按音符那一带的高度），改字会话里照闪。 */
-  private textCaretStyle(svg: SVGSVGElement): { width?: number; live: boolean } {
+  /** 文字 / 和弦名里的光标与音符间的光标同一个样子：线宽取这一页音符光标的（按音符那一带的高度）。 */
+  private textCaretStyle(svg: SVGSVGElement): { width?: number } {
     for (const e of this.ctl.nav.navigable()) {
       if (e.kind !== "note") continue;
       const hit = this.geom.boxOf(e);
-      if (hit?.svg === svg) return { width: caretWidth(this.geom.caretBox(e, hit).h), live: this.ctl.entry.textEditing };
+      if (hit?.svg === svg) return { width: caretWidth(this.geom.caretBox(e, hit).h) };
     }
-    return { live: this.ctl.entry.textEditing };
+    return {};
   }
 
   /** 编辑方块：选区罩住的元素，按页、按行各画一个。 */

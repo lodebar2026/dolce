@@ -29,9 +29,14 @@ export function StartScreen({ app, flow }: { app: App; flow: OpenFlow }) {
   const when = new Intl.DateTimeFormat(getLang() === "zh" ? "zh-CN" : "en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   return (
     <div class="sh-start">
+      {task.visited.value && (
+        <button id="btn-resume" type="button" class="sh-resume" onClick={() => task.enterWork()}>
+          <ArrowLeft size={20} aria-hidden="true" />
+          <span><strong>{t("start.resume")}</strong><small>{app.documentTitle() || (app.filePath ? baseName(app.filePath) : t("file.untitled"))}</small></span>
+        </button>
+      )}
       <h1 id="start-title">{t("start.title")}</h1>
       <p class="sh-lead">{t("start.lead")}</p>
-      {task.visited.value && <Button id="btn-resume" kind="quiet" icon={ArrowLeft} onClick={() => task.enterWork()}>{t("start.resume")}</Button>}
       {msg && (
         <div id="start-feedback" role="alert">
           <span>{msg}</span>

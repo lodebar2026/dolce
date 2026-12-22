@@ -191,12 +191,14 @@ button:focus-visible, select:focus-visible {
 .vis-overlay .vis-break:hover .vis-break-hit { fill: rgb(var(--ink-select) / 0.12); }
 .vis-overlay .vis-break-selected .vis-break-hit { fill: rgb(var(--ink-select) / 0.22); }
 .vis-overlay .vis-break-selected text { fill: rgb(var(--ink-select)); }
-#score-pane:not(:focus) .vis-overlay .vis-caret:not(.vis-caret-live) { animation: none; opacity: 0.55; }
+#score-pane:not(:focus) .vis-overlay .vis-caret { animation: none; opacity: 0.55; }
 @keyframes vis-blink { 50% { opacity: 0; } }
 .cm-vis-block { outline: 2px solid rgb(var(--ink-select)); background: rgb(var(--ink-select) / 0.18); border-radius: 2px; }
 .cm-vis-caret { display: inline-block; width: 0; height: 1.2em; vertical-align: text-bottom; border-left: 2px solid rgb(var(--ink-select)); margin-right: -2px; animation: vis-blink 1.06s steps(1) infinite; }
 .cm-vis-break { color: rgb(var(--ink-mark)); background: rgb(var(--ink-mark) / 0.12); border-radius: 2px; }
 .vis-inline { position: fixed; z-index: 40; padding: 0 4px; border: 1px solid rgb(var(--ink-select)); border-radius: 3px; background: var(--surface); color: var(--text); outline: none; box-shadow: var(--shadow-2); }
+/* 就地改字：盖在纸上原字的位置，像那个字自己能改，只留一圈细框 */
+.vis-inline.in-place { box-sizing: border-box; padding: 0; border: 0; border-radius: 2px; background: var(--paper); color: rgb(var(--ink-select)); text-align: center; color-scheme: light; box-shadow: 0 0 0 1px rgb(var(--ink-select) / 0.55); }
 .visual-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 .vis-marquee { position: fixed; z-index: 30; pointer-events: none; border: 1px dashed rgb(var(--ink-select)); background: rgb(var(--ink-select) / 0.08); }
 .vis-overlay .vis-beat { fill: rgb(var(--ink-error) / 0.12); stroke: rgb(var(--ink-error) / 0.55); stroke-dasharray: 3 2; pointer-events: all; }

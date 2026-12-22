@@ -38,7 +38,7 @@ export function Inspector({ app }: { app: App }) {
         <Button kind="quiet" size="small" icon={CircleHelp} title={t("kit.help")} onClick={() => task.openHelp(tab)} />
         <Button kind="quiet" size="small" icon={X} title={t("help.close")} onClick={() => { task.review.value = false; }} />
       </header>
-      <div class="k-panel-body">{tab === "review" ? <ReviewPanel app={app} /> : <PropsBody app={app} />}</div>
+      <div class={`k-panel-body${tab === "review" ? " p-review-body" : ""}`}>{tab === "review" ? <ReviewPanel app={app} /> : <PropsBody app={app} />}</div>
     </section>
   );
 }

@@ -4,11 +4,10 @@ import type { SyncEntry } from "../sync";
 import { insertToken, isError, retargetToken, noteSpans } from "./ops";
 import { pitchAt } from "../omrlinks";
 import { insertAtSourceModel, moveSelected } from "./modelops";
-import { type Box, charIndexAt, clientBoxOf, clearDragHints, drawDragHint, hitThroughOverlay } from "./overlay";
+import { type Box, clientBoxOf, clearDragHints, drawDragHint, hitThroughOverlay } from "./overlay";
 import { t as tr } from "../../i18n";
-import { textsOf } from "./xmltext";
 import type { VisualEditController } from "./controller";
-import { isText, isChordName, textShift, thin } from "./entries";
+import { isText, isChordName, thin } from "./entries";
 
 export class PointerInput {
   constructor(private readonly ctl: VisualEditController) {}
@@ -77,7 +76,7 @@ export class PointerInput {
       }
     }
     // 点在文字上（歌词、页眉）：**单击只选中**这个文字对象（整段罩上方块，焦点留在谱面），
-    // 双击才进插入模式改字（`handleDoubleClick`）——与 Sibelius 一路的手感一致
+    // 双击才就地改字（`handleDoubleClick`）——与 Sibelius 一路的手感一致
     if (entry && isText(entry)) {
       this.ctl.select(entry.from, entry.to);
       return true;
@@ -108,6 +107,8 @@ export class PointerInput {
       if (entry.kind === "note") {
         const span = this.ctl.noteSel(entry);
         this.ctl.select(span.from, span.to);
+        // 双击的第二下不再响
+        if (ev.detail < 2) this.ctl.soundNote(entry.id);
         return true;
       }
       // 点小节线、增时线、弧：选中它自己（都有自己的 `<g>`，框罩的就是它本身）
@@ -191,6 +192,7 @@ export class PointerInput {
       if (d < best) (best = d), (k = i);
     });
     this.pickNote(entry.id, k);
+    this.ctl.soundNote(entry.id, k);
     this.ctl.host.setStatus(tr("ve.chordNotePicked", { n: k + 1 }));
     return true;
   }
@@ -402,53 +404,20 @@ export class PointerInput {
     return this.ctl.apply({ ...out, anchor: pos + lead, head: pos + lead + (tok.length - (this.ctl.groupEnd(ref) - ref.to)) });
   }
 
-  /** 谱面上的双击：文字对象由此进插入模式——光标落在原文里点中的那个字前后，焦点交给代码区，
-   *  接着打字就是改原文（谱面焦点下数字键是插音符，不能留在谱面上）。处理了返回 true。
+  /** 谱面上的双击：文字对象就在原来的位置上改字（`entry.ts`），源码栏开没开都一样。处理了返回 true。
    *
-   *  浏览器先发两次 `click` 再发 `dblclick`：第一下已经把这个文字对象选中了，这里再覆盖成插入光标，
-   *  所以不必自己做点击计时。 */
+   *  浏览器先发两次 `click` 再发 `dblclick`：第一下已经把这个文字对象选中了，所以不必自己做点击计时。 */
   handleDoubleClick(ev: MouseEvent, entry: SyncEntry | null): boolean {
     if (!this.ctl.host.visualEnabled()) return false;
     // 双击小节里的空白：选中整小节（第一下 click 已落了插入光标，这里覆盖成选区；双击音符不做事）
     if (!entry) return this.selectMeasureAt(ev.clientX, ev.clientY);
     if (!isText(entry) && !isChordName(entry)) return false;
-    // 看不到源码（`.musicxml` 没有，别的格式是收起了）：就地弹输入框改字
-    if (this.ctl.host.modelEditing()) {
-      if (!isText(entry)) return false;
-      this.ctl.entry.editTextInline(entry);
+    const near = { x: ev.clientX, y: ev.clientY };
+    if (this.ctl.host.modelEditing() && isText(entry)) {
+      this.ctl.entry.editTextInline(entry, near);
       return true;
     }
-    if (!this.ctl.host.codeVisible()) return this.ctl.entry.editInPlace(entry);
-    const at = this.textCaretAt(entry, ev.clientX, ev.clientY);
-    // 先置上改字会话再挪焦点：谱面失焦那次重画要认得出这是改字（字里照画光标），最后按新状态再画一遍
-    this.ctl.entry.textEditing = true;
-    this.ctl.select(at, at);
-    this.ctl.host.view.focus();
-    this.ctl.refresh();
-    return true;
-  }
-
-  /** 点在文字条目的哪个字前后 → 原文偏移。字对不上（`♭B` 对 `bB`、叠排的拍号）时按点在那一项的左半还是右半落到字段两端。 */
-  private textCaretAt(e: SyncEntry, cx: number, cy: number): number {
-    const src = this.ctl.host.view.state.doc.sliceString(e.from, e.to);
-    let best: SVGTextElement | null = null;
-    let bestD = Infinity;
-    for (const el of this.ctl.host.textEls(e)) {
-      for (const t of textsOf(el)) {
-        const r = t.getBoundingClientRect();
-        const d = Math.max(0, r.left - cx, cx - r.right) + Math.max(0, r.top - cy, cy - r.bottom);
-        if (d < bestD) {
-          bestD = d;
-          best = t;
-        }
-      }
-    }
-    if (!best) return e.to;
-    const disp = best.textContent ?? "";
-    const i = charIndexAt(best, cx, cy);
-    const shift = textShift(disp, src);
-    if (shift === null) return i <= disp.length / 2 ? e.from : e.to;
-    return e.from + Math.max(0, Math.min(src.length, i + shift));
+    return this.ctl.entry.editInPlace(entry, near);
   }
 
   /** 点击点落在哪条小节线 / 增时线**附近**（它们画出来只有一两像素厚，正中很难点）。

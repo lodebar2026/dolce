@@ -12,6 +12,7 @@ import { redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { ElementId, ScoreDoc } from "../../model/doc";
+import { midiOf as pitchOf } from "../../model/edit";
 import type { SyncEntry, SyncIndex } from "../sync";
 import { deleteBreak } from "./breaks";
 import { setBeatSpans, setBreakSpans, setScoreFocus } from "./cursor";
@@ -230,14 +231,6 @@ export class VisualEditController {
     }
     pane.addEventListener("focus", () => this.setFocus(true));
     pane.addEventListener("blur", () => this.setFocus(false));
-    // 改字会话：在代码区里按下鼠标（直接改代码）、焦点去了代码区以外，都算结束
-    const inCode = (t: EventTarget | null): boolean => t instanceof Element && !!t.closest(".cm-editor");
-    document.addEventListener("pointerdown", (ev) => {
-      if (inCode(ev.target)) this.entry.textEditing = false;
-    }, true);
-    document.addEventListener("focusin", (ev) => {
-      if (!inCode(ev.target)) this.entry.textEditing = false;
-    });
     // 点谱面就把焦点给谱面（SVG 里的点击不会自己聚焦到容器上）
     pane.addEventListener("pointerdown", () => {
       if (this.host.visualEnabled()) pane.focus({ preventScroll: true });
@@ -299,6 +292,15 @@ export class VisualEditController {
     const t = c.dialect.parseNote(c.state.doc.sliceString(e.from, e.to), nc);
     if (!t || t.degree === 0) return;
     void this.preview.play(midiOf(t.degree, t.octave, t.acc, nc.fifths));
+  }
+
+  /** 响一下点中的音（已经选中；和弦里从低到高第 `index` 个）：休止、正在试听时不响。 */
+  soundNote(id: ElementId, index?: number): void {
+    const doc = this.host.syncDoc();
+    if (!this.noteSound || this.host.playbackBusy() || !doc) return;
+    const midi = pitchOf(doc, id, index);
+    if (midi !== null) void this.preview.play(midi);
+    else this.sound(); // 简谱源的模型只有唱名：照改音那样按原文与调号推
   }
 
   toggleBeatCheck(): void {
@@ -366,10 +368,10 @@ export class VisualEditController {
     const sel = this.host.view.state.selection.main;
     if (this.breaks.pickedBreak && (!sel.empty || sel.head !== this.breaks.pickedBreak.sel)) this.breaks.pickedBreak = null;
     if (this.showFormatMarks) this.overlay.drawBreaks(sel.from, sel.to);
-    // 光标与方块都只在谱面有焦点时画（没点过谱面不亮光标）；双击改字时焦点在代码区，字里的光标照画
+    // 光标与方块都只在谱面有焦点时画（没点过谱面不亮光标）
     const focused = document.activeElement === this.host.scorePane;
     if (sel.empty) {
-      if (focused || this.entry.textEditing) this.overlay.drawInsertCaret(sel.head);
+      if (focused) this.overlay.drawInsertCaret(sel.head);
     } else if (focused) this.overlay.drawEditBlock(sel.from, sel.to);
   }
 

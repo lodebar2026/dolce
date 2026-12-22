@@ -54,6 +54,16 @@
 .p-look-text small { display: block; color: var(--text-muted); font-size: var(--fs-small); }
 .p-look-alts, .p-look-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin-top: var(--sp-2); }
 .p-look-alts span { flex: 1 0 100%; color: var(--text-secondary); font-size: var(--fs-small); }
+/* 正在看的那一处（截图、读法、确认）留在上面，只滚下面的清单：清单往往很长，一起滚的话点了下面的就看不到截图 */
+.p-review-body { display: flex; flex-direction: column; overflow: hidden; }
+.p-review-body > .p-look { flex: 0 1 auto; max-height: 60%; overflow: auto; }
+.p-review-body > :not(.p-look, .p-review-list) { flex: 0 0 auto; }
+/* 手机上抽屉矮：截图压矮，说明与确认按钮才露得出来 */
+@media (max-width: 680px) {
+  .p-review-body .p-crop { height: 72px; }
+  .p-review-body > .p-look { max-height: 75%; margin-bottom: var(--sp-1); padding-bottom: var(--sp-2); }
+}
+.p-review-list { flex: 1 1 0; min-height: 0; overflow: auto; }
 .p-review { margin: var(--sp-2) 0; padding: 0; list-style: none; }
 .p-review button { position: relative; width: 100%; padding: var(--sp-1) var(--sp-2); border: 0; border-left: 2px solid var(--warn); background: none; color: var(--text); font-size: var(--fs-body); line-height: 1.5; text-align: left; cursor: pointer; }
 .p-review button[data-kind="ai"] { border-left-color: var(--accent); }
@@ -89,5 +99,15 @@
 /* 设置、新建：一行一项 */
 .settings-form { display: flex; flex-direction: column; gap: var(--sp-1); }
 .settings-form .k-switch { min-height: var(--h-control); }
-.p-about p { margin: 0 0 var(--sp-2); color: var(--text-secondary); }
-.p-about-do { display: flex; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); }
+/* 关于：居中的图标与名字，下面一组通栏的行；名字已经写大了，弹窗标题只留给读屏 */
+.p-about-box > .modal-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.p-about-box .modal-footer { justify-content: center; margin-top: var(--sp-2); }
+.p-about { display: flex; flex-direction: column; align-items: center; padding-top: var(--sp-3); }
+.p-about-name { margin-top: var(--sp-3); font-size: var(--fs-display); font-weight: var(--fw-bold); }
+.p-about p { margin: var(--sp-1) 0 0; color: var(--text-secondary); }
+.p-about-rows { width: 100%; margin-top: var(--sp-6); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); }
+.p-about-rows > * { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; min-height: var(--h-large); padding: 0 var(--sp-2) 0 var(--sp-3); }
+.p-about-link { padding-right: var(--sp-3); border: solid var(--border); border-width: 1px 0 0; background: none; color: var(--text); font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.p-about-link:hover { background: var(--surface-hover); }
+.p-about-link svg { color: var(--text-muted); }
+.p-about .p-about-said { min-height: 1.5em; margin-top: var(--sp-2); font-size: var(--fs-small); text-align: center; }

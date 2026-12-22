@@ -64,6 +64,8 @@ pub struct LRow {
     pub sub_ids: Vec<Vec<Option<i64>>>,
     /// 与 `line.lyrics` 平行：各音节的归属音 id
     pub owners: Vec<Vec<Option<i64>>>,
+    /// 投影档：唯一那行歌词的各音节取自原文那一行的第几段（行内 0 起，与音节平行）；简谱档为 None，段序就是歌词行序
+    pub syl_rows: Option<Vec<usize>>,
     /// 投影档：各符号所在那一遍的遍号（与 `line.elements` 平行）；简谱档为 None
     pub passes: Option<Vec<f64>>,
     /// 投影档：(第几遍, 本行第一个符号在这一遍里的下标)；元素 k 是这一遍第 首+k 个符号
@@ -99,7 +101,7 @@ impl LRow {
             .iter()
             .map(|l| (0..l.syllables.len()).map(|k| anchors.get(k).and_then(|&i| ids.get(i).copied().flatten())).collect())
             .collect();
-        LRow { line, part, measures, refs, ids, sub_ids, owners, passes: None, slot0: None }
+        LRow { line, part, measures, refs, ids, sub_ids, owners, syl_rows: None, passes: None, slot0: None }
     }
 
     /// 行内第 `i` 个元素的 id

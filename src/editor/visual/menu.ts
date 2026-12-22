@@ -52,9 +52,7 @@ export const SHORT: Record<string, string> = {
   "dur.double": "\u00D72", // ×2
   "dur.dot": "1\u00B7", // 1·
   "sus.add": "1 \u2013", // 1 –
-  "slur.toggle": "\u2322", // ⌢
-  "tie.toggle": "\u2040", // ⁀
-  "tuplet.toggle": "\u23B43\u23B5", // ⎴3⎵
+  // 圆滑线、延音线、连音、房子的样子拼不出来，界面上画图标（`ui/shell/actionicons.tsx`）
   "deco.fermata": "\u{1D110}", // 𝄐
   "deco.accent": ">",
   "bar.insert": "|",
@@ -65,7 +63,6 @@ export const SHORT: Record<string, string> = {
   "meas.append": "+\u2502", "meas.insert": "\u2502+", "meas.delete": "\u2212\u2502",
   "meas.key": "1=", "meas.time": "\u00BE", "meas.tempo": "\u2669=",
   "bar.single": "\u2502", "bar.double": "\u2016", "bar.final": "\u2502\u258C", "bar.repeatStart": "\u2016:", "bar.repeatEnd": ":\u2016",
-  "volta.1": "\u23B41.", "volta.2": "\u23B42.",
   "jump.segno": "\u{1D10B}", "jump.coda": "\u{1D10C}", "jump.dc": "D.C.", "jump.ds": "D.S.", "jump.fine": "Fine",
   "move.prev": "\u21E0", "move.next": "\u21E2", // ⇠ ⇢
   "move.measPrev": "\u21C7", "move.measNext": "\u21C9", // ⇇ ⇉

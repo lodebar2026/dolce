@@ -6,12 +6,11 @@
 // 一次「会话」= 一份谱 × 一组播放参数排出来的时间线；会话内可暂停、续播、按秒定位（进度条、点音符跳转）。
 // 采样音源的 AudioContext 与音色跨会话保留（停止时挂起），定位与重播都不再重新载入音色。
 
-import { Soundfont } from "smplr";
+import { loadPiano, type Piano } from "./piano";
 import type { ElementId } from "../model/doc";
 import type { PlayOptions, PlaySource, Timeline } from "../score/playtypes";
 import { buildTimeline, partGain, playTempo, toMidi } from "../score/play";
 import { isTauriRuntime } from "./fileio";
-import { asset } from "../common/asset";
 
 export type PlayState = "stopped" | "loading" | "playing" | "paused";
 
@@ -45,10 +44,6 @@ interface Session {
   opts: PlayOptions | undefined;
   midi: number[] | null;
 }
-
-/** 采样音源的钢琴音色（FluidR3 GM 的大钢琴，MIDI.js 格式）：随应用分发，试听不联网。
- *  只带 mp3 一份——各家浏览器与桌面 WebView 都能解。 */
-const PIANO_SOUNDFONT = "redist/soundfont/acoustic_grand_piano-mp3.js";
 
 /** 采样音源一次往 smplr 里递多远的音（秒）。后台标签页的定时器会被限到 1 秒一次，窗口要比它长。
  *  不一次全排进去：smplr 的 `stop()` 只停已发声的 voice、不清它自己排队的事件，全排了定位时就撤不干净；陆续递、各音记撤销函数。 */
@@ -100,8 +95,8 @@ function onsetAnchors(tl: Timeline): Timeline["anchors"] {
 export class ScorePlayer {
   state: PlayState = "stopped";
   private ctx: AudioContext | null = null;
-  private inst: ReturnType<typeof Soundfont> | null = null;
-  private instLoading: Promise<ReturnType<typeof Soundfont>> | null = null;
+  private inst: Piano | null = null;
+  private instLoading: Promise<Piano> | null = null;
   /** 原生音源：undefined = 还没试过；false = 试过不行（非 macOS 等），本次运行一直用采样 */
   private nativeOk: boolean | undefined = undefined;
   private useNative = false;
@@ -337,10 +332,7 @@ export class ScorePlayer {
     if (!this.ctx) this.ctx = new AudioContext();
     await this.ctx.resume();
     if (this.inst) return;
-    if (!this.instLoading) {
-      const inst = Soundfont(this.ctx, { instrumentUrl: asset(PIANO_SOUNDFONT) });
-      this.instLoading = inst.ready.then(() => inst);
-    }
+    this.instLoading ??= loadPiano(this.ctx);
     try {
       this.inst = await this.instLoading;
     } finally {

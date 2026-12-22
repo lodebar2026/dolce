@@ -466,6 +466,11 @@ export class ScorePainter {
     return this.elOf(this.index.syllable(id, verse));
   }
 
+  /** 同 `lyricEl`，画了几处给几处（投影每遍一份），按页序。 */
+  lyricCopies(id: ElementId, verse = 0): SVGGElement[] {
+    return this.elsOf(this.index.syllableHits(id, verse).map((h) => h.item));
+  }
+
   /** 元素 `id` 音符格里某角色子项的 `<g>`，按页面树顺序（可视化编辑选中附点与挂在音符上的记号）。 */
   partEls(id: ElementId, role: VisualPartRole, pass = 0): SVGGElement[] {
     return this.elsOf(this.index.parts(id, role, pass).map((h) => h.item));

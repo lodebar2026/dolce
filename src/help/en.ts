@@ -71,7 +71,7 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
     more: [
       "Paper, sizes, headers and colors are not here; they are on the right in **Layout**.",
       "The language setting changes buttons and messages only. Lyrics and titles are not translated.",
-      "**Sound when editing notes** plays each note as you enter or change it, except during playback.",
+      "**Play notes when selected or edited** plays each note as you click, enter or change it, except during playback.",
     ],
     keywords: "language chinese dark light theme sound appearance preferences options",
   },
@@ -140,7 +140,7 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
       "Press `Enter` for the next verse and `Esc` to finish.",
     ],
     more: [
-      "To change a single syllable, double-click it.",
+      "To change a single syllable, double-click it and type in place. `Enter` finishes; Space moves on to the next one.",
       "If a run of lyrics is off by one note, select the first wrong syllable and press `Alt+→` to push it on or `Alt+←` to pull it back.",
       "To copy lyrics from one part to another, use “Copy lyrics” in **Parts**.",
       "In text jianpu and JP-Word files you can only change existing syllables; add new ones in the source.",

@@ -3,29 +3,81 @@ import type { SyncEntry } from "../sync";
 import { attachedTextOf, chordEntryOf, DYNAMICS, chordNameOf, noteCtx, setAttachedText, setChordName } from "./ops";
 import { directionTextOf, locate } from "../../model/edit";
 import { harmonyText } from "../../model/jianpu";
-import { lyricTextOf, setLyricText } from "./lyrics";
-import { type InlineDone, openInlineEditor } from "./inline";
+import { lyricEntry, lyricTextOf, setLyricText } from "./lyrics";
+import { type InlineDone, type InlinePlace, openInlineEditor } from "./inline";
 import { directionModel, harmonyModel, lyricModel } from "./modelops";
 import { t as tr } from "../../i18n";
-import { escapeXml, unescapeXml } from "./xmltext";
+import { escapeXml, textsOf, unescapeXml } from "./xmltext";
 import type { VisualEditController } from "./controller";
-import { isText, isChordName } from "./entries";
+import { isChordName } from "./entries";
+
+/** 逐字填词：回车去填这个音的下一段 */
+const LYRIC_FILL_KEYS = { " ": "next", "-": "hyphen", _: "extend", "/": "skip", "Shift+ ": "prev", Enter: "verse" } as const;
+/** 双击改一个字：回车就是改完，不往下一段走；空格照样能接着改后面的 */
+const LYRIC_EDIT_KEYS = { ...LYRIC_FILL_KEYS, Enter: "stop" } as const;
 
 export class TextEntry {
   constructor(private readonly ctl: VisualEditController) {}
 
-  /** 双击文字进了代码区改字（`handleDoubleClick` 置上；代码区失焦、在代码区按下鼠标即清）：
-   *  只有这时代码区的 Enter 才归 `textEnter`，直接在代码区打字时照常换行 */
-  textEditing = false;
+  /** 条目 `e` 画出来的那串字：画了好几处的（投影每遍一份）取离 `near` 最近的一处，画成几段的一起给。 */
+  private textAt(e: SyncEntry, near?: { x: number; y: number }): InlinePlace | null {
+    const els = this.ctl.host.textEls(e).map((el) => {
+      const ts = textsOf(el).filter((t) => t.textContent?.trim());
+      return { el, page: el.closest("svg"), texts: ts.length ? ts : [el] };
+    });
+    const all = els.flatMap((g) => g.texts.map((text) => ({ text, el: g.el, page: g.page })));
+    if (!all.length) return null;
+    const far = (el: Element): number => {
+      if (!near) return 0;
+      const r = el.getBoundingClientRect();
+      return Math.hypot(Math.max(0, r.left - near.x, near.x - r.right), Math.max(0, r.top - near.y, near.y - r.bottom));
+    };
+    const hit = all.reduce((x, y) => (far(y.text) < far(x.text) ? y : x));
+    return { text: hit.text, all: all.filter((x) => (e.kind === "lyric" ? x.el === hit.el : x.page === hit.page)).map((x) => x.text) };
+  }
+
+  /** 音 `note` 第 `verse` 段的字在哪改：有字就在那个字上；没有就照同一行歌词的高度与字体，横向对着这个音。
+   *  整份都没有歌词时返回 null（框落在音上）。 */
+  private lyricPlace(note: SyncEntry, verse: number): InlinePlace | null {
+    const all = this.ctl.host.sync.ordered().filter((e) => e.kind === "lyric");
+    const x = this.ctl.host.noteEl(note.id) ?? this.ctl.overlay.elOfEntry(note);
+    const own = lyricEntry(all, note, verse);
+    const at = own && this.textAt(own);
+    if (at) return at;
+    if (!x) return null;
+    const nr = x.getBoundingClientRect(), svg = x.closest("svg");
+    // 正下方最近的那行歌词；同一行里先取同一段的，再取横向最近的
+    let best: { text: Element; verse: number; score: number } | null = null;
+    for (const e of all) {
+      const el = this.textAt(e)?.text;
+      if (!el || el.closest("svg") !== svg) continue;
+      const r = el.getBoundingClientRect();
+      // 简谱的音符格连歌词一起框着，所以拿字的下沿比音的上沿，不要求整个字在音下面
+      const dy = r.bottom - nr.top;
+      if (dy <= nr.height * 0.3) continue;
+      const v = e.verseNo ?? (e.verse ?? 0) + 1;
+      const score = dy * 100 + Math.abs(v - verse) * r.height * 400 + Math.abs(r.left - nr.left) * 0.01;
+      if (!best || score < best.score) best = { text: el, verse: v, score };
+    }
+    return best && { text: best.text, x, rows: verse - best.verse };
+  }
+
+  /** 要改的字滚出了可视范围就先滚进来（框是按屏幕坐标摆的）。 */
+  private reveal(el: Element): void {
+    const r = el.getBoundingClientRect(), p = this.ctl.host.scorePane.getBoundingClientRect();
+    if (r.top < p.top || r.bottom > p.bottom || r.left < p.left || r.right > p.right) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 
   /**
    * 内联改字（`.musicxml`）：改的是 XML 原文里那几个字（纯文字改动直接局部补丁，不必整份重写）。
    * 标题在 `<work-title>` 与 `<credit-words>` 里常各写一份，原字相同的一起改，免得两处对不上。
-   * 歌词里 Enter / Tab 提交后跳到同一段的下一个字接着改（Shift+Tab 往前），Esc 放弃。
+   * 歌词里空格 / Tab 提交后跳到同一段的下一个字接着改（Shift 往前），Enter 改完，Esc 放弃。
    */
-  editTextInline(e: SyncEntry): void {
-    const el = this.ctl.host.textEls(e)[0];
-    if (!el) return;
+  editTextInline(e: SyncEntry, near?: { x: number; y: number }): void {
+    const place = this.textAt(e, near);
+    const el = place?.text;
+    if (!place || !el) return;
+    this.reveal(el);
     const raw = this.ctl.host.view.state.doc.sliceString(e.from, e.to);
     const sameVerse = (x: SyncEntry): boolean => x.kind === "lyric" && x.verseNo === e.verseNo;
     const before = this.ctl.host.sync.ordered().filter(sameVerse);
@@ -54,25 +106,32 @@ export class TextEntry {
       }
       if (e.kind === "lyric" && cur) this.ctl.select(cur.from, cur.to);
       this.ctl.host.scorePane.focus({ preventScroll: true });
-    });
+    }, "", { place, keys: e.kind === "lyric" ? LYRIC_EDIT_KEYS : { Enter: "stop" } });
   }
 
-  /** 源码收起时双击文字：歌词、和弦名从那一个开始接着填，页眉与别的文字就地改原文那一段。 */
-  editInPlace(e: SyncEntry): boolean {
+  /** 这个和弦名是不是它那个音自己的（逐个填和弦改的就是那一个）。长音中途换的、同一个音上第二个不是，得按原文那一段改。 */
+  private ownChord(e: SyncEntry): boolean {
+    const first = this.ctl.host.sync.ordered().find((x) => x.id === e.id && x.kind === "mark" && x.markKind === e.markKind && isChordName(x));
+    return e.own === undefined && (!first || first.from === e.from);
+  }
+
+  /** 双击文字（点在屏幕 `near`）：就在那串字上改。歌词、和弦名可以从那一个接着往后填，页眉与别的文字改原文那一段。 */
+  editInPlace(e: SyncEntry, near: { x: number; y: number }): boolean {
     if (e.kind === "lyric") {
       const at = this.lyricNotes().findIndex((n) => n.id === e.id);
       if (at >= 0) {
-        this.openLyricBox(at, e.verseNo ?? (e.verse ?? 0) + 1);
+        this.openLyricBox(at, e.verseNo ?? (e.verse ?? 0) + 1, LYRIC_EDIT_KEYS, this.textAt(e, near));
         return true;
       }
-    } else if (e.kind === "mark") {
+    } else if (isChordName(e) && this.ownChord(e)) {
       const at = this.chordNotes().findIndex((n) => n.id === e.id);
       if (at < 0) return false;
-      this.openChordBox(at);
+      this.openChordBox(at, this.textAt(e, near));
       return true;
     }
-    const el = this.ctl.host.textEls(e)[0];
-    if (!el) return false;
+    const place = this.textAt(e, near);
+    const el = place?.text;
+    if (!place || !el) return false;
     const raw = this.ctl.host.view.state.doc.sliceString(e.from, e.to);
     openInlineEditor(el, raw, ({ value }) => {
       // 换行会把一条拆成两条，原文是一行一条的
@@ -82,35 +141,8 @@ export class TextEntry {
         void this.ctl.host.reloadNow();
       }
       this.ctl.host.scorePane.focus({ preventScroll: true });
-    });
+    }, "", { place, keys: { Enter: "stop" } });
     return true;
-  }
-
-  /** 双击文字进来、焦点在代码区改字时的 Enter / Shift+Enter（代码区键位，`app.ts`）：
-   *  歌词里在这个字的音处换行 / 换页（光标在字前 = 这个音之前，否则之后），按格式改原文，焦点回谱面；
-   *  页眉字段里结束改字，回到谱面选中这个字段。光标不在文字里时返回 false，代码区照常插换行。 */
-  textEnter(page: boolean): boolean {
-    if (!this.textEditing || !this.ctl.host.visualEnabled() || this.ctl.host.modelEditing()) return false;
-    if (!this.ctl.host.syncFresh()) void this.ctl.host.reloadNow();
-    const sel = this.ctl.host.view.state.selection.main;
-    if (!sel.empty) return false;
-    const head = sel.head;
-    const e = this.ctl.host.sync.ordered().find((x) => (isText(x) || isChordName(x)) && head >= x.from && head <= x.to);
-    if (!e) return false;
-    this.textEditing = false;
-    const pane = this.ctl.host.scorePane;
-    if (e.kind === "header" || isChordName(e)) {
-      this.ctl.select(e.from, e.to);
-      pane.focus({ preventScroll: true });
-      return true;
-    }
-    const note = this.ctl.breaks.entryOfElement(e.id);
-    pane.focus({ preventScroll: true });
-    if (!note) {
-      this.ctl.host.setStatus(tr("vis.selectNote"));
-      return true;
-    }
-    return this.ctl.breaks.insertBreakAt(page, head === e.from ? note.from : this.ctl.groupEnd(note));
   }
 
   // ---------------- 歌词录入（`lyrics.ts`；MusicXML 走 `model/edit.ts::setLyric`） ----------------
@@ -145,24 +177,25 @@ export class TextEntry {
     return true;
   }
 
-  /** 在第 `idx` 个可配字的音下面开歌词框。 */
-  private openLyricBox(idx: number, verse: number): void {
+  /** 改第 `idx` 个可配字的音第 `verse` 段的字。 */
+  private openLyricBox(idx: number, verse: number, keys: Readonly<Record<string, string>> = LYRIC_FILL_KEYS, clicked: InlinePlace | null = null): void {
     const note = this.lyricNotes()[idx];
     if (!note) {
       this.ctl.host.scorePane.focus({ preventScroll: true });
       return;
     }
     const span = this.ctl.noteSel(note);
-    this.ctl.select(span.from, span.to);
-    const anchor = this.ctl.host.noteEl(note.id) ?? this.ctl.overlay.elOfEntry(note) ?? this.ctl.host.scorePane;
+    // 点进来的已经选中了，再选一次谱面会滚走
+    if (!clicked) this.ctl.select(span.from, span.to);
+    const place = clicked ?? this.lyricPlace(note, verse) ?? undefined;
+    const anchor = place?.x ?? place?.text ?? this.ctl.host.noteEl(note.id) ?? this.ctl.overlay.elOfEntry(note) ?? this.ctl.host.scorePane;
+    this.reveal(anchor);
     const raw = lyricTextOf(this.ctl.host.view.state, this.ctl.host.sync.ordered(), note, verse);
     const cur = this.ctl.host.modelEditing() ? unescapeXml(raw) : raw;
-    openInlineEditor(anchor, cur, (d) => this.lyricDone(idx, verse, cur, d), tr("ve.verseN", { n: verse }), {
-      keys: { " ": "next", "-": "hyphen", _: "extend", "/": "skip", "Shift+ ": "prev", Enter: "verse" },
-    });
+    openInlineEditor(anchor, cur, (d) => this.lyricDone(idx, verse, cur, d, keys), tr("ve.verseN", { n: verse }), { keys, place });
   }
 
-  private lyricDone(idx: number, verse: number, old: string, d: InlineDone): void {
+  private lyricDone(idx: number, verse: number, old: string, d: InlineDone, keys: Readonly<Record<string, string>>): void {
     if (d.value === null) {
       this.ctl.host.scorePane.focus({ preventScroll: true });
       return;
@@ -184,7 +217,7 @@ export class TextEntry {
       this.ctl.host.scorePane.focus({ preventScroll: true });
       return;
     }
-    void this.ctl.host.whenIdle().then(() => this.openLyricBox(next, tag === "verse" ? verse + 1 : verse));
+    void this.ctl.host.whenIdle().then(() => this.openLyricBox(next, tag === "verse" ? verse + 1 : verse, keys));
   }
 
   private writeLyric(idx: number, verse: number, text: string, hyphen: boolean, extend: boolean): void {
@@ -219,14 +252,14 @@ export class TextEntry {
     return true;
   }
 
-  private openChordBox(idx: number): void {
+  private openChordBox(idx: number, clicked: InlinePlace | null = null): void {
     const note = this.chordNotes()[idx];
     if (!note) {
       this.ctl.host.scorePane.focus({ preventScroll: true });
       return;
     }
     const span = this.ctl.noteSel(note);
-    this.ctl.select(span.from, span.to);
+    if (!clicked) this.ctl.select(span.from, span.to);
     let cur = "";
     if (this.ctl.host.modelEditing()) {
       const doc = this.ctl.host.syncDoc();
@@ -237,8 +270,11 @@ export class TextEntry {
       const e = c ? chordEntryOf(c, note) : null;
       cur = c && e ? chordNameOf(c, e) : "";
     }
-    const anchor = this.ctl.host.noteEl(note.id) ?? this.ctl.overlay.elOfEntry(note) ?? this.ctl.host.scorePane;
-    openInlineEditor(anchor, cur, (d) => this.chordDone(idx, cur, d), tr("ve.chordName"), { keys: { " ": "next", "Shift+ ": "prev", Enter: "stop" } });
+    const own = this.ctl.host.sync.ordered().find((e) => e.id === note.id && isChordName(e));
+    const place = clicked ?? (own && this.textAt(own)) ?? undefined;
+    const anchor = place?.text ?? this.ctl.host.noteEl(note.id) ?? this.ctl.overlay.elOfEntry(note) ?? this.ctl.host.scorePane;
+    this.reveal(anchor);
+    openInlineEditor(anchor, cur, (d) => this.chordDone(idx, cur, d), tr("ve.chordName"), { place, keys: { " ": "next", "Shift+ ": "prev", Enter: "stop" } });
   }
 
   private chordDone(idx: number, old: string, d: InlineDone): void {

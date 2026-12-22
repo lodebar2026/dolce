@@ -110,7 +110,7 @@ pub fn paint_syllables(c: &Ctx, root: &mut Node, it: &PlacedItem, x: f64, lyric_
             re[verse] = max(re[verse], x0 + run.width);
         }
         if let Some(owner) = syl.owner {
-            g.id = Some(Identity { id: Some(eid(owner)), verse: Some(verse as u32), ..ident(IdentityKind::Syllable) });
+            g.id = Some(Identity { id: Some(eid(owner)), verse: Some(syl.verse as u32), ..ident(IdentityKind::Syllable) });
         }
         root.push(g);
     }

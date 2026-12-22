@@ -73,8 +73,8 @@ pub fn tuplet_ratios(line: &ScoreLine) -> Vec<Option<(f64, f64)>> {
     out
 }
 
-/// 把一行歌词的音节按顺序发给该行「跟词」的符号。`owners` 与 `lyrics` 平行（各音节的归属音 id）
-pub fn assign_lyrics(items: &mut [PlacedItem], lyrics: &[LyricLine], owners: &[Vec<Option<i64>>]) {
+/// 把一行歌词的音节按顺序发给该行「跟词」的符号。`owners` 与 `lyrics` 平行（各音节的归属音 id），`syl_rows` 见 `LRow`
+pub fn assign_lyrics(items: &mut [PlacedItem], lyrics: &[LyricLine], owners: &[Vec<Option<i64>>], syl_rows: Option<&[usize]>) {
     for (verse, line) in lyrics.iter().enumerate() {
         let mut cursor = 0usize;
         for item in items.iter_mut() {
@@ -86,6 +86,7 @@ pub fn assign_lyrics(items: &mut [PlacedItem], lyrics: &[LyricLine], owners: &[V
             let syl = line.syllables.get(k).filter(|s| !s.text.is_empty()).map(|s| Syl {
                 syl: s.clone(),
                 owner: owners.get(verse).and_then(|o| o.get(k).copied().flatten()),
+                verse: syl_rows.and_then(|r| r.get(k).copied()).unwrap_or(verse),
             });
             if item.syllables.len() <= verse {
                 item.syllables.resize(verse + 1, None);

@@ -245,7 +245,7 @@ export const en: Record<MsgKey, string> = {
   "settings.staffSize": "Staff size (mm)",
   "settings.lyricSize": "Lyric size (pt)",
   "settings.staffNote": "Staff size is the height of the five lines; text scales with it. Empty = follow the file. Changing the paper or staff size re-lays out the score and drops the file's original line positions.",
-  "settings.noteSound": "Sound when editing notes",
+  "settings.noteSound": "Play notes when selected or edited",
   "settings.pairPages": "Two verses per page",
   "settings.noIntro": "Leave out the intro",
   "settings.noteFont": "Note font",

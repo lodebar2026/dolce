@@ -149,7 +149,7 @@ pub fn layout_song(song: &LSong, m: &JianpuGrid, song_index: usize, header_botto
                 for it in &mut l.items {
                     it.syllables = vec![None; row.line.lyrics.len()];
                 }
-                assign_lyrics(&mut l.items, &row.line.lyrics, &row.owners);
+                assign_lyrics(&mut l.items, &row.line.lyrics, &row.owners, row.syl_rows.as_deref());
             }
             let mut below: Vec<Vec<(usize, crate::place::layers::BelowLine)>> =
                 laid_out.iter().enumerate().map(|(vi, l)| below_layer_lines(&group.voices[vi], &l.items, m, &beat_ctx)).collect();

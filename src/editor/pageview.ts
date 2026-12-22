@@ -115,7 +115,7 @@ export class PageView {
       this.app.playback.seekTo({ id: entry.id, pass: entry.verse !== null ? entry.verse + 1 : 1 });
       return true;
     }
-    if (this.app.visual.pointer.handleClick(ev, entry)) return true;
+    if (this.app.syncView.clicking(() => this.app.visual.pointer.handleClick(ev, entry))) return true;
     if (entry) this.app.syncView.scoreToCursor(entry);
     // 原样文档没有几何拾取（`onPageClick` 不走），起播点按命中的同步条目记：点歌词按段（第 n 段 = 第 n 遍）
     if (entry && this.app.painter.renderer === "jianpu" && (entry.kind === "note" || entry.kind === "lyric" || entry.kind === "sustain")) {
@@ -140,7 +140,7 @@ export class PageView {
         this.app.playback.seekTo({ id, pass: 1 });
       }
       const entry = this.app.syncView.entryAt(target);
-      if (this.app.visual.pointer.handleClick(ev, entry)) return;
+      if (this.app.syncView.clicking(() => this.app.visual.pointer.handleClick(ev, entry))) return;
       if (entry) this.app.syncView.scoreToCursor(entry);
       return;
     }

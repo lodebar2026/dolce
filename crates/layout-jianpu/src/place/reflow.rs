@@ -28,7 +28,7 @@ fn laid_row(row: &LRow, song: &LSong, m: &JianpuGrid) -> VoiceLine {
     for it in &mut l.items {
         it.syllables = vec![None; row.line.lyrics.len()];
     }
-    assign_lyrics(&mut l.items, &row.line.lyrics, &row.owners);
+    assign_lyrics(&mut l.items, &row.line.lyrics, &row.owners, row.syl_rows.as_deref());
     l
 }
 
