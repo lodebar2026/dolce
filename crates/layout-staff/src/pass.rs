@@ -1458,26 +1458,32 @@ fn auto_place_lyrics_y(score: &mut StaffLayout) {
 
 /// 带版面坐标的谱：歌词照谱里给的 y 排，但只许往下让、不许往上提。
 /// 只动谱表下方的词（`y <= 0`）；上方的歌词（正的 `default-y`）不跟着往下让。
+///
+/// **真碰到才让**：字顶按墨迹量，高过这一行音符 / 弧的最低点才挪，挪就留足 `AUTO_LYRIC_GAP`；没碰到的一律照原谱。
+/// 从前拿字体盒的 ascent 当字顶（思源黑体约 1.16 em，比汉字墨迹高出近三成）又一律要求留足净空，原谱排得紧凑但并没碰上的
+/// 歌词也被整行推下去，压到下一谱表的符杠上、与下一声部写在谱表上方的词挤在一起（《靠主膀臂》）。
 fn clear_lyrics_below_notes(score: &mut StaffLayout) {
-    let ascent = -score.defaults.lyric_font.metrics(score.mc).ascent;
     for si in 0..score.systems.len() {
         let sys = SysId(si);
         for p in part_ids(score) {
-            let lyrics: Vec<LyricId> =
-                system_lyrics(score, sys, &[p]).into_iter().filter(|&l| score.lyric_staff(l) == 0.0 && score[l].y <= 0.0).collect();
+            let lyrics: Vec<LyricId> = system_lyrics(score, sys, &[p])
+                .into_iter()
+                .filter(|&l| score.lyric_staff(l) == 0.0 && score[l].y <= 0.0 && !score[l].empty())
+                .collect();
             if lyrics.is_empty() {
                 continue;
             }
-            // 首行歌词字顶
+            // 首行歌词的墨迹顶
             let mut top = f64::INFINITY;
             for &l in &lyrics {
-                top = js::min(top, -score[l].y - ascent);
+                let ink = score[l].font.char_bound(score.mc, &score[l].text());
+                top = js::min(top, -score[l].y + ink.top);
             }
-            let need = system_lowest(score, sys, true, &[p], 0.0) + AUTO_LYRIC_GAP;
-            if top >= need {
+            let lowest = system_lowest(score, sys, true, &[p], 0.0);
+            if top >= lowest {
                 continue;
             }
-            let dy = need - top;
+            let dy = lowest + AUTO_LYRIC_GAP - top;
             for &l in &lyrics {
                 score[l].y -= dy;
             }
