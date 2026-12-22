@@ -278,11 +278,10 @@ fn part_ids(score: &StaffLayout) -> Vec<PartId> {
     (0..score.parts.len()).map(PartId).collect()
 }
 
-/// `parseInt(num, 10) || 1` 减一、不小于 0（段号 → 第几行）
-fn verse_index(num: &str) -> f64 {
-    let n = js::parse_int(num, 10);
-    let n = if n == 0.0 || n.is_nan() { 1.0 } else { n };
-    js::max(0.0, n - 1.0)
+/// 这个字在第几行（段号减一、不小于 0）。用读入时解析好的数字：`<lyric number>` 不一定是纯数字，
+/// Sibelius 写 `part1verse2`，拿原文 `parseInt` 全成第 1 段，自动铺排时几段词叠在同一行（《靠主膀臂》换纸后）
+fn verse_index(l: &LyricLayout) -> f64 {
+    js::max(0.0, l.src.number - 1.0)
 }
 
 /// 一个和弦前（`after` = 后）挨着的那串倚音：同声部同谱表、在元素流里紧挨着它的 grace 和弦，按离它由远到近排。
@@ -1400,7 +1399,7 @@ fn auto_place_lyrics_y(score: &mut StaffLayout) {
                 let nums = |score: &StaffLayout, ls: &[LyricId]| -> Vec<f64> {
                     let mut v: Vec<f64> = Vec::new();
                     for &l in ls {
-                        let x = verse_index(&score[l].num());
+                        let x = verse_index(&score[l]);
                         if !v.contains(&x) {
                             v.push(x);
                         }
@@ -1434,7 +1433,7 @@ fn auto_place_lyrics_y(score: &mut StaffLayout) {
                 }
                 for &l in &lyrics {
                     let num = score[l].num();
-                    let verse = verse_index(&num) - skip;
+                    let verse = verse_index(&score[l]) - skip;
                     score[l].y = js::min(-(base + verse * row), src_of.get(&num).copied().unwrap_or(f64::INFINITY));
                 }
                 if above.is_empty() {
@@ -1446,7 +1445,7 @@ fn auto_place_lyrics_y(score: &mut StaffLayout) {
                 let order = nums(score, &above);
                 let descent = fm.descent;
                 for &l in &above {
-                    let vi = verse_index(&score[l].num());
+                    let vi = verse_index(&score[l]);
                     let idx = order.iter().position(|&x| x == vi).map_or(-1.0, |i| i as f64);
                     let kk = order.len() as f64 - 1.0 - idx;
                     score[l].y = -top + AUTO_LYRIC_GAP + descent + kk * row;
