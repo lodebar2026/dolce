@@ -1618,10 +1618,12 @@ pub fn auto_staff_distances(score: &mut StaffLayout) {
 /// - 力度：有歌词放在歌词行、贴那个字左边（前一个字留的空不够就仍在上方）；没有歌词放在谱表下方最低处之下，
 ///   **不算松叶**——与松叶同排一行（原谱「mf ＜ f」）；算上就摞到松叶下面、长笛到钢琴右手撑开一倍。
 /// - 文字记号（「(+ Bass)」）：放在谱表下方最低处之下，有歌词就在末行歌词之下。
+/// - 自动排版档（`words_only`）只放文字记号：简谱的下方注记（`Chord.section_word_below`）投成的就是这种 words，
+///   放上方就和原谱上下颠倒；力度在自动档仍由通则定位。
 /// - 之后 `pages.rs` 的上方文字叠放不再把这些抬回上方。
 /// - 歌词与文字块的横向按左缘 `x + x_offset` 起量（`LyricLayout.updateWidth` 把居中折进了 `x_offset`）；
 ///   从前当中心再减半宽，偏左半个字。
-fn place_dynamics_below(score: &mut StaffLayout) {
+fn place_dynamics_below(score: &mut StaffLayout, words_only: bool) {
     let mc = score.mc;
     for si in 0..score.systems.len() {
         let sys = SysId(si);
@@ -1629,6 +1631,8 @@ fn place_dynamics_below(score: &mut StaffLayout) {
             let ms = score[sys].measures.clone();
             for mif in ms {
                 let Some(md) = pm_at(score, p, score[mif].index) else { continue };
+                // 同一谱表同一拍位已放下的文字记号压到多深（一个音下的几行注记依次往下摞）
+                let mut stacked: Vec<(f64, _, f64)> = vec![];
                 for ti in 0..score[md].text_blocks.len() {
                     let t = score[md].text_blocks[ti];
                     let Some(src) = score[t].src else { continue };
@@ -1650,10 +1654,20 @@ fn place_dynamics_below(score: &mut StaffLayout) {
                         for &l in &lyr {
                             low = js::max(low, -score[l].y + score[l].font.metrics(mc).descent);
                         }
+                        let t_off = score[t].offset;
+                        let at = stacked.iter().position(|(st, o, _)| *st == t_staff && t_off.compare_to(o) == 0);
+                        if let Some(i) = at {
+                            low = js::max(low, stacked[i].2);
+                        }
                         score[t].y = -(low + DYNAMIC_BELOW_GAP) - h[0];
+                        let bottom = low + DYNAMIC_BELOW_GAP + h.iter().sum::<f64>();
+                        match at {
+                            Some(i) => stacked[i].2 = bottom,
+                            None => stacked.push((t_staff, t_off, bottom)),
+                        }
                         continue;
                     }
-                    if src.kind != "dynamics" {
+                    if src.kind != "dynamics" || words_only {
                         continue;
                     }
                     // 同一谱表、这个拍位起最近的那个字
@@ -2488,8 +2502,10 @@ pub fn finish_mixed_score(score: &mut StaffLayout, input: &LayoutInput, part_gro
     } else {
         clear_lyrics_below_notes(score);
     }
+    if score.keep_breaks || auto_layout {
+        place_dynamics_below(score, !score.keep_breaks);
+    }
     if score.keep_breaks {
-        place_dynamics_below(score);
         settle_source_marks(score);
     }
     if auto_layout {
