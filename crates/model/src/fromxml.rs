@@ -317,6 +317,31 @@ fn lyric_number(n: &str) -> f64 {
     }
 }
 
+/// 全声部的词都在谱表上方、段号又是 Sibelius 那种歌词行名（`part2verse6`：「谱表上方」那一行排第 6）时，段号从 1 数起：
+/// 那个 6 是行名不是第 6 段，照它转 ABC / 123 会先写五条空 `w:`，试听也对不上遍次（《靠主膀臂》副歌男声）。
+/// 写着纯数字段号的不动，那是真段号。
+fn compact_above_verses(part: &mut Part) {
+    let mut min = f64::INFINITY;
+    for l in part.measures.iter().flat_map(|m| &m.elements).filter_map(|e| e.lyrics()).flatten() {
+        if l.placement != Some(Placement::Above) || l.number_text.as_deref().is_none_or(str::is_empty) {
+            return;
+        }
+        min = js::min(min, l.number);
+    }
+    if !min.is_finite() || min <= 1.0 {
+        return;
+    }
+    for el in part.measures.iter_mut().flat_map(|m| &mut m.elements) {
+        let ls = match el {
+            Element::Chord(c) => c.lyrics.as_mut(),
+            Element::Space(s) => s.lyrics.as_mut(),
+        };
+        for l in ls.into_iter().flatten() {
+            l.number -= min - 1.0;
+        }
+    }
+}
+
 impl Reader {
     fn read_harmony(&mut self, el: NodeId) -> Harmony {
         let t = self.t();
@@ -416,7 +441,10 @@ impl Reader {
                 extend_type: ext.and_then(|e| attr(t, e, "type")).and_then(SpanType::known),
                 number_text: n.filter(|n| n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit())).map(str::to_owned),
                 name: attr(t, l, "name").map(str::to_owned),
-                placement: attr(t, l, "placement").and_then(Placement::known),
+                // 没写 placement 的看基线在不在谱表顶线之上：Sibelius 只写 `default-y="37"`，转成不带坐标的格式后就分不出上下了
+                placement: attr(t, l, "placement")
+                    .and_then(Placement::known)
+                    .or_else(|| attr_num(t, Some(l), "default-y").filter(|&y| y > 0.0).map(|_| Placement::Above)),
                 elision: child_text(t, l, "elision"),
                 refrain: None,
                 trailing_punctuation: None,
@@ -1365,6 +1393,7 @@ impl Reader {
                 part.measures.push(m);
             }
             part.staff_count = staves;
+            compact_above_verses(&mut part);
             song.parts.push(part);
         }
 

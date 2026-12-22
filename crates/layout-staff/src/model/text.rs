@@ -73,13 +73,9 @@ impl<'d> LyricLayout<'d> {
     pub fn name(&self) -> String {
         self.src.name.clone().unwrap_or_default()
     }
-    /// 印在谱表上方：`<lyric placement="above">`；没写 placement 的看原文基线在不在顶线之上——Sibelius 只写 `default-y="37"`，
-    /// 换纸后自动铺排丢掉坐标，不认它就把男声的词排到低音谱表下面（《靠主膀臂》副歌）
+    /// 印在谱表上方（`Lyric.placement`；MusicXML 没写 placement 而 `default-y` 在顶线之上的，读入时已补成 above）
     pub fn above(&self) -> bool {
-        match &self.src.placement {
-            Some(p) => *p == Placement::Above,
-            None => self.src_y.is_some_and(|y| y > 0.0),
-        }
+        self.src.placement == Some(Placement::Above)
     }
     /// 印在首字前的段落号（`1.圣` 的 `1.`）与去掉它的正文：`(prefix, text)`
     pub fn split(&self) -> (String, String) {

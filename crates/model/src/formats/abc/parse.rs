@@ -180,6 +180,8 @@ struct PartBuild {
     wedge_close_next: Vec<(WedgeType, SourceSpan)>,
     len: Option<DefaultLen>,
     muse_style: Option<MuseStyle>,
+    /// `%%vocalabove`：此后这个声部的 `w:` 印在谱表上方
+    vocal_above: bool,
     /// 换行记在哪一小节**之后**（小节在声部里的下标）
     break_after: HashMap<usize, BreakKind>,
 }
@@ -209,6 +211,7 @@ impl PartBuild {
             wedge_close_next: vec![],
             len: None,
             muse_style: None,
+            vocal_above: false,
             break_after: HashMap::new(),
         }
     }
@@ -1911,6 +1914,8 @@ struct Parser {
     pb: Option<usize>,
     marks: Vec<Mark>,
     pending_lyrics: Vec<PendingLyric>,
+    /// 还没有声部时写的 `%%vocalabove`：各声部的初值
+    vocal_above: bool,
     music_seen: bool,
     saw_key: bool,
     head_section: Option<FieldLine>,
@@ -1931,7 +1936,9 @@ impl Parser {
         let k = match self.builds.iter().position(|(v, _)| *v == voice) {
             Some(k) => k,
             None => {
-                self.builds.push((voice, PartBuild::new(voice)));
+                let mut b = PartBuild::new(voice);
+                b.vocal_above = self.vocal_above;
+                self.builds.push((voice, b));
                 self.builds.len() - 1
             }
         };
@@ -1997,6 +2004,15 @@ impl Parser {
         close + 1
     }
 
+    /// `%%vocalabove [1|0|true|false]`（ABC 2.1 §11.4）：管当前声部此后的 `w:`；写在各声部之前的管全曲。不写值当 true
+    fn set_vocal_above(&mut self, value: &str) {
+        let on = !matches!(js::trim(value).to_ascii_lowercase().as_str(), "0" | "false" | "no");
+        match self.pb {
+            Some(k) => self.builds[k].1.vocal_above = on,
+            None => self.vocal_above = on,
+        }
+    }
+
     fn add_lyric_line(&mut self, k: usize, f: &FieldLine) {
         if let Some(lv) = &f.legacy_verse {
             self.ctx.report("lyric-verse-number", Msg::new("diag.j123.verseNumber").arg("n", lv.as_str()), f.source);
@@ -2049,6 +2065,11 @@ impl Parser {
         if let Some(label) = line.label {
             if let Some(first) = syllables.iter_mut().find(|x| !x.text.is_empty()) {
                 first.verse_label = Some(label);
+            }
+        }
+        if self.builds[k].1.vocal_above {
+            for s in &mut syllables {
+                s.placement = Some(Placement::Above);
             }
         }
         let blk = &mut ctx.blocks[block];
@@ -2166,6 +2187,8 @@ impl Parser {
                     self.ensure_song();
                     let body = parse_instruction(&f.value).value;
                     self.layout_rows.push((body, f.source));
+                } else if parse_instruction(&f.value).name.eq_ignore_ascii_case("vocalabove") {
+                    self.set_vocal_above(&parse_instruction(&f.value).value);
                 } else {
                     let ins = parse_instruction(&f.value);
                     let mut song = self.song.take().unwrap_or_else(empty_song);
@@ -2484,6 +2507,7 @@ pub fn parse_abc_family(text: &str, d: Dialect) -> ScoreDoc {
         pb: None,
         marks: vec![],
         pending_lyrics: vec![],
+        vocal_above: false,
         music_seen: false,
         saw_key: false,
         head_section: None,
@@ -2564,6 +2588,10 @@ pub fn parse_abc_family(text: &str, d: Dialect) -> ScoreDoc {
                     p.layout_rows.push((line[at..].to_string(), whole));
                     continue;
                 }
+            }
+            if let Some(at) = directive(&line, "vocalabove").filter(|&at| word_boundary_after(&line, at)) {
+                p.set_vocal_above(&line[at..]);
+                continue;
             }
             if let Some(body) = line.strip_prefix("%%") {
                 let ins = parse_instruction(body);

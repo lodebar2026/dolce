@@ -1511,6 +1511,7 @@ impl<'a, 'd> Loader<'a, 'd> {
         // x 口径同 parser.cpp::processTextPos：有 relative-x 就相对拍位；只有 default-x 就是小节内坐标、不加拍位。
         // Sibelius/Finale 写的都是小节内坐标；一律加拍位时《求主藉异象激动我》的「(副歌)」（default-x=-1）被推到首音上压住简谱
         // （改过来后 500 首里 11 份右对齐 Fine/D.S. 挪了几个像素）。力度仍按拍位（`process_dynamic`）。
+        // 负的 default-x 也照搬，行首的「(副歌)」可以伸到系统左边竖线外（《靠主膀臂》；试过推回竖线内，用户定照原文）。
         // 文字里的换行拆成多行（`TextBlock::add`）；`font-style="italic"` / `font-weight="bold"` 一路带到量字与出 PDF
         let rx = pos.and_then(|p| p.relative_x);
         let dx = pos.and_then(|p| p.default_x);

@@ -359,6 +359,14 @@ pub fn lyric_lines(
     bodies.into_iter().map(|b| format!("w:{b}")).collect()
 }
 
+/// 这一系统第 `verse` 段的词印在谱表上方（`Lyric.placement`；有一个字写明就算，一行词不拆两处）
+fn verse_above(part: &Part, sys: &SystemRange, rule: LyricSlotRule, verse: f64) -> bool {
+    lyric_slots(part, sys.from, Some(sys.to), sys.from_el, sys.to_el, rule).into_iter().any(|(mi, ei)| {
+        lyric_of_verse(part.measures[mi].elements[ei].lyrics().map(|v| v.as_slice()), verse)
+            .is_some_and(|l| !l.text.is_empty() && l.placement == Some(crate::Placement::Above))
+    })
+}
+
 /// `/^\d+[.．、]?$/`
 fn is_numeric_label(s: &str) -> bool {
     let d = s.bytes().take_while(|b| b.is_ascii_digit()).count();
@@ -2163,6 +2171,8 @@ impl Emitter {
             song.parts.iter().enumerate().map(|(pi, part)| self.part_systems(part, song, &pranges[pi], true)).collect();
         let mut declared: HashSet<usize> = HashSet::new();
         let style = self.lyric_style();
+        // 各声部眼下的 `%%vocalabove`：变了才写一行
+        let mut above = vec![false; song.parts.len()];
         for r in 0..ranges.len() {
             if r > 0 {
                 let prev = &ranges[r - 1];
@@ -2186,7 +2196,19 @@ impl Emitter {
                 l.push(text);
                 let sys = &pranges[i][r];
                 let extra = |el: &Element| self.extra_slots(el);
-                l.extend(lyric_lines(&song.parts[i], self.lyric_separator(), self.lyric_skip(), sys, self.lyric_slot_rule(), style, &extra));
+                let rule = self.lyric_slot_rule();
+                let words = lyric_lines(&song.parts[i], self.lyric_separator(), self.lyric_skip(), sys, rule, style, &extra);
+                for (v, w) in words.into_iter().enumerate() {
+                    // 空 `w:` 只顶段位，不为它切换
+                    if w != "w:" {
+                        let on = verse_above(&song.parts[i], sys, rule, v as f64 + 1.0);
+                        if on != above[i] {
+                            above[i] = on;
+                            l.push(format!("%%vocalabove {}", on as u8));
+                        }
+                    }
+                    l.push(w);
+                }
             }
         }
         if let Some(end) = ranges.last() {
@@ -2588,6 +2610,33 @@ pub fn emit_jcx(doc: &ScoreDoc) -> String {
 mod tests {
     use super::*;
     use crate::formats::abc::parse::parse_123;
+
+    /// Sibelius：段号写 `part2verse6`、只用正的 `default-y` 表示词在谱表上方 → `%%vocalabove`，不留顶段位的空 `w:`；读回仍在上方
+    #[test]
+    fn vocal_above_from_sibelius() {
+        let part = |id: &str, num: &str, y: &str| {
+            format!(
+                "<part id=\"{id}\"><measure number=\"1\"><attributes><divisions>1</divisions><time><beats>1</beats><beat-type>4</beat-type></time></attributes>\
+                 <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>\
+                 <lyric default-y=\"{y}\" number=\"{num}\"><syllabic>single</syllabic><text>主</text></lyric></note></measure></part>"
+            )
+        };
+        let xml = format!(
+            "<score-partwise><part-list><score-part id=\"P1\"><part-name/></score-part><score-part id=\"P2\"><part-name/></score-part></part-list>{}{}</score-partwise>",
+            part("P1", "chorus", "-88"),
+            part("P2", "part2verse6", "37")
+        );
+        let doc = crate::fromxml::load_score_doc(&xml).ok().unwrap().doc;
+        for (text, back) in [
+            { let t = emit_abc(&doc); let d = crate::formats::abc::parse::parse_abc(&t); (t, d) },
+            { let t = emit_123(&doc); let d = parse_123(&t); (t, d) },
+        ] {
+            assert_eq!(text.matches("%%vocalabove").count(), 1, "{text}");
+            assert!(text.contains("%%vocalabove 1\nw:主"), "{text}");
+            let place = |p: usize| back.songs[0].parts[p].measures[0].elements[0].lyrics().unwrap()[0].placement.clone();
+            assert_eq!((place(0), place(1)), (None, Some(crate::Placement::Above)), "{text}");
+        }
+    }
 
     /// `&` 第二支按第一支的实际时值补齐：只靠记号写的三连音（名义 1.5 拍、不带 `time_mod`，MusicXML 投成简谱后就是这样）只占 1 拍
     #[test]
