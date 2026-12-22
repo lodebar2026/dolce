@@ -19,7 +19,7 @@ import { setBeatSpans, setBreakSpans, setScoreFocus } from "./cursor";
 import { type MenuRunner, showMenu } from "./menu";
 import type { MenuTarget } from "./menuplan";
 import { midiOf, NotePreview } from "./preview";
-import type { EditDialect, NoteDuration } from "./dialect";
+import type { DecoKind, EditDialect, NoteDuration } from "./dialect";
 import {
   addSustain, clearBeams, deleteEntries, double, dropInlineSustain, type EditCtx, type EditOutcome, groupEnd, halve,
   insertNote, insertToken, insertLetter, isError, noteCtx, shiftSemitones, toggleTupletText, noteSpans, notesIn,
@@ -127,12 +127,17 @@ export interface VisualHost {
   beatConfirmed?(i: BeatIssue): boolean;
 }
 
-/** 改模型那一路的动作（谱号、渐强渐弱、八度线、倚音、奏法装饰、和弦加音、换声部）：`.musicxml` 直接改；
+/** 改模型那一路的动作（谱号、渐强渐弱、八度线、倚音、奏法装饰、和弦加音）：`.musicxml` 直接改；
  *  ABC / 123 借道（`BRIDGED`）——原文读成 MusicXML 形状的模型、照样改、再整份写回这种格式（`VisualHost.bridgeModel`），
  *  八度线两种格式都没有写法，只给 `.musicxml` */
 const XML_ONLY = new Set(["meas.clef", "meas.clefReread", "wedge.cresc", "wedge.dim", "ottava.up", "ottava.down", "grace.toggle",
   "deco.staccato", "deco.tenuto", "deco.marcato", "deco.staccatissimo", "deco.fermataInv", "deco.trill", "deco.mordent", "deco.turn"]);
-const BRIDGED = new Set([...XML_ONLY, ...TAB_EDITS, "chord.add", "voice.set"].filter((id) => !id.startsWith("ottava.")));
+const BRIDGED = new Set([...XML_ONLY, ...TAB_EDITS, "chord.add"].filter((id) => !id.startsWith("ottava.")));
+/** 简谱上印出来与别的记号一样、或根本不画的（`model/deconames.ts` 归到同一个短名）：短顿音就是顿音 ▼，强重音就是重音，倒延长号就是延长号，
+ *  回音没有画法。列出来点了要么重复、要么看不到变化，所以简谱上不给；已经有的（从五线谱来的）属性栏里照样亮着、能去掉 */
+const NOT_ON_JIANPU = new Set(["deco.staccatissimo", "deco.marcato", "deco.fermataInv", "deco.turn",
+  // 简谱不印谱号，换了看不出来；「重读音高」还会把音整体挪走
+  "meas.clef", "meas.clefReread"]);
 /** 123 / ABC 的大谱表（`V:2 part=1`，两条谱表各写一个 `V:`）：小节的增删、拆并、换调号拍号要两条谱表一起改，也借道
  *  （文本那一路只改选区所在的那个 `V:`，`measureops.ts`） */
 const STAFF_BRIDGED = new Set(["meas.append", "meas.insert", "meas.delete", "meas.key", "meas.keyReread", "meas.time", "bar.insert"]);
@@ -377,8 +382,16 @@ export class VisualEditController {
 
   /** 当前格式能不能做这个动作（菜单不列、面板灰掉）。 */
   available(a: VisualAction): boolean {
+    if (NOT_ON_JIANPU.has(a.id) && this.onJianpu()) return false;
     const model = this.host.modelEditing();
-    if (a.id === "chord.add" || a.id === "voice.set" || XML_ONLY.has(a.id)) return model || (BRIDGED.has(a.id) && !!this.host.bridgeModel);
+    // 文本格式的多声部各写各的 `V:`，新插的音跟着光标所在的那一行走，没有「当前声部」可换
+    if (a.id === "voice.set") return model;
+    // 文本格式的音按调号读，「调号…」本来就是重读，不列两个一样的
+    if (a.id === "meas.keyReread") return model;
+    if (this.textDeco(a.id)) return true;
+    if (a.id === "chord.add" || XML_ONLY.has(a.id)) return model || (BRIDGED.has(a.id) && !!this.host.bridgeModel);
+    // 「每遍换行 / 换页」写的是 123 投影分遍的断点，MusicXML 存不下
+    if (model && (a.id === "brk.lineAll" || a.id === "brk.pageAll")) return false;
     // Muse 简谱没有换页的写法（别的文本格式要么有符号，要么能整行重切）
     if (a.id === "brk.page" || a.id === "brk.pageAll") {
       const d = this.host.editDialect();
@@ -388,6 +401,19 @@ export class VisualEditController {
     if (a.group === "meas") return model || !!this.host.editDialect()?.measure;
     if (a.group === "tab") return (model || !!this.host.bridgeModel) && this.tab.selectionStringed();
     return true;
+  }
+
+  /** 这种格式在原文里就能写的装饰（`EditDialect.deco`）：直接在音符旁边加减，不借道整份重写。改模型的格式、写不出的为 null */
+  private textDeco(id: string): DecoKind | null {
+    if (!id.startsWith("deco.") || this.host.modelEditing()) return null;
+    const kind = id.slice(5) as DecoKind;
+    return this.host.editDialect()?.deco?.names[kind] ? kind : null;
+  }
+
+  /** 眼前画的是简谱（简谱、投影，或简谱的叠加核对） */
+  private onJianpu(): boolean {
+    const s = this.host.surfaceKind();
+    return s === "jianpu" || (s === "recognize" && this.host.scoreKindNow() === "jianpu");
   }
 
   /** 文本格式的小节操作（`measureops.ts`）。 */
@@ -509,7 +535,10 @@ export class VisualEditController {
       },
       run: (a, key) => ctl.runChecked(a, key),
       available: (a) => ctl.available(a),
-      refocus: () => ctl.host.scorePane.focus({ preventScroll: true }),
+      // 动作刚打开了就地输入框（调号、文字、跳到小节…）：焦点归它，抢回来它当场就收了
+      refocus: () => {
+        if (!inlineEditing()) ctl.host.scorePane.focus({ preventScroll: true });
+      },
     };
   }
 
@@ -571,6 +600,8 @@ export class VisualEditController {
       this.host.setStatus(tr("ve.tabOnlyStringed"));
       return true;
     }
+    const deco = this.textDeco(a.id);
+    if (deco) return this.editNotes((c, f, t) => toggleDeco(c, f, t, deco));
     if (this.host.modelEditing()) {
       const r = runModelAction(this.modelCtx, a, key);
       if (r !== null) return r;
@@ -599,8 +630,7 @@ export class VisualEditController {
       case "slur.toggle": return this.editNotes(toggleSlur);
       case "tie.toggle": return this.editNotes(toggleTie);
       case "tuplet.toggle": return this.editNotes(toggleTupletText);
-      case "deco.fermata": return this.editNotes((c, f, t) => toggleDeco(c, f, t, "fermata"));
-      case "deco.accent": return this.editNotes((c, f, t) => toggleDeco(c, f, t, "accent"));
+      case "deco.fermata": case "deco.accent": return this.status(tr("vis.noDeco"));
       case "bar.insert": return this.insertAtCursor((c, pos) => insertToken(c, pos, c.dialect.barline));
       case "brk.line": case "brk.lineAll": return this.breaks.layoutBreak("line", a.id === "brk.lineAll") || this.breaks.insertBreakAt(false);
       case "brk.page": case "brk.pageAll": return this.breaks.layoutBreak("page", a.id === "brk.pageAll") || this.breaks.insertBreakAt(true);

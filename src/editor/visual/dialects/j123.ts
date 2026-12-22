@@ -3,7 +3,7 @@
 
 import { isBareChord } from "../../../abcfamily/parse";
 import type { Accidental } from "../../../model/doc";
-import { dotsRange, type EditDialect, type NoteDuration, type NoteToken, runRange } from "../dialect";
+import { ABC_DECOS, dotsRange, type EditDialect, type NoteDuration, type NoteToken, runRange } from "../dialect";
 import { colonFields } from "../header";
 import { abcFamilyMeasure } from "../measureops";
 import { keyTonic } from "../measureinput";
@@ -63,7 +63,7 @@ export const DIALECT_123: EditDialect = {
   slurInToken: false,
   slurNesting: true,
   lyricsFollowBreaks: true,
-  deco: { names: { fermata: "fermata", accent: "accent" }, text: (n) => `!${n}!`, place: "before" },
+  deco: { names: ABC_DECOS, text: (n) => `!${n}!`, place: "before" },
   chordText: (name) => (isBareChord(name) ? `${name} ` : `"${name}"`),
   annotationText: (t) => `"^${t}"`,
   dynamicText: (n) => `!${n}!`,

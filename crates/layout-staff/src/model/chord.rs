@@ -279,6 +279,9 @@ impl<'d> ChordLayout<'d> {
             if f_eq(&nt.times_int(8.0), &one) {
                 return gs("rest32nd");
             }
+            if f_eq(&nt.times_int(16.0), &one) {
+                return gs("rest64th");
+            }
             // 认不得的休止类型：按四分休止兜底
             return gs("restQuarter");
         }
@@ -317,6 +320,9 @@ impl<'d> ChordLayout<'d> {
         let one = Fraction::int(1.0);
         if self.rest() || f_ge(&nt, &one) {
             return String::new();
+        }
+        if f_eq(&nt.times_int(16.0), &one) {
+            return gs(if up { "flag64thUp" } else { "flag64thDown" });
         }
         if f_eq(&nt.times_int(8.0), &one) {
             return gs(if up { "flag32ndUp" } else { "flag32ndDown" });

@@ -165,9 +165,9 @@ button:focus-visible, select:focus-visible {
 }
 
 /* selection highlight — recolor without re-rendering (presentation attrs are
-   overridden by these CSS rules) */
-.score-page g.selected [fill]:not([fill="none"]) { fill: rgb(var(--ink-select)); }
-.score-page g.selected [stroke] { stroke: rgb(var(--ink-select)); }
+   overridden by these CSS rules)。填白的是六线谱数字后面断开谱线的垫片，染了就把数字盖住 */
+.score-page g.selected [fill]:not([fill="none"]):not([fill$="255,255,255)"]) { fill: rgb(var(--ink-select)); }
+.score-page g.selected [stroke]:not([stroke="none"]) { stroke: rgb(var(--ink-select)); }
 .score-page g.selected { cursor: pointer; }
 .score-page text, .score-page path, .score-page line { cursor: default; }
 
@@ -175,8 +175,8 @@ button:focus-visible, select:focus-visible {
    与「选中」同一种蓝（选中色只有一种）；一律走 CSS 类、不重渲染。
    试听不给音符着色，用竖直播放线（rect.playhead），两者不打架。 */
 /* 点亮音符不连带格里的和弦名（`vis-chord` 由 App 绑定时标上；和弦自己被选中时它的组带 cursor-at，照亮） */
-.score-page g.cursor-at [fill]:not([fill="none"]):not(g.vis-chord:not(.cursor-at) *) { fill: rgb(var(--ink-select)); }
-.score-page g.cursor-at [stroke]:not(g.vis-chord:not(.cursor-at) *) { stroke: rgb(var(--ink-select)); }
+.score-page g.cursor-at [fill]:not([fill="none"]):not([fill$="255,255,255)"]):not(g.vis-chord:not(.cursor-at) *) { fill: rgb(var(--ink-select)); }
+.score-page g.cursor-at [stroke]:not([stroke="none"]):not(g.vis-chord:not(.cursor-at) *) { stroke: rgb(var(--ink-select)); }
 
 /* 可视化编辑（editor/visual/）：谱面叠加层与代码区的两种光标。
    插入 = 竖线（闪烁），编辑 = 方块；换行符 ↵ / 换页符 ⤓ 可点选。 */

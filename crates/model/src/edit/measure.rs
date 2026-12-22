@@ -566,6 +566,17 @@ pub fn set_tempo_at(doc: &mut ScoreDoc, si: usize, mi: usize, bpm: f64) -> Model
 /// 第 `mi` 小节的小节线样式：反复开始在小节头（左线），其余在小节尾（右线）。所有声部一起改。
 pub fn set_bar_kind(doc: &mut ScoreDoc, si: usize, mi: usize, kind: &str) -> ModelEdit {
     let Some(song) = doc.songs.get_mut(si) else { return err("me.noMeasure") };
+    // 已经是这种线：再来一次就去掉，换回普通小节线（第一声部说了算，各声部一致）
+    let on = song.parts.first().and_then(|p| p.measures.get(mi)).and_then(|m| m.barlines.as_ref()).is_some_and(|bars| {
+        bars.iter().any(|b| match kind {
+            "repeatStart" => b.location == BarLocation::Left && b.repeat == Some(RepeatDir::Forward),
+            "repeatEnd" => b.location == BarLocation::Right && b.repeat == Some(RepeatDir::Backward),
+            "double" => b.location == BarLocation::Right && b.repeat.is_none() && b.style == Some(BarStyle::LightLight),
+            "final" => b.location == BarLocation::Right && b.repeat.is_none() && b.style == Some(BarStyle::LightHeavy),
+            _ => false,
+        })
+    });
+    let drop = on || kind == "single";
     for part in &mut song.parts {
         let Some(m) = part.measures.get_mut(mi) else { continue };
         let loc = if kind == "repeatStart" { BarLocation::Left } else { BarLocation::Right };
@@ -577,6 +588,7 @@ pub fn set_bar_kind(doc: &mut ScoreDoc, si: usize, mi: usize, kind: &str) -> Mod
         b.style = None;
         b.repeat = None;
         match kind {
+            _ if drop => {}
             "double" => b.style = Some(BarStyle::LightLight),
             "final" => b.style = Some(BarStyle::LightHeavy),
             "repeatEnd" => {
@@ -589,7 +601,7 @@ pub fn set_bar_kind(doc: &mut ScoreDoc, si: usize, mi: usize, kind: &str) -> Mod
             }
             _ => {}
         }
-        let keep = kind != "single" || b.ending.is_some() || b.jump.as_deref().is_some_and(|j| !j.is_empty());
+        let keep = !drop || b.ending.is_some() || b.jump.as_deref().is_some_and(|j| !j.is_empty());
         if keep {
             bars.push(b);
         }

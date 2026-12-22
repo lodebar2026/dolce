@@ -79,6 +79,7 @@ function commit(ctx: ModelActionCtx, fn: (doc: ScoreDoc) => ModelEdit & { moved?
     ctx.setStatus(tr("ve.xmlUnreadable"));
     return true;
   }
+  const picked = selectedNotes(ctx);
   const out = fn(doc);
   if (isEditError(out)) {
     ctx.setStatus(msgText(out.error));
@@ -92,7 +93,8 @@ function commit(ctx: ModelActionCtx, fn: (doc: ScoreDoc) => ModelEdit & { moved?
       : mv.kind === "dir" ? { mark: { at: mvAt, markKind: DIR_KIND(mv.dirType), ...(DIR_KIND(mv.dirType) === "dir" ? { name: mv.dirType } : {}) } }
         : { mark: { at: mvAt, markKind: mv.kind } })
     : "select" in out
-    ? { select: out.select.map(pos).filter((p): p is ChordPos => p !== null) }
+    // 没说要选哪些（小节线、房号、跳转记号、调号…）：原来选着什么还选着什么，再点一次才去得掉
+    ? { select: (out.select.length ? out.select : picked.map((id) => locate(doc, id)?.chord).filter((c): c is Chord => !!c)).map(pos).filter((p): p is ChordPos => p !== null) }
     : "caretAfter" in out
       ? (pos(out.caretAfter) ? { caretAfter: pos(out.caretAfter)! } : null)
       : (pos(out.caretBefore) ? { caretBefore: pos(out.caretBefore)! } : null);

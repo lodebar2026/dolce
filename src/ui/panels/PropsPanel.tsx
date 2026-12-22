@@ -53,9 +53,9 @@ export function PropsBody({ app }: { app: App }) {
   return <><h3 class="sh-group">{title}</h3>{body}</>;
 }
 
-/** 一排动作按钮；这份谱做不了的不列，一个都没有就整组不要 */
+/** 一排动作按钮；这份谱做不了的不列（音上已经有的照列，好去掉），一个都没有就整组不要 */
 function Actions({ app, title, ids, on }: { app: App; title: string; ids: readonly string[]; on?: ReadonlySet<string> }) {
-  const can = ids.filter((id) => canDo(app, id));
+  const can = ids.filter((id) => canDo(app, id) || on?.has(id));
   if (!can.length) return null;
   return (
     <>

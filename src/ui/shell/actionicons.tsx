@@ -14,7 +14,7 @@ const G = {
   grace: [0xe560, 0, -0.33, 1.43, 2.1],
   sharp: [0xe262, 0, -1.39, 1, 1.4], flat: [0xe260, 0, -0.7, 0.9, 1.76], natural: [0xe261, 0, -1.34, 0.67, 1.36],
   fermata: [0xe4c0, 0, -0.01, 2.42, 1.32], fermataInv: [0xe4c1, 0, -1.33, 2.42, 0],
-  accent: [0xe4a0, 0, 0, 1.36, 0.98], staccato: [0xe4a2, 0, 0, 0.34, 0.34], tenuto: [0xe4a4, 0, 0, 1.35, 0.19], marcato: [0xe4ac, 0, 0, 0.94, 1.01],
+  accent: [0xe4a0, 0, 0, 1.36, 0.98], jpStaccato: [0xe0c7, 0, -0.5, 1.17, 0.5], staccato: [0xe4a2, 0, 0, 0.34, 0.34], tenuto: [0xe4a4, 0, 0, 1.35, 0.19], marcato: [0xe4ac, 0, 0, 0.94, 1.01],
   trill: [0xe566, 0, -0.04, 2.08, 1.56], mordent: [0xe56d, 0, -0.29, 2.92, 1.28], turn: [0xe567, 0, 0, 1.84, 0.87],
   segno: [0xe047, 0, -0.11, 2.2, 3.04], coda: [0xe048, 0, -0.63, 3.82, 3.59], clef: [0xe050, 0, -2.63, 2.68, 4.39],
   time3: [0xe083, 0.08, -1, 1.6, 1], time4: [0xe084, 0.08, -1, 1.8, 1],
@@ -66,6 +66,8 @@ const dyn = (n: Name): JSX.Element => board(G[n][3] - G[n][1], -0.66, 1.78, 1.3,
 const line = (d: string): JSX.Element => <path d={d} fill="none" stroke="currentColor" stroke-width="0.24" />;
 /** 弧：中间厚两头尖 */
 const arc = (d: string): JSX.Element => <path d={d} fill="currentColor" />;
+/** 简谱的数字：与按钮上的「1·」「1 –」同一种字。`x` 是左沿，`s` 是字号（谱线间距） */
+const num = (d: string, x: number, y = 0, s = 3.2): JSX.Element => <text x={x} y={y} font-size={s} fill="currentColor">{d}</text>;
 const volta = (n: string): JSX.Element => board(4.6, 0, 3.4, 1, [], <>{line("M0.12 0V-3.28H4.6")}<text x="0.8" y="-0.5" font-size="2.6" fill="currentColor">{n}</text></>);
 const words = (...x: ComponentChildren[]): JSX.Element => <Fragment>{x}</Fragment>;
 
@@ -111,31 +113,42 @@ const barIcons = (kind: BarKind): Record<string, JSX.Element> => ({
 export const ACTION_ICONS: Record<string, JSX.Element> = {
   "dur.set:7": note("whole"), "dur.set:6": note("half"), "dur.set:5": note("quarter"), "dur.set:4": note("n8"), "dur.set:3": note("n16"), "dur.set:2": note("n32"), "dur.set:1": note("n64"),
   "acc.sharp": row(1.1, ["sharp"]), "acc.flat": row(1.1, ["flat"]), "acc.natural": row(1.1, ["natural"]),
-  "slur.toggle": board(4.8, -1.4, 2.3, 1, [["head", 0, -0.9], ["head", 3.6, 0.3]], arc("M0.5 -0.1Q1.3 -2.9 4.2 -1.3Q1.5 -2.3 0.5 -0.1Z")),
-  "tie.toggle": board(4.8, -0.5, 2, 1, [["head", 0, 0], ["head", 3.6, 0]], arc("M0.6 -0.9Q2.4 -2.7 4.2 -0.9Q2.4 -2.1 0.6 -0.9Z")),
-  "tuplet.toggle": board(5.2, -0.5, 2.75, 1, [["head", 0, 0], ["head", 2, 0], ["head", 4, 0], ["tuplet3", 1.97, 1.2]], line("M0.12 -1.2V-1.95H1.6M3.6 -1.95H5.08V-1.2")),
-  "grace.toggle": row(1.5, ["grace"]),
-  "sel.beamGroup": board(3.7, -0.5, 3, 1, [["head", 0, 0], ["head", 2.5, 0]], <>{line("M1.06 -0.15V-3M3.56 -0.15V-3")}<path d="M0.94 -3H3.68V-2.5H0.94Z" fill="currentColor" /></>),
+  // 简谱上连的是数字，不是符头（五线谱的见 `STAFF_ICONS`）
+  "slur.toggle": board(5.2, 0, 4, 1, [], <>{num("1", 0)}{num("2", 3.2)}{arc("M0.9 -2.8Q2.6 -4.7 4.3 -2.8Q2.6 -4.1 0.9 -2.8Z")}</>),
+  "tie.toggle": board(5.2, 0, 4, 1, [], <>{num("1", 0)}{num("1", 3.2)}{arc("M0.9 -2.8Q2.6 -4.7 4.3 -2.8Q2.6 -4.1 0.9 -2.8Z")}</>),
+  "tuplet.toggle": board(6.6, 0, 4.5, 1, [["tuplet3", 2.67, 3]], <>{num("1", 0)}{num("2", 2.4)}{num("3", 4.7)}{line("M0.6 -2.8V-3.75H2.3M4.3 -3.75H6V-2.8")}</>),
+  "grace.toggle": board(3.6, 0, 4, 1, [], <>{num("2", 0, -2, 2.4)}{num("1", 1.6)}{line("M0.7 -1.6V-1.2Q0.7 -0.9 1.5 -0.9")}</>),
+  "sel.beamGroup": board(4.4, -0.8, 2.5, 1, [], <>{num("1", 0)}{num("2", 2.4)}{line("M0.1 0.65H4.3")}</>),
   "deco.fermata": row(1.4, ["fermata"]), "deco.fermataInv": row(1.4, ["fermataInv"]),
-  "deco.accent": row(1.8, ["accent"]), "deco.staccato": row(3, ["staccato"]), "deco.tenuto": row(1.8, ["tenuto"]), "deco.marcato": row(1.8, ["marcato"]),
+  "deco.accent": row(1.8, ["accent"]), "deco.staccato": row(1.7, ["jpStaccato"]), "deco.tenuto": row(1.8, ["tenuto"]), "deco.marcato": row(1.8, ["marcato"]),
   "deco.staccatissimo": board(0.54, -0.77, 0, 2.2, [], <path d="M0 0H0.54L0.27 0.77Z" fill="currentColor" />),
   "deco.trill": row(1.4, ["trill"]), "deco.mordent": row(1.3, ["mordent"]), "deco.turn": row(1.5, ["turn"]),
   "dyn.set:pp": dyn("dynPP"), "dyn.set:p": dyn("dynP"), "dyn.set:mp": dyn("dynMP"), "dyn.set:mf": dyn("dynMF"), "dyn.set:f": dyn("dynF"), "dyn.set:ff": dyn("dynFF"), "dyn.set:sfz": dyn("dynSFZ"),
   "wedge.cresc": row(1.4, ["cresc"]), "wedge.dim": row(1.4, ["dim"]),
   "ottava.up": row(1.4, ["va"]), "ottava.down": row(1.4, ["vb"]),
   ...barIcons("jianpu"),
-  "volta.1": volta("1."), "volta.2": volta("2."),
+  "volta.1": volta("1"), "volta.2": volta("2"),
   "jump.segno": row(1.2, ["segno"]), "jump.coda": row(1, ["coda"]),
-  "meas.time": board(1.9, -2, 2, 1, [["time3", 0.1, 1], ["time4", 0, -1]]),
+  "meas.time": board(1.9, -2.2, 2.4, 1, [], <>{num("3", 0, -0.35, 2.7)}{num("4", 0, 2.2, 2.7)}{line("M0 0H1.7")}</>),
   "meas.tempo": words(row(0.8, ["quarter"]), "\u2009="),
   "meas.clef": row(1, ["clef"]), "meas.clefReread": words(row(1, ["clef"]), "\u21BB"),
   "tech.vibrato": row(1.5, ["vibrato", "vibrato", "vibrato", "vibrato"], -0.06), "tech.harmonic": row(1.8, ["diamond"]),
   "tech.dead": row(1.6, ["xHead"]), "tech.ghost": row(1.4, ["parenL", "head", "parenR"], 0.15),
 };
 
-/** 五线谱 / 混排上另画的：小节线，和换成音符的那几个（简谱上写「1·」「1 –」「0」，见 `menu.ts`） */
+const KEY_SIG = board(2.2, -2.2, 2.4, 1, [["sharp", 0, 1], ["sharp", 1.1, -0.5]]);
+/** 五线谱 / 混排上另画的：小节线，顿音，连线（连的是符头），拍号调号，和换成音符的那几个（简谱上写「1·」「1 –」「0」，见 `menu.ts`） */
 export const STAFF_ICONS: Record<string, JSX.Element> = {
   ...barIcons("staff"),
+  "deco.staccato": row(3, ["staccato"]), // 简谱上是 ▼：数字上方的圆点是高音点（排版器 `articulation.rs`）
+  "slur.toggle": board(4.8, -1.4, 2.3, 1, [["head", 0, -0.9], ["head", 3.6, 0.3]], arc("M0.5 -0.1Q1.3 -2.9 4.2 -1.3Q1.5 -2.3 0.5 -0.1Z")),
+  "tie.toggle": board(4.8, -0.5, 2, 1, [["head", 0, 0], ["head", 3.6, 0]], arc("M0.6 -0.9Q2.4 -2.7 4.2 -0.9Q2.4 -2.1 0.6 -0.9Z")),
+  "tuplet.toggle": board(5.2, -0.5, 2.75, 1, [["head", 0, 0], ["head", 2, 0], ["head", 4, 0], ["tuplet3", 1.97, 1.2]], line("M0.12 -1.2V-1.95H1.6M3.6 -1.95H5.08V-1.2")),
+  "grace.toggle": row(1.5, ["grace"]),
+  "sel.beamGroup": board(3.7, -0.5, 3, 1, [["head", 0, 0], ["head", 2.5, 0]], <>{line("M1.06 -0.15V-3M3.56 -0.15V-3")}<path d="M0.94 -3H3.68V-2.5H0.94Z" fill="currentColor" /></>),
+  "meas.time": board(1.9, -2, 2, 1, [["time3", 0.1, 1], ["time4", 0, -1]]),
+  // 五线谱的调号是升降号，不写「1=」
+  "meas.key": KEY_SIG, "meas.keyReread": words(KEY_SIG, "\u21BB"),
   "dur.dot": board(2.1, -0.6, 3.5, 1, [["quarter", 0, 0], ["dot", 1.7, 0]]),
   "sus.add": words(note("quarter"), "\u2009+"),
   "note.digit:0": row(1.2, ["rest"]),

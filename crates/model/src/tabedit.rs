@@ -208,8 +208,10 @@ pub fn toggle_technique(doc: &mut ScoreDoc, ids: &[ElementId], kind: &str, index
     }
     let two = spans_two(&kind);
     let start = two.then_some(SpanType::Start);
+    // 两音之间的技巧选了几个音：连的是选中的这几个，最后一个不往外连（同 `toggleLegato`）
+    let work = if two && locs.len() > 1 { &locs[..locs.len() - 1] } else { &locs[..] };
     let mut picks: Vec<(ChordLoc, Vec<usize>)> = vec![];
-    for l in &locs {
+    for l in work {
         if let Err(e) = stringed(doc, l) {
             return e;
         }
@@ -230,7 +232,12 @@ pub fn toggle_technique(doc: &mut ScoreDoc, ids: &[ElementId], kind: &str, index
         for &i in which {
             let string = l.chord(doc).notes[i].tab.as_ref().map_or(0.0, |t| t.string);
             if on {
-                drop_tech(&mut l.chord_mut(doc).notes[i], &kind, start.clone());
+                let n = &mut l.chord_mut(doc).notes[i];
+                drop_tech(n, &kind, start.clone());
+                // 闷音在 ABC / 123 里就是 x 符头（读回时补上技巧），不一起去掉的话写出来还是它
+                if kind == TechKind::Dead && n.notehead.as_deref() == Some("x") {
+                    n.notehead = None;
+                }
             } else if !has_tech(&l.chord(doc).notes[i], &kind, start.clone()) {
                 add_tech(&mut l.chord_mut(doc).notes[i], new_tech(&kind));
             }
@@ -310,6 +317,20 @@ mod tests {
         assert!(!has_tech(&note(&d, id[2], 0), &TechKind::HammerOn, None));
         toggle_technique(&mut d, &[id[3]], "palm-mute", None);
         assert!(has_tech(&note(&d, id[3], 0), &TechKind::PalmMute, None) && has_tech(&note(&d, id[3], 1), &TechKind::PalmMute, None));
+    }
+
+    /// 闷音写成 x 符头，读回来再点一次要去得掉
+    #[test]
+    fn dead_note_toggles_off_after_round_trip() {
+        let (mut d, id) = doc();
+        toggle_technique(&mut d, &[id[1]], "dead", None);
+        let text = crate::formats::abc::emit::emit_abc(&d);
+        assert!(text.contains("!head-x!"), "{text}");
+        let mut d = crate::formats::abc::parse::parse_abc(&text);
+        let id = d.songs[0].parts[0].measures[0].elements.iter().filter_map(|e| e.as_chord()).nth(1).unwrap().id;
+        toggle_technique(&mut d, &[id], "dead", None);
+        let text = crate::formats::abc::emit::emit_abc(&d);
+        assert!(!text.contains("head-x"), "{text}");
     }
 
     #[test]

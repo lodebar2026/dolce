@@ -626,6 +626,12 @@ fn collect_part(part: &mut Part) {
             }
             let mut taken: Vec<Deco> = vec![];
             if let Some(arts) = c.notations.as_mut().and_then(|n| n.articulations.as_mut()) {
+                // `!head-x!` 是换符头的装饰，还没落到音上：落下去，下面按 x 符头记闷音
+                let n = arts.len();
+                arts.retain(|a| crate::deconames::notehead_of(a).as_deref() != Some("x"));
+                if arts.len() < n {
+                    c.notes.iter_mut().for_each(|n| n.notehead = Some("x".into()));
+                }
                 arts.retain(|a| match deco_of(a) {
                     Some(d) => {
                         taken.push(d);

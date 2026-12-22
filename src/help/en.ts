@@ -186,7 +186,7 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
     ],
     more: [
       "**Key**, **Time signature** and **Tempo** apply from the selected bar on. For the whole score use “Whole score” on the right.",
-      "**Key signature (re-read pitches)** and **Clef (re-read pitches)** fix recognition mistakes: noteheads stay put and pitches are read again. Without “re-read”, only the sign changes and pitches stay the same.",
+      "**Key signature (re-read pitches)** and **Clef (re-read pitches)** fix recognition mistakes: noteheads stay put and pitches are read again. Without “re-read”, only the sign changes and pitches stay the same. Notes in 123 and ABC are always read in the key, so there is just one **Key signature** there.",
       "Select a few bars, then choose **First ending** or **Second ending** to bracket them.",
       "In JP-Word and text jianpu files, edit bars in the source.",
     ],

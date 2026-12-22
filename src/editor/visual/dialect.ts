@@ -62,8 +62,15 @@ export interface NoteCtx {
   fanqieDialect?: "tomato" | "shige";
 }
 
-/** 面板与快捷键给的常用装饰 */
-export type DecoKind = "fermata" | "accent";
+/** 面板与快捷键给的装饰（动作 id 是 `deco.<名字>`）。前两种各格式都写得出，其余看格式 */
+export type DecoKind = "fermata" | "accent" | MoreDeco;
+export type MoreDeco = "fermataInv" | "staccato" | "tenuto" | "marcato" | "staccatissimo" | "trill" | "mordent" | "turn";
+
+/** ABC 与 123 的 `!…!`：标准名；强重音、倒延长号写模型读得出方向与样子的那个名字（写出端也写它们） */
+export const ABC_DECOS: Record<DecoKind, string> = {
+  fermata: "fermata", accent: "accent", fermataInv: "invertedfermata", staccato: "staccato", tenuto: "tenuto",
+  marcato: "strong-accent", staccatissimo: "staccatissimo", trill: "trill", mordent: "mordent", turn: "turn",
+};
 
 /** 新音符的时值（插入模式的「当前时值」）。 */
 export interface NoteDuration {
@@ -85,7 +92,7 @@ export interface EditDialect {
   /** 常用装饰怎么写：`names` 是原文里的记号名（模型 `AttachedSource.name` 也是它），
    *  `text` 把名字写成原文，`place` 写在音符前（123/ABC 的 `!fermata!3`）、后（文本谱 `3&yc`）
    *  或音符 token 里的 `{…}`（`.jpwabc` 的 `{YanYin}3`）。 */
-  deco?: { names: Record<DecoKind, string>; text(name: string): string; place: "before" | "after" | "inToken" };
+  deco?: { names: Record<"fermata" | "accent", string> & Partial<Record<MoreDeco, string>>; text(name: string): string; place: "before" | "after" | "inToken" };
   /** 和弦名怎么写（写在音符 token 前面；123 合规的不带引号、后面跟空格，ABC 一律 `"Am7"`）。没有 = 这种格式请在源码里改 */
   chordText?(name: string): string;
   /** 和弦名**不在音符旁边**的格式（jianpu-ly 的和弦在文件头上一条 `chords=` 行上、按时间线对位）：

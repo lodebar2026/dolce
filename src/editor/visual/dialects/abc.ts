@@ -11,7 +11,7 @@
 import type { EditorState } from "@codemirror/state";
 import type { Accidental, ScoreDoc } from "../../../model/doc";
 import { jpTonicOctaveShift, keyAlter, tonicStep } from "../../../score/jppitch";
-import { type EditDialect, keyFifthsAt, type NoteCtx, type NoteDuration, type NoteToken } from "../dialect";
+import { ABC_DECOS, type EditDialect, keyFifthsAt, type NoteCtx, type NoteDuration, type NoteToken } from "../dialect";
 import { colonFields } from "../header";
 import { abcFamilyMeasure } from "../measureops";
 import { keyTonic } from "../measureinput";
@@ -158,7 +158,7 @@ export const DIALECT_ABC: EditDialect = {
   tie: "-",
   lyricBlockByCodeLine: true,
   lyricsFollowBreaks: true,
-  deco: { names: { fermata: "fermata", accent: "accent" }, text: (n) => `!${n}!`, place: "before" },
+  deco: { names: ABC_DECOS, text: (n) => `!${n}!`, place: "before" },
   chordText: (name) => `"${name}"`,
   annotationText: (t) => `"^${t}"`,
   dynamicText: (n) => `!${n}!`,

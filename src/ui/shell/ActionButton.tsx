@@ -21,25 +21,31 @@ export function canDo(app: App, id: string): boolean {
 const onStaff = (app: App): boolean => app.surfaceKind() === "staff" || (app.surfaceKind() === "recognize" && app.scoreKind.value !== "jianpu");
 
 /** 按钮上写什么、叫什么、是什么键。`key`：唱名 5、音名 C 这类成排的动作里是哪一个 */
-export function actionText(app: App, id: string, key?: string): { face: string; name: string; keyText: string } {
+export function actionText(app: App, id: string, key?: string): { face: string; name: string; keyText: string; help: string } {
   const a = ACTIONS.get(id)!, r = app.visual.runner;
   const row = key === undefined ? undefined : ROWS[id];
-  if (row) return { face: row.label(key!), name: row.title(key!), keyText: keyTextFor(a, r.keySet, key!) };
-  const staff = onStaff(app) ? STAFF_SHORT[id] : undefined;
-  return { face: staff ?? SHORT[id] ?? (FACE[id] ? t(FACE[id]) : a.label), name: a.label, keyText: keyTextOf(a, r.keySet) };
+  const staff = onStaff(app);
+  if (row) {
+    const letter = staff && id === "note.letter"; // 五线谱上不提唱名
+    return { face: row.label(key!), name: letter ? t("vis.letterStaff", { d: key!.toUpperCase() }) : row.title(key!),
+      keyText: keyTextFor(a, r.keySet, key!), help: letter ? t("vis.letterStaffHelp") : a.help };
+  }
+  const beat = staff && id === "sus.add"; // 五线谱上没有增时线
+  return { face: (staff ? STAFF_SHORT[id] : undefined) ?? SHORT[id] ?? (FACE[id] ? t(FACE[id]) : a.label), name: beat ? t("vis.addBeat") : a.label,
+    keyText: keyTextOf(a, r.keySet), help: beat ? t("vis.addBeatHelp") : a.help };
 }
 
 /** 现在的模式用不上的变灰；做不了的由调用方先滤掉（`canDo`）。`wide`：字后面写全名（搜索结果）；`on`：选中的音已经有它（属性栏） */
 export function ActionButton({ app, id, k, class: cls, wide, on }: { app: App; id: string; k?: string; class: string; wide?: boolean; on?: boolean }) {
   watchScore(app);
   const a = ACTIONS.get(id)!, r = app.visual.runner;
-  const { face: words, name, keyText } = actionText(app, id, k);
+  const { face: words, name, keyText, help } = actionText(app, id, k);
   const slot = k === undefined ? id : `${id}:${k}`;
   const face = (onStaff(app) ? STAFF_ICONS[slot] : undefined) ?? ACTION_ICONS[slot] ?? words;
   // 输入模式下当前时值是哪个，亮着
   const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(k!) : on;
   return (
-    <button type="button" class={cls} data-act={k === undefined ? id : `${id}:${k}`} title={`${name}${keyText ? `（${keyText}）` : ""}：${a.help}`} aria-label={name}
+    <button type="button" class={cls} data-act={k === undefined ? id : `${id}:${k}`} title={`${name}${keyText ? `（${keyText}）` : ""}：${help}`} aria-label={name}
       aria-pressed={pressed} disabled={!inMode(a.modes, r.mode)} onMouseDown={(e) => e.preventDefault()}
       onClick={() => { r.run(a, k); r.refocus(); }}>
       {wide ? <><b>{face}</b><span>{name}</span>{keyText && <kbd>{keyText}</kbd>}</> : face}

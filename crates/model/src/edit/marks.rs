@@ -676,7 +676,15 @@ pub fn toggle_wedge(doc: &mut ScoreDoc, first_id: ElementId, last_id: ElementId,
     }
     let (ia, ib) = (a.chord(doc).id, b.chord(doc).id);
     let ai = a.index as f64;
-    let cur = a.measure(doc).directions.iter().flatten().position(|d| d.kind == "wedge" && d.span_type != Some(SpanType::Stop) && d.after_elements.unwrap_or(0.0) == ai);
+    // 按时刻认：从 ABC / 123 读来的只写了离小节头多远（`offset`），没有 `after_elements`
+    let at = |m: &Measure, d: &Direction| dir_onset(m, d) + d.offset.unwrap_or(0.0);
+    let same_staff = |d: &Direction, st: f64| d.staff.is_none_or(|s| s == st);
+    let from = onsets(a.measure(doc)).get(&a.index).copied().unwrap_or(0.0);
+    let staff = a.chord(doc).staff;
+    let cur = {
+        let m = a.measure(doc);
+        m.directions.iter().flatten().position(|d| d.kind == "wedge" && d.span_type != Some(SpanType::Stop) && same_staff(d, staff) && at(m, d) == from)
+    };
     if let Some(ci) = cur {
         let m = a.measure_mut(doc);
         let cur = m.directions.as_mut().unwrap().remove(ci);
@@ -685,7 +693,7 @@ pub fn toggle_wedge(doc: &mut ScoreDoc, first_id: ElementId, last_id: ElementId,
         for mi in a.mi..part.measures.len() {
             let m = &mut part.measures[mi];
             let stop = m.directions.iter().flatten().position(|d| {
-                d.kind == "wedge" && d.span_type == Some(SpanType::Stop) && (mi > a.mi || d.after_elements.unwrap_or(0.0) >= ai)
+                d.kind == "wedge" && d.span_type == Some(SpanType::Stop) && same_staff(d, staff) && (mi > a.mi || at(m, d) > from)
             });
             if let Some(si) = stop {
                 let list = m.directions.as_mut().unwrap();

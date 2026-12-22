@@ -108,5 +108,5 @@ export const DIALECT_FANQIE: EditDialect = {
   slurInToken: false,
   slurNesting: false,
   lyricsFollowBreaks: false,
-  deco: { names: { fermata: "yc", accent: "zy" }, text: (n) => `&${n}`, place: "after" },
+  deco: { names: { fermata: "yc", accent: "zy", staccato: "dy", tenuto: "bc", trill: "cy", mordent: "xby" }, text: (n) => `&${n}`, place: "after" },
 };

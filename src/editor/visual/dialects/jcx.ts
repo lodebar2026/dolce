@@ -75,7 +75,7 @@ export const DIALECT_JCX: EditDialect = {
   lyricBlockByCodeLine: true,
   lyricsFollowBreaks: true,
   // Muse 的装饰名（说明书 §3.2.3.16；谱例里延长是 `!HOLD!`、重音是 `!ATT!`）
-  deco: { names: { fermata: "HOLD", accent: "ATT" }, text: (n) => `!${n}!`, place: "before" },
+  deco: { names: { fermata: "HOLD", accent: "ATT", staccato: "STACC", trill: "TRILL" }, text: (n) => `!${n}!`, place: "before" },
   chordText: (name) => `"${name}"`,
   tuplet: { open: (n) => (n <= 4 ? `(${n}` : `(${n}:${tupletNormal(n)}`), close: null, openRe: /\(\d+(?::\d*){0,2}\s*$/ },
   bracketChords: true,

@@ -9,7 +9,7 @@
 
 import type { SyncEntry } from "../sync";
 import type { EditCtx, EditOutcome } from "./ops";
-import { noteCtx } from "./ops";
+import { mapper, noteCtx } from "./ops";
 import { parseKeyInput, parseTempoInput, parseTimeInput } from "./measureinput";
 import { t as tr } from "../../i18n";
 
@@ -42,14 +42,19 @@ interface MeasureSpan {
   start: number;
   /** 收尾那条小节线（没有为 null） */
   endBar: SyncEntry | null;
-  /** 开头那条小节线（第一小节没有）：紧挨着的那一串里最后一条 */
+  /** 开头那条小节线（第一小节没有）；房号、segno 不算 */
   startBar: SyncEntry | null;
+  /** 小节头从哪里起：开头那条小节线之后，房号、segno、行内字段都在里面 */
+  head: number;
   /** 小节前面紧挨着的一串小节线条目（`|:` 后面跟房号 `[1` 时是两条），按原文顺序 */
   run: SyncEntry[];
 }
 
 /** 房号条目（`[1`、`[2`，123 / ABC 里它是一条小节线条目） */
 const isVolta = (c: EditCtx, e: SyncEntry): boolean => /^\[\d/.test(c.state.doc.sliceString(e.from, e.to));
+
+/** 写在小节头上、不是真小节线的条目：房号，还有 `!segno!`、`!coda!`（索引里也是小节线条目） */
+const isHeadMark = (c: EditCtx, e: SyncEntry): boolean => isVolta(c, e) || c.state.doc.sliceString(e.from, e.from + 1) === "!";
 
 /** 选区（或光标前后）所在的那一小节；`last` 时取选区最后碰到的那一小节。 */
 function measureAt(c: EditCtx, last = false): MeasureSpan | null {
@@ -73,23 +78,24 @@ function measureAt(c: EditCtx, last = false): MeasureSpan | null {
   while (!isEdge(list[a - 1])) a--;
   let b = pivot;
   while (!isEdge(list[b + 1])) b++;
-  const startBar = list[a - 1]?.kind === "barline" ? list[a - 1]! : null;
   const run: SyncEntry[] = [];
   for (let k = a - 1; k >= 0 && list[k]!.kind === "barline"; k--) run.unshift(list[k]!);
-  // 收尾线：紧跟着的那一串里第一条不是房号的（房号属于下一小节）
-  const endBar = list[b + 1]?.kind === "barline" && !isVolta(c, list[b + 1]!) ? list[b + 1]! : null;
+  const startBar = [...run].reverse().find((e) => !isHeadMark(c, e)) ?? null;
+  // 收尾线：紧跟着的那一条；是房号、segno 的话属于下一小节
+  const endBar = list[b + 1]?.kind === "barline" && !isHeadMark(c, list[b + 1]!) ? list[b + 1]! : null;
   const first = list[a]!;
   // 小节开头：上一条小节线之后（跳过空白）——房号 `[1`、行内字段、跳转记号都算这一小节的；第一小节没有线，取挂在首音前的记号起
   let start: number;
-  if (startBar) {
+  const lead = run[run.length - 1];
+  if (lead) {
     const text = c.state.doc.toString();
-    start = startBar.to;
+    start = lead.to;
     while (start < first.from && /[ \t]/.test(text[start]!)) start++;
   } else {
     const marks = c.sync.marksOf(first.id).filter((m) => m.to <= first.from);
     start = Math.min(first.from, ...marks.map((m) => m.from));
   }
-  return { a, b, list, start, endBar, startBar, run };
+  return { a, b, list, start, endBar, startBar, head: startBar?.to ?? run[0]?.from ?? start, run };
 }
 
 /** 这一处的拍号（模型里最近的 `M:`），换成整小节的休止串。 */
@@ -135,8 +141,21 @@ export function headerValue(text: string, field: string): { from: number; to: nu
   return { from, to: from + m[1]!.trimEnd().length };
 }
 
-/** 跑一个小节动作。`value` 是调号 / 拍号 / 速度输入框里的字（别的动作不用）。 */
+/** 跑一个小节动作。`value` 是调号 / 拍号 / 速度输入框里的字（别的动作不用）。
+ *  增删小节的光标落到新地方；其余只在小节两头写记号，选着什么还选着什么——光标要是停在新写的 `[1`、`!segno!` 前面，
+ *  再点一次就认不出是哪一小节，去不掉。 */
 export function measureEdit(c: EditCtx, id: string, value: string | null = null): EditOutcome {
+  const r = measureChange(c, id, value);
+  if ("error" in r || id === "meas.append" || id === "meas.insert" || id === "meas.delete") return r;
+  const sel = c.state.selection.main;
+  // 选中的就是换掉的那条小节线：选中换上去的
+  const same = r.changes.find((x) => !sel.empty && x.from === sel.from && x.to === sel.to);
+  if (same) return { ...r, anchor: same.from, head: same.from + same.insert.length };
+  const map = mapper(c.state, r.changes);
+  return { ...r, anchor: map(sel.from, 1), head: map(sel.to, sel.empty ? 1 : -1) };
+}
+
+function measureChange(c: EditCtx, id: string, value: string | null): EditOutcome {
   const syn = c.dialect.measure;
   if (!syn) return { error: tr("ve.measSrcOnly") };
   const doc = c.state.doc;
@@ -161,8 +180,8 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
       // 插在这一小节开头那串小节线（`|: [1`）之前：新小节在反复、房号之外
       const lead = m.run[0];
       const rests = restsFor(c, m.start);
-      if (lead) return ok([{ from: lead.from, to: lead.from, insert: `${syn.bars.single}${sep}${rests}${sep}` }], lead.from);
-      return ok([{ from: m.start, to: m.start, insert: `${rests}${sep}${syn.bars.single}${sep}` }], m.start);
+      if (lead && m.startBar) return ok([{ from: lead.from, to: lead.from, insert: `${syn.bars.single}${sep}${rests}${sep}` }], lead.from);
+      return ok([{ from: m.head, to: m.head, insert: `${rests}${sep}${syn.bars.single}${sep}` }], m.head);
     }
     case "meas.delete": {
       const first = measureAt(c, false) ?? m;
@@ -174,9 +193,9 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
         return ok([{ from: first.startBar.from, to: m.endBar.from, insert: "" }], first.startBar.from);
       }
       // 收尾线不是普通单线（`|:` `::` `||`…）时留着：它也是下一小节的开头
-      // 本小节的房号一起删；收尾线不是普通单线（`|:` `::` `||`…）时留着：它也是下一小节的开头
-      const volta = first.run.find((e) => isVolta(c, e));
-      const from = volta ? volta.from : first.start;
+      // 本小节的房号、segno 一起删；收尾线不是普通单线（`|:` `::` `||`…）时留着：它也是下一小节的开头
+      const mark = first.run.find((e) => isHeadMark(c, e));
+      const from = mark ? mark.from : first.start;
       if (m.endBar && doc.sliceString(m.endBar.from, m.endBar.to) !== syn.bars.single) return ok([{ from, to: m.endBar.from, insert: "" }], from);
       return ok([{ from, to, insert: "" }], from);
     }
@@ -203,10 +222,9 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
         val = syn.tempoValue(bpm);
         if (bpm === 0) {
           // 去掉：小节头的行内 `[Q:…]`，第一小节就是头部的 `Q:` 行
-          const head = text.slice(m.startBar ? m.startBar.to : m.start, m.list[m.a]!.from);
-          const q = /\[Q:[^\]]*\]\s*/.exec(head);
+          const q = /\[Q:[^\]]*\]\s*/.exec(text.slice(m.head, m.list[m.a]!.from));
           if (q) {
-            const from = (m.startBar ? m.startBar.to : m.start) + q.index;
+            const from = m.head + q.index;
             return ok([{ from, to: from + q[0].length, insert: "" }], from);
           }
           const hv = !m.startBar ? headerValue(text, "Q") : null;
@@ -218,7 +236,7 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
         }
       }
       // 第一小节：改头部字段（没有这个字段就在 `K:` 前面补一行；ABC 的 `K:` 必须是头部最后一行）
-      if (!m.startBar && m.a === 0) {
+      if (!m.startBar && !m.list.slice(0, m.a).some((e) => e.kind === "note")) {
         const hv = headerValue(text, field);
         if (hv) return ok([{ from: hv.from, to: hv.to, insert: val }], hv.from);
         const k = headerValue(text, "K");
@@ -229,9 +247,9 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
       }
       // 曲中：小节头写行内字段；已有同一个字段的换掉
       const re = new RegExp(`\\[${field}:[^\\]]*\\]`);
-      const old = re.exec(text.slice(m.startBar ? m.startBar.to : m.start, m.list[m.a]!.from));
+      const old = re.exec(text.slice(m.head, m.list[m.a]!.from));
       if (old) {
-        const from = (m.startBar ? m.startBar.to : m.start) + old.index;
+        const from = m.head + old.index;
         return ok([{ from, to: from + old[0].length, insert: syn.inline(field, val) }], from);
       }
       return ok([{ from: m.start, to: m.start, insert: `${syn.inline(field, val)}${sep}` }], m.start);
@@ -248,17 +266,29 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
       }
       const cur = doc.sliceString(m.endBar.from, m.endBar.to);
       // 这条线同时是下一小节的反复开始：结束反复要写成前后都反复
-      if (kind === "repeatEnd" && (cur === syn.bars.repeatStart || cur === syn.repeatBoth)) tok = syn.repeatBoth;
+      if (kind === "repeatEnd" && cur === syn.bars.repeatStart) tok = syn.repeatBoth;
+      // 已经是了：再点一次去掉（前后都反复的只去掉结束那一半）
+      else if (kind === "repeatEnd" && cur === syn.repeatBoth) tok = syn.bars.repeatStart;
+      else if (cur === tok) tok = syn.bars.single;
       return ok([{ from: m.endBar.from, to: m.endBar.to, insert: tok }], m.endBar.from);
     }
     case "bar.repeatStart": {
-      const bar = m.run.find((e) => !isVolta(c, e));
+      const bar = m.run.find((e) => !isHeadMark(c, e));
       if (!bar) {
-        const at = m.run[0] ? m.run[0].from : m.start;
+        const at = m.head;
         return ok([{ from: at, to: at, insert: `${syn.bars.repeatStart}${sep}` }], at);
       }
       const cur = doc.sliceString(bar.from, bar.to);
-      const tok = cur === syn.bars.repeatEnd || cur === syn.repeatBoth ? syn.repeatBoth : syn.bars.repeatStart;
+      // 已经是了：再点一次去掉；谱子开头那条整个去掉，别处换回普通小节线
+      if (cur === syn.bars.repeatStart && !m.list.slice(0, m.a).some((e) => e.kind === "note")) {
+        let to = bar.to;
+        while (text[to] === " ") to++;
+        return ok([{ from: bar.from, to, insert: "" }], bar.from);
+      }
+      const tok = cur === syn.bars.repeatEnd ? syn.repeatBoth
+        : cur === syn.repeatBoth ? syn.bars.repeatEnd
+        : cur === syn.bars.repeatStart ? syn.bars.single
+        : syn.bars.repeatStart;
       return ok([{ from: bar.from, to: bar.to, insert: tok }], bar.from);
     }
     case "volta.1":
@@ -284,7 +314,7 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
       const kind = id.slice(5) as keyof MeasureSyntax["jump"];
       const tok = syn.jump[kind];
       const atStart = kind === "segno" || kind === "coda";
-      const zoneFrom = atStart ? (m.startBar ? m.startBar.to : m.start) : m.list[m.b]!.to;
+      const zoneFrom = atStart ? m.head : m.list[m.b]!.to;
       const zoneTo = atStart ? m.list[m.a]!.from : (m.endBar ? m.endBar.from : m.list[m.b]!.to);
       const zone = text.slice(zoneFrom, zoneTo);
       const at = zone.indexOf(tok);

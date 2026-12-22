@@ -9,6 +9,7 @@ import type { ScoreDoc } from "../../model/doc";
 import { locate } from "../../model/edit";
 import type { SyncEntry, SyncIndex } from "../sync";
 import { type DecoKind, type EditDialect, keyFifthsAt, type NoteCtx, type NoteDuration, type NoteToken } from "./dialect";
+import { decoAction } from "./notestate";
 import { t as tr } from "../../i18n";
 
 export interface EditCtx {
@@ -715,11 +716,12 @@ function toggleInPre(pre: string, name: string): string {
   return pre.slice(0, m.index) + group + pre.slice(m.index + m[0].length);
 }
 
-/** 选中的音符加上或去掉一个常用装饰（延长号、重音）。 */
+/** 选中的音符加上或去掉一个装饰。 */
 export function toggleDeco(ctx: EditCtx, from: number, to: number, kind: DecoKind): EditOutcome {
   const deco = ctx.dialect.deco;
   if (!deco) return { error: tr("vis.noDeco") };
   const name = deco.names[kind];
+  if (!name) return { error: tr("vis.noDeco") };
   if (deco.place === "inToken") {
     return rewriteNotes(ctx, from, to, (t) => {
       t.pre = toggleInPre(t.pre, name);
@@ -730,7 +732,8 @@ export function toggleDeco(ctx: EditCtx, from: number, to: number, kind: DecoKin
   if (notes.length === 0) return { error: tr("vis.selectNote") };
   const changes: EditResult["changes"] = [];
   for (const e of notes) {
-    const has = ctx.sync.marksOf(e.id).find((m) => m.markKind === "deco" && m.name === name && m.id === e.id);
+    // 原文里可能是别的叫法（`!dy!`、`!顿音!`）：同一个记号就算有
+    const has = ctx.sync.marksOf(e.id).find((m) => m.markKind === "deco" && m.id === e.id && (m.name === name || decoAction(m.name ?? "") === `deco.${kind}`));
     if (has) changes.push({ from: has.from, to: has.to, insert: "" });
     else {
       const at = deco.place === "before" ? e.from : e.to;

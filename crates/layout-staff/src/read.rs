@@ -955,10 +955,10 @@ impl<'a, 'd> Loader<'a, 'd> {
     /// 第 `k` 个音上的记号。和弦级的（fermata/articulations/arpeggiate）挂首音；slur/tuplet 在收口那个音上建。
     fn process_notations(&mut self, src: &'d DocChord, k: usize, ch: ChordId) -> bool {
         let n = if k == 0 { src.notations.as_ref() } else { None };
-        // fermata（parser.cpp:1446 processNotations）。type=inverted → 下方。
+        // fermata（parser.cpp:1446 processNotations）。type=inverted → 下方，写明了的不随符干翻上去。
         if n.is_some_and(|n| n.fermata == Some(true)) {
             let above = n.and_then(|n| n.fermata_inverted) != Some(true);
-            let item = NotationItem { above, symbol: gs(if above { "fermataAbove" } else { "fermataBelow" }), ..NotationItem::default() };
+            let item = NotationItem { above, symbol: gs(if above { "fermataAbove" } else { "fermataBelow" }), placed: (!above).then_some(false), ..NotationItem::default() };
             self.sl[ch].notations.push(item);
         }
         // arpeggiate（parser.cpp:1461）—— 实际上下竖波浪线在 loadMeasure 末尾成组。

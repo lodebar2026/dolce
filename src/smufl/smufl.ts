@@ -32,6 +32,8 @@ export const GlyphCodes = {
   flag16thDown: String.fromCharCode(0xe243),
   flag32ndUp: String.fromCharCode(0xe244),
   flag32ndDown: String.fromCharCode(0xe245),
+  flag64thUp: String.fromCharCode(0xe246),
+  flag64thDown: String.fromCharCode(0xe247),
   // Rests
   restWhole: String.fromCharCode(0xe4e3),
   restHalf: String.fromCharCode(0xe4e4),
@@ -39,6 +41,7 @@ export const GlyphCodes = {
   rest8th: String.fromCharCode(0xe4e6),
   rest16th: String.fromCharCode(0xe4e7),
   rest32nd: String.fromCharCode(0xe4e8),
+  rest64th: String.fromCharCode(0xe4e9),
   // Augmentation dot
   augmentationDot: String.fromCharCode(0xe1e7),
   // Time signatures
@@ -160,12 +163,15 @@ const codeToName: Record<string, string> = {
   [GlyphCodes.flag16thDown]: "flag16thDown",
   [GlyphCodes.flag32ndUp]: "flag32ndUp",
   [GlyphCodes.flag32ndDown]: "flag32ndDown",
+  [GlyphCodes.flag64thUp]: "flag64thUp",
+  [GlyphCodes.flag64thDown]: "flag64thDown",
   [GlyphCodes.restWhole]: "restWhole",
   [GlyphCodes.restHalf]: "restHalf",
   [GlyphCodes.restQuarter]: "restQuarter",
   [GlyphCodes.rest8th]: "rest8th",
   [GlyphCodes.rest16th]: "rest16th",
   [GlyphCodes.rest32nd]: "rest32nd",
+  [GlyphCodes.rest64th]: "rest64th",
   [GlyphCodes.augmentationDot]: "augmentationDot",
   [GlyphCodes.timeSig0]: "timeSig0",
   [GlyphCodes.timeSig1]: "timeSig1",
