@@ -5,22 +5,24 @@ use dolce_engrave::arpeggio::{arpeggio_group, JP_ARPEGGIO_SIZE};
 use dolce_engrave::augdot::aug_dot_center;
 use dolce_engrave::breath::breath_path;
 use dolce_engrave::chord::{chord_text_segs, layout_harmony_segs};
+use dolce_engrave::grace::grace_advance;
 use dolce_engrave::jpglyph::{accidental_glyph, is_accomp_bracket};
 use dolce_engrave::jpslide::{jp_slide_arrow, jp_slide_of};
-use dolce_engrave::jptremolo::{jp_tremolo_count, jp_tremolo_strokes};
+use dolce_engrave::jptremolo::{jp_tremolo_count, jp_tremolo_pair_count, jp_tremolo_pair_strokes, jp_tremolo_strokes, JpTremoloStroke};
 use dolce_engrave::prims::music_text;
 use dolce_engrave::spacing::{AccidentalSide, AccidentalStyleKind};
 use dolce_engrave::stack::octave_dot_ys;
 use dolce_model::base::geom::Rect;
 use dolce_model::Accidental;
 use dolce_engrave::scene::{Identity, IdentityKind, Node, Role};
-use dolce_model::view::ast::{NoteElement, Ornament, Sound};
+use dolce_model::view::ast::{MusicElement, NoteElement, Ornament, Sound};
 
 use super::ctx::{digit_item, digit_origin, dot, eid, font, ident, octave_dot, rect, stroke, text, Ctx, ItemsKey};
+use crate::grid::{jianpu_grace_metrics, jianpu_grace_notes};
 use crate::model::{Face, PlacedItem, PlacedText, TextKind};
 use crate::place::spacing::MULTI_REST_WIDTH;
 use crate::place::vertical::{accidental_lead_of, grace_layout, note_beams, stacked_digits};
-use crate::util::acc_kind;
+use crate::util::{acc_kind, max, min};
 
 const NOTE_TEXT: &[TextKind] = &[TextKind::Chord, TextKind::ChordUpper, TextKind::SectionWord, TextKind::AnnotationBelow, TextKind::KeyLabel];
 const NOTE_MARKS: &[TextKind] = &[TextKind::Artic, TextKind::Direction];
@@ -255,20 +257,59 @@ fn paint_tremolo(c: &Ctx, g: &mut Node, note: &NoteElement, digit_ink: &Rect) {
     let right = dots_right(c, note, digit_ink);
     let cy = (digit_ink.top + digit_ink.bottom) / 2.0;
     for s in jp_tremolo_strokes(n, c.m.ink.note_height).0 {
-        let mut p = Node::path();
-        {
-            let ps = p.path_mut();
-            ps.move_to(right + s.x0 - s.thick / 2.0, cy + s.y0);
-            ps.line_to(right + s.x0 + s.thick / 2.0, cy + s.y0);
-            ps.line_to(right + s.x1 + s.thick / 2.0, cy + s.y1);
-            ps.line_to(right + s.x1 - s.thick / 2.0, cy + s.y1);
-            ps.close();
-            ps.fill = true;
-            ps.fill_color = c.ink;
-        }
-        p.add_class("artic");
-        p.id = Some(ident(IdentityKind::Deco));
-        g.push(p);
+        g.push(tremolo_stroke(c, &s, right, cy));
+    }
+}
+
+/// 震音的一道斜线，几何相对 (`ox`, `oy`)
+fn tremolo_stroke(c: &Ctx, s: &JpTremoloStroke, ox: f64, oy: f64) -> Node {
+    let mut p = Node::path();
+    {
+        let ps = p.path_mut();
+        ps.move_to(ox + s.x0 - s.thick / 2.0, oy + s.y0);
+        ps.line_to(ox + s.x0 + s.thick / 2.0, oy + s.y0);
+        ps.line_to(ox + s.x1 + s.thick / 2.0, oy + s.y1);
+        ps.line_to(ox + s.x1 - s.thick / 2.0, oy + s.y1);
+        ps.close();
+        ps.fill = true;
+        ps.fill_color = c.ink;
+    }
+    p.add_class("artic");
+    p.id = Some(ident(IdentityKind::Deco));
+    p
+}
+
+/// 双音震音：`it` 是后一个音，斜线画在它与紧挨着的前一个符号之间（前一个音带增时线时就在最后一条增时线后面——
+/// 国标没有带增时线的例子；从数字起画会压着增时线，贴着前一个数字又像单音震音）。
+pub fn paint_tremolo_pair(c: &Ctx, root: &mut Node, prev: &PlacedItem, it: &PlacedItem, left: f64, baseline: f64) {
+    let MusicElement::Note(note) = &it.element else { return };
+    let n = jp_tremolo_pair_count(&names(note));
+    if n == 0 || note.hidden {
+        return;
+    }
+    let m = c.m;
+    let h = m.ink.note_height;
+    let ink_of = |ch: &str, x: f64| {
+        let (dx, dy, b) = digit_origin(c, ch);
+        b.offset(left + x + dx, baseline + dy)
+    };
+    let x0 = match &prev.element {
+        MusicElement::Sustain(_) => ink_of("-", prev.x).right,
+        MusicElement::Note(p) => dots_right(c, p, &ink_of(&p.pitch.to_string(), prev.x)),
+        _ => return,
+    };
+    let own = ink_of(&note.pitch.to_string(), it.x);
+    let grace = if note.grace_before.is_empty() { 0.0 } else { grace_advance(&jianpu_grace_notes(&note.grace_before), &jianpu_grace_metrics(m)) };
+    let x1 = own.left - max(accidental_lead_of(note, m), grace);
+    // 和音取整摞的中间
+    let top = |n: &NoteElement| stacked_digits(n, m).last().map_or(0.0, |d| d.y);
+    let high = match &prev.element {
+        MusicElement::Note(p) => min(top(p), top(note)),
+        _ => top(note),
+    };
+    let cy = baseline + high / 2.0;
+    for s in jp_tremolo_pair_strokes(n, x0, x1, cy, h, m.style.stroke.beam) {
+        root.push(tremolo_stroke(c, &s, 0.0, 0.0));
     }
 }
 

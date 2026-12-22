@@ -59,6 +59,7 @@ use crate::keyshift::{key_fifths, tonic_spelling};
 use crate::metakeys::get_meta;
 use crate::staves::{fill_empty_measures, split_staves};
 use crate::timeaxis::fill_absent_groups;
+use crate::tuplets::{in_tremolo_pair, tuplet_ratio_of};
 use crate::xmlproject::{has_tie_syntax, is_xml_shaped, slurs_as_ties, ORNAMENT_TAG};
 use crate::{
     BarLocation, BarStyle, Barline, BeamVal, BreakKind, Chord, Clef, Element, ElementId, EndingType, Key, Mark, MarkType, Measure,
@@ -1920,6 +1921,10 @@ impl Emitter {
                 if let Some(tr) = nt.and_then(|n| n.tremolo).filter(|t| *t != 0.0 && !t.is_nan()) {
                     s.push_str(&format!("!{}!", "/".repeat(repeat_count(tr))));
                 }
+                // 双音震音写在后一个音上，音长写实际占的（见 `tuplets::pair_tremolos`）
+                if let Some(tr) = nt.and_then(|n| n.tremolo_stop).filter(|t| *t != 0.0 && !t.is_nan()) {
+                    s.push_str(&format!("!trem{}!", js::min(4.0, js::max(1.0, js::round(tr)))));
+                }
                 if nt.and_then(|n| n.arpeggiate) == Some(true) {
                     s.push_str("!arpeggio!");
                 }
@@ -2489,7 +2494,14 @@ fn with_abc_divisions(src: &Song) -> Song {
                 if el.duration().is_some() {
                     let q = js::round(nominal_quarters(el, divisions) * SIMPLE_DIVISIONS);
                     match el {
-                        Element::Chord(c) => c.duration.divisions = q,
+                        Element::Chord(c) => {
+                            c.duration.divisions = q;
+                            // 双音震音折的那一半已经算进 `q`，剩下的只是连音的比例
+                            if in_tremolo_pair(c) {
+                                let r = tuplet_ratio_of(c).filter(|(a, n)| a != n);
+                                c.duration.time_mod = r.map(|(actual, normal)| crate::TimeMod { actual, normal, normal_type: None });
+                            }
+                        }
                         Element::Space(s) => s.duration.as_mut().unwrap().divisions = q,
                     }
                 }

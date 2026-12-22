@@ -103,18 +103,14 @@ const FANQIE_GONE: &[Feature] = &[
     F::HarmonyRows,
     F::Meta, F::Paper, F::NoteStack, F::ExtraStaff, F::RhythmStack, F::RhythmPosition, F::GraceArc, F::NestedArc, F::OddTuplet,
     // 文本谱的记号表里没有这几样（番茄脚本规范同；用户定 2026-10-21 不扩，要的走 123）
-    F::Tremolo, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Notehead,
+    F::Tremolo, F::TremoloPair, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Notehead,
     // 顿音只有一个 `dy`：楔形与点状并成一个，读回来都是点状
     F::Staccatissimo,
 ];
 // 版面（123 `%%layout`，规范 §9.1）是 ABC 的 `%%` 指令：123 与 ABC 写得下，别的格式只留音乐体的 `$` / `%%newpage`
 
-/// 只有 123 与 MusicXML 装得下的（123 的扩展写法，规范 §8.3 / §9）
-const EXT_123: &[Feature] = &[F::Tremolo, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Notehead];
-
-/// 只有 MusicXML 装得下的：双音震音（`<tremolo type="start|stop">`）。ABC 三家的 `!trem1!`–`!trem4!` 时值写法不一，
-/// 123 照存原名不画（规范 §8.3），简谱各格式都没有写法
-const XML_ONLY: &[Feature] = &[F::TremoloPair];
+/// 只有 123 与 MusicXML 装得下的（123 的扩展写法，规范 §8.3 / §9；震音、弓法、琶音 ABC 也写得下）
+const EXT_123: &[Feature] = &[F::Tremolo, F::TremoloPair, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Notehead];
 
 /// 印在音下方的注记（`Chord.section_word_below`）：123 / ABC 写 `"_…"`、MusicXML 写 `placement="below"`；
 /// 别的文本格式的注记不分上下（文本谱 `"…"`、jianpu-ly `^"…"`、Muse 的 `"…"`），写出时并到上方
@@ -150,7 +146,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         // 符杠一律按拍自动连（§11「语料高频但刻意不做」），写明的跨拍连杠写不出
         // `w:` 只跟 `&` 的第一支（§7.4），第二支自己的歌词写不出
         // `.Repeat` 的演唱顺序写不出（`I:playorder` 用户定 2026-10-31 去掉）；分段跳着唱写 `P:`，投影逐页逐行定死写 `%%sing`（用户定 2026-11-03）
-        TargetFormat::J123 => &[&[F::PlayOrder, F::HarmonyOffset, F::CrossStaff, F::InnerVoiceLyrics, F::SlurCrossTuplet, F::LyricOnRest, F::OctaveShift, F::BeamGroup], XML_ONLY],
+        TargetFormat::J123 => &[&[F::PlayOrder, F::HarmonyOffset, F::CrossStaff, F::InnerVoiceLyrics, F::SlurCrossTuplet, F::LyricOnRest, F::OctaveShift, F::BeamGroup]],
         // 标准 ABC：样式被规范标为 VOLATILE（§11，「not standardised」），所以 123 才把样式另走样式表；`.Repeat` 的演唱顺序同 123 写不出。
         // 休止不跟词（ABC §5.1「syllables are not aligned on … rests」）；
         // 换页写 `%%newpage`（§11.4.7 排版指令）；换行本身含小节中间的都装得下（`break-roundtrip-check` 实测）
@@ -159,7 +155,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         TargetFormat::Abc => &[&[
             F::Style, F::PlayOrder, F::SingOrder, F::InnerVoiceLyrics, F::RhythmNote, F::RhythmStack, F::RhythmPosition, F::CrossStaff,
             F::OctaveShift, F::HarmonyOffset, F::LyricOnRest, F::Rehearsal, F::MultiRest,
-        ], XML_ONLY],
+        ]],
         // `.jpwabc` 的语法**刻意不扩**：和弦、力度、多声部都写不进去。音符堆：写出端只留最高音、删 voice > 1。
         // `P:` 不展开进 `.Repeat`（用户定 2026-10-31：`.Repeat` 是旧私有扩展，只读不写新东西）
         TargetFormat::Jpwabc => &[
@@ -169,7 +165,6 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
                 F::MultiSong, F::Grace, F::Meta, F::Paper, F::NestedArc, F::OddTuplet, F::Layouts,
             ],
             EXT_123,
-            XML_ONLY,
             GUITAR,
             NO_TEXT_BELOW,
         ],
@@ -178,8 +173,8 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
         // 番茄另外没有页眉页脚与版面指令字段（写了会被嗅探成诗歌本，见 [`crate::formats::fanqie::dialect::EmitStyle::page_fields`]）；
         // 番茄的调号字段 `D:` 只有音名、没有主音唱名（诗歌本的 `6=E4/4` 写得出）；
         // 只罩一小节的房 `]/` 不生效、照样封口（番茄官方，[`crate::formats::fanqie::dialect::DialectSpec::open_volta_needs_two_measures`]）
-        TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], XML_ONLY, GUITAR, NO_TEXT_BELOW],
-        TargetFormat::Shige => &[FANQIE_GONE, XML_ONLY, GUITAR, NO_TEXT_BELOW],
+        TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], GUITAR, NO_TEXT_BELOW],
+        TargetFormat::Shige => &[FANQIE_GONE, GUITAR, NO_TEXT_BELOW],
         // jianpu-ly 装不下什么，依据 `docs/格式/jianpu-ly.md` 与写出端（[`crate::formats::jly::emit`]）的 `warnings`：
         //   · 多声部 / 多曲只写第一路（`NextScore` 本版不写）；扩展 meta、纸、样式表、页面文字没有字段；
         //   · 演唱顺序只认跳转裸词（`Fine`/`DC`/`Segno`/`ToCoda`），`playOrder` 的自定义跳转写不出；
@@ -195,7 +190,6 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
                 F::HarmonyRows,
             ],
             EXT_123,
-            XML_ONLY,
             GUITAR,
             NO_TEXT_BELOW,
         ],
@@ -211,7 +205,6 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
                 F::HarmonyRows,
             ],
             EXT_123,
-            XML_ONLY,
             GUITAR,
             NO_TEXT_BELOW,
         ],

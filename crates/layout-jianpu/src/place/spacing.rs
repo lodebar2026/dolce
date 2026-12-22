@@ -9,7 +9,7 @@ use dolce_engrave::barline::{BarlineGlyph, BarlineStyle};
 use dolce_engrave::grace::grace_advance;
 use dolce_engrave::jpglyph::barline_mark;
 use dolce_engrave::jpslide::{jp_slide_arrow, jp_slide_of};
-use dolce_engrave::jptremolo::{jp_tremolo_count, jp_tremolo_strokes};
+use dolce_engrave::jptremolo::{jp_tremolo_count, jp_tremolo_pair_count, jp_tremolo_strokes, JP_TREMOLO_PAIR_WIDTH};
 use dolce_engrave::syllable::latin_word_break;
 use dolce_engrave::timesig::time_sig_width;
 use dolce_model::base::geom::Rect;
@@ -153,6 +153,10 @@ fn item_box(it: &PlacedItem, m: &JianpuGrid, ink: &Ink) -> ItemBox {
             let h = m.ink.note_height;
             over = max(0.0, lead0 - d.ink.left);
             want = over + h * ACCIDENTAL_CLEARANCE;
+        }
+        // 双音震音的斜线画在这个音与前一个符号之间：在变音记号、前倚音再往左让出来
+        if jp_tremolo_pair_count(&names) > 0 && !n.hidden {
+            lead = max(lead, over) + m.ink.note_height * JP_TREMOLO_PAIR_WIDTH;
         }
     }
     ItemBox { left: center, right, lead, want, over }

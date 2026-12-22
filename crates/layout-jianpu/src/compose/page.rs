@@ -16,7 +16,7 @@ use super::ctx::{add_barline_owner, band_of, digit_item, digit_origin, dot, eid,
 use super::header::paint_header;
 use super::lyric::{paint_join_brace, paint_lyric_annotations, paint_syllables};
 use super::marks::paint_mark;
-use super::note::{paint_band, paint_note};
+use super::note::{paint_band, paint_note, paint_tremolo_pair};
 use crate::model::{PlacedGroup, PlacedItem, PlacedLayer, PlacedMark, PlacedPage, PlacedText, PlacedUnderline, PlacedVoice};
 use crate::place::vertical::{note_beams, words_lead};
 use crate::util::{max, min};
@@ -304,6 +304,9 @@ pub fn paint_voice(c: &mut Ctx, root: &mut Node, voice: &VoiceArgs, page_index: 
         }
         if let Some(gi) = paint_note(c, root, it, key, at, x, base) {
             nums.push((it.x, gi));
+        }
+        if let Some(p) = at.checked_sub(1).and_then(|k| voice.items.get(k)) {
+            paint_tremolo_pair(c, root, p, it, left, base);
         }
         prev = it.id.or(prev);
         paint_syllables(c, root, it, x, voice.lyric_y, Some(&mut lyric_right));

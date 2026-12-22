@@ -34,6 +34,7 @@
 //! 副本先清掉全部 `Oid`（副本不挂原来的表层 / 版面），投影期间给小节编临时号，投影完再清掉。
 
 use crate::breaks::{apply_breaks, drop_empty_print, ApplyBreaksOptions, LineStart, MidMode, PageMode};
+use crate::tuplets::in_tremolo_pair;
 use crate::deconames::{deco_key, notehead_of, rehearsal_of, tempo_of, tremolo_strokes};
 use crate::tempo::{parse_tempo, parse_tempo_beat, TempoPart};
 use crate::doc::*;
@@ -1467,7 +1468,9 @@ fn project_part(part: &mut Part, song_fifths: f64, factor: f64, tuplets: &Ratios
                     let r = ch.duration.time_mod.clone().or_else(|| {
                         tuplets.get(&ch.id).map(|&(actual, normal)| TimeMod { actual, normal, normal_type: None })
                     });
-                    let (t, dots) = type_of_duration(&Fraction::new(nominal, SIMPLE_DIVISIONS));
+                    // 双音震音：五线谱印的符头是实际时值的两倍，比例多折一半（三连音里的一对记 6:2）
+                    let pair = in_tremolo_pair(ch);
+                    let (t, dots) = type_of_duration(&Fraction::new(if pair { nominal * 2.0 } else { nominal }, SIMPLE_DIVISIONS));
                     let scaled = match &r {
                         Some(r) => (nominal * factor * r.normal) / r.actual,
                         None => nominal * factor,
@@ -1475,7 +1478,10 @@ fn project_part(part: &mut Part, song_fifths: f64, factor: f64, tuplets: &Ratios
                     ch.duration.divisions = js::round(scaled);
                     ch.duration.kind = Some(t);
                     ch.duration.dots = dots;
-                    if let Some(r) = &r {
+                    if pair {
+                        let (actual, normal) = r.as_ref().map_or((1.0, 1.0), |r| (r.actual, r.normal));
+                        ch.duration.time_mod = Some(TimeMod { actual: actual * 2.0, normal, normal_type: None });
+                    } else if let Some(r) = &r {
                         ch.duration.time_mod = Some(r.clone());
                     }
                     if !real_beams {
@@ -1598,7 +1604,9 @@ fn auto_beams(m: &mut Measure, levels: &[f64], quarter: f64, time: &Time, first:
         let start = cursors.iter().find(|(v, _)| *v == voice).map_or(onset, |(_, p)| *p);
         let dur = el.duration().map_or(0.0, |d| d.divisions);
         let solid = matches!(el, Element::Chord(c) if c.rest.is_none() && c.print_object != Some(false));
-        items.push(BeamItem { el: i, start, dur, level: levels[i], solid, voice });
+        // 双音震音印的符头长一倍、符杠少一层
+        let level = if el.as_chord().is_some_and(in_tremolo_pair) { js::max(0.0, levels[i] - 1.0) } else { levels[i] };
+        items.push(BeamItem { el: i, start, dur, level, solid, voice });
         match cursors.iter_mut().find(|(v, _)| *v == voice) {
             Some(e) => e.1 = start + dur,
             None => cursors.push((voice, start + dur)),

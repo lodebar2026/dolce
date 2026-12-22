@@ -422,6 +422,7 @@ impl<'a, 'd> Loader<'a, 'd> {
         if !self.has_beam_el {
             self.auto_beam_part();
         }
+        self.group_tremolo_pairs();
         self.format_beams();
         self.fit_flag_stems();
         // 符干/符杠就绪后再排记号（musicpp parser.cpp:2914）
@@ -1021,7 +1022,7 @@ impl<'a, 'd> Loader<'a, 'd> {
                     None => s.auto_dir = true,
                 }
             } else {
-                let tm = self.doc_chord_by_id.get(&mk.start).and_then(|c| c.duration.time_mod.as_ref());
+                let tm = self.doc_chord_by_id.get(&mk.start).and_then(|c| dolce_model::tuplets::tuplet_ratio_of(c));
                 let tup = self.sl.part_new_tuplet(self.part);
                 let st = self.sl.chord_tick(start);
                 let et = self.sl.chord_tick(ch).plus(&self.sl[ch].dur());
@@ -1032,7 +1033,7 @@ impl<'a, 'd> Loader<'a, 'd> {
                 t.span.end_tick = et;
                 t.notes.start_note = Some(sn);
                 t.notes.end_note = Some(en);
-                t.time_modification = Fraction::new(tm.map_or(2.0, |t| t.normal), tm.map_or(3.0, |t| t.actual));
+                t.time_modification = Fraction::new(tm.map_or(2.0, |t| t.1), tm.map_or(3.0, |t| t.0));
             }
         }
         arp
@@ -1799,22 +1800,45 @@ impl<'a, 'd> Loader<'a, 'd> {
                 self.sl[ch].beams = beams;
             }
             let g = self.sl.new_beam(BeamGroup { chords: run.clone(), ..BeamGroup::default() });
-            // 组是在 layoutNotes 之后才建的：定完方向把二度错位按新方向重排。方向已按声部定好的（`load_voice_stems`）
-            // 不再按音高统一，否则两声部又并回同一个方向
-            if !run.iter().all(|c| self.forced_stem.contains(c)) {
-                self.sl.beam_unify_stem_dir(g);
-            }
-            for &ch in run.iter() {
-                for j in 0..self.sl[ch].notes.len() {
-                    let nt = self.sl[ch].notes[j];
-                    self.sl[nt].flipped = false;
-                }
-                self.sl[ch].double_side = false;
-                self.sl.chord_auto_flip(ch);
-            }
-            self.sl[md].beams.push(g);
+            self.add_late_beam(md, g);
         }
         run.clear();
+    }
+
+    /// 音符排完之后才建的符杠组：定方向、挂进小节。定完方向把二度错位按新方向重排。方向已按声部定好的（`load_voice_stems`）
+    /// 不再按音高统一，否则两声部又并回同一个方向
+    fn add_late_beam(&mut self, md: PmId, g: BeamId) {
+        let chords = self.sl[g].chords.clone();
+        if !chords.iter().all(|c| self.forced_stem.contains(c)) {
+            self.sl.beam_unify_stem_dir(g);
+        }
+        for ch in chords {
+            for j in 0..self.sl[ch].notes.len() {
+                let nt = self.sl[ch].notes[j];
+                self.sl[nt].flipped = false;
+            }
+            self.sl[ch].double_side = false;
+            self.sl.chord_auto_flip(ch);
+        }
+        self.sl[md].beams.push(g);
+    }
+
+    /// 有干的双音震音（两个二分、四分之间的几道杠，`render::draw_tremolo_pair`）没写 `<stem>` 时，两根干按一组符杠定方向与长短：
+    /// 各猜各的会一上一下，杠从上端斜穿到下端。组里的音自己没有 `<beam>`，所以这组只管符干、不画杠。
+    /// 写了 `<stem>` 的照原谱；八分及更短的本来就在符杠组里。
+    fn group_tremolo_pairs(&mut self) {
+        for i in 0..self.sl[self.part].measures.len() {
+            let md = self.sl[self.part].measures[i];
+            let chords = self.sl[md].chords.clone();
+            for (k, &a) in chords.iter().enumerate() {
+                let Some(b) = self.sl.tremolo_partner(&chords, k) else { continue };
+                let free = |c: ChordId| (self.guessed_stem.contains(&c) || self.forced_stem.contains(&c)) && self.sl[c].beams.is_empty();
+                if free(a) && free(b) {
+                    let g = self.sl.new_beam(BeamGroup { chords: vec![a, b], ..BeamGroup::default() });
+                    self.add_late_beam(md, g);
+                }
+            }
+        }
     }
 
     /// model.cpp::guessStemDir：每个和弦按首音定方向（中线 line=-4 及以上朝下），再把每个符杠组统一。

@@ -46,6 +46,20 @@ impl<'d> StaffLayout<'d> {
         id
     }
 
+    /// 双音震音：`chords[i]` 是起头时，同声部同谱表紧跟着的收尾那个（中间隔着倚音不算）；不是一对返回 None
+    pub fn tremolo_partner(&self, chords: &[ChordId], i: usize) -> Option<ChordId> {
+        let has = |c: ChordId, start: bool| {
+            let nt = self[c].src.notations.as_ref();
+            nt.and_then(|n| if start { n.tremolo_start } else { n.tremolo_stop }).is_some_and(|v| v != 0.0 && !v.is_nan())
+        };
+        let a = self[chords[i]].src;
+        if !has(chords[i], true) {
+            return None;
+        }
+        let next = chords[i + 1..].iter().copied().find(|&b| self[b].src.voice == a.voice && self[b].src.staff == a.staff && self[b].src.grace.is_none());
+        next.filter(|&b| has(b, false))
+    }
+
     /// 源谱没写符干方向时，整组**一起**定一个方向：离中线（line = −4）最远的音在上方就朝下、在下方就朝上；
     /// 上下一样远看哪边的音多，还一样就朝下（常规制谱）。逐和弦各猜会让同一根符杠两头符干反向。
     pub fn beam_unify_stem_dir(&mut self, g: BeamId) {

@@ -59,7 +59,7 @@ use crate::helpers::{breaks_after_to_start, empty_doc, empty_song, IdGen, ZERO_S
 use crate::jianpu::clef_from_name;
 use crate::metakeys::{add_meta, creator_of, is_meta_key};
 use crate::sections::{expand_section_order, looks_like_order};
-use crate::tuplets::apply_tuplet_time_mods_default;
+use crate::tuplets::{apply_tuplet_time_mods_default, pair_tremolos};
 use crate::*;
 use std::collections::HashMap;
 
@@ -2355,6 +2355,17 @@ impl Parser {
             breaks_after_to_start(part, after);
         }
         song.marks = std::mem::take(&mut self.marks);
+        let pairs = ctx.d != Dialect::Jcx;
+        for part in song.parts.iter_mut().filter(|_| pairs) {
+            for m in &mut part.measures {
+                for id in pair_tremolos(m) {
+                    let src = m.elements.iter().find(|e| e.id() == id).and_then(|e| e.as_chord()).and_then(|c| c.source.clone());
+                    if let Some(src) = src {
+                        ctx.report("bad-tremolo-pair", Msg::new("diag.j123.badTremoloPair"), src);
+                    }
+                }
+            }
+        }
         for part in song.parts.iter_mut() {
             let mut seq: Vec<&mut Element> = part.measures.iter_mut().flat_map(|m| m.elements.iter_mut()).collect();
             apply_tuplet_time_mods_default(&song.marks, &mut seq);
@@ -2782,5 +2793,47 @@ mod tests {
         assert!(out.contains("%%footer -\t中\t右\\n1.注一\\n2.注二\n"), "{out}");
         let back = parse_abc(&out);
         assert_eq!(back.songs[0].page_text, doc.songs[0].page_text);
+    }
+
+    /// 双音震音：装饰写在后一个音上、音长写实际时值；投影到 MusicXML 时符头加倍、记 2:1（三连音里 6:2），写回不变
+    #[test]
+    fn tremolo_pair() {
+        use crate::formats::abc::emit::{emit_123, emit_abc};
+        let abc = "X:1\nT:t\nM:4/4\nL:1/4\nK:C\nC2 !trem3!E2 | (3C!trem2!EG [CE]!trem1![DF] |]\n";
+        let jp = "X:1\nT:t\nM:4/4\nK:1=C\n1 - !trem3!3 - | (3:1_ !trem2!3_ 5_) 0 1 !trem1!2 |]\n";
+        for (doc, want) in [(parse_abc(abc), ["!trem3!E", "!trem2!E"]), (parse_123(jp), ["!trem3!3-", "!trem2!3"])] {
+            assert!(codes(&doc).is_empty(), "{:?}", doc.diagnostics);
+            let c = |mi: usize, i: usize| doc.songs[0].parts[0].measures[mi].elements[i].as_chord().unwrap();
+            assert_eq!(c(0, 0).notations.as_ref().unwrap().tremolo_start, Some(3.0));
+            assert_eq!(c(0, 1).notations.as_ref().unwrap().tremolo_stop, Some(3.0));
+            assert_eq!(c(0, 1).duration.divisions, SIMPLE_DIVISIONS * 2.0);
+            let abc_src = doc.source_format == SourceFormat::Abc;
+            let own = if abc_src { emit_abc(&doc) } else { emit_123(&doc) };
+            for w in want {
+                assert!(own.contains(w), "{own}");
+            }
+            let xml = crate::toxml::score_doc_to_music_xml(&doc, None, &crate::toxml::ToXmlOptions::default()).unwrap();
+            assert_eq!(xml.matches("<type>whole</type>").count(), 2, "{xml}");
+            assert_eq!(xml.matches("<actual-notes>6</actual-notes>").count(), 2, "{xml}");
+            assert_eq!(xml.matches("<tremolo type=\"stop\">").count(), 3, "{xml}");
+            // MusicXML 转回来还是原来的写法
+            let back = crate::fromxml::load_score_doc(&xml).unwrap().doc;
+            let text = if abc_src { emit_abc(&back) } else { emit_123(&back) };
+            for w in want {
+                assert!(text.contains(w), "{text}");
+            }
+            let again = if abc_src { parse_abc(&text) } else { parse_123(&text) };
+            assert!(codes(&again).is_empty(), "{:?}\n{text}", again.diagnostics);
+        }
+    }
+
+    /// 配不上对的（不等长、前面是休止、隔小节）报一条、原名留着
+    #[test]
+    fn tremolo_pair_unmatched() {
+        for body in ["C !trem3!E2 z", "z !trem3!E C2", "C4 | !trem3!E4"] {
+            let doc = parse_abc(&format!("X:1\nT:t\nM:4/4\nL:1/4\nK:C\n{body} |]\n"));
+            assert_eq!(codes(&doc), ["bad-tremolo-pair"], "{body}");
+            assert!(crate::formats::abc::emit::emit_abc(&doc).contains("!trem3!E"), "{body}");
+        }
     }
 }

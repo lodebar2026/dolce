@@ -866,6 +866,7 @@ export const en: Record<MsgKey, string> = {
   "diag.j123.singMissing": "Section {v} in %%sing has no marker in the tune ([P:{v}]); the slide skips it",
   "diag.j123.badSing": "Cannot read \"{v}\" in %%sing; this item is skipped",
   "diag.j123.badLayout": "Cannot read \"{v}\" in %%layout, or it does not apply to this layout; it is skipped",
+  "diag.j123.badTremoloPair": "!trem1!–!trem4! goes on the second of two adjacent notes of equal length in the same measure; there is no such pair here, so it is not drawn",
   "diag.j123.layoutNoBase": "Custom layout \"{v}\" has no base= (projection / jianpu / staff / mixed); the layout is ignored",
   "diag.guitar.badFrame": "Cannot read %%chordframe \"{v}\" (chord name, then the fret of each string from the lowest, x = not played, optional first=n and barre=n); it is skipped",
   "diag.guitar.stringUnreachable": "Note {n} of the chord cannot be played on the given string (or shares it with another note); another string is picked automatically",

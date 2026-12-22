@@ -865,6 +865,7 @@ export const zh = {
   "diag.j123.singMissing": "%%sing 里的段落 {v} 在曲内没有标记（[P:{v}]），投影跳过这一项",
   "diag.j123.badSing": "%%sing 里的「{v}」看不懂，这一项不排",
   "diag.j123.badLayout": "%%layout 里的「{v}」看不懂或这个版面用不上，这一条不排",
+  "diag.j123.badTremoloPair": "!trem1!–!trem4! 要写在一对等长的音的后一个上（同一小节、前面紧挨着一个音），这里配不上对，不画",
   "diag.j123.layoutNoBase": "自定义版面「{v}」没写 base=（投影 / 简谱 / 五线谱 / 混排），这个版面不出现",
   "diag.guitar.badFrame": "%%chordframe「{v}」看不懂（写法：和弦名 + 从低音弦起各弦品位，x 不弹，可加 first=n、barre=n），这一条不用",
   "diag.guitar.stringUnreachable": "和音里第 {n} 个音在指定的弦上弹不到（或与别的音同弦），按自动指法另挑一根弦",

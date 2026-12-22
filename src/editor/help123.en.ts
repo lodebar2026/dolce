@@ -176,7 +176,7 @@ export const EXAMPLES_123_TEXT_EN: { title: string; body: string[] }[] = [
   {
     title: "Marks for instrumental parts",
     body: [
-      "Bowing `!downbow!` `!upbow!`; single-note tremolo `!/!` `!//!` `!///!` (one slash per stroke); rehearsal mark `!rehearsal=A!`, or `!rehearsal=【A】!` when the score prints lenticular brackets. All go before the note.",
+      "Bowing `!downbow!` `!upbow!`; single-note tremolo `!/!` `!//!` `!///!` (one slash per stroke); two-note tremolo `1 !trem3!5` (on the second note; both notes have equal length, each half of the total); rehearsal mark `!rehearsal=A!`, or `!rehearsal=【A】!` when the score prints lenticular brackets. All go before the note.",
       "`Z4` is a four-measure multi-rest (as in ABC), written as a measure of its own; jianpu prints it as ├─4─┤, staff notation as an H-bar.",
       "Change clef mid-piece with the inline field `[K:clef=bass]` — clef only, the key stays; staff notation follows it.",
     ],

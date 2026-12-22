@@ -5,7 +5,7 @@ use dolce_engrave::arpeggio::JP_ARPEGGIO_LEAD;
 use dolce_engrave::grace::{grace_bottom, grace_geometry, GraceGeom};
 use dolce_engrave::jpglyph::ornament;
 use dolce_engrave::jpslide::jp_slide_of;
-use dolce_engrave::jptremolo::jp_tremolo_count;
+use dolce_engrave::jptremolo::{jp_tremolo_count, jp_tremolo_pair_count};
 use dolce_engrave::stack::{low_dot_y, stack_bottom, stack_top as stack_top_of};
 use dolce_model::base::geom::Rect;
 use dolce_model::Accidental;
@@ -177,7 +177,7 @@ pub struct ArticGlyph {
 
 /// 记号名是不是贴着音符画、不进带的（换气、震音、滑音）
 fn off_band(name: &str) -> bool {
-    name == "hx" || jp_tremolo_count(&[name]) > 0 || jp_slide_of(&[name]).is_some()
+    name == "hx" || jp_tremolo_count(&[name]) > 0 || jp_tremolo_pair_count(&[name]) > 0 || jp_slide_of(&[name]).is_some()
 }
 
 /// 奏法记号往上摞的落点与连同那一摞的墨迹顶

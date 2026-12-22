@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::base::{js, SourceSpan};
 use crate as dm;
-use crate::deconames::{beat_char, chord_notehead, deco_key, notehead_of, tremolo_strokes};
+use crate::deconames::{beat_char, chord_notehead, deco_key, notehead_of, tremolo_pair_strokes, tremolo_strokes};
 use crate::directionmarks::{direction_marks, lead_tempo, WedgeEdge};
 use crate::innervoice::{has_inner_voice, inner_layer_measures, lanes_of, Lane};
 use crate::jianpu::{key_spelling, note_height, quarter_tempos, top_note};
@@ -168,7 +168,8 @@ fn chord_ornaments(ch: &Chord) -> Vec<fq::Ornament> {
     }
     let artics: &[String] = nt.and_then(|n| n.articulations.as_deref()).unwrap_or(&[]);
     for a in artics {
-        if notehead_of(a).is_none() {
+        // 配不上对的 `!trem3!` 不画（名字与单音震音的 `trem3` 撞，别让它画成单音震音）
+        if notehead_of(a).is_none() && tremolo_pair_strokes(a).is_none() {
             add(&mut out, deco_key(a).unwrap_or(a));
         }
     }
@@ -186,6 +187,10 @@ fn chord_ornaments(ch: &Chord) -> Vec<fq::Ornament> {
     if let Some(n) = strokes.filter(|&n| n != 0.0 && !n.is_nan()) {
         out.retain(|o| tremolo_strokes(&o.name).is_none());
         add(&mut out, &format!("trem{}", js::num_to_string(n)));
+    }
+    // 双音震音记在后一个音上，画在它与前面那个符号之间
+    if let Some(n) = nt.and_then(|n| n.tremolo_stop).filter(|&n| n != 0.0 && !n.is_nan()) {
+        add(&mut out, &format!("trempair{}", js::num_to_string(n)));
     }
     out
 }

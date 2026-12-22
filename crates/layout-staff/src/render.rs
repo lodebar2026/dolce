@@ -134,12 +134,6 @@ pub(crate) fn f4() -> Fraction {
     Fraction::int(4.0)
 }
 
-/// 双音震音的起头 / 收尾道数
-fn tremolo_pair_of(ch: &crate::model::ChordLayout, start: bool) -> Option<f64> {
-    let nt = ch.src.notations.as_ref()?;
-    (if start { nt.tremolo_start } else { nt.tremolo_stop }).filter(|v| *v != 0.0 && !v.is_nan())
-}
-
 /// 和弦在这条谱表上的符头范围：左缘、右缘、最高与最低符头中心（y 向下）
 fn chord_heads(score: &StaffLayout, c: ChordId, sub_staff: usize) -> Option<(f64, f64, f64, f64)> {
     let ch = &score[c];
@@ -158,7 +152,7 @@ fn chord_heads(score: &StaffLayout, c: ChordId, sub_staff: usize) -> Option<(f64
     r
 }
 
-/// 双音震音：两个和弦之间的几道杠（粗细、层距同符杠）。有符干的（二分及更短）接在两根符干的末端；
+/// 双音震音：两个和弦之间的几道杠（粗细、层距同符杠）。有符干的画在两根符干的末端之间；
 /// 全音符没有符干，杠悬在两个和弦之间（两端各离符头 0.3 格），按两个和弦合起来离中线最远的音定上下（同符干朝向的通则），
 /// 最里一道离最外的符头中心一格半，斜度跟两个和弦最外的音走、至多半格——照 Sibelius 原谱（I will follow him 钢琴 m77–78）。
 /// 起止：`Notations.tremolo_start` 到同声部下一个 `tremolo_stop`（调用处配）。
@@ -173,7 +167,13 @@ fn draw_tremolo_pair(score: &StaffLayout, container: &mut Node, a: ChordId, b: C
         let up = score[a].stem_up;
         let (lx, rx) = (score.chord_stem_x(a), score.chord_stem_x(b));
         let (ly, ry) = (score.chord_tail_y(a, true) - stf_y, score.chord_tail_y(b, true) - stf_y);
-        for k in 0..n {
+        // 八分及更短的本来就有符杠（两音连着），震音的杠接在它们里面
+        let beams = score[a].beams.len().min(score[b].beams.len());
+        // 实心头（四分及更短）的杠两头不碰干，否则与符杠分不清；二分的头是空心的，接到干上
+        let inset = if score[a].note_type().compare_to(&Fraction::int(2.0)) < 0 { js::min(4.0, (rx - lx) / 4.0) } else { 0.0 };
+        let tilt = if rx > lx { (ry - ly) / (rx - lx) * inset } else { 0.0 };
+        let (lx, ly, rx, ry) = (lx + inset, ly + tilt, rx - inset, ry - tilt);
+        for k in beams..beams + n {
             let dy = if up { k as f64 * 8.0 } else { -(k as f64) * 8.0 - thick };
             add_filled_quad(container, lx, ly + dy, rx, ry + dy, thick);
         }
@@ -437,13 +437,9 @@ pub fn draw_notes_normal(score: &StaffLayout, container: &mut Node, md: PmId, su
 
     // ---- 双音震音：起头和弦与同声部下一个收尾和弦之间的杠 ----
     for (i, &a) in pm.chords.iter().enumerate() {
-        let ca = &score[a];
-        let Some(strokes) = tremolo_pair_of(ca, true) else { continue };
-        let (voice, staff) = (ca.src.voice, ca.src.staff);
-        let next = pm.chords[i + 1..].iter().copied().find(|&b| score[b].src.voice == voice && score[b].src.staff == staff && score[b].src.grace.is_none());
-        if let Some(b) = next.filter(|&b| tremolo_pair_of(&score[b], false).is_some()) {
-            draw_tremolo_pair(score, container, a, b, strokes, md, sub_staff);
-        }
+        let Some(b) = score.tremolo_partner(&pm.chords, i) else { continue };
+        let strokes = score[a].src.notations.as_ref().and_then(|n| n.tremolo_start).unwrap_or(0.0);
+        draw_tremolo_pair(score, container, a, b, strokes, md, sub_staff);
     }
 
     // ---- arpeggio：竖向波浪线，整 part 画一次 ----

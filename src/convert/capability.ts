@@ -60,7 +60,7 @@ export type Feature =
   | "notehead"       // 叉形、圈叉等换形的符头（`<notehead>`、123 `!head-x!`）
   | "arpeggio"       // 琶音（`<arpeggiate>`、123/ABC `!arpeggio!`）
   | "staccatissimo"  // 楔形顿音（`<staccatissimo>`、123 `!wedge!`），与点状顿音分开记
-  | "tremoloPair"    // 双音震音（两音或两和弦之间的几道杠，`<tremolo type="start|stop">`；只有 MusicXML 写得下）
+  | "tremoloPair"    // 双音震音（两音或两和弦之间的几道杠，`<tremolo type="start|stop">`；123/ABC `!trem3!`）
   | "tablature"      // 弦乐器的调弦与弦品（六线谱，MusicXML `<technical><string><fret>`）
   | "guitarTechnique" // 弦乐器演奏技巧（击弦、勾弦、推弦、滑音、泛音…）
   | "chordFrame";    // 和弦指法图（MusicXML `<frame>`）

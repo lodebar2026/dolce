@@ -52,6 +52,15 @@ pub fn tremolo_strokes(name: &str) -> Option<u32> {
     (name == "震音").then_some(3)
 }
 
+/// 双音震音的道数：`!trem1!`–`!trem4!`（写在两个音的**后一个**上）；不是返回 None。
+pub fn tremolo_pair_strokes(name: &str) -> Option<u32> {
+    let d = name.get(..4).filter(|p| p.eq_ignore_ascii_case("trem")).map(|_| &name[4..])?;
+    match d {
+        "1" | "2" | "3" | "4" => d.parse().ok(),
+        _ => None,
+    }
+}
+
 /// 换符头的装饰 `!head-x!` `!head-circle-x!` → 符头名（`/^head-([a-z][a-z-]*)$/i`）
 pub fn notehead_of(name: &str) -> Option<String> {
     let rest = name.get(..5).filter(|p| p.eq_ignore_ascii_case("head-")).map(|_| &name[5..])?;
@@ -150,6 +159,9 @@ mod tests {
         assert_eq!(deco_key("xx"), None);
         assert_eq!(tremolo_strokes("///"), Some(3));
         assert_eq!(tremolo_strokes("/////"), None);
+        assert_eq!(tremolo_pair_strokes("trem3"), Some(3));
+        assert_eq!(tremolo_pair_strokes("trem5"), None);
+        assert_eq!(tremolo_pair_strokes("tremolo-picking"), None);
         assert_eq!(notehead_of("Head-Circle-X").as_deref(), Some("circle-x"));
         assert_eq!(notehead_of("head-"), None);
         assert_eq!(rehearsal_of("Rehearsal = A ").as_deref(), Some("A"));
