@@ -50,7 +50,7 @@ fn text_ink_height(t: &TextBlock, mc: &MeasureCtx) -> f64 {
 
 /// 文字块墨迹的横向范围（相对块左缘，`textInkSpan`）。判撞按墨迹不按前进宽：
 /// 「（副歌）」这类全角括号的前进宽一半是空白，按前进宽量就把旁边的和弦算成撞上、白白往上摞（008）。
-fn text_ink_span(t: &TextBlock, mc: &MeasureCtx) -> [f64; 2] {
+pub(crate) fn text_ink_span(t: &TextBlock, mc: &MeasureCtx) -> [f64; 2] {
     let w = t.width(mc);
     if t.data.iter().any(|it| it.text == "\n") {
         return [0.0, w];

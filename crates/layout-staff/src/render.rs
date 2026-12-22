@@ -25,11 +25,12 @@ use dolce_engrave::text::{CompressMode, Font};
 use serde_json::{Map, Value};
 
 use crate::model::{
-    get_anchor, get_bbox, gs, is_glyph, js_max_of, js_min_of, mixed_slur_style, smufl_width, BarGlyph, BeamVal, ChordId, ClefSig, EndingId,
+    get_anchor, get_bbox, gs, is_glyph, js_max_of, js_min_of, mixed_slur_style, smufl_width, tight_line_heights, BarGlyph, BeamVal, ChordId, ClefSig, EndingId,
     GroupSymbol, HarmId, LegerLayout, Lcr, LrcExtId, MeasId, Notation, OctaveId, PartId, PedalId, PmId, PsRef, SlurId, StaffLayout, SysId,
     TextId, TiedId, TimeSig, TupletId, WedgeId, ARPEGGIO_LEAD,
 };
 use crate::overlay::draw_jianpu_overlay;
+use crate::pages::text_ink_span;
 use crate::prims::{add_line, add_smufl, add_smufl_scaled, chord_group, translated, STAFF_SYSTEM};
 
 const BLACK: f64 = 0xff000000u32 as f64;
@@ -1551,6 +1552,46 @@ fn draw_repeat_dots(score: &StaffLayout, container: &mut Node, sys: SysId, x: f6
 // -----------------------------------------------------------------------
 // drawBarline
 
+/// 小节号的缺省基线（系统首个可见谱表顶线为 0，向下为正）
+const BAR_NUMBER_Y: f64 = -25.0;
+/// 小节号抬到文字之上时，两者墨迹之间的净空
+const BAR_NUMBER_TEXT_GAP: f64 = 3.0;
+
+/// 小节号的基线：缺省 `BAR_NUMBER_Y`；与本小节首个可见谱表的文字墨迹相碰时抬到那块文字之上。
+/// 小节号是我们自动加的，文字的位置是原谱写的，所以让的是小节号（《靠主膀臂》第 9 小节行首的「(副歌)」正压在 9 上）。
+/// 不往右让：右边紧接着就是首拍的和弦。
+fn bar_number_y(score: &StaffLayout, sys: SysId, mid: MeasId, font: &Font, env: &Env) -> f64 {
+    let m = &score[mid];
+    let Some(st) = score[sys].staves.iter().find(|st| st.staff_visible) else { return BAR_NUMBER_Y };
+    let ps = score.part_staff(st.part_staff);
+    let Some(&md) = score[ps.part].measures.get(m.index) else { return BAR_NUMBER_Y };
+    let num = font.char_bound(env.mc, &m.number);
+    // 各块文字的墨迹盒 [左, 上, 右, 下]，横向相对小节左缘
+    let mut boxes: Vec<[f64; 4]> = Vec::new();
+    for &t in &score[md].text_blocks {
+        let t = &score[t];
+        if t.staff != ps.sub_index {
+            continue;
+        }
+        let Some(first) = t.data.iter().find(|it| it.text != "\n") else { continue };
+        let [l, r] = text_ink_span(t, env.mc);
+        let b = first.font.char_bound(env.mc, &first.text);
+        let lines = tight_line_heights(t, score.meta, env.mc, score.options.music_font.size, score.options.text_line_height_by_size);
+        let rest = lines.iter().skip(1).fold(0.0, |a, h| a + h * 1.444);
+        let y0 = st.distance - t.y;
+        boxes.push([t.x + l, y0 + b.top, t.x + r, y0 + b.bottom + rest]);
+    }
+    // 自下而上过一遍：抬过低的那块后可能碰上更高的一块
+    js::sort_by(&mut boxes, |a, b| b[3] - a[3]);
+    let mut y = st.distance + BAR_NUMBER_Y;
+    for [l, top, r, bottom] in boxes {
+        if l < num.right && r > num.left && top < y + num.bottom && bottom > y + num.top {
+            y = top - BAR_NUMBER_TEXT_GAP - num.bottom;
+        }
+    }
+    y
+}
+
 fn draw_barline(score: &StaffLayout, container: &mut Node, sys: SysId, env: &Env) {
     let eng = &score.options;
     let s = &score[sys];
@@ -1566,7 +1607,9 @@ fn draw_barline(score: &StaffLayout, container: &mut Node, sys: SysId, env: &Env
         let m = &score[mid];
         // 小节号（render.cpp:1706-1712）
         if m.show_bar_number && !eng.hide_bar_number {
-            container.push(text_item(&m.number, Font::new(eng.word_font.as_str(), 20.0), BLACK, score.measure_xpos(mid), -25.0, false, env));
+            let font = Font::new(eng.word_font.as_str(), 20.0);
+            let y = bar_number_y(score, sys, mid, &font, env);
+            container.push(text_item(&m.number, font, BLACK, score.measure_xpos(mid), y, false, env));
         }
         let mut dx = 0.0;
         if idx + 1 < s.measures.len() {
