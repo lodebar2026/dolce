@@ -367,7 +367,7 @@ function showListDialog(app: App, titleText: string, items: readonly ExportItem[
   const list = document.createElement("div");
   list.style.cssText = "display:flex;flex-direction:column;gap:8px";
   const error = document.createElement("div");
-  error.style.cssText = "display:none;color:var(--error,#f3727f);font-size:12px;line-height:1.4";
+  error.style.cssText = "display:none;color:var(--danger);font-size:12px;line-height:1.4";
 
   const cancel = document.createElement("button");
   cancel.textContent = t("dlg.cancel");

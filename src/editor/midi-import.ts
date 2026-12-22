@@ -23,7 +23,7 @@ export function midiImportOptions(): Promise<MidiImportOptions | null> {
     const meter = select([["auto", t("midi.autoMeter")], ...METERS.map((m): [string, string] => [m, m])]);
     const body = document.createElement("div");
     const help = document.createElement("div");
-    help.className = "modal-row";
+    help.className = "k-dialog-text";
     help.textContent = t("midi.help");
     body.append(help, labeled(t("midi.grid"), grid), labeled(t("midi.key"), key), labeled(t("midi.meter"), meter));
     showFormDialog(t("midi.import"), body, () => {

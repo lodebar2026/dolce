@@ -7,6 +7,7 @@
 // 识别产物的关键性质：`RecognizedScore` 与输出格式无关，留在内存里；换格式只重走
 // omr/emit.ts 的 emitter，绝不重跑识别。输出格式的下拉与打开文件后切格式是同一个
 // （`formatswitch.ts`），这里作为它的一种来源（`FormatSource`）。
+import { popMenu } from "./popmenu";
 import { recognizedBeatIssues, type RecognizedBeatIssue } from "../omr/beats";
 import { beatTag } from "../model/beatcheck";
 import { deleteChords, locate, measureCtx, respellMeasure } from "../model/edit";
@@ -1601,42 +1602,8 @@ export class OmrController implements FormatSource {
     return { si, ri: systems[si]!.sys.staves.indexOf(st), rows: systems[si]!.sys.staves.length, nextSamePage: systems[si + 1]?.page === pg.result.page };
   }
 
-  /** 在 (x, y)（视口坐标）弹一个小菜单；点外面或按 Esc 收起。 */
   private popMenu(x: number, y: number, cls: string, items: readonly { label: string; enabled?: boolean; run: () => void }[]): void {
-    document.querySelector(".omr-row-menu")?.remove();
-    const menu = document.createElement("div");
-    menu.className = `visual-menu omr-row-menu ${cls}`;
-    menu.setAttribute("role", "menu");
-    const close = (): void => {
-      menu.remove();
-      document.removeEventListener("mousedown", away, true);
-      document.removeEventListener("keydown", away, true);
-    };
-    const away = (e: Event): void => {
-      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
-      if (e.target instanceof Node && menu.contains(e.target)) return;
-      close();
-    };
-    for (const it of items) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "visual-menu-item";
-      b.textContent = it.label;
-      b.disabled = it.enabled === false;
-      b.setAttribute("role", "menuitem");
-      b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", () => {
-        close();
-        it.run();
-      });
-      menu.appendChild(b);
-    }
-    document.body.appendChild(menu);
-    const r = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
-    document.addEventListener("mousedown", away, true);
-    document.addEventListener("keydown", away, true);
+    popMenu(x, y, items.map((it) => ({ kind: "item" as const, ...it })), `omr-row-menu ${cls}`);
   }
 
   private showRowMenu(x: number, y: number, at: { si: number; ri: number; rows: number; nextSamePage: boolean }): void {

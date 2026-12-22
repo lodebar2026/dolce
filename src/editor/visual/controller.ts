@@ -15,7 +15,8 @@ import { GlyphCodes } from "../../smufl/smufl";
 import type { BreakMark, SyncEntry, SyncIndex } from "../sync";
 import { deleteBreak, insertBreak } from "./breaks";
 import { setBeatSpans, setBreakSpans, setScoreFocus } from "./cursor";
-import { buildPalette, type MenuRunner, type MenuTarget, showMenu } from "./menu";
+import { buildPalette, type MenuRunner, showMenu } from "./menu";
+import type { MenuTarget } from "./menuplan";
 import { midiOf, NotePreview } from "./preview";
 import type { EditDialect, NoteDuration } from "./dialect";
 import {

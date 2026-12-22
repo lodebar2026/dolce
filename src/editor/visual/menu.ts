@@ -3,13 +3,15 @@
 // 两者都从动作表（`keys.ts::VISUAL_ACTIONS`）生成——动作名、快捷键提示、在哪种模式下可用都取自那一份，
 // 点了调的是控制器同一个 `run`，不另写一套逻辑。
 
-import { groupLabel, keyTextOf, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
+import { keyTextOf, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
 import { t } from "../../i18n";
+import { popMenu, type PopItem } from "../popmenu";
+import { inMode, menuPlan, type MenuTarget } from "./menuplan";
 
-/** 面板与菜单里不列的：移动、轮换这类纯键盘操作，和面板自己的开关 */
+/** 面板里不列的：移动、轮换这类纯键盘操作，和面板自己的开关 */
 const KEYBOARD_ONLY = new Set(["nav.prev", "nav.next", "nav.extendPrev", "nav.extendNext", "nav.home", "nav.end", "mark.next", "mark.prev",
   "nav.measPrev", "nav.measNext", "nav.extendMeasPrev", "nav.extendMeasNext",
-  // 输品位要先进六线谱输入、按数字键（菜单上点不出要输的那个数）
+  // 输品位要先进六线谱输入、按数字键（面板上点不出要输的那个数）
   "tab.fret"]);
 
 /** 唱名那个动作展开成一排：1–7、0；音名 C–B；加和弦音 1–7；声部 1–4 */
@@ -20,14 +22,6 @@ const ROWS: Record<string, { keys: string[]; label: (d: string) => string; title
   "chord.add": { keys: DIGITS.slice(0, 7), label: (d) => `+${d}`, title: (d) => t("vis.chordAdd", { d }) },
   "voice.set": { keys: ["1", "2", "3", "4"], label: (d) => t("vis.voiceShort", { d }), title: (d) => t("vis.voiceTitle", { d }) },
 };
-/** 右键菜单里收进「小节」子菜单的那组 */
-const SUBMENU_GROUP = "meas";
-/** 右键菜单里收进子菜单的各组（小节；六线谱）与子菜单按钮的提示键 */
-const SUBMENUS: readonly { group: VisualAction["group"]; title: "vis.measSubmenu" | "vis.tabSubmenu" }[] = [
-  { group: SUBMENU_GROUP, title: "vis.measSubmenu" },
-  { group: "tab", title: "vis.tabSubmenu" },
-];
-
 export interface MenuRunner {
   readonly mode: VisualMode;
   /** 现在在哪种谱面上：五线谱 / 混排档的时值按钮画音符（`STAFF_SHORT`） */
@@ -39,11 +33,8 @@ export interface MenuRunner {
   refocus(): void;
 }
 
-/** 右键点中的是什么：决定菜单里摆哪些动作 */
-export type MenuTarget = "note" | "mark" | "break" | "caret" | "other";
-
 const listed = (): VisualAction[] => VISUAL_ACTIONS.filter((a) => !KEYBOARD_ONLY.has(a.id));
-const usable = (a: VisualAction, mode: VisualMode): boolean => !a.modes || a.modes.includes(mode);
+const usable = (a: VisualAction, mode: VisualMode): boolean => inMode(a.modes, mode);
 
 function button(label: string, title: string, onPick: () => void, cls = ""): HTMLButtonElement {
   const b = document.createElement("button");
@@ -166,105 +157,23 @@ export function buildPalette(root: HTMLElement, r: MenuRunner): () => void {
 
 // ───────────────────────── 右键菜单 ─────────────────────────
 
-/** 各种目标上摆哪些动作（按动作 id 前缀 / 全名挑） */
-function actionsFor(target: MenuTarget, mode: VisualMode): VisualAction[] {
-  const all = listed().filter((a) => usable(a, mode));
-  switch (target) {
-    case "mark":
-      // 记号、歌词字：删、挪（识谱软件「拖到别的音上」的键盘版）
-      return all.filter((a) => a.id === "del.forward" || a.id.startsWith("edit.") || a.id.startsWith("move.") || a.id.startsWith("span."));
-    case "break":
-      return all.filter((a) => a.id === "del.forward" || a.id.startsWith("edit."));
-    case "caret":
-      return all.filter((a) => ["note.digit", "note.letter", "voice.set", "sus.add", "bar.insert", "brk.line", "brk.page", "del.forward", "del.back", "mode.edit", "dur.halve", "dur.double", "edit.paste"].includes(a.id) || a.group === SUBMENU_GROUP);
-    case "note":
-      return all.filter((a) => !["mode.edit", "del.back", "view.formatMarks", "voice.set", "issue.next", "issue.prev"].includes(a.id) &&
-        !a.id.startsWith("move.") && !a.id.startsWith("span."));
-    default:
-      return all.filter((a) => a.id.startsWith("edit.") || a.id === "view.formatMarks" || a.group === SUBMENU_GROUP);
-  }
-}
-
-let openMenu: HTMLElement | null = null;
-
-export function closeMenu(): void {
-  openMenu?.remove();
-  openMenu = null;
-}
-
-/** 在屏幕坐标 `(x, y)` 弹出菜单。 */
+/** 在屏幕坐标 `(x, y)` 弹出菜单（摆什么见 `menuplan.ts`）。 */
 export function showMenu(x: number, y: number, target: MenuTarget, r: MenuRunner): void {
-  closeMenu();
-  const menu = document.createElement("div");
-  menu.className = "visual-menu";
-  menu.setAttribute("role", "menu");
-  const pick = (a: VisualAction, key?: string) => () => {
-    closeMenu();
-    r.run(a, key);
-    r.refocus();
+  const byId = new Map(VISUAL_ACTIONS.map((a) => [a.id, a]));
+  const can = (id: string): boolean => {
+    const a = byId.get(id);
+    return !!a && usable(a, r.mode) && r.available?.(a) !== false;
   };
-  const item = (a: VisualAction): HTMLButtonElement => {
-    const it = button("", a.help, pick(a), "visual-menu-item");
-    const label = document.createElement("span");
-    label.textContent = a.label;
-    const key = document.createElement("kbd");
-    key.textContent = keyTextOf(a);
-    it.append(label, key);
-    it.setAttribute("role", "menuitem");
-    return it;
+  const item = (id: string) => {
+    const a = byId.get(id)!;
+    return {
+      kind: "item" as const, label: a.label, key: keyTextOf(a), title: a.help,
+      run: () => { r.run(a); r.refocus(); },
+    };
   };
-  const actions = actionsFor(target, r.mode).filter((a) => r.available?.(a) !== false);
-  const subGroups = new Set(SUBMENUS.map((x) => x.group));
-  for (const a of actions) {
-    if (subGroups.has(a.group)) continue;
-    const row = ROWS[a.id];
-    if (row) {
-      const el = document.createElement("div");
-      el.className = "visual-menu-digits";
-      el.title = a.label;
-      for (const d of row.keys) el.appendChild(button(row.label(d), row.title(d), pick(a, d)));
-      menu.appendChild(el);
-      continue;
-    }
-    menu.appendChild(item(a));
-  }
-  // 小节操作、六线谱各收成一个可展开的子菜单（一共十几项，平铺会把菜单撑得比屏幕还高）
-  for (const { group, title } of SUBMENUS) {
-    const sub = actions.filter((a) => a.group === group);
-    if (!sub.length) continue;
-    const box = document.createElement("div");
-    const head = button("", t(title), () => {
-      box.hidden = !box.hidden;
-      head.classList.toggle("open", !box.hidden);
-      place(); // 展开后变高了，重新贴回视口里
-      if (!box.hidden) box.scrollIntoView({ block: "nearest" });
-    }, "visual-menu-item visual-menu-sub");
-    const label = document.createElement("span");
-    label.textContent = groupLabel(group);
-    const arrow = document.createElement("kbd");
-    arrow.textContent = "▸";
-    head.append(label, arrow);
-    box.className = "visual-menu-subbox";
-    box.hidden = true;
-    for (const a of sub) box.appendChild(item(a));
-    menu.append(head, box);
-  }
-  document.body.appendChild(menu);
-  // 贴着指针弹出，出不了视口（比视口还高时由 CSS 的 max-height 滚动）
-  function place(): void {
-    const rect = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
-  }
-  place();
-  openMenu = menu;
-  const away = (e: Event): void => {
-    if (e instanceof KeyboardEvent && e.key !== "Escape") return;
-    if (e.target instanceof Node && menu.contains(e.target)) return;
-    closeMenu();
-    document.removeEventListener("mousedown", away, true);
-    document.removeEventListener("keydown", away, true);
-  };
-  document.addEventListener("mousedown", away, true);
-  document.addEventListener("keydown", away, true);
+  popMenu(x, y, menuPlan(target, can).map((row): PopItem =>
+    row.kind === "sep" ? row
+      : row.kind === "item" ? item(row.id)
+      : row.kind === "bar" ? { kind: "bar", items: row.ids.map(item) }
+      : { kind: "sub", label: t(row.title), items: row.ids.map(item) }));
 }

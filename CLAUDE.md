@@ -16,6 +16,7 @@ Node 侧（回归脚本、`out/cli`）由 `cli/dolcewasm.node.ts` 载 wasm、量
 - 三篇总说明（架构与流程）：[模型](docs/模块/模型.md)、[排版](docs/模块/排版.md)、[识别](docs/模块/识别.md)；其余模块页在 [docs/模块/](docs/模块/)（职责 / 数据流 / 跨文件约定 / 限制）
 - [docs/格式/](docs/格式/) 格式规范：[123格式](docs/格式/123格式.md)（简谱主格式）、[jpwabc](docs/格式/jpwabc.md)、[Muse jcx](docs/格式/jcx.md)；
   样式定制见 [docs/样式机制.md](docs/样式机制.md)
+- [docs/界面规范.md](docs/界面规范.md) 界面怎么摆、用什么颜色和控件、用词
 - [docs/实现/](docs/实现/) 只留跨模块的说明与不属于单个函数的口径
 - README 中英两份（`README.md` / `README.en.md`）要同步改
 
@@ -37,6 +38,8 @@ Node 侧（回归脚本、`out/cli`）由 `cli/dolcewasm.node.ts` 载 wasm、量
 - TS 严格模式 + `noUnusedLocals/Parameters`。
 - **识别阈值不能为单曲设，只能按特性或上下文特征设**：判据用符号自身的结构特征（笔画、孔、走向），或本页、本行的统计
   （与本页已认出的同类记号比尺寸、按本页线距归一）。不照某几首曲子的读数在两类之间切一个常数；文档里举的曲目只当病例，不当定阈值的依据。
+- **改界面前先读 [界面规范](docs/界面规范.md)**：颜色、字号、控件高度只用 `src/ui/tokens.css` 里的变量，控件优先用 `src/ui/kit`；
+  控制器（`src/editor/`）只出状态（signal）与方法，不碰工具栏 DOM、不导入 `src/ui/`。
 - **界面文字走 `t()` / `data-i18n`**（`src/i18n/`），不在界面代码里写中文字面量；新键 zh.ts、en.ts 两边同加，见 [编辑器](docs/模块/编辑器.md)「界面语言」。
 - **PUA 码位用 `String.fromCharCode(0x...)`**，切勿在源码里写字面 PUA 字符（Write 工具会损坏字节）。
 - 数 XML 元素的正则一律写 `<name[ >]`（否则 `<note>` 会命中 `<notehead>`）。

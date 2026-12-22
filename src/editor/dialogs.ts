@@ -12,54 +12,19 @@ import type { SingFitNote } from "../layout/rustlayout";
 import type { SingPreview } from "./app";
 import { isTauriRuntime } from "./fileio";
 import type { LlmSettings } from "./omrctl";
+import { openDialog } from "./ask";
+import { setTheme, themePref, type ThemePref } from "./theme";
 
-/** 模态框的底座：遮罩 + 盒（标题 / 内容 / 页脚）、Esc 与点遮罩关闭。按钮与内容由调用方给。
- *  `close` 可重复调用，`onClose` 只回一次（不论是按钮、Esc 还是点遮罩关的）。 */
+/** 正文、页脚都是现成元素的弹窗（外框、Esc、焦点见 `ui/kit/DialogHost.tsx`）。 */
 export function openModal(opts: {
   title: string;
-  /** `modal-box` 之外再加的类（定宽、定高之类）。 */
+  /** 另加的类（定宽、定高之类）。 */
   boxClass?: string;
-  titleId?: string;
   body: readonly HTMLElement[];
   footer: readonly HTMLElement[];
   onClose?: () => void;
-}): { overlay: HTMLElement; close: () => void } {
-  const overlay = document.createElement("div");
-  overlay.className = "modal-overlay";
-  const box = document.createElement("div");
-  box.className = opts.boxClass ? `modal-box ${opts.boxClass}` : "modal-box";
-  box.setAttribute("role", "dialog");
-  box.setAttribute("aria-modal", "true");
-  const h = document.createElement("div");
-  h.className = "modal-title";
-  h.textContent = opts.title;
-  if (opts.titleId) {
-    h.id = opts.titleId;
-    box.setAttribute("aria-labelledby", h.id);
-  }
-  const footer = document.createElement("div");
-  footer.className = "modal-footer";
-  footer.append(...opts.footer);
-  box.append(h, ...opts.body, footer);
-  overlay.append(box);
-  document.body.append(overlay);
-
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    overlay.remove();
-    document.removeEventListener("keydown", onKeyDown);
-    opts.onClose?.();
-  };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") close();
-  };
-  document.addEventListener("keydown", onKeyDown);
-  overlay.onclick = (e) => {
-    if (e.target === overlay) close();
-  };
-  return { overlay, close };
+}): { close: () => void } {
+  return openDialog(opts);
 }
 
 /** 确定/取消两钮的对话框。`extra`：页脚左侧再放一个按钮（点了执行并关闭，不算取消）。 */
@@ -70,50 +35,21 @@ function modal(
   onCancel?: () => void,
   extra?: { label: string; onClick: () => void },
   okLabel?: string,
+  size: "confirm" | "form" = "form",
 ): void {
-  const ok = document.createElement("button");
-  ok.type = "button";
-  ok.className = "modal-button-primary";
-  ok.textContent = okLabel ?? t("dlg.ok");
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.textContent = t("dlg.cancel");
-  const extraBtn = extra ? document.createElement("button") : null;
-  if (extraBtn && extra) {
-    extraBtn.type = "button";
-    extraBtn.textContent = extra.label;
-    extraBtn.style.marginRight = "auto";
-  }
-
+  // 取消（含 Esc / 点遮罩）也要有回声，否则确认框的调用方永远等不到答复。
   let settled = false;
-  const { close } = openModal({
+  openDialog({
     title,
-    boxClass: "settings-box",
-    titleId: "settings-dialog-title",
+    size,
     body: [body],
-    footer: extraBtn ? [extraBtn, cancel, ok] : [cancel, ok],
-    // 取消（含 Esc / 点遮罩）也要有回声，否则确认框的调用方永远等不到答复。
-    onClose: () => {
-      if (!settled) {
-        settled = true;
-        onCancel?.();
-      }
-    },
+    buttons: [
+      ...(extra ? [{ label: extra.label, aside: true, run: () => { settled = true; extra.onClick(); } }] : []),
+      { label: t("dlg.cancel") },
+      { label: okLabel ?? t("dlg.ok"), kind: "primary" as const, run: () => { settled = true; onOk(); } },
+    ],
+    onClose: () => { if (!settled) onCancel?.(); },
   });
-  cancel.onclick = close;
-  ok.onclick = () => {
-    settled = true;
-    onOk();
-    close();
-  };
-  if (extraBtn && extra) {
-    extraBtn.onclick = () => {
-      settled = true;
-      extra.onClick();
-      close();
-    };
-  }
-  (body.querySelector("input,select") as HTMLElement | null)?.focus();
 }
 
 /** 一张表单对话框：确定时调 `onOk`（取消什么也不做）。 */
@@ -125,9 +61,9 @@ export function showFormDialog(title: string, body: HTMLElement, onOk: () => voi
 export function showConfirmDialog(title: string, message: string): Promise<boolean> {
   return new Promise((resolve) => {
     const body = document.createElement("div");
-    body.className = "modal-row";
+    body.className = "k-dialog-text";
     body.textContent = message;
-    modal(title, body, () => resolve(true), () => resolve(false));
+    modal(title, body, () => resolve(true), () => resolve(false), undefined, undefined, "confirm");
   });
 }
 
@@ -144,7 +80,7 @@ export function showChoiceDialog<T extends string>(
     body.style.cssText = "display:flex;flex-direction:column;gap:6px";
     if (message) {
       const msg = document.createElement("div");
-      msg.className = "modal-row";
+      msg.className = "k-dialog-text";
       msg.textContent = message;
       body.append(msg);
     }
@@ -289,7 +225,7 @@ export function showSingDialog(app: App): void {
   apply.className = "modal-button-primary";
   apply.textContent = t("sing.apply");
   apply.disabled = true;
-  const { close } = openModal({ title: t("sing.title"), boxClass: "settings-box sing-box", body: [body], footer: [cancel, apply] });
+  const { close } = openModal({ title: t("sing.title"), boxClass: "sing-box", body: [body], footer: [cancel, apply] });
   cancel.onclick = () => {
     clearTimeout(timer);
     seq++;
@@ -721,6 +657,15 @@ export function showOptionsDialog(app: App): void {
     langSel.append(o);
   }
   pOther.append(labeled(t("settings.lang"), langSel));
+  const themeSel = document.createElement("select");
+  for (const v of ["auto", "light", "dark"] as const) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = t(`theme.${v}`);
+    o.selected = v === themePref.peek();
+    themeSel.append(o);
+  }
+  pOther.append(labeled(t("theme.label"), themeSel));
   if (showNoteSound) pOther.append(labeled(t("settings.noteSound"), noteSound));
 
   // 诗集样式表：显示当前生效的那份与来源；选择 / 不用 / 恢复自动查找 /（123、ABC）写进文件
@@ -851,6 +796,7 @@ export function showOptionsDialog(app: App): void {
       app.omr.syncLlmEl();
     }
     if (showNoteSound && noteSound.checked !== app.visual.noteSound) app.visual.setNoteSound(noteSound.checked);
+    if (themeSel.value !== themePref.peek()) setTheme(themeSel.value as ThemePref);
     if (langSel.value !== getLangPref()) setLangPref(langSel.value as LangPref);
   }, undefined, isMixed ? undefined : {
     // 清掉当前档（投影 / 简谱）的用户层，回到内置主题；另一档与声部音量不动

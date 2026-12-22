@@ -1,0 +1,166 @@
+/* 视觉变量：全部颜色、字号、控件高度、圆角、间距只写在这一份里（docs/界面规范.md「视觉」）。
+   别处一律 var(--…)，`src/ui/` 里直接写颜色值或字号会被测试拦下。
+
+   两套主题：`<html data-theme="light|dark">`（ui/theme.ts 写；跟随系统时也是算好了写进来，
+   所以这里不必再抄一份 prefers-color-scheme）。
+   **谱纸不分主题**：纸恒为白（或用户设的纸色），画在纸上的叠加层（选中、播放线、识别框）
+   用 `--ink-*` 一组，两套主题同值——深色界面里纸还是白的，跟着主题变亮就看不清了。 */
+
+:root {
+  color-scheme: light;
+
+  /* 面：由远到近 */
+  --canvas: #e4e7ec;        /* 谱纸后面的桌面 */
+  --bg: #f4f5f7;            /* 开始页、整窗底 */
+  --surface: #ffffff;       /* 顶栏、侧栏、弹窗 */
+  --surface-sunken: #f1f3f6;/* 输入框、分段切换的槽 */
+  --surface-hover: #e9ecf1;
+  --surface-code: #fbfbfc;  /* 源码栏 */
+
+  --text: #1d2330;
+  --text-secondary: #525c6e;
+  --text-muted: #6b7485;    /* 白底对比度约 4.8，再浅就不够 4.5 */
+  --text-disabled: #a9b0bc;
+
+  --border: #dfe3e9;
+  --border-strong: #bfc6d1;
+
+  /* 强调色取图标的蓝：只给主按钮、当前项、选中 */
+  --accent: #1a62d0;
+  --accent-hover: #1552b0;
+  --accent-text: #1a62d0;   /* 当强调色作文字用；深色主题里要更亮 */
+  --accent-soft: #e5edfa;
+  --on-accent: #ffffff;
+
+  /* 橙 = 待检查，红 = 错误或会丢东西；别处不用 */
+  --warn: #a85400;
+  --warn-soft: #fdf0e1;
+  --danger: #c42b2b;
+  --danger-hover: #a32222;
+  --danger-soft: #fdecec;
+  --on-danger: #ffffff;
+  --ok: #17743f;
+
+  --overlay: rgb(20 26 38 / 0.38);
+  --shadow-1: 0 1px 3px rgb(20 30 50 / 0.14);
+  --shadow-2: 0 6px 22px rgb(20 30 50 / 0.18);
+  --shadow-3: 0 18px 50px rgb(20 30 50 / 0.26);
+
+  /* 源码高亮 */
+  --code-note: #1a56b8;
+  --code-break: #b5451b;
+  --code-barline: #8a35a8;
+  --code-comment: #6f7683;
+  --code-text: #1b7a4a;
+  --code-lyric: #333b49;
+  --code-slash: #757d8b;
+  --code-key: #8a5a00;
+  --code-value: #187056;
+  --code-section: #10151f;
+  --code-gutter: #f3f4f6;
+  --code-line: rgb(26 98 208 / 0.06);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #15171b;
+  --bg: #1b1e23;
+  --surface: #23272d;
+  --surface-sunken: #1a1d21;
+  --surface-hover: #323840;
+  --surface-code: #1e2126;
+
+  --text: #eceff4;
+  --text-secondary: #b7becb;
+  --text-muted: #929bab;
+  --text-disabled: #5f6876;
+
+  --border: #383e48;
+  --border-strong: #545d6b;
+
+  --accent: #3b7fe6;
+  --accent-hover: #5592ee;
+  --accent-text: #86b4fb;
+  --accent-soft: #263a58;
+  --on-accent: #ffffff;
+
+  --warn: #f0a24e;
+  --warn-soft: #42311d;
+  --danger: #d64545;
+  --danger-hover: #e25c5c;
+  --danger-soft: #472629;
+  --on-danger: #ffffff;
+  --ok: #63c98d;
+
+  --overlay: rgb(0 0 0 / 0.58);
+  --shadow-1: 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 6px 22px rgb(0 0 0 / 0.45);
+  --shadow-3: 0 18px 50px rgb(0 0 0 / 0.6);
+
+  --code-note: #85b1ff;
+  --code-break: #ff9e80;
+  --code-barline: #dc9bf0;
+  --code-comment: #8b93a1;
+  --code-text: #6cd6a0;
+  --code-lyric: #dde1e8;
+  --code-slash: #949cab;
+  --code-key: #ffc766;
+  --code-value: #7fdcae;
+  --code-section: #ffffff;
+  --code-gutter: #1b1e22;
+  --code-line: rgb(255 255 255 / 0.05);
+}
+
+:root {
+  /* 字号只有四级；谱面自己的字号归排版引擎，不在此列 */
+  --fs-small: 12px;   /* 状态栏、说明、快捷键 */
+  --fs-body: 13px;    /* 控件与正文 */
+  --fs-title: 15px;   /* 面板与弹窗标题 */
+  --fs-display: 20px; /* 开始页标题 */
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-bold: 600;
+
+  /* 控件高度只有三级 */
+  --h-small: 28px;    /* 工具行、面板里 */
+  --h-control: 32px;  /* 一般按钮、输入框 */
+  --h-large: 40px;    /* 开始页、手机上 */
+
+  --radius: 6px;
+  --radius-pill: 999px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+
+  --z-pop: 60;
+  --z-drawer: 80;
+  --z-modal: 1000;
+  --z-menu: 1100;     /* 右键菜单、下拉：弹窗里也要能开 */
+  --z-toast: 1200;
+
+  --font-ui: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+  /* 乐谱符号：Bravura 的行盒约 4 em 高，用它的元素要定高并 overflow: hidden */
+  --font-music: Bravura;
+
+  /* 画在白纸上的叠加层：两套主题同值 */
+  --paper: #ffffff;
+  --paper-help: #ffffff;
+  --ink-select: 26 98 208;     /* 选中、光标、原图上对应的框 */
+  --ink-error: 224 49 49;      /* 拍数不对 */
+  --ink-doubt: 245 159 0;      /* 待检查 */
+  --ink-play: 232 89 12;       /* 播放线 */
+  --ink-edited: 8 127 91;      /* 识别后改过 */
+  --ink-removed: 134 142 150;  /* 识别后删掉 */
+  --ink-note: 212 20 90;       /* 识别叠加：音符 */
+  --ink-header: 10 125 44;
+  --ink-lyric: 106 27 154;
+  --ink-chord: 179 92 0;
+  --ink-slur: 230 81 0;
+  --ink-tie: 0 131 143;
+  --ink-mark: 124 139 154;     /* 换行符、换页符 */
+}

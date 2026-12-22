@@ -1,4 +1,6 @@
+import "./ui/tokens.css";
 import "./styles.css";
+import "./ui/kit/kit.css";
 import { MetaData } from "./smufl/smufl";
 import { recordMeasure, setMeasureBackend } from "./common/measure";
 import { browserMeasure, ensureFontsReady } from "./common/measure.browser";
@@ -14,6 +16,9 @@ import { maybeAutoCheck } from "./editor/update";
 import { PaintResources, ScorePainter } from "./layout/painter";
 import { installLayoutHost, wasmPages, wireDump } from "./layout/rustlayout";
 import { initLang, onLangChange, t } from "./i18n";
+import { closeAllDialogs } from "./editor/ask";
+import { initTheme } from "./editor/theme";
+import { mountOverlays } from "./ui/overlays";
 import { setupPopover } from "./editor/toolpop";
 import { setupCompareSelect } from "./editor/comparemode";
 import { attachPinchZoom } from "./editor/pinchzoom";
@@ -45,6 +50,8 @@ async function registerBravura() {
 async function boot() {
   // 界面语言最先定：之后建的对话框、状态栏文字都按它走。
   initLang();
+  initTheme();
+  mountOverlays();
   setMeasureBackend(browserMeasure);
   // 演唱顺序、断句、时间轴、MIDI 在 dolce-wasm：排版与试听都同步调它，先载好；
   // .jcx 编解码那份码表大，空闲时后台取（开 / 存 .jcx 的入口再兜底等）
@@ -338,7 +345,7 @@ async function boot() {
   setupSplitters();
   // 切换界面语言：已开的对话框关掉（下次打开按新语言建），代码写的控件文字重出
   onLangChange(() => {
-    document.querySelectorAll(".modal-overlay, .help-overlay").forEach((el) => el.remove());
+    closeAllDialogs();
     app.relabel();
     if (!startFeedback.hidden) setStartFeedback("");
   });

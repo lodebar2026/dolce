@@ -1,0 +1,154 @@
+/* 通用控件（ui/kit）。颜色、字号、高度一律取 tokens.css。 */
+
+.k-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 auto;
+  height: var(--h-control); padding: 0 var(--sp-3);
+  border: 1px solid transparent; border-radius: var(--radius);
+  background: transparent; color: var(--text);
+  font-size: var(--fs-body); font-weight: var(--fw-medium); white-space: nowrap; cursor: pointer;
+}
+.k-btn.k-small { height: var(--h-small); padding: 0 var(--sp-2); }
+.k-btn.k-large { height: var(--h-large); padding: 0 var(--sp-4); }
+.k-btn.k-icon-only { width: var(--h-control); padding: 0; }
+.k-btn.k-icon-only.k-small { width: var(--h-small); }
+.k-btn.k-icon-only.k-large { width: var(--h-large); }
+.k-normal { background: var(--surface); border-color: var(--border-strong); }
+.k-normal:hover:not(:disabled) { background: var(--surface-hover); }
+.k-quiet { color: var(--text-secondary); }
+.k-quiet:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.k-primary { background: var(--accent); color: var(--on-accent); }
+.k-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.k-danger { background: var(--danger); color: var(--on-danger); }
+.k-danger:hover:not(:disabled) { background: var(--danger-hover); }
+.k-btn.active { background: var(--accent-soft); color: var(--accent-text); }
+.k-btn:disabled { color: var(--text-disabled); cursor: default; }
+.k-primary:disabled, .k-danger:disabled { background: var(--surface-hover); }
+
+.k-seg { display: inline-flex; flex: 0 0 auto; padding: 2px; gap: 1px; border-radius: var(--radius); background: var(--surface-sunken); }
+.k-seg button {
+  height: calc(var(--h-control) - 4px); padding: 0 var(--sp-3); border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-secondary); font-size: var(--fs-body); font-weight: var(--fw-medium); white-space: nowrap; cursor: pointer;
+}
+.k-seg.small button { height: calc(var(--h-small) - 4px); padding: 0 var(--sp-2); }
+.k-seg button:hover:not(:disabled) { color: var(--text); }
+.k-seg button.active { background: var(--surface); color: var(--accent-text); box-shadow: var(--shadow-1); }
+.k-seg button:disabled { color: var(--text-disabled); cursor: default; }
+:root[data-theme="dark"] .k-seg button.active { background: var(--surface-hover); }
+
+.k-switch { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-body); cursor: pointer; white-space: nowrap; }
+.k-switch input {
+  appearance: none; -webkit-appearance: none; position: relative; flex: 0 0 auto; width: 30px; height: 18px; margin: 0;
+  border-radius: var(--radius-pill); background: var(--border-strong); cursor: pointer; transition: background 120ms;
+}
+.k-switch input::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--on-accent); transition: transform 120ms;
+}
+.k-switch input:checked { background: var(--accent); }
+.k-switch input:checked::after { transform: translateX(12px); }
+.k-switch input:disabled { opacity: 0.5; cursor: default; }
+
+.k-row { position: relative; padding: var(--sp-1) 0; }
+.k-row > label { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr); align-items: center; gap: var(--sp-2); min-height: var(--h-control); }
+.k-row-label { color: var(--text-secondary); font-size: var(--fs-body); }
+.k-row.changed .k-row-label { color: var(--accent-text); font-weight: var(--fw-medium); }
+.k-row.changed > label { padding-right: 24px; }
+.k-row-control { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.k-reset { position: absolute; right: 0; top: var(--sp-2); width: 20px; height: 24px; border: 0; padding: 0; background: none; color: var(--text-muted); cursor: pointer; }
+.k-reset:hover { color: var(--text); }
+.k-hint { margin: 2px 0 var(--sp-1); color: var(--text-muted); font-size: var(--fs-small); line-height: 1.5; }
+.k-error { margin: 2px 0 var(--sp-1); color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
+
+.k-input, .k-select {
+  height: var(--h-small); min-width: 0; padding: 0 var(--sp-2);
+  border: 1px solid var(--border-strong); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font-size: var(--fs-body);
+}
+.k-row-control > .k-input:not([type="number"]):not([type="color"]), .k-row-control > .k-select { width: 100%; }
+.k-input[type="number"] { width: 76px; }
+.k-input[type="color"] { width: 44px; padding: 2px; }
+textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize: vertical; }
+
+.k-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.k-panel > header { display: flex; align-items: center; gap: 2px; flex: 0 0 var(--h-large); padding: 0 var(--sp-1) 0 var(--sp-3); }
+.k-panel > header h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-body); font-weight: var(--fw-bold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--sp-3) var(--sp-4); }
+
+.k-fold { border-top: 1px solid var(--border); }
+.k-fold:first-child { border-top: 0; }
+.k-fold > summary { display: flex; align-items: center; min-height: var(--h-control); font-size: var(--fs-small); font-weight: var(--fw-bold); color: var(--text-secondary); cursor: pointer; list-style: none; }
+.k-fold > summary::-webkit-details-marker { display: none; }
+.k-fold > summary::before { content: "›"; display: inline-block; width: 14px; color: var(--text-muted); transition: transform 120ms; }
+.k-fold[open] > summary::before { transform: rotate(90deg) translate(1px, 3px); }
+.k-fold-body { padding-bottom: var(--sp-3); }
+
+/* 弹窗（DialogHost）：类名沿用 modal-*，老对话框的正文样式还挂在上面 */
+.k-dialog-confirm { width: min(400px, calc(100vw - 32px)); }
+.k-dialog-form { width: min(520px, calc(100vw - 32px)); }
+.k-dialog-panel { width: min(760px, calc(100vw - 32px)); }
+.modal-overlay { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; background: var(--overlay); }
+.modal-box {
+  display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100vh - 48px); padding: var(--sp-4) 20px; outline: none;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-3); color: var(--text); font-size: var(--fs-body);
+}
+.modal-box > .modal-title { flex: 0 0 auto; margin: 0 0 var(--sp-3); font-size: var(--fs-title); font-weight: var(--fw-bold); }
+.k-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* 表单行：左名右值。正文留 3px 边，聚焦框不被滚动区裁掉 */
+.k-dialog-body { margin: 0 -3px; padding: 3px; }
+.modal-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-2); }
+.modal-row[hidden] { display: none; }
+.settings-form .modal-row { margin: 0; }
+.modal-row > span { color: var(--text-secondary); line-height: 1.4; }
+.modal-row > :only-child { grid-column: 1 / -1; }
+.modal-row :is(input, select, textarea) {
+  box-sizing: border-box; width: 100%; min-width: 0; height: var(--h-control); padding: 0 var(--sp-2);
+  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit;
+}
+.modal-row input[type="color"] { width: 56px; padding: 3px; }
+.modal-row input:is([type="checkbox"], [type="radio"]) { width: 16px; height: 16px; justify-self: start; accent-color: var(--accent); }
+.modal-row input[type="range"] { padding: 0; border: 0; accent-color: var(--accent); }
+.modal-row :is(input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.modal-hint { margin: 6px 0 0; color: var(--text-muted); font-size: var(--fs-small); line-height: 1.5; }
+.settings-tabs { display: flex; gap: var(--sp-1); margin: 0 0 var(--sp-3); border-bottom: 1px solid var(--border); }
+.k-dialog-body .settings-tabs button { min-height: 0; margin-bottom: -1px; border-radius: 0; padding: 6px var(--sp-3); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font-size: var(--fs-body); cursor: pointer; }
+.k-dialog-body .settings-tabs button:hover { color: var(--text); }
+.k-dialog-body .settings-tabs button.active { border-bottom-color: var(--accent); color: var(--text); font-weight: var(--fw-medium); }
+/* 正文里没另给样子的按钮、多行框 */
+.k-dialog-body button:not([class], [role]) { min-height: var(--h-small); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--fs-body); cursor: pointer; }
+.k-dialog-body button:not([class], [role]):hover:not(:disabled) { background: var(--surface-hover); }
+.k-dialog-body button:not([class], [role]):disabled { color: var(--text-disabled); cursor: default; }
+.k-dialog-body textarea { padding: var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+.k-dialog-body :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.modal-footer button:disabled { opacity: 0.55; }
+.k-dialog-text { white-space: pre-line; line-height: 1.6; font-size: var(--fs-body); color: var(--text-secondary); }
+.modal-footer { flex: 0 0 auto; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
+.modal-footer button {
+  min-height: var(--h-control); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font-size: var(--fs-body); font-weight: var(--fw-medium); cursor: pointer;
+}
+.modal-footer button:hover:not(:disabled) { background: var(--surface-hover); }
+.modal-footer button:disabled { color: var(--text-disabled); cursor: default; }
+.modal-footer .modal-button-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.modal-footer .modal-button-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.modal-footer .modal-button-danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.modal-footer .modal-button-danger:hover:not(:disabled) { background: var(--danger-hover); }
+.modal-footer .aside { margin-right: auto; }
+
+.k-toasts { position: fixed; left: 50%; bottom: 44px; z-index: var(--z-toast); display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); transform: translateX(-50%); pointer-events: none; }
+.k-toast {
+  display: flex; align-items: center; gap: var(--sp-1); max-width: min(620px, calc(100vw - 32px)); min-height: var(--h-large);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow-2); font-size: var(--fs-body); line-height: 1.5; pointer-events: auto;
+}
+.k-toast > span { margin-right: var(--sp-2); }
+.k-toast .k-btn:not(.k-icon-only) { color: var(--accent-text); }
+.k-toast.warn { border-left: 3px solid var(--warn); }
+.k-toast.error { border-left: 3px solid var(--danger); }
+
+:is(.k-btn, .k-seg button, .k-switch input, .k-input, .k-select, .k-reset, .k-fold > summary, .modal-footer button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+@media (max-width: 680px) {
+  .modal-overlay { align-items: flex-end !important; }
+  .modal-box { width: 100% !important; max-width: none !important; max-height: 88vh; border-radius: 12px 12px 0 0; padding-bottom: max(var(--sp-4), env(safe-area-inset-bottom)); }
+  .modal-footer button { min-height: var(--h-large); }
+}
