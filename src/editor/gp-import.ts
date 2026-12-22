@@ -29,7 +29,7 @@ export async function openGp(app: App, bytes: Uint8Array, path: string): Promise
     app.setStatus(e instanceof Error ? e.message : String(e));
     return false;
   }
-  app.importBytes(new TextEncoder().encode(xml), `${name}.musicxml`);
+  app.importer.importBytes(new TextEncoder().encode(xml), `${name}.musicxml`);
   app.filePath = null; // 存不回 GP：保存走另存为
   await app.onDocumentOpened(warnings);
   return true;

@@ -162,7 +162,7 @@ export async function buildMusicXml(app: App): Promise<string> {
  *  由五线谱引擎按设置里的纸排一遍（`editor/xmllayout.ts`），与屏幕上的五线谱同一套分行，坐标交给写出端。
  *  谱里自带版面的原样不动。 */
 export async function sourceMusicXml(app: App): Promise<string> {
-  return engravedMusicXml(loadScoreDoc(sourceMusicXmlBare(app)), app.staffPage, app.docFormat === "abc" && !app.phraseOn);
+  return engravedMusicXml(loadScoreDoc(sourceMusicXmlBare(app)), app.staffPage, app.docFormat === "abc" && !app.lines.phraseOn);
 }
 
 /** 同上，但**不带版面坐标**。文本格式进五线谱/混排走这一份（`App._ensureMixedDoc` 写出后再读回成 `mixedDoc`）：
@@ -184,7 +184,7 @@ export function sourceMusicXmlBare(app: App, opts: { sourceIds?: boolean } = {})
   const inText = app.docFormat === "123" || app.docFormat === "abc";
   const laid = inText ? staffLayoutDoc(doc, app.staffLayoutName) : null;
   if (laid) return scoreDocToMusicXml(laid, { lineStarts: null, midLineStarts: false, sourceIds: opts.sourceIds });
-  let phrase = app.phraseOn ? app.staffPhraseLineStarts(doc) : null;
+  let phrase = app.lines.phraseOn ? app.staffPhraseLineStarts(doc) : null;
   if (phrase && inText) phrase = new Set([...phrase, ...sectionLineStarts(doc, app.staffLayoutName)]);
   const lineStarts = phrase ?? (app.docFormat === "abc" ? null : app.jianpuLineStarts());
   // `sourceIds`：`<note>` 带源元素 id，读回的五线谱模型靠它对回代码区（只给 `App._ensureMixedDoc`，导出不带）
@@ -199,7 +199,7 @@ export async function exportFanqieMusicXml(app: App): Promise<void> {
 
 /** 五线谱这一路的会话：五线谱 / 混排档，或五线谱识别（`.musicxml`）的核对视图。导出图按五线谱排版出。 */
 // 五线谱识别的对照视图，原文换成了 ABC / 123 也是五线谱会话
-const isStaffSession = (app: App): boolean => app.mode === "mixed" || (app.mode === "recognize" && app.omr.staffSession);
+const isStaffSession = (app: App): boolean => app.mode === "mixed" || (app.mode === "recognize" && app.omr.staff.staffSession);
 /** 投影档（含简谱识别的核对视图停在投影档）：出 PPTX，不出 PNG/PDF。 */
 const isExpanded = (app: App): boolean => !isStaffSession(app) && app.layoutMode === "expanded";
 /** 当前那一档排出来是不是长图（不分页）：长图出一张 PNG，分页纸出 PDF。 */
@@ -351,7 +351,7 @@ function saveAsItems(app: App): ExportItem[] {
       available: () => true,
       run: async (a) => {
         if (a.docFormat !== "musicxml") return a.saveAsFormat(t.id);
-        await a.convertToTextDoc(t.id);
+        await a.importer.convertToTextDoc(t.id);
         if (a.docFormat !== "musicxml") await a.saveFileAs(); // 用户在丢失提示里取消了就还是 musicxml
       },
     });

@@ -28,21 +28,21 @@ interface BenchConfig {
 
 /** 对账的一档 → 编辑器那几步（与 dev `layout-node-parity.mjs::applyConfig` 同一套） */
 async function applyConfig(app: App, cfg: string): Promise<void> {
-  if (cfg === "五线谱" || cfg === "混排") return app.setViewMode(cfg === "五线谱" ? "staff" : "mixed");
+  if (cfg === "五线谱" || cfg === "混排") return app.views.setViewMode(cfg === "五线谱" ? "staff" : "mixed");
   const expanded = cfg === "展开";
   if (expanded) await app.applyRenderSettings({ pageW: 960, pageH: 540, fontSize: 28 });
   else {
     const paper = cfg.replace("原样 ", "");
     await app.applyRenderSettings({ jpPaper: paper === "分页" ? "150×216mm" : paper, fontSize: 12 });
   }
-  return app.setViewMode(expanded ? "expanded" : "original");
+  return app.views.setViewMode(expanded ? "expanded" : "original");
 }
 
 async function layoutJob(app: App, job: LayoutJob): Promise<unknown> {
   const out: Record<string, unknown> = { key: job.key };
   try {
-    await app.setViewMode("expanded");
-    await app.importBytes(await readBytes(job.path), job.name);
+    await app.views.setViewMode("expanded");
+    await app.importer.importBytes(await readBytes(job.path), job.name);
   } catch (e) {
     return { ...out, error: String(e) };
   }

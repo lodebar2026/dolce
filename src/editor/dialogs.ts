@@ -155,7 +155,7 @@ export function showHanConvDialog(app: App): void {
     try {
       localStorage.setItem(HANCONV_KEY, dir);
     } catch { /* 隐私模式下忽略 */ }
-    void app.convertHanzi(dir);
+    void app.conv.convertHanzi(dir);
   });
 }
 
@@ -251,7 +251,7 @@ export function showSingDialog(app: App): void {
   const preview = async (my: number) => {
     result.textContent = t("sing.busy");
     try {
-      const r = await app.previewSingFromLyrics(area.value);
+      const r = await app.conv.previewSingFromLyrics(area.value);
       if (my !== seq) return;
       result.replaceChildren();
       const line = (text: string, cls = "") => {
@@ -529,7 +529,7 @@ export function showOptionsDialog(app: App): void {
   const pHeader = document.createElement("div");
   const pOther = document.createElement("div");
 
-  const view = app.viewMode;
+  const view = app.views.viewMode;
   const isMixed = app.mode === "mixed"; // 五线谱 / 混排
   /** 投影档：两种格式同一条投影档排版，摆同一组设置。 */
   const isPpt = !isMixed && view === "expanded";
@@ -739,11 +739,11 @@ export function showOptionsDialog(app: App): void {
   pOther.append(labeled(t("settings.xml.open"), xmlImport));
 
   // 识别的 LLM 复核（桌面版才有：要起 agent 子进程）。缺省关；开了就提示源图局部会发给所选 agent
-  const llm = isTauriRuntime() ? llmGroup(app.omr.llm) : null;
+  const llm = isTauriRuntime() ? llmGroup(app.omr.ai.llm) : null;
   if (llm) pOther.append(...llm.rows);
 
   // 各声部音量、静音、独奏挪到工具条「声部」面板（`editor/parts.ts`），这里留一句指引
-  if (app.partCount > 1) {
+  if (app.parts.partCount > 1) {
     const hint = document.createElement("div");
     hint.style.cssText = "margin-top:8px;opacity:0.8";
     hint.textContent = t("settings.partsHint");
@@ -784,16 +784,16 @@ export function showOptionsDialog(app: App): void {
         ...(chordAccSel.value !== app.style.chordAccidental ? { chordAccidental: chordAccSel.value as "" | "before" | "after" } : {}),
       } : {}),
     });
-    if (isMixed) void app.setMixedHideBarNumber(hideBarNum.checked);
+    if (isMixed) void app.views.setMixedHideBarNumber(hideBarNum.checked);
     if (xmlImport.value !== app.musicXmlImport) {
       app.musicXmlImport = xmlImport.value as typeof app.musicXmlImport;
       app.saveSettings();
     }
     const nextLlm = llm?.read();
-    if (nextLlm && JSON.stringify(nextLlm) !== JSON.stringify(app.omr.llm)) {
-      app.omr.llm = nextLlm;
+    if (nextLlm && JSON.stringify(nextLlm) !== JSON.stringify(app.omr.ai.llm)) {
+      app.omr.ai.llm = nextLlm;
       app.saveSettings();
-      app.omr.syncLlmEl();
+      app.omr.ai.syncLlmEl();
     }
     if (showNoteSound && noteSound.checked !== app.visual.noteSound) app.visual.setNoteSound(noteSound.checked);
     if (themeSel.value !== themePref.peek()) setTheme(themeSel.value as ThemePref);

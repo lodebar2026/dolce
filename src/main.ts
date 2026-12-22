@@ -30,7 +30,6 @@ import { preloadJcx } from "./common/jcx";
 /** 工具栏「每行 N 小节」上次选的 N */
 const BARS_PER_LINE_KEY = "dolce-bars-per-line";
 
-
 // 注册 Bravura 与 Bravura Text @font-face（替代 styles.css 里的静态声明），按 Vite base
 // 解析字体 URL。和弦内的 csym 字形必须走真实 Text 变体，不能用普通 Bravura 等比模拟。
 // Text 变体用的是只含 6 个 csym 字形的子集 BravuraText.otf（2.6 KB）。**别换回完整的那份**：
@@ -136,7 +135,7 @@ async function boot() {
   const showSample = async () => {
     if (!(await app.confirmReplace())) return;
     // 走导入那条路：当前开着别的格式或识别会话时，示例（`.jpwabc`）也按自己的格式读
-    app.importBytes(encodeJpwabc(SAMPLE), "sample.jpwabc");
+    app.importer.importBytes(encodeJpwabc(SAMPLE), "sample.jpwabc");
     app.filePath = null;
     app.markClean(); // 示例谱不算没存的内容
     revealWorkspace();
@@ -151,12 +150,12 @@ async function boot() {
     startFeedback.textContent = message;
     startFeedback.hidden = !message;
     // 识别失败了还有原图：给一个「旋转 / 裁剪后重试」（横着拍、带了邻页的照片常见）
-    if (message && app.omr.hasInputs) {
+    if (message && app.omr.run.hasInputs) {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "start-feedback-retry";
       retry.textContent = t("start.retryAdjust");
-      retry.addEventListener("click", () => void app.omr.showPages((ok) => {
+      retry.addEventListener("click", () => void app.omr.run.showPages((ok) => {
         if (ok) {
           setStartFeedback("");
           setMobileView("score");
@@ -179,7 +178,7 @@ async function boot() {
   // 识别起止：先挂整块遮罩；位图五线谱一开始就能给原图与逐页进度（`omrctl.ts::showPending`），那时撤掉遮罩、离开开始页。
   // 从开始页进来的没识别成：退回开始页说明原因（工作区里那时铺的是占位，`endPending` 已还原）
   let fromStart = false;
-  app.omr.onEarlyView = () => {
+  app.omr.run.onEarlyView = () => {
     setRecognitionBusy(false);
     setMobileView("score");
     revealWorkspace();
@@ -206,13 +205,13 @@ async function boot() {
     document.getElementById(id)?.addEventListener("click", fn);
   on("btn-save", () => void app.saveFile());
   on("btn-saveas", () => showSaveAsDialog(app));
-  on("btn-prev", () => app.prevPage());
-  on("btn-next", () => app.nextPage());
+  on("btn-prev", () => app.pages.prevPage());
+  on("btn-next", () => app.pages.nextPage());
   on("btn-options", () => showOptionsDialog(app));
   on("btn-parts", () => showPartsPanel(app));
   const hanziBtn = document.getElementById("btn-hanzi") as HTMLButtonElement | null;
   if (hanziBtn) {
-    app.setHanziButton(hanziBtn);
+    app.conv.setHanziButton(hanziBtn);
     hanziBtn.addEventListener("click", () => showHanConvDialog(app));
   }
   on("btn-sing", () => showSingDialog(app));
@@ -233,41 +232,41 @@ async function boot() {
     const btn = document.getElementById(id) as HTMLButtonElement | null;
     if (btn) {
       viewBtns.set(mode, btn);
-      btn.addEventListener("click", () => void app.setViewMode(mode));
+      btn.addEventListener("click", () => void app.views.setViewMode(mode));
     }
   }
-  if (viewSwitch) app.setViewModeButtons(viewSwitch, viewBtns);
+  if (viewSwitch) app.views.setViewModeButtons(viewSwitch, viewBtns);
   const layoutSel = document.getElementById("sel-layout") as HTMLSelectElement | null;
-  if (layoutSel) app.setLayoutSelect(layoutSel);
+  if (layoutSel) app.views.setLayoutSelect(layoutSel);
   const recognizeBtn = document.getElementById("btn-recognize") as HTMLButtonElement | null;
   if (recognizeBtn) {
     app.omr.setRecognizeBtn(recognizeBtn);
     recognizeBtn.addEventListener("click", () => void app.omr.toggle());
   }
-  app.omr.setKindSelects(
+  app.omr.run.setKindSelects(
     document.getElementById("sel-recog-kind-start") as HTMLSelectElement | null,
     document.getElementById("sel-recog-kind") as HTMLSelectElement | null,
   );
   const adjustChk = document.getElementById("chk-adjust-first") as HTMLInputElement | null;
   if (adjustChk) {
-    adjustChk.checked = app.omr.adjustFirst;
+    adjustChk.checked = app.omr.run.adjustFirst;
     adjustChk.addEventListener("change", () => {
-      app.omr.adjustFirst = adjustChk.checked;
+      app.omr.run.adjustFirst = adjustChk.checked;
       app.saveSettings();
     });
   }
   const doubtBtn = document.getElementById("btn-doubt") as HTMLButtonElement | null;
-  if (doubtBtn) app.omr.setDoubtEl(doubtBtn);
+  if (doubtBtn) app.omr.doubts.setDoubtEl(doubtBtn);
   const llmBtn = document.getElementById("btn-llm") as HTMLButtonElement | null;
-  if (llmBtn) app.omr.setLlmEl(llmBtn);
+  if (llmBtn) app.omr.ai.setLlmEl(llmBtn);
   const pagesBtn = document.getElementById("btn-src-pages") as HTMLButtonElement | null;
-  if (pagesBtn) app.omr.setPagesBtn(pagesBtn);
+  if (pagesBtn) app.omr.run.setPagesBtn(pagesBtn);
   const codeChk = document.getElementById("chk-code") as HTMLInputElement | null;
-  if (codeChk) app.omr.setCodeCheckbox(codeChk);
+  if (codeChk) app.omr.sideView.setCodeCheckbox(codeChk);
   const sideBtn = document.getElementById("btn-src-side") as HTMLButtonElement | null;
-  if (sideBtn) app.omr.setSideBtn(sideBtn, document.getElementById("omr-side"));
+  if (sideBtn) app.omr.sideView.setSideBtn(sideBtn, document.getElementById("omr-side"));
   const followBtn = document.getElementById("btn-src-follow") as HTMLButtonElement | null;
-  if (followBtn) app.omr.setFollowBtn(followBtn, document.getElementById("omr-follow"));
+  if (followBtn) app.omr.sideView.setFollowBtn(followBtn, document.getElementById("omr-follow"));
   const recogViewSel = document.getElementById("sel-recog-view") as HTMLSelectElement | null;
   if (recogViewSel) {
     app.omr.setRecogViewSelect(recogViewSel);
@@ -285,9 +284,9 @@ async function boot() {
       const compare = setupCompareSelect({
         select, field, recognize, side, follow, view: recogViewSel,
         // 用户选过的核对方式：以后识别完照它进
-        onUserChange: (v) => app.omr.setComparePreference(v),
+        onUserChange: (v) => app.omr.sideView.setComparePreference(v),
       });
-      app.omr.applyCompare = (v) => compare.apply(v);
+      app.omr.sideView.applyCompare = (v) => compare.apply(v);
     }
   }
   const docFormatSel = document.getElementById("sel-doc-format") as HTMLSelectElement | null;
@@ -303,20 +302,20 @@ async function boot() {
       const last = localStorage.getItem(BARS_PER_LINE_KEY);
       if (last && [...barsSel.options].some((o) => o.value === last)) barsSel.value = last;
     } catch { /* 存储不可用：用出厂的 4 */ }
-    app.setPhraseButtons(originalLayoutBtn, phraseBtn, barsBtn, barsSel);
+    app.lines.setPhraseButtons(originalLayoutBtn, phraseBtn, barsBtn, barsSel);
     const bakeBtn = document.getElementById("btn-bake-lines") as HTMLButtonElement | null;
     if (bakeBtn) {
-      app.setBakeButton(bakeBtn);
-      bakeBtn.addEventListener("click", () => app.bakeLineBreaks());
+      app.lines.setBakeButton(bakeBtn);
+      bakeBtn.addEventListener("click", () => app.lines.bakeLineBreaks());
     }
-    originalLayoutBtn.addEventListener("click", () => app.setLineMode("original"));
-    phraseBtn.addEventListener("click", () => app.setLineMode("phrase"));
-    barsBtn.addEventListener("click", () => app.setLineMode("bars"));
+    originalLayoutBtn.addEventListener("click", () => app.lines.setLineMode("original"));
+    phraseBtn.addEventListener("click", () => app.lines.setLineMode("phrase"));
+    barsBtn.addEventListener("click", () => app.lines.setLineMode("bars"));
     barsSel.addEventListener("change", () => {
       try {
         localStorage.setItem(BARS_PER_LINE_KEY, barsSel.value);
       } catch { /* 记不住就算了 */ }
-      app.setLineMode("bars", Number(barsSel.value));
+      app.lines.setLineMode("bars", Number(barsSel.value));
     });
   }
   const playBtn = document.getElementById("btn-play") as HTMLButtonElement | null;
@@ -356,10 +355,10 @@ async function boot() {
     if (mod && (e.key === "=" || e.key === "+")) { e.preventDefault(); app.zoomBy(1.2); updateZoom(); }
     else if (mod && e.key === "-") { e.preventDefault(); app.zoomBy(1 / 1.2); updateZoom(); }
     else if (mod && e.key === "0") { e.preventDefault(); app.resetZoom(); updateZoom(); }
-    else if (e.key === "PageDown") app.nextPage();
-    else if (e.key === "PageUp") app.prevPage();
-    else if (e.key === "Home" && e.ctrlKey) app.goToPage(0);
-    else if (e.key === "End" && e.ctrlKey) app.goToPage(1e9);
+    else if (e.key === "PageDown") app.pages.nextPage();
+    else if (e.key === "PageUp") app.pages.prevPage();
+    else if (e.key === "Home" && e.ctrlKey) app.pages.goToPage(0);
+    else if (e.key === "End" && e.ctrlKey) app.pages.goToPage(1e9);
   });
 
   await wireDragDrop(app, workspace, {
@@ -402,7 +401,6 @@ async function boot() {
   // 启动页、OMR 模型加载抢资源；查不到就什么都不做。
   setTimeout(() => void maybeAutoCheck(), 8000);
 }
-
 
 /** 缩放：按钮 + 指针锚定的滚轮/捏合手势。自成一体的一块，从 boot() 里拆出来。
  *  返回 updateZoom，供快捷键那边刷新百分比标签。 */
@@ -449,12 +447,12 @@ async function pickRecognitionFile(app: App, hooks: RecognitionPickerHooks): Pro
     if (!paths.length) return;
     const raw = [];
     for (const p of paths) raw.push({ bytes: await readFile(p), name: p });
-    const files = await app.omr.prepareInputs(raw);
+    const files = await app.omr.run.prepareInputs(raw);
     if (!files) return;
     hooks.onPicked();
     let success = false;
     try {
-      success = await app.omr.recognizeFiles(files);
+      success = await app.omr.run.recognizeFiles(files);
     } finally {
       hooks.onDone(success);
     }
@@ -470,12 +468,12 @@ async function pickRecognitionFile(app: App, hooks: RecognitionPickerHooks): Pro
     if (!picked.length) return;
     const raw = [];
     for (const f of picked) raw.push({ bytes: new Uint8Array(await f.arrayBuffer()), mime: f.type, name: f.name });
-    const files = await app.omr.prepareInputs(raw);
+    const files = await app.omr.run.prepareInputs(raw);
     if (!files) return;
     hooks.onPicked();
     let success = false;
     try {
-      success = await app.omr.recognizeFiles(files);
+      success = await app.omr.run.recognizeFiles(files);
     } finally {
       hooks.onDone(success);
     }
@@ -504,12 +502,12 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
           const imgs = event.payload.paths.filter((p) => isImageFile(p)).sort(byFileName);
           const raw = [];
           for (const p of imgs) raw.push({ bytes: await readFile(p), name: p });
-          const files = await app.omr.prepareInputs(raw);
+          const files = await app.omr.run.prepareInputs(raw);
           if (!files) return;
           hooks.onRecognitionStart();
           let success = false;
           try {
-            success = await app.omr.recognizeFiles(files);
+            success = await app.omr.run.recognizeFiles(files);
           } finally {
             hooks.onRecognitionDone(success);
           }
@@ -518,10 +516,10 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
         if (!isDocFile(path)) return;
         const bytes = await readFile(path);
         if (isConvertedFile(path)) {
-          if (await app.openConverted(bytes, path)) hooks.onOpened();
+          if (await app.importer.openConverted(bytes, path)) hooks.onOpened();
           return;
         }
-        app.importBytes(bytes, path);
+        app.importer.importBytes(bytes, path);
         app.filePath = path;
         app.rememberLastFile(path);
         hooks.onOpened();
@@ -553,12 +551,12 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
           .sort((a, b) => byFileName(a.name, b.name));
         const raw = [];
         for (const f of all) raw.push({ bytes: f === file ? buf : new Uint8Array(await f.arrayBuffer()), mime: f.type, name: f.name });
-        const files = await app.omr.prepareInputs(raw);
+        const files = await app.omr.run.prepareInputs(raw);
         if (!files) return;
         hooks.onRecognitionStart();
         let success = false;
         try {
-          success = await app.omr.recognizeFiles(files);
+          success = await app.omr.run.recognizeFiles(files);
         } finally {
           hooks.onRecognitionDone(success);
         }
@@ -567,10 +565,10 @@ async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks)
       // 与 Tauri 分支同一套白名单：以前这里不判，拖进任意文件都会试着导入。
       if (!isDocFile(file.name)) return;
       if (isConvertedFile(file.name)) {
-        if (await app.openConverted(buf, file.name)) hooks.onOpened();
+        if (await app.importer.openConverted(buf, file.name)) hooks.onOpened();
         return;
       }
-      app.importBytes(buf, file.name);
+      app.importer.importBytes(buf, file.name);
       hooks.onOpened();
       void app.onDocumentOpened();
     });

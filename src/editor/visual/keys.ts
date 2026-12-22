@@ -237,3 +237,6 @@ export function keyHit(ev: KeyboardEvent): { action: VisualAction; key: string }
   }
   return null;
 }
+
+/** 按 id 取动作 */
+export const actionById = (id: string): VisualAction => VISUAL_ACTIONS.find((a) => a.id === id)!;

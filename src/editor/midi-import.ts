@@ -50,7 +50,7 @@ export async function openMidi(app: App, bytes: Uint8Array, path: string): Promi
     app.setStatus(e instanceof Error ? e.message : String(e));
     return false;
   }
-  app.importBytes(new TextEncoder().encode(xml), `${name}.musicxml`);
+  app.importer.importBytes(new TextEncoder().encode(xml), `${name}.musicxml`);
   app.filePath = null; // 存不回 .mid：保存走另存为
   await app.onDocumentOpened(warnings);
   return true;

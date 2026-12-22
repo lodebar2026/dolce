@@ -7,8 +7,9 @@
 import type { App } from "./app";
 import type { ScoreDoc } from "../model/doc";
 import {
-  addPart, CLEF_LABEL, clefNameOf, type ClefName, copyLyrics, deletePart, duplicatePart, mergeInto, movePart, parsePitchName, pitchName,
-  setPartProps, splitByChord, splitByVoice, stavesOf, tabPresetOf, tabPresets, TRANSPOSE_PRESETS, transposeKeyOf, type PartProps,
+  addPart, CLEF_LABEL, clefNameOf, type ClefName, copyLyrics, deletePart, duplicatePart, mergeInto, movePart,
+  parsePitchName, pitchName, setPartProps, splitByChord, splitByVoice, stavesOf, tabPresetOf, tabPresets,
+  TRANSPOSE_PRESETS, transposeKeyOf, type PartProps,
 } from "../model/parts";
 import type { Part, Pitch } from "../model/doc";
 import { openModal, showConfirmDialog } from "./dialogs";
@@ -212,9 +213,9 @@ export function showPartsPanel(app: App): void {
       const ok = await showConfirmDialog(t("parts.confirmTitle"), t("parts.confirmComments", { what }));
       if (!ok) return;
     }
-    if (!app.editParts(mutate, isStructure)) app.setStatus(t("parts.failed", { what: what.toLowerCase() }));
+    if (!app.parts.editParts(mutate, isStructure)) app.setStatus(t("parts.failed", { what: what.toLowerCase() }));
     else {
-      if (remap) app.remapParts(remap);
+      if (remap) app.parts.remapParts(remap);
       app.setStatus(t("parts.doneStatus", { what }));
     }
     render();
@@ -226,9 +227,9 @@ export function showPartsPanel(app: App): void {
 
   function render(): void {
     body.replaceChildren();
-    const doc = app.partsDoc();
+    const doc = app.parts.partsDoc();
     const parts = doc?.songs[0]?.parts ?? [];
-    const mode = app.partsEditable();
+    const mode = app.parts.partsEditable();
     const can = mode === "structure";
     if (!can) {
       body.append(el("p", "parts-note", app.docFormat === "jpwabc"
@@ -349,9 +350,9 @@ export function showPartsPanel(app: App): void {
       // 五线谱 / 混排里显示不显示（会话内）
       const vis = el("input");
       vis.type = "checkbox";
-      vis.checked = !app.hiddenParts.has(pi);
+      vis.checked = !app.parts.hiddenParts.has(pi);
       vis.title = t("parts.visible.title");
-      vis.addEventListener("change", () => app.setPartVisible(pi, vis.checked));
+      vis.addEventListener("change", () => app.parts.setPartVisible(pi, vis.checked));
       const tdVis = el("td");
       tdVis.append(vis);
       tr.append(tdTr, tdTab, tdStaves, tdVis);
@@ -385,10 +386,10 @@ export function showPartsPanel(app: App): void {
       const mel = el("input");
       mel.type = "radio";
       mel.name = "parts-melody";
-      mel.checked = app.melodyPart === pi;
+      mel.checked = app.parts.melodyPart === pi;
       mel.title = t("parts.melody.title");
       mel.addEventListener("change", () => {
-        if (mel.checked) app.setMelodyPart(pi);
+        if (mel.checked) app.parts.setMelodyPart(pi);
       });
       const tdMel = el("td");
       tdMel.append(mel);
@@ -398,11 +399,11 @@ export function showPartsPanel(app: App): void {
       lyr.type = "radio";
       lyr.name = "parts-lyric";
       // 缺省（都不勾）= 自动：投影档挑带词的那个声部排在最前
-      lyr.checked = app.lyricPart === pi;
+      lyr.checked = app.parts.lyricPart === pi;
       lyr.disabled = app.docFormat !== "musicxml";
       lyr.title = lyr.disabled ? t("parts.lyric.textFmt") : t("parts.lyric.title");
       lyr.addEventListener("change", () => {
-        if (lyr.checked) app.setLyricPart(pi);
+        if (lyr.checked) app.parts.setLyricPart(pi);
       });
       const tdLyr = el("td");
       tdLyr.append(lyr);
@@ -476,7 +477,7 @@ export function showPartsPanel(app: App): void {
    * 每个系统一行、每行谱一个下拉：第几个声部行 / 新声部 / 忽略（钢琴伴奏不要时）。应用后按新指派重建，不重跑识别。
    */
   function renderAssignment(): void {
-    const a = app.omr.staffAssignment();
+    const a = app.omr.staff.staffAssignment();
     if (!a || !a.slots.length) return;
     const k = Math.max(0, ...a.slots.flat()) + 1;
     const draft = a.slots.map((row) => [...row]);
@@ -517,7 +518,7 @@ export function showPartsPanel(app: App): void {
     });
     sec.append(table);
     sec.append(btn(t("parts.assign.apply"), t("parts.assign.apply.title"), () => {
-      void app.omr.rebuildStaff(draft).then((ok) => {
+      void app.omr.staff.rebuildStaff(draft).then((ok) => {
         if (ok) render();
       });
     }));

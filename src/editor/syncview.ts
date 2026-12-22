@@ -145,7 +145,7 @@ export class SyncView {
 
   noteEl(id: ElementId): SVGGraphicsElement | null {
     const host = this.host;
-    if (host.mode === "recognize") return host.omr.hitFor("note", id);
+    if (host.mode === "recognize") return host.omr.hits.hitFor("note", id);
     if (host.mode === "mixed") {
       const m = this.mixedIds(id)[0];
       return m === undefined ? null : host.painter.noteEls(m)[0] ?? null;
@@ -154,7 +154,7 @@ export class SyncView {
   }
 
   chordEls(id: ElementId): SVGGraphicsElement[] {
-    const staff = this.host.mode === "recognize" ? this.host.omr.chordHits(id) : null;
+    const staff = this.host.mode === "recognize" ? this.host.omr.hits.chordHits(id) : null;
     if (staff?.length) return staff;
     const one = this.noteEl(id);
     return one ? [one] : [];
@@ -179,7 +179,7 @@ export class SyncView {
 
   slurEl(entry: SyncEntry): SVGGraphicsElement | null {
     const host = this.host;
-    if (host.mode === "recognize") return host.omr.staffMarkHit(entry);
+    if (host.mode === "recognize") return host.omr.staff.staffMarkHit(entry);
     if (host.mode === "mixed") return this._staffElsOf(entry)[0] ?? null;
     return entry.end === undefined ? null : host.painter.slurEl(entry.id, entry.end);
   }
@@ -242,20 +242,20 @@ export class SyncView {
 
   private _recognizeElOf(entry: SyncEntry): SVGGraphicsElement | null {
     const omr = this.host.omr;
-    if (entry.kind === "note") return omr.hitFor("note", entry.id);
+    if (entry.kind === "note") return omr.hits.hitFor("note", entry.id);
     // 五线谱对照：歌词字、弧、力度、文字按写进元素的识别 id 对到源图上的框
-    if ((entry.kind === "lyric" || entry.kind === "mark") && omr.hasStaffResult) return omr.staffMarkHit(entry);
-    if (entry.kind === "lyric") return omr.hitFor("lyric", entry.id, entry.verse ?? 0);
+    if ((entry.kind === "lyric" || entry.kind === "mark") && omr.staff.hasStaffResult) return omr.staff.staffMarkHit(entry);
+    if (entry.kind === "lyric") return omr.hits.hitFor("lyric", entry.id, entry.verse ?? 0);
     // 和弦名：这个音的第几个（音符本身的在前、增时线上的按序在后，同原文顺序）
-    if (entry.kind === "mark" && entry.markKind === "harmony" && !omr.hasStaffResult) {
+    if (entry.kind === "mark" && entry.markKind === "harmony" && !omr.staff.hasStaffResult) {
       const slot = this.index.marksOf(entry.id).filter((m) => m.markKind === "harmony").indexOf(entry);
-      return slot < 0 ? null : omr.hitFor("chord", entry.id, slot);
+      return slot < 0 ? null : omr.hits.hitFor("chord", entry.id, slot);
     }
     // 五线谱对照：小节末那条线（条目借本小节最后一个音的 id）按「收尾的是第几小节」对到源图上的那条
-    if (entry.kind === "barline" && entry.edge !== "before" && omr.hasStaffResult) {
+    if (entry.kind === "barline" && entry.edge !== "before" && omr.staff.hasStaffResult) {
       const doc = this._doc;
       const l = doc ? locate(doc, entry.id) : null;
-      return l ? omr.barlineHit(l.mi) : null;
+      return l ? omr.hits.barlineHit(l.mi) : null;
     }
     return null;
   }
@@ -297,7 +297,7 @@ export class SyncView {
     const entries = this.index.ordered().filter((e) => e.kind === "header");
     if (entries.length === 0) return;
     // 页眉项：排版器画的那一份；核对视图是识别命中层里的标题、著作者框
-    const parts = this.host.mode === "recognize" ? this.host.omr.headerHits() : this.host.painter.headerParts();
+    const parts = this.host.mode === "recognize" ? this.host.omr.hits.headerHits() : this.host.painter.headerParts();
     const norm = (t: string): string => t.replace(/\s+/g, "");
     const bind = (e: SyncEntry, el: SVGGraphicsElement): void => {
       const list = this._headerEls.get(e) ?? [];
@@ -364,7 +364,7 @@ export class SyncView {
     if (host.mode === "mixed" ? !host.visualSource() : host.mode !== "jp") return;
     const sel = host.view.state.selection.main;
     // 选中的是附点：只点亮附点
-    const dotOf = host.visual.pickedDot();
+    const dotOf = host.visual.pointer.pickedDot();
     if (dotOf) {
       for (const el of this.augDotEls(dotOf.id)) {
         el.classList.add("cursor-at");
@@ -374,7 +374,7 @@ export class SyncView {
     }
     const entries = this.index.range(sel.from, sel.to);
     // 识别过的谱：排版稿里选中音符时右下角小窗跟着显示原图那一行（`OmrController.followSelection`）
-    if (host.mode !== "recognize") host.omr.followSelection(entries.find((e) => e.kind === "note" || e.kind === "lyric")?.id ?? null);
+    if (host.mode !== "recognize") host.omr.sideView.followSelection(entries.find((e) => e.kind === "note" || e.kind === "lyric")?.id ?? null);
     if (entries.length === 0) return;
     // 选中音符只亮音符，选中歌词只亮那一段的那个字（不连带别的段）
     for (const entry of entries) {
