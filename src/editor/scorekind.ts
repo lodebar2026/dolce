@@ -34,15 +34,15 @@ const TEXT = "| lyric.entry chord.entry";
 
 export const KIND_CONFIG: Readonly<Record<ScoreKind, KindConfig>> = {
   jianpu: { defaultView: "original", views: ["original", "expanded", "staff", "mixed"], symbols: ["bars", "marks", "text"], exports: ["print", "slides", "listen", "apps", "save"],
-    common: words(`${REPEATS} bar.final deco.fermata grace.toggle jump.dc jump.fine brk.line brk.page text.entry`),
+    common: words(`${REPEATS} bar.final deco.fermata jump.dc jump.fine brk.line brk.page`),
     tools: words(`note.digit:1 note.digit:2 note.digit:3 note.digit:4 note.digit:5 note.digit:6 note.digit:7 note.digit:0
       | oct.up oct.down | dur.halve dur.double dur.dot sus.add | acc.sharp acc.flat acc.natural ${LINES} ${TEXT}`) },
   staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"], symbols: ["text", "marks", "meas"], exports: ["print", "apps", "listen", "slides", "save"],
-    common: words(`dyn.set:p dyn.set:mf dyn.set:f wedge.cresc wedge.dim deco.fermata deco.staccato deco.accent grace.toggle ${REPEATS} text.entry`),
+    common: words(`dyn.set:p dyn.set:mf dyn.set:f wedge.cresc wedge.dim deco.fermata deco.staccato deco.accent ${REPEATS}`),
     tools: words(`${DURATIONS} | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
       | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 voice.set:3 voice.set:4 ${TEXT}`) },
   guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"], symbols: ["tab", "text", "bars"], exports: ["print", "apps", "listen", "slides", "save"],
-    common: words(`tech.hammer-on tech.pull-off tech.let-ring tech.harmonic deco.fermata ${REPEATS} text.entry`),
+    common: words(`tech.hammer-on tech.pull-off tech.let-ring tech.harmonic deco.fermata ${REPEATS}`),
     tools: words(`tab.focus tab.stringUp tab.stringDown | ${DURATIONS} ${LINES}
       | tech.legato tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },
 };
