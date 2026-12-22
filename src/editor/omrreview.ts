@@ -71,6 +71,18 @@ export class OmrReview {
   readonly items = computed<readonly ReviewItem[]>(() => this.collect());
   readonly currentItem = computed<ReviewItem | null>(() => this.items.value.find((x) => x.key === this.current.value) ?? null);
 
+  /** 走到这一处时谱面上选中的是哪个音：没有自己的音的那些（谱号、调号），靠它认「还在看这一处」 */
+  private picked: ElementId | null = null;
+
+  /** 眼下在看的那一处：谱面上另选了别的音就看那个音有没有要检查的，没有为 null——
+   *  那时不给「确认无误」，免得把没在看的那一处确认掉。选区不是 signal，界面跟着 `visual.tick` 重取 */
+  looking(): ReviewItem | null {
+    const cur = this.currentItem.value;
+    const sel = this.selectedId();
+    if (sel === null || sel === this.picked || cur?.ids.includes(sel)) return cur;
+    return this.items.value.find((x) => x.ids.includes(sel)) ?? null;
+  }
+
   /** 界面都建好之后接上（构造时 `host` 还没有 `visual`）：框跟着清单重画；最后一处处理完报一声 */
   start(): void {
     let had = 0;
@@ -292,6 +304,7 @@ export class OmrReview {
       if (lyric) host.visual.select(lyric.from, lyric.to);
       else host.selectNote(id);
     }
+    this.picked = this.selectedId();
     host.setStatus(t("review.at", { i: list.findIndex((x) => x.key === item.key) + 1, n: list.length, text: [item.where, item.text].filter(Boolean).join("　") }));
     this.reveal();
   }
@@ -315,7 +328,7 @@ export class OmrReview {
   }
 
   /** 看过了，没错：不再列，接着去下一处。AI 建议的「没错」= 不要这条 */
-  confirm(item: ReviewItem | null = this.currentItem.peek()): void {
+  confirm(item: ReviewItem | null = this.looking()): void {
     if (!item) return this.step(1);
     const list = this.items.peek();
     const k = list.findIndex((x) => x.key === item.key);
@@ -335,6 +348,7 @@ export class OmrReview {
   }
 
   reset(): void {
+    this.picked = null;
     this.at = -1;
     this.current.value = null;
     if (this.confirmed.peek().size) this.confirmed.value = new Set();

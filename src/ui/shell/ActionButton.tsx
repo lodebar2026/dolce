@@ -30,7 +30,7 @@ export function actionText(app: App, id: string, key?: string): { face: string; 
 export function ActionButton({ app, id, k, class: cls, wide, on }: { app: App; id: string; k?: string; class: string; wide?: boolean; on?: boolean }) {
   const a = ACTIONS.get(id)!, r = app.visual.runner;
   const { face: words, name, keyText } = actionText(app, id, k);
-  const face = ACTION_ICONS[id] ?? words;
+  const face = ACTION_ICONS[k === undefined ? id : `${id}:${k}`] ?? words;
   // 输入模式下当前时值是哪个，亮着
   const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(k!) : on;
   return (

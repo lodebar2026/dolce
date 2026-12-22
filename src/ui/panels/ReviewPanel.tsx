@@ -23,8 +23,8 @@ function Crop({ app, box }: { app: App; box: ReviewBox }) {
 function Look({ app, item }: { app: App; item: ReviewItem | null }) {
   const { review, ai, staff } = app.omr;
   const picked = review.selectedId();
-  // 谱面上另选了别的音：看那个音，正在检查的那一处不变
-  const other = picked !== null && !(item?.ids.includes(picked) ?? false);
+  // 谱面上选的音没有要检查的：只看它在原图上的样子
+  const other = item === null && picked !== null;
   const id = other ? picked : item?.ids[0];
   const box = other ? review.boxOfNote(picked) : item?.box ?? (id === undefined ? null : review.boxOfNote(id));
   const shown = other ? null : item;
@@ -61,7 +61,7 @@ export function ReviewPanel({ app }: { app: App }) {
   void app.revision.value;
   const { review, ai } = app.omr;
   const items = review.items.value;
-  const cur = review.currentItem.value;
+  const cur = review.looking();
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => { list.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" }); }, [cur?.key]);
   const pending = items.filter((x) => x.ai !== undefined);

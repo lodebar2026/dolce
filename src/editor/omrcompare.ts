@@ -247,12 +247,20 @@ export class OmrSide {
       this.sideKey = null;
       return;
     }
-    const pane = document.getElementById("score-pane");
-    if (pane) {
-      box.style.top = stack ? "" : `${pane.offsetTop}px`; // 上下摆时在正常的排列里，不用定位
-      if (split) split.style.top = box.style.top;
-    }
+    this.placeSide();
+    const bar = document.getElementById("view-bar");
+    if (bar && !this.barWatch) (this.barWatch = new ResizeObserver(() => this.placeSide())).observe(bar);
     void this.drawSide(id);
+  }
+
+  /** 上面那一行（版面切换器，手机上带检查按钮时两行）变高变矮，原图的上沿跟着动 */
+  private barWatch: ResizeObserver | null = null;
+  private placeSide(): void {
+    const pane = document.getElementById("score-pane");
+    if (!pane || !this.sideEl) return;
+    this.sideEl.style.top = this.stack.value ? "" : `${pane.offsetTop}px`; // 上下摆时在正常的排列里，不用定位
+    const split = document.getElementById("split-side");
+    if (split) split.style.top = this.sideEl.style.top;
   }
 
   private async drawSide(id: ElementId | null): Promise<void> {

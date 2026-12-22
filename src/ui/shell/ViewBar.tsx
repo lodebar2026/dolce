@@ -7,6 +7,7 @@ import { canHoldLayouts, listLayouts, removeLayout } from "../../editor/layoutpi
 import { KIND_CONFIG, rememberView } from "../../editor/scorekind";
 import { t } from "../lang";
 import { Button } from "../kit/Button";
+import { CompareBar } from "./CompareBar";
 import { NewLayout } from "./NewLayout";
 import { showSource } from "./source";
 
@@ -58,6 +59,7 @@ export function ViewBar({ app }: { app: App }) {
       })}
       <Button id="btn-layout-add" kind="quiet" size="small" icon={Plus} title={t("ui.layout.add")} onClick={(e) => add(e.currentTarget)} />
     </div>
+    <CompareBar app={app} />
     {adding.value !== null && <NewLayout app={app} left={adding.value} onClose={() => { adding.value = null; }} />}
     </>
   );
