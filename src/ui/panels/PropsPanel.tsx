@@ -9,6 +9,7 @@ import { noteState } from "../../editor/visual/notestate";
 import { selectionParts } from "../../editor/visual/selinfo";
 import { harmonyText, keySpelling } from "../../model/jianpu";
 import type { Key } from "../../model/doc";
+import type { ComponentChildren } from "preact";
 import { useSignal } from "@preact/signals";
 import { t } from "../lang";
 import { Panel, Row } from "../kit/controls";
@@ -28,16 +29,28 @@ function pickedEntries(app: App): SyncEntry[] {
   return same ? [same] : picked;
 }
 
-export function PropsPanel({ app }: { app: App }) {
+/** 选中的是什么、它的属性 */
+function current(app: App): { title: string; body: ComponentChildren } {
   void app.visual.tick.value;
   void app.revision.value;
   const picked = pickedEntries(app);
   const notes = picked.filter((e) => e.kind === "note");
-  const close = () => app.task.setProps(false);
-  if (notes.length) return <Panel id="props-panel" title={t(notes.length > 1 ? "props.notes" : "props.note", { n: notes.length })} onClose={close}><NoteProps app={app} notes={notes} /></Panel>;
+  if (notes.length) return { title: t(notes.length > 1 ? "props.notes" : "props.note", { n: notes.length }), body: <NoteProps app={app} notes={notes} /> };
   const one = picked[0];
-  if (one && one.kind !== "header") return <Panel id="props-panel" title={kindName(one)} onClose={close}><MarkProps app={app} entry={one} /></Panel>;
-  return <Panel id="props-panel" title={t("props.song")} onClose={close}><SongForm app={app} /></Panel>;
+  if (one && one.kind !== "header") return { title: kindName(one), body: <MarkProps app={app} entry={one} /> };
+  return { title: t("props.song"), body: <SongForm app={app} /> };
+}
+
+export function PropsPanel({ app }: { app: App }) {
+  const { title, body } = current(app);
+  const close = (): void => { if (app.omr.sideView.showing) app.task.review.value = false; else app.task.setProps(false); };
+  return <Panel id="props-panel" title={title} onClose={close}>{body}</Panel>;
+}
+
+/** 与待检查分两页摆时的「属性」页 */
+export function PropsBody({ app }: { app: App }) {
+  const { title, body } = current(app);
+  return <><h3 class="sh-group">{title}</h3>{body}</>;
 }
 
 /** 一排动作按钮；这份谱做不了的不列，一个都没有就整组不要 */

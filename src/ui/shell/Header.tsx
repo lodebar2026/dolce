@@ -14,7 +14,7 @@ import { t } from "../lang";
 import { Button } from "../kit/Button";
 import { Segmented, Switch } from "../kit/controls";
 
-function openMenu(app: App, anchor: Element): void {
+function openMenu(app: App, flow: OpenFlow, anchor: Element): void {
   const { visual, omr } = app;
   const common: PopItem[] = [
     { kind: "item", label: t("toolbar.options"), run: () => showOptionsDialog(app) },
@@ -34,10 +34,12 @@ function openMenu(app: App, anchor: Element): void {
     { kind: "sep" },
     { kind: "item", label: t("ui.menu.marks"), checked: visual.showFormatMarks, run: () => visual.toggleFormatMarks() },
     { kind: "item", label: t("ui.menu.beats"), checked: visual.beatCheck, run: () => visual.toggleBeatCheck() },
-    ...(omr.sideView.available && omr.run.hasInputs ? [{
+    ...(omr.ai.usable && !omr.ai.state.peek().busy && omr.ai.state.peek().pending === null ? [{ kind: "item" as const, label: t("omr.llm.ask"), run: () => void omr.ai.ask() }] : []),
+    ...(omr.review.confirmed.peek().size ? [{ kind: "item" as const, label: t("review.restoreAll", { n: omr.review.confirmed.peek().size }), run: () => omr.review.setConfirmed([]) }] : []),
+    ...(omr.sideView.available && omr.run.inputs.length ? [{
       kind: "sub" as const, label: t("ui.menu.rerun"),
       items: (["auto", "jianpu", "staff"] as const).map((k): PopItem => ({
-        kind: "item", label: t(`recogKind.${k}`), checked: omr.kind === k, run: () => void omr.run.setKind(k),
+        kind: "item", label: t(`recogKind.${k}`), checked: omr.kind === k, run: () => { if (k !== omr.kind) void flow.recognizeAgain(undefined, k); },
       })),
     }] : []),
     { kind: "sep" },
@@ -97,13 +99,13 @@ export function Header({ app, flow }: { app: App; flow: OpenFlow }) {
         <span class="sh-spacer" />
         <Button kind="quiet" icon={Settings} title={t("toolbar.options")} onClick={() => showOptionsDialog(app)} />
         <Button kind="quiet" icon={CircleHelp} title={t("toolbar.help")} onClick={() => showHelpDialog(app)} />
-        <Button id="btn-more" kind="quiet" icon={Ellipsis} title={t("header.more")} onClick={(e) => openMenu(app, e.currentTarget)} />
+        <Button id="btn-more" kind="quiet" icon={Ellipsis} title={t("header.more")} onClick={(e) => openMenu(app, flow, e.currentTarget)} />
       </>
     );
   }
   void app.revision.value;
-  // 识别还没出结果：编辑器里仍是上一份谱，标题写正在识别的那份，能改的都收起来（`mount.tsx` 的 `is-recognizing`）
-  const incoming = omr.run.pending ? omr.run.lastInputs[0]?.name?.replace(/^.*[\\/]/, "") ?? t("omr.running") : null;
+  // 识别还没出结果（或没识别成）：编辑器里仍是上一份谱，标题写正在识别的那份，能改的都收起来（`mount.tsx` 的 `is-recognizing`）
+  const incoming = omr.run.pending || omr.run.failed.value ? omr.run.inputs[0]?.name?.replace(/^.*[\\/]/, "") ?? t("omr.running") : null;
   const name = incoming ?? (app.documentTitle() || app.filePath?.replace(/^.*[\\/]/, "") || t("file.untitled"));
   const dirty = app.files.dirty.value && incoming === null;
   return (
@@ -125,7 +127,7 @@ export function Header({ app, flow }: { app: App; flow: OpenFlow }) {
         <Playback app={app} />
         <Button id="btn-save" kind="primary" icon={Save} title={omr.snapshot() ? t("export.projectNote") : undefined}
           onClick={() => void app.saveFile().catch((e: unknown) => app.setStatus(t("file.saveFailed", { error: e instanceof Error ? e.message : String(e) })))}>{t("header.save")}</Button>
-        <Button id="btn-more" kind="quiet" icon={Ellipsis} title={t("header.more")} onClick={(e) => openMenu(app, e.currentTarget)} />
+        <Button id="btn-more" kind="quiet" icon={Ellipsis} title={t("header.more")} onClick={(e) => openMenu(app, flow, e.currentTarget)} />
       </div>
     </>
   );

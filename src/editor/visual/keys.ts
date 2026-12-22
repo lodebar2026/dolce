@@ -184,6 +184,9 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "sel.beamGroup", group: "nav", keys: [{ key: "g", shift: true }], keyText: "Shift+G", modes: ["edit"] },
   { id: "issue.next", group: "nav", keys: [{ key: "F8" }], keyText: "F8" },
   { id: "issue.prev", group: "nav", keys: [{ key: "F8", shift: true }], keyText: "Shift+F8" },
+  // 只在对照原图时有用（`VisualHost.review`）
+  { id: "review.confirm", group: "nav", keys: [{ key: "Enter", mod: true, alt: false }], keyText: "Ctrl/⌘+Enter" },
+  { id: "compare.style", group: "nav", keys: [{ key: "r", code: "KeyR", alt: true }], keyText: "Alt+R" },
   { id: "deco.staccato", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "deco.tenuto", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "deco.marcato", group: "mark", keys: [], keyText: "", modes: ["edit"] },

@@ -1,10 +1,10 @@
 /** 三栏分隔条：源码｜排版（`#split-code`）、并排原图｜排版（`#split-side`，显隐由 omrctl.ts::syncSide 管）。
  *  拖动改 `#body` 上的 `--code-w`、`#score-pane-shell` 上的 `--side-w`（百分比，窗口缩放跟着走），
- *  记在 localStorage；双击复位到样式表缺省。 */
+ *  记在 localStorage；双击复位到样式表缺省。原图摆在上面时（`.side-stack`）这条横过来，上下拖改 `--side-h`。 */
 
 const WIDTHS_KEY = "dolce-pane-widths";
 
-type Widths = { code?: number; side?: number };
+type Widths = { code?: number; side?: number; sideH?: number };
 
 function load(): Widths {
   try {
@@ -29,7 +29,7 @@ export function setupSplitters(): void {
   if (!body || !scoreShell || !splitCode || !splitSide) return;
   const widths = load();
   const apply = () => {
-    for (const [el, name, v] of [[body, "--code-w", widths.code], [scoreShell, "--side-w", widths.side]] as const) {
+    for (const [el, name, v] of [[body, "--code-w", widths.code], [scoreShell, "--side-w", widths.side], [scoreShell, "--side-h", widths.sideH]] as const) {
       if (typeof v === "number" && Number.isFinite(v)) el.style.setProperty(name, `${v}%`);
       else el.style.removeProperty(name);
     }
@@ -37,6 +37,7 @@ export function setupSplitters(): void {
   apply();
 
   /** `key` 那一栏的百分比 = 指针 x 相对 `ref` 的比例，夹在 [lo, hi]，`minRest` 是右边至少留的像素 */
+  const stacked = (): boolean => scoreShell.classList.contains("side-stack");
   const wire = (bar: HTMLElement, ref: HTMLElement, pane: HTMLElement, key: keyof Widths, lo: number, hi: number, minRest: number) => {
     bar.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
@@ -47,6 +48,11 @@ export function setupSplitters(): void {
       const move = (ev: PointerEvent) => {
         const rc = ref.getBoundingClientRect();
         if (rc.width <= 0) return;
+        if (bar === splitSide && stacked()) {
+          const y = Math.min(ev.clientY, rc.bottom - minRest) - pane.getBoundingClientRect().top;
+          widths.sideH = Math.round(Math.min(hi, Math.max(lo, (y / rc.height) * 100)) * 10) / 10;
+          return apply();
+        }
         // 栏宽从它自己的左沿量起：源码栏左边还有图标列
         const left = pane.getBoundingClientRect().left;
         const x = Math.min(ev.clientX, rc.right - minRest) - left;
@@ -65,7 +71,7 @@ export function setupSplitters(): void {
       bar.addEventListener("lostpointercapture", up);
     });
     bar.addEventListener("dblclick", () => {
-      delete widths[key];
+      delete widths[bar === splitSide && stacked() ? "sideH" : key];
       apply();
       save(widths);
     });

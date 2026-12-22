@@ -6,6 +6,7 @@
 //
 // 与 omr / playback 两个控制器同一个做法：通过一个**列全了的**宿主接口 `VisualHost` 向 App 要能力。
 
+import type { BeatIssue } from "../../model/beatcheck";
 import { batch, signal } from "@preact/signals-core";
 import { redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, ChangeSet } from "@codemirror/state";
@@ -117,10 +118,12 @@ export interface VisualHost {
   /** Alt+点原图补音交给识别会话（五线谱 Rust 识别）；处理了回 true（`OmrController.staffInsertAt`） */
   /** 代码区此刻看得见：双击文字去代码区改；看不见就在谱面上就地改 */
   codeVisible(): boolean;
-  staffInsertAt?(ev: MouseEvent): boolean;
+  staffInsertAt?(ev: MouseEvent, fallback: () => void): boolean;
   sourcePoint?(ev: MouseEvent): { after: ElementId | null; before: ElementId | null; pitch?: { step: "A" | "B" | "C" | "D" | "E" | "F" | "G"; octave: number } } | null;
-  /** 识别核对时的可疑项（F8 与拍数不对的小节按原文位置一起走）：各在原文的哪儿、怎么跳过去 */
-  doubtStops?(): { at: number; go(): void }[];
+  /** 正对照着原图：待检查清单（F8 逐处走、确认、切换并排与叠加）；没在对照为 null */
+  review?(): { step(dir: 1 | -1): void; confirm(): void; flipStyle(): void } | null;
+  /** 这一小节的拍数用户确认过就是这样，不再报 */
+  beatConfirmed?(i: BeatIssue): boolean;
 }
 
 /** 改模型那一路的动作（谱号、渐强渐弱、八度线、倚音、奏法装饰、和弦加音、换声部）：`.musicxml` 直接改；
@@ -186,6 +189,8 @@ export class VisualEditController {
   readonly beatIssues = signal(0);
   /** 每次重画叠加层（选区、模式、原文变了）加一：工具行、符号库据此重算哪些能用 */
   readonly tick = signal(0);
+  /** 每次重排、索引重建之后加一（拍数已重查） */
+  readonly rebuilt = signal(0);
   /** 插入模式的「当前时值」：新插的音符用它 */
   curDur: NoteDuration = { halvings: 0, dots: 0 };
   /** 声部输入：插入模式新插的音落在光标所在谱表的第几声线（`.musicxml` 用；Ctrl+Alt+1–4）。
@@ -203,6 +208,7 @@ export class VisualEditController {
   /** 界面语言变了：模式标签与拍数提示重画。 */
   relabel(): void {
     this.refresh();
+    this.rebuilt.value = this.rebuilt.peek() + 1;
   }
 
   /** 谱面可聚焦、接键盘与鼠标。 */
@@ -334,6 +340,7 @@ export class VisualEditController {
       effects: [setBreakSpans.of(this.showFormatMarks ? spans : []), setBeatSpans.of(beatSpans)],
     });
     this.refresh();
+    this.rebuilt.value = this.rebuilt.peek() + 1;
   }
 
   /** 重画谱面叠加层与模式标签。选区一动、重排之后、焦点进出都要调。 */
@@ -375,6 +382,7 @@ export class VisualEditController {
       const d = this.host.editDialect();
       return model || !d || d.pageBreak !== null || !!d.relayoutBreaks;
     }
+    if (a.id === "review.confirm" || a.id === "compare.style") return !!this.host.review?.();
     if (a.group === "meas") return model || !!this.host.editDialect()?.measure;
     if (a.group === "tab") return (model || !!this.host.bridgeModel) && this.tab.selectionStringed();
     return true;
@@ -658,6 +666,13 @@ export class VisualEditController {
       case "sel.beamGroup": return this.nav.selectBeamGroup();
       case "issue.next": return this.nav.nextIssue(1);
       case "issue.prev": return this.nav.nextIssue(-1);
+      case "review.confirm": case "compare.style": {
+        const review = this.host.review?.();
+        if (!review) return false;
+        if (a.id === "review.confirm") review.confirm();
+        else review.flipStyle();
+        return true;
+      }
       case "meas.keyReread":
         // 文本格式的音按调号读（简谱数字、ABC 音名），只改调号字段本来就是重读
         void this.modelCtx.prompt(tr("ve.hint.keyReread"), "").then((v) => {

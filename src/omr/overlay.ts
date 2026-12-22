@@ -500,8 +500,6 @@ export function renderRecognitionSvg(
     }
     svg.appendChild(g);
   }
-  const doubt = buildDoubtLayer(score, stats, edits?.lyricFixes ?? []);
-  if (doubt) svg.appendChild(doubt);
   svg.appendChild(buildHitLayer(score, stats, edits?.inserted, edits?.chordAdds));
   return svg;
 }
@@ -519,29 +517,12 @@ export function doubtItems(score: RecognizedScore, lyricFixes: readonly { i: num
   return out;
 }
 
-function buildDoubtLayer(score: RecognizedScore, stats: Stats, lyricFixes: readonly { i: number; verse: number }[]): SVGGElement | null {
-  const items = doubtItems(score, lyricFixes);
-  if (!items.length) return null;
-  const g = document.createElementNS(SVG_NS, "g");
-  g.setAttribute("class", "omr-doubt");
-  const flat = score.rows.flatMap((r) => r.nums);
-  const lyr = lyricAnchors(score, stats);
-  const pad = stats.noteH * 0.3;
-  for (const it of items) {
-    let b: Rect | null = null;
-    if (it.verse === null) b = flat[it.i]!.bbox;
-    else {
-      const a = lyr(it.i, it.verse);
-      if (a) b = { x: a.x - stats.lyrH / 2, y: a.y - stats.lyrH / 2, w: stats.lyrH, h: stats.lyrH };
-    }
-    if (!b) continue;
-    const reasons = it.verse === null ? flat[it.i]!.doubt ?? [] : [];
-    const r = doubtBox(b, pad, it.verse === null ? doubtTitle(reasons) : tr("omr.doubt.lyric", { n: it.verse + 1 }));
-    r.dataset.i = String(it.i);
-    if (it.verse !== null) r.dataset.verse = String(it.verse);
-    g.appendChild(r);
-  }
-  return g;
+/** 一处可疑在原图上的框：音取它自己的框，歌词字按那一段的行带 */
+export function doubtRect(score: RecognizedScore, it: { i: number; verse: number | null }): Rect | null {
+  if (it.verse === null) return score.rows.flatMap((r) => r.nums)[it.i]?.bbox ?? null;
+  const stats = computeStats(score);
+  const a = lyricAnchors(score, stats)(it.i, it.verse);
+  return a ? { x: a.x - stats.lyrH / 2, y: a.y - stats.lyrH / 2, w: stats.lyrH, h: stats.lyrH } : null;
 }
 
 /** 一个可疑黄框（简谱、五线谱核对视图同一画法）：`b` 外扩 `pad`，悬停提示 `title`。 */
@@ -559,9 +540,9 @@ export function doubtBox(b: Rect, pad: number, title: string): SVGRectElement {
   return r;
 }
 
-/** 可疑理由码 → 「可疑：…；…」（有译文的取词典 `omr.doubt.<code>`，没有的原样）。 */
-export function doubtTitle(codes: readonly string[]): string {
-  return tr("omr.doubt.reasons", { list: codes.map((x) => (DOUBT_CODES.has(x) ? tr(`omr.doubt.${x}` as MsgKey) : x)).join(tr("omr.doubt.sep")) });
+/** 可疑理由码 → 一句话（有译文的取词典 `omr.doubt.<code>`，没有的原样）。 */
+export function reasonsText(codes: readonly string[]): string {
+  return codes.map((x) => (DOUBT_CODES.has(x) ? tr(`omr.doubt.${x}` as MsgKey) : x)).join(tr("omr.doubt.sep"));
 }
 
 /** 有译文的可疑理由码（文字在词典 `omr.doubt.<code>`）：TS 简谱的四个，Rust 两条路线共用的一张（`omr-core::sheet::result::codes`，简谱满拍改法细分 `beat.fix.<改法>`）。 */

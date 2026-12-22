@@ -67,6 +67,7 @@ async function boot() {
   const app = new App(meta, scorePane);
   app.loadSettings();
   app.visual.attach();
+  app.omr.review.start(); // 没存过设置时 loadSettings 直接返回，不能挂在它后面
   app.mountEditor(codePane, SAMPLE);
   const win = window as unknown as { __app: App; __paint: ReturnType<typeof paintProbe>; __project: unknown; __xmlout: unknown; __fanqie: unknown;
     __j123: unknown; __pptx: unknown; __play: unknown };

@@ -3,6 +3,8 @@ import { CodeXml, Images, Shapes, UsersRound, X, type LucideIcon } from "lucide-
 import type { App } from "../../editor/app";
 import { Button } from "../kit/Button";
 import { t } from "../lang";
+import type { OpenFlow } from "../../editor/openflow";
+import { PagesPanel } from "../panels/PagesPanel";
 import { PartsPanel } from "../panels/PartsPanel";
 import { SingPanel } from "../panels/SingPanel";
 import { SymbolsPanel } from "../panels/SymbolsPanel";
@@ -27,17 +29,18 @@ export function Rail({ app }: { app: App }) {
         if (app.codeVisible()) task.setPanel("none");
         else void showSource(app);
       })}
-      {omr.sideView.available && omr.run.hasInputs
-        && item("btn-src-pages", Images, t("ui.pages"), t("toolbar.srcPages.title"), false, () => void omr.run.showPages())}
+      {omr.sideView.available && omr.run.inputs.length > 0
+        && item("btn-src-pages", Images, t("ui.pages"), t("toolbar.srcPages.title"), panel === "pages", () => task.togglePanel("pages"))}
     </>
   );
 }
 
 /** 左栏正文：开着哪一项就是哪一项 */
-export function SidePanelHost({ app }: { app: App }) {
+export function SidePanelHost({ app, flow }: { app: App; flow: OpenFlow }) {
   switch (app.task.panel.value) {
     case "symbols": return <SymbolsPanel app={app} />;
     case "parts": return <PartsPanel app={app} />;
+    case "pages": return app.omr.sideView.available && app.omr.run.inputs.length ? <PagesPanel app={app} flow={flow} /> : null;
     case "sing": return <SingPanel app={app} />;
     default: return null;
   }

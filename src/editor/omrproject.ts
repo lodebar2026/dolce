@@ -5,7 +5,7 @@
 //
 // | 条目 | 内容 |
 // |---|---|
-// | `manifest.json` | 版本、应用版本、识别路（简谱 / 位图五线谱 / 矢量五线谱）、源格式、输出格式、识别为、对照方式、各源文件名 |
+// | `manifest.json` | 版本、应用版本、识别路（简谱 / 位图五线谱 / 矢量五线谱）、源格式、输出格式、识别为、对照方式与开关、确认过的待检查项、各源文件名 |
 // | `source/<k>.<ext>` | 原图 / 原 PDF 字节，原样（不压缩：本来就是压缩过的） |
 // | `doc.txt` / `emitted.txt` | 当前在改的原文；「刚识别出来」的那份（判断手改过没有） |
 // | `result/recognized.json` + `result/bin.raw` | 简谱：识别结果（纯数据）与二值图（逐像素 0/1） |
@@ -41,6 +41,8 @@ export interface ProjectSnapshot {
   jianpu?: { score: RecognizedScore; bin: Binary; meta: JpwMeta | null };
   /** 五线谱识别的原文换成了文本格式：格式下拉里是哪一项（`abc` / `123` / `tomato`…）与识别 id 旁表（原文起点 → 各音 id，`omrlinks.ts`） */
   staffText?: { format: string; links: [number, (string | undefined)[]][] };
+  /** 待检查清单里确认过的（`omrreview.ts` 的键）与「对照原图」开没开；旧项目没有，按对照开着 */
+  review?: { confirmed: string[]; compare: boolean };
   /** 旧版（TS 识别）存的五线谱项目：原文里的识别 id 与重跑识别对不上，对照框、按 id 回放都不可用（只在读包时给） */
   staleIds?: boolean;
 }
@@ -69,6 +71,7 @@ export function packProject(s: ProjectSnapshot, appVersion: string, fast = false
     omrFormat: s.omrFormat,
     recogKind: s.recogKind,
     recogView: s.recogView,
+    review: s.review,
     sources: s.sources.map((src, k) => ({ file: `source/${k}.${extOf(src.name, src.mime)}`, name: src.name, mime: src.mime })),
     bin: s.jianpu ? { w: s.jianpu.bin.w, h: s.jianpu.bin.h } : undefined,
   };
@@ -97,6 +100,7 @@ export function unpackProject(bytes: Uint8Array): ProjectSnapshot {
   if (!mf) throw new Error(t("proj.noManifest"));
   let manifest: {
     version: number; kind: ProjectKind; docFormat: DocFormatId; omrFormat?: string; recogKind?: string; recogView?: string;
+    review?: { confirmed?: unknown; compare?: unknown };
     sources: { file: string; name: string; mime?: string }[]; bin?: { w: number; h: number };
   };
   try {
@@ -137,6 +141,12 @@ export function unpackProject(bytes: Uint8Array): ProjectSnapshot {
     ...(manifest.omrFormat ? { omrFormat: manifest.omrFormat } : {}),
     ...(manifest.recogKind ? { recogKind: manifest.recogKind } : {}),
     ...(manifest.recogView ? { recogView: manifest.recogView } : {}),
+    ...(manifest.review ? {
+      review: {
+        confirmed: Array.isArray(manifest.review.confirmed) ? manifest.review.confirmed.filter((x): x is string => typeof x === "string") : [],
+        compare: manifest.review.compare !== false,
+      },
+    } : {}),
     ...(jianpu ? { jianpu } : {}),
   };
 }

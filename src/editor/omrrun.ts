@@ -1,8 +1,6 @@
-// 识别一批图片：排队、取消、边识别边铺原图、结果落成文档；原图页的增删改与重新识别。
+// 识别一批图片：排队、取消、边识别边铺原图、结果落成文档。没识别成的留着那几张原图（`failed`），由界面请用户调一调再试。
 import { signal } from "@preact/signals-core";
 import type { Binary, RecognizedScore } from "../omr";
-import { confirmDiscardEdits } from "./formatswitch";
-import { doubtItems } from "../omr/overlay";
 import { t } from "../i18n";
 import { isCancelled, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
 import { reviewFromRust, type RustReviewResult } from "../omrrust/adapter";
@@ -34,6 +32,14 @@ export class OmrRun {
   /** 识别进行到哪了（遮罩、结果区上的那句） */
   readonly progressText = signal("");
   private cancelRequested = false;
+  /** 上一次没成是因为用户叫停了 */
+  get cancelled(): boolean { return this.cancelRequested; }
+  /** 这批图没识别成：原因与那几张原图（原图留在屏幕上）。原来开着的谱不动 */
+  readonly failed = signal<{ text: string; files: RecogInput[] } | null>(null);
+  /** 上一次没成的原因；成了、取消了为 null */
+  error: string | null = null;
+  /** 界面上「这次的原图」：没识别成的那批，或结果对应的那批 */
+  get inputs(): RecogInput[] { return this.failed.value?.files ?? this.lastInputs; }
   /**
    * 识别代号：每开始一次识别、每次 `clear()`（打开了别的文档）加一。识别 await 回来代号变了就是过时的——
    * 不落地、不报状态（晚完成的旧识别不能盖掉用户新打开的文档，两次识别只留后一次）。
@@ -47,43 +53,11 @@ export class OmrRun {
     this.omr.recDoc?.cancel();
   }
 
-  /** 结果不对，改判为简谱 / 五线谱：记住并用上次的图重新识别。 */
-  setKind(kind: "auto" | "jianpu" | "staff"): void {
-    if (kind === this.omr.kind) return;
-    this.omr.kind = kind;
-    this.omr.host.saveSettings();
-    if (this.lastInputs.length) void this.rerecognize();
-  }
-
-  /** 用上次的输入按新的识别类型重识别（手改过先问）。 */
-  private async rerecognize(): Promise<void> {
-    if (this.editedSinceRecognition() && !(await confirmDiscardEdits())) return;
-    await this.recognizeFiles(this.lastInputs);
-  }
-
   /** 识别完之后谱面上改过没有（简谱、五线谱两路各记各的「刚识别出来」那份）。 */
-  private editedSinceRecognition(): boolean {
+  editedSinceRecognition(): boolean {
     const t = this.omr.host.getText();
     // 五线谱：只是换了格式看（没改过）不算
     return (this.omr.emitted !== null && t !== this.omr.emitted) || (this.omr.staff.staffEmitted !== null && t !== this.omr.staff.staffEmitted && !this.omr.host.formats.source?.pristineOf?.(this.omr.staff.staffEmitted));
-  }
-
-  // ---------------- 原图页面板（`omrpages.ts`） ----------------
-  /** 这次识别有没有原图（识别失败也算：起始页据此给「调整原图后重试」）。 */
-  get hasInputs(): boolean {
-    return this.lastInputs.length > 0;
-  }
-
-  /** 打开原图页面板；按新列表重识别后回调 `after(成功没有)`。 */
-  async showPages(after?: (ok: boolean) => void): Promise<void> {
-    const { showPagesDialog } = await import("./omrpages");
-    showPagesDialog(this.lastInputs, (files) => void this.rerunWith(files).then((ok) => after?.(ok)));
-  }
-
-  /** 按改过的原图列表重识别（手改过先问）。 */
-  async rerunWith(files: RecogInput[]): Promise<boolean> {
-    if (this.editedSinceRecognition() && !(await confirmDiscardEdits())) return false;
-    return this.recognizeFiles(files);
   }
 
   progress(text: string): void {
@@ -95,12 +69,18 @@ export class OmrRun {
    * 识别一份或几份输入（拖进来、选进来的图片 / PDF；几份时按文件名排好、合成一首）。分流：
    * 文字层完整的五线谱 PDF → 矢量路；有五线谱表的位图（`kind` 为自动时按 `detect.ts` 判）→ 位图五线谱路；其余 → 简谱路。
    * 简谱一次识别一张（几张时只认第一张，状态栏说明）。
+   * `stay`：没识别成（取消的不算）就停在这批原图上（`failed`），不退回原来的谱。
    */
-  async recognizeFiles(files: readonly RecogInput[]): Promise<boolean> {
+  async recognizeFiles(files: readonly RecogInput[], { stay = false } = {}): Promise<boolean> {
     const g = ++this.gen;
     const prev = this.lastInputs;
+    this.error = null;
+    this.failed.value = null;
     const ok = await this.recognizeFilesInner(files, g);
-    if (!ok && g === this.gen) this.endPending(false);
+    if (!ok && g === this.gen) {
+      if (stay && this.error !== null) this.failed.value = { text: this.error, files: [...files] };
+      this.endPending(false);
+    }
     // 改过原图列表重识别没成：谱面还是上一次的结果，原图列表也退回去（存项目、重开补对照要的是那一份）。
     // 没有会话（起始页第一次识别失败）就留着新的，好给「调整原图后重试」
     if (!ok && g === this.gen && this.omr.sessionKind !== null) this.lastInputs = prev;
@@ -139,7 +119,11 @@ export class OmrRun {
         } else this.progress(t("omr.running") + t("omr.escCancel"));
       });
     } catch (e) {
-      if (g === this.gen) this.omr.host.setStatus(this.cancelRequested || isCancelled(e) ? t("omr.cancelled") : t("omr.failed", { error: e instanceof Error ? e.message : String(e) }));
+      if (g === this.gen) {
+        if (isCancelled(e)) this.cancelRequested = true;
+        if (this.cancelRequested) this.omr.host.setStatus(t("omr.cancelled"));
+        else this.fail(e);
+      }
       return false;
     } finally {
       if (g === this.gen) {
@@ -152,9 +136,21 @@ export class OmrRun {
       if (r.kind === "jianpu") return await this.landJianpu(r.score, (await doc.binary(0)).bin, t0);
       return await this.landStaff(doc, r, files, t0, g);
     } catch (e) {
-      if (g === this.gen) this.omr.host.setStatus(t("omr.failed", { error: e instanceof Error ? e.message : String(e) }));
+      if (g === this.gen) this.fail(e);
       return false;
     }
+  }
+
+  private fail(e: unknown): void {
+    this.error = e instanceof Error ? e.message : String(e);
+    this.omr.host.setStatus(t("omr.failed", { error: this.error }));
+  }
+
+  /** 不要没识别成的那批图了，回到原来的谱 */
+  dropFailed(): void {
+    if (!this.failed.peek()) return;
+    this.failed.value = null;
+    void this.omr.sideView.refresh();
   }
 
   /** Rust 五线谱结果 → 核对数据（各页底图从 Rust 取，会话操作转给这份文档）。 */
@@ -177,14 +173,13 @@ export class OmrRun {
     this.omr.host.adoptStaffXml(r.xml);
     this.omr.staff.staffEmitted = this.omr.host.getText();
     // 用默认编辑格式（ABC）看源码；MusicXML 原文留在格式下拉里（识别 id 按拍点、音高带过去）
-    const formatNote = this.omr.host.openInEditFormat();
+    this.omr.host.openInEditFormat();
     this.omr.host.setKind("staff");
     // 谱表正上方认出了简谱行（简线混排谱）进混排档，否则五线谱档
     await this.omr.sideView.enterAfterRecognize(res.pages.some((p) => ((p.result as { jianpuStrips?: readonly unknown[] }).jianpuStrips?.length ?? 0) > 0) ? "mixed" : "staff");
     const s = res.stats;
     this.omr.host.setStatus(
-      t("omr.staffDone", { sec: ((performance.now() - t0) / 1000).toFixed(1), pages: s.pages, parts: s.parts ?? 1, notes: s.notes }) +
-        (s.bars ? t("omr.fullBars", { pct: Math.round((s.full / s.bars) * 100) }) : "") + t("omr.editOnScore") + (formatNote ? `　${formatNote}` : ""),
+      t("omr.staffDone", { sec: ((performance.now() - t0) / 1000).toFixed(1), pages: s.pages, parts: s.parts ?? 1, notes: s.notes }),
     );
     return true;
   }
@@ -194,8 +189,7 @@ export class OmrRun {
     this.omr.emit(score, bin);
     this.omr.host.setKind("jianpu");
     await this.omr.sideView.enterAfterRecognize("original"); // 简谱进简谱档，对照方式按用户上次的选择
-    const n = this.omr.hits.beatMarks.length;
-    this.omr.host.setStatus(t("omr.done", { sec: ((performance.now() - t0) / 1000).toFixed(1) }) + (n ? t("omr.beatIssues", { n }) : ""));
+    this.omr.host.setStatus(t("omr.done", { sec: ((performance.now() - t0) / 1000).toFixed(1) }));
     return true;
   }
 
@@ -203,21 +197,23 @@ export class OmrRun {
   /** 识别一开始就能给界面了（离开开始页、撤掉整块遮罩）：打开文件那一层接上 */
   onEarlyView: (() => void) | null = null;
   /** 识别途中：并排面板先放原图（不带框），谱面区每页一张「识别中」占位，识别完换成结果 */
-  private readonly _pending = signal<{ g: number; on: boolean; pages: SVGTextElement[] } | null>(null);
-  get pending(): { g: number; on: boolean; pages: SVGTextElement[] } | null { return this._pending.value; }
-  set pending(v: { g: number; on: boolean; pages: SVGTextElement[] } | null) { this._pending.value = v; }
+  private readonly _pending = signal<{ g: number; pages: SVGTextElement[] } | null>(null);
+  get pending(): { g: number; pages: SVGTextElement[] } | null { return this._pending.value; }
+  set pending(v: { g: number; pages: SVGTextElement[] } | null) { this._pending.value = v; }
 
   /** 开始识别（`recognizeFilesInner` 一进来就调，不等判路）：旧图当场清掉，能看的先给——原图（并排，按用户的核对方式）与逐页的识别进度占位。
    *  同一次识别只铺一次（各路里再调是空操作） */
   private async showPending(files: readonly RecogInput[], g: number): Promise<void> {
     if (this.pending?.g === g) return;
-    this.pending = { g, on: this.omr.sideView.on, pages: [] };
+    this.pending = { g, pages: [] };
     this.onEarlyView?.();
     // 上一份文档留下的状态栏说明、试听、可疑项计数当场撤掉（各路判完再换成自己的进度）
     this.omr.host.stopPlayback();
     this.omr.host.setStatus(t("omr.running"));
-    this.omr.doubts.setCount(0);
     this.omr.ai.llmReset(); // 上一份的 AI 建议作废
+    // 正叠在上一份的原图上：先退出来，识别途中一律并排摆新的原图
+    if (this.omr.host.mode === "recognize") await this.omr.sideView.refresh();
+    if (this.pending?.g !== g || g !== this.gen) return;
     // 旧谱面、旧原图当场清掉（占位与原图等量完页数再铺）
     this.omr.host.clearPages();
     this.omr.sideView.sideEl?.replaceChildren();
@@ -226,7 +222,6 @@ export class OmrRun {
     const code = document.getElementById("code-pane");
     code?.classList.add("omr-pending");
     code?.setAttribute("data-pending", t("omr.codePending"));
-    this.omr.sideView.on = true;
     this.omr.sideView.syncSide(null);
     // 占位的页数与比例按原图（PDF 各页先量大小，图片读自然大小），不等识别
     const sizes = [...((await this.omr.sideView.originals.of(files).doc.catch(() => null))?.sizes ?? [])];
@@ -262,18 +257,14 @@ export class OmrRun {
     });
   }
 
-  /** 识别结束：成功的接着进结果（`enterAfterRecognize` 会重摆并排）；没成的（`recognizeFiles` 收尾）把并排开关还原、谱面按原文重排 */
+  /** 识别结束：成功的接着进结果（`enterAfterRecognize` 会重摆并排）；没成的（`recognizeFiles` 收尾）谱面按原文重排，原来在叠加对照的回到叠加 */
   private endPending(ok: boolean): void {
     const pend = this.pending;
     if (!pend) return;
     this.pending = null;
     document.getElementById("code-pane")?.classList.remove("omr-pending");
     if (ok) return;
-    this.omr.sideView.on = pend.on;
-    this.omr.sideView.syncSide(null);
-    void this.omr.host.reload(this.omr.host.getText());
-    const score = this.omr.shown?.score ?? this.omr.score;
-    if (score) this.omr.doubts.setCount(doubtItems(score, this.omr.shown?.lyricFixes ?? []).length);
+    void this.omr.host.reload(this.omr.host.getText()).then(() => this.omr.sideView.refresh());
   }
 
   // ---------------- 识别 ----------------

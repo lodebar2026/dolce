@@ -39,9 +39,9 @@ export class PointerInput {
     if (ev.altKey && entry?.kind === "note" && this.ctl.host.surfaceKind() === "staff" && this.pickChordNote(entry, ev.clientY)) return true;
     // Alt+点原图上没有东西的地方（识别核对）：在那儿补一个漏识的音 / 小节线（PhotoScore 的 Alt+点复制选中的那一样）
     if (ev.altKey && !entry) {
-      // 五线谱有 Rust 会话：回原图开窗找头补音（会话 `insert`）
-      if (this.ctl.host.staffInsertAt?.(ev)) return true;
       const sp = this.ctl.host.sourcePoint?.(ev);
+      // 五线谱有 Rust 会话：回原图开窗找头补音（会话 `insert`）；已有的改动放不回重建的谱上时照普通插音走，什么都不丢
+      if (this.ctl.host.staffInsertAt?.(ev, () => { if (sp) this.insertAtSource(sp); })) return true;
       if (sp) return this.insertAtSource(sp);
     }
     // 点在换行符号上：选中它

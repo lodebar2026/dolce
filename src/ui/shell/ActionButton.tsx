@@ -20,7 +20,8 @@ export function actionText(app: App, id: string, key?: string): { face: string; 
   const a = ACTIONS.get(id)!, r = app.visual.runner;
   const row = key === undefined ? undefined : ROWS[id];
   if (row) return { face: row.label(key!), name: row.title(key!), keyText: keyTextFor(a, r.keySet, key!) };
-  const staff = app.surfaceKind() === "staff" ? STAFF_SHORT[id] : undefined;
+  const surface = app.surfaceKind();
+  const staff = surface === "staff" || (surface === "recognize" && app.scoreKind.value !== "jianpu") ? STAFF_SHORT[id] : undefined;
   return { face: staff ?? SHORT[id] ?? (FACE[id] ? t(FACE[id]) : a.label), name: a.label, keyText: keyTextOf(a, r.keySet) };
 }
 

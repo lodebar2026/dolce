@@ -1,6 +1,7 @@
 // App controller: CodeMirror editor <-> live relayout/render <-> paging <-> file I/O.
 // Mirrors EditorController in CodeEditor.kt (doBind/tryLoad/updateLayout/paint/load/doSave).
 
+import type { BeatIssue } from "../model/beatcheck";
 import { batch, computed, signal } from "@preact/signals-core";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { Compartment, EditorState, MapMode, Prec } from "@codemirror/state";
@@ -477,7 +478,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     if (this.mode === "recognize") {
       if (this.adapter.caps.layout === "jpwabc") this._refreshJpwDoc(text);
       const doc = this.adapter.caps.layout === "jpwabc" ? this._jpwDoc : this.currentScoreDoc();
-      if (doc && this.adapter.caps.textEditor) this.syncView.buildIndex(doc);
+      if (doc && this.visualSource()) this.syncView.buildIndex(doc); // `.musicxml` 没有代码区也要建：在谱面上照样能改
       this.omr.renderPages();
       return true;
     }
@@ -782,8 +783,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   }
 
   /** Alt+点原图补音交给识别会话（`OmrController.staffInsertAt`） */
-  staffInsertAt(ev: MouseEvent): boolean {
-    return this.omr.staff.staffInsertAt(ev);
+  staffInsertAt(ev: MouseEvent, fallback: () => void): boolean {
+    return this.omr.staff.staffInsertAt(ev, fallback);
   }
 
   /** Alt+点原图补漏识：点的位置落在哪两个音之间（`OmrController.sourcePoint`） */
@@ -791,9 +792,20 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     return this.omr.hits.sourcePoint(ev);
   }
 
-  /** F8 导航：识别核对的可疑项（`OmrController.doubtStops`） */
-  doubtStops(): { at: number; go(): void }[] {
-    return this.omr.doubts.doubtStops();
+  /** 对照原图时的待检查清单（`OmrReview`） */
+  review(): { step(dir: 1 | -1): void; confirm(): void; flipStyle(): void } | null {
+    const { review, sideView } = this.omr;
+    if (!review.active) return null;
+    return { step: (d) => review.step(d), confirm: () => review.confirm(), flipStyle: () => sideView.flipStyle() };
+  }
+
+  beatConfirmed(i: BeatIssue): boolean {
+    return this.omr.review.beatConfirmed(i);
+  }
+
+  reviewChanged(): void {
+    this.files.syncDirty();
+    this.files._scheduleDraft();
   }
 
   // ---- OmrHost：核对视图里的可视化编辑 ----
@@ -813,7 +825,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   }
 
   recognizeRendered(): void {
-    if (this.mode === "recognize" && this.visualSource() && this.syncView.doc) this.syncView.bindEls();
+    // 五线谱的核对视图是异步画的：画的途中原文又改过，索引已经落后，等跟上来的那次重画再绑
+    if (this.mode === "recognize" && this.visualSource() && this.syncView.doc && this.syncView.fresh()) this.syncView.bindEls();
   }
 
   // 「这个元素画在哪」：SyncView 按当前谱面（简谱 / 五线谱 / 识别核对）取
@@ -1042,7 +1055,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
 
   /** 代码区现在看得见（左栏开着「源码」，且这种格式有代码区）。双击改字据此决定去代码区还是就地输入 */
   codeVisible(): boolean {
-    return this.task.panel.value === "code" && this.task.board.value === "edit" && this.hasCodePane();
+    return this.task.panel.value === "code" && this.task.board.value === "edit" && this.hasCodePane() && this.omr.run.failed.value === null;
   }
 
   /** OmrHost：现在有没有代码区（`.musicxml` 没有）。 */

@@ -127,6 +127,34 @@ export function staffPageViews(o: Originals, res: StaffReviewResult, place: read
   });
 }
 
+function tileImages(v: NonNullable<PageView>): SVGImageElement[] {
+  return v.tiles.map((tl) => {
+    const img = document.createElementNS("http://www.w3.org/2000/svg", "image");
+    for (const [k, n] of [["x", tl.x], ["y", tl.y], ["width", tl.w], ["height", tl.h]] as const) img.setAttribute(k, String(n));
+    img.setAttribute("href", tl.url);
+    img.setAttribute("preserveAspectRatio", "none");
+    img.style.setProperty("image-orientation", "none"); // 识别时 JPEG 原样包进 PDF、不认 EXIF 方向，底图也不转
+    return img;
+  });
+}
+
+/** 原图上一小块的放大图：框住 `box`，四周多留几个框高，看得到它在谱里的上下文 */
+export function cropPage(bin: Binary, view: PageView, box: { x: number; y: number; w: number; h: number }): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "omr-crop");
+  const u = Math.min(box.w, box.h);
+  const h = box.h + u * 5;
+  const w = Math.max(box.w + u * 4, h * 2);
+  svg.setAttribute("viewBox", `${box.x + box.w / 2 - w / 2} ${box.y + box.h / 2 - h / 2} ${w} ${h}`);
+  svg.append(...(view ? tileImages(view) : [baseImage(bin)]));
+  const r = document.createElementNS(NS, "rect");
+  const pad = u * 0.25;
+  for (const [k, n] of [["x", box.x - pad], ["y", box.y - pad], ["width", box.w + pad * 2], ["height", box.h + pad * 2], ["rx", pad]] as const) r.setAttribute(k, String(n));
+  svg.appendChild(r);
+  return svg;
+}
+
 /** 并排面板的一页：原图 + 每个音一个框（`data-id` = 排版稿里的元素 id）。 */
 export function sidePage(bin: Binary, boxes: { id: ElementId; x: number; y: number; w: number; h: number }[], view?: Promise<PageView>): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -142,14 +170,7 @@ export function sidePage(bin: Binary, boxes: { id: ElementId; x: number; y: numb
     void view.then((v) => {
       if (!v) return void paper.replaceWith(baseImage(bin));
       svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
-      paper.after(...v.tiles.map((tl) => {
-        const img = document.createElementNS(NS, "image");
-        for (const [k, n] of [["x", tl.x], ["y", tl.y], ["width", tl.w], ["height", tl.h]] as const) img.setAttribute(k, String(n));
-        img.setAttribute("href", tl.url);
-        img.setAttribute("preserveAspectRatio", "none");
-        img.style.setProperty("image-orientation", "none"); // 识别时 JPEG 原样包进 PDF、不认 EXIF 方向，底图也不转
-        return img;
-      }));
+      paper.after(...tileImages(v));
     });
   } else {
     svg.appendChild(baseImage(bin));

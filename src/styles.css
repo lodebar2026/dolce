@@ -65,6 +65,12 @@ button:focus-visible, select:focus-visible {
 /* 并排原图：排版稿左边铺整页原图（omrctl.ts::syncSide），谱面让出这一块 */
 .omr-side { position: absolute; left: 0; bottom: 0; width: var(--side-w, 50%); cursor: grab; touch-action: pan-x pan-y; overflow: auto; z-index: 15; background: var(--canvas); border-right: 1px solid var(--border); padding: 8px; box-sizing: border-box; }
 .omr-side[hidden] { display: none; }
+/* 上下并排：原图在上，回到正常的排列里 */
+.side-stack > .omr-side { position: relative; order: 1; flex: 0 0 var(--side-h, 45%); width: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+.side-stack > #split-side { position: relative; order: 2; flex: 0 0 6px; left: 0; width: auto; margin: 0 0 -6px; cursor: row-resize; }
+.side-stack > #split-side::after { inset: 0 0 auto; width: auto; height: 1px; }
+.side-stack > #split-side:is(:hover, .active)::after { width: auto; height: 3px; }
+.side-stack > :is(#score-pane, #recognize-failed) { order: 3; }
 .omr-side.dragging { cursor: grabbing; user-select: none; }
 .omr-side.dragging .omr-side-hit { cursor: grabbing; }
 .omr-side-page { width: calc(100% * var(--side-zoom, 1)); height: auto; display: block; margin-bottom: 8px; background: var(--paper); }
@@ -79,6 +85,9 @@ button:focus-visible, select:focus-visible {
 .omr-side-hit:hover { fill: rgb(var(--ink-select) / 0.08); }
 .omr-side-hit.on { fill: rgb(var(--ink-select) / 0.12); stroke: rgb(var(--ink-select)); stroke-width: 3; }
 #score-pane.with-omr-side { margin-left: var(--side-w, 50%); }
+.side-stack > #score-pane.with-omr-side { margin-left: 0; }
+/* 待检查清单上正看着的那一处 */
+.omr-review .on { fill: none; stroke-width: 4; stroke-dasharray: none; }
 .omr-overlay .omr-slur { stroke: rgb(var(--ink-slur)); }
 .omr-overlay .omr-tie { stroke: rgb(var(--ink-tie)); }
 
@@ -390,16 +399,7 @@ button:focus-visible, select:focus-visible {
 .help-sec-title, .help-shortcuts td:last-child { color: var(--text); }
 .help-shortcuts td { border-top-color: var(--border); }
 
-/* 识别的原图页面板（omrpages.ts） */
-.omr-pages-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; margin-bottom: 8px; }
-.omr-pages-list.busy { opacity: 0.6; pointer-events: none; }
-.omr-pages-row.dragging { opacity: 0.4; }
-.omr-pages-row.drop-before { box-shadow: 0 -2px 0 rgb(var(--ink-select)); }
-.omr-pages-row.drop-after { box-shadow: 0 2px 0 rgb(var(--ink-select)); }
-.omr-pages-row { cursor: grab; display: flex; align-items: center; gap: 6px; }
-.omr-pages-idx { width: 1.5em; text-align: right; opacity: 0.7; }
-.omr-pages-thumb { width: 48px; height: 48px; object-fit: contain; background: var(--surface-hover); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
-.omr-pages-name { flex: 1; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 原图裁剪框（omrpages.ts） */
 .omr-crop-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--overlay); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
 .omr-crop-wrap { position: relative; max-width: 100%; max-height: calc(100% - 56px); cursor: crosshair; touch-action: none; }
 .omr-crop-wrap img { display: block; max-width: 100%; max-height: calc(100vh - 88px); user-select: none; }

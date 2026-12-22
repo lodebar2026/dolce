@@ -11,6 +11,7 @@ import { Header } from "./Header";
 import { Inspector, inspectorOpen } from "./Inspector";
 import { CodeHeading, Rail, SidePanelHost } from "./Rail";
 import { Progress, StartScreen } from "./StartScreen";
+import { RecognizeFailed } from "./RecognizeFailed";
 import { StatusBar } from "./StatusBar";
 import { Toolbar } from "./Toolbar";
 import { ViewBar } from "./ViewBar";
@@ -27,11 +28,12 @@ export function mountShell(app: App, flow: OpenFlow): void {
   put("app-header", <Header app={app} flow={flow} />);
   put("toolbar", <Toolbar app={app} />);
   put("rail", <Rail app={app} />);
-  put("side-panel", <SidePanelHost app={app} />);
+  put("side-panel", <SidePanelHost app={app} flow={flow} />);
   put("code-heading", <CodeHeading app={app} />);
   put("view-bar", <ViewBar app={app} />);
   put("inspector", <Inspector app={app} />);
   put("export-page", <ExportPage app={app} />);
+  put("recognize-failed", <RecognizeFailed app={app} flow={flow} />);
   put("start-screen", <StartScreen app={app} flow={flow} />);
   put("recognition-progress", <Progress app={app} />);
   put("statusbar", <StatusBar app={app} />);
@@ -47,15 +49,20 @@ export function mountShell(app: App, flow: OpenFlow): void {
     byId("toolbar").hidden = start || board !== "edit";
     byId("statusbar").hidden = start || board === "export";
     byId("rail").hidden = board !== "edit";
-    byId("side-panel").hidden = board !== "edit" || task.panel.value === "none" || task.panel.value === "code";
+    // 识别途中、没识别成时谱面还没有：左栏只给「原图页」
+    const bare = app.omr.run.pending !== null || app.omr.run.failed.value !== null;
+    byId("side-panel").hidden = board !== "edit" || task.panel.value === "none" || task.panel.value === "code" || (bare && task.panel.value !== "pages");
     byId("side-panel").dataset.panel = task.panel.value;
     byId("inspector").hidden = !inspectorOpen(app);
     byId("export-page").hidden = board !== "export";
   });
   // 识别途中只看原图与进度：工具照旧占着位置但不给用，出结果时画面不跳
   effect(() => {
-    const on = app.omr.run.pending !== null;
+    const failed = app.omr.run.failed.value !== null;
+    const on = app.omr.run.pending !== null || failed;
     root.classList.toggle("is-recognizing", on);
+    byId("recognize-failed").hidden = !failed;
+    byId("score-pane").inert = failed; // 被失败说明盖着，别让键盘改到后面那份谱
     for (const id of ["toolbar", "rail", "view-bar"]) byId(id).inert = on;
   });
   effect(() => { byId("recognition-progress").hidden = !task.covering.value; });

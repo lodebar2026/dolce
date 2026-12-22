@@ -34,8 +34,7 @@ export function StartScreen({ app, flow }: { app: App; flow: OpenFlow }) {
       {task.visited.value && <Button id="btn-resume" kind="quiet" icon={ArrowLeft} onClick={() => task.enterWork()}>{t("start.resume")}</Button>}
       {msg && (
         <div id="start-feedback" role="alert">
-          <span>{msg.text}</span>
-          {msg.retry && <Button size="small" class="start-feedback-retry" onClick={() => flow.retryAdjusted()}>{t("start.retryAdjust")}</Button>}
+          <span>{msg}</span>
         </div>
       )}
       <div class="sh-start-main">

@@ -9,7 +9,7 @@ import { type Box, sameRow, setBeatIssues } from "./overlay";
 import { type CaretGeom, type PageBox, union } from "./caretgeom";
 import type { VisualHost } from "./controller";
 
-export type BeatNavHost = Pick<VisualHost, "view" | "sync" | "noteEl" | "chordEls">;
+export type BeatNavHost = Pick<VisualHost, "view" | "sync" | "noteEl" | "chordEls" | "beatConfirmed">;
 type Span = { from: number; to: number };
 /** 表里的一处：拍数不对的小节，或空小节 */
 export type BeatMark = { at: number; issue: BeatIssue } | { at: number; empty: Span };
@@ -42,7 +42,9 @@ export class BeatNav {
       this.pickups = new Set(strict.filter((i) => i.measureIndex === 0 && i.got < i.want).map((i) => `${i.songIndex}:${i.partIndex}`));
     }
     const pickups = this.pickups;
-    this.issues = on && doc ? checkMeasureDurations(doc, { pickup: (s, p) => pickups?.has(`${s}:${p}`) ?? true }) : [];
+    this.issues = on && doc
+      ? checkMeasureDurations(doc, { pickup: (s, p) => pickups?.has(`${s}:${p}`) ?? true }).filter((i) => !this.host.beatConfirmed?.(i))
+      : [];
     this.empties = on && doc ? this.findEmptyBars() : [];
     this.cursor = -1;
     return [

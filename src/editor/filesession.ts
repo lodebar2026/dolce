@@ -26,7 +26,7 @@ export interface FileHost {
   filePath: string | null;
   readonly docFormat: DocFormatId;
   readonly adapter: FormatAdapter;
-  readonly omr: { snapshot(): ProjectSnapshot | null };
+  readonly omr: { snapshot(): ProjectSnapshot | null; readonly review: { readonly confirmed: { peek(): ReadonlySet<string> } } };
   getText(): string;
   setStatus(s: string): void;
   importBytes(bytes: Uint8Array, name: string): void;
@@ -226,6 +226,11 @@ export class FileSession {
   // ---------------- 自动保存与崩溃恢复（`autosave.ts`） ----------------
   /** 与盘上（或刚打开时）一致的那份原文；null = 还没有这样一份（刚识别完、恢复的草稿） */
   private _cleanText: string | null = null;
+  /** 那时确认过的待检查项（识别项目连它一起存） */
+  private _cleanReview = "";
+  private reviewStamp(): string {
+    return [...this.host.omr.review.confirmed.peek()].join("\n");
+  }
   /** 有没有没存的内容（标题旁的圆点）；`isDirty()` 随时现算，这个给界面用 */
   readonly dirty = signal(false);
   syncDirty(): void {
@@ -234,13 +239,14 @@ export class FileSession {
   /** 这份原文算是存过的（启动时的示例、新建的空谱） */
   adoptClean(text: string): void {
     this._cleanText = text;
+    this._cleanReview = this.reviewStamp();
     this.syncDirty();
   }
   private _draftTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** 有没存的内容：与盘上（或刚打开时）那份不一样，或根本没有那样一份（刚识别完、恢复的草稿）。 */
   isDirty(): boolean {
-    return this.host.getText() !== this._cleanText;
+    return this.host.getText() !== this._cleanText || this.reviewStamp() !== this._cleanReview;
   }
 
   /** 要用别的内容换掉当前文档（打开、拖入、示例、识别）或关窗之前：有没存的内容就先问。返回 false = 用户不换了。 */
@@ -278,7 +284,7 @@ export class FileSession {
 
   private async writeDraft(): Promise<void> {
     const text = this.host.getText();
-    if (text === this._cleanText) return clearDraft();
+    if (!this.isDirty()) return clearDraft();
     const snap = this.host.omr.snapshot();
     await saveDraft({
       time: Date.now(), filePath: this.host.filePath, docFormat: this.host.docFormat, text,

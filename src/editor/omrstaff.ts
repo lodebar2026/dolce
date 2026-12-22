@@ -7,12 +7,12 @@ import type { Chord, ElementId, ScoreDoc } from "../model/doc";
 import type { SyncEntry } from "./sync";
 import type { DocFormatId } from "./formats";
 import { confirmDiscardEdits } from "./formatswitch";
-import { doubtBox, doubtTitle } from "../omr/overlay";
-import { t } from "../i18n";
+import { loadScoreDoc } from "../model/fromxml";
+import { getLang, t } from "../i18n";
 import type { StaffReviewResult } from "../omr/review";
 import { COVERED, markEntryKey, stampXmlIds, StaffLinks, surfaceIds, textView, type StaffView } from "./omrlinks";
 import { type RustReviewResult, type RustSessionOp } from "../omrrust/adapter";
-import { chordSig, pageNoteMarks, semanticSig, staffBaseFrom, staffDiff, type StaffBase } from "./staffdiff";
+import { chordSig, pageNoteMarks, semanticSig, staffBaseFrom, staffDiff, type StaffBase, type StaffDiff } from "./staffdiff";
 import type { OmrController } from "./omrctl";
 import { baseTitle } from "./omrrun";
 
@@ -161,45 +161,40 @@ export class OmrStaff {
     return this.staffBase;
   }
 
+  private diffCache: { key: unknown[]; diff: StaffDiff } | null = null;
+
+  /** 现在的谱与识别落地时比：哪些音改过、删了，识别 id 各对哪个音。叠加视图、待检查清单共用；原文没变就用上次算的 */
+  diffNow(): StaffDiff | null {
+    const res = this.staffResult;
+    if (!res) return null;
+    const doc = this.omr.host.currentScoreDoc();
+    const format = this.omr.host.docFormat;
+    const key = [res, res.score, doc, this.staffLinks, this.staffEmitted, format, getLang()];
+    if (!this.diffCache || this.diffCache.key.some((x, i) => x !== key[i])) {
+      const diff = staffDiff(res, this.staffViewOf(doc), this.staffBaseOf(loadScoreDoc), format === "musicxml", t("omr.restLabel"));
+      this.diffCache = { key, diff };
+      this.staffIdOf = diff.staffIdOf;
+      this.staffNoteOfOmr = diff.staffNoteOfOmr;
+      this.staffMarkOf = diff.staffMarkOf;
+    }
+    return this.diffCache.diff;
+  }
+
   /** 逐页画：页面位图 + 每个识别出的音一个框，框上标它现在的音名（改过标青、删掉划掉、新插的插值画虚框）；小节线一条竖线。 */
   async renderStaffPages(): Promise<void> {
     const res = this.staffResult;
     if (!res) return;
     const { renderStaffRecognitionPage } = await import("../omr/staffoverlay");
-    const { loadScoreDoc } = await import("../model/fromxml");
-    const sv = this.staffViewOf(this.omr.host.currentScoreDoc());
     const restLabel = t("omr.restLabel");
-    const diff = staffDiff(res, sv, this.staffBaseOf(loadScoreDoc), this.omr.host.docFormat === "musicxml", restLabel);
-    this.staffIdOf = diff.staffIdOf;
-    this.staffNoteOfOmr = diff.staffNoteOfOmr;
-    this.staffMarkOf = diff.staffMarkOf;
-    const { now, insertedByPage, barsByPage, othersByPage } = diff;
+    const { now, insertedByPage, barsByPage, othersByPage } = this.diffNow()!;
     const pages = res.pages;
     const view = this.omr.view;
-    const doubts = this.omr.doubts.staffDoubts();
-    this.omr.doubts.setCount(doubts.length);
     this.omr.host.renderPagesWith(pages.length, (i) => {
       const bin = pages[i]!.result.raster!.bin;
       const marks = pageNoteMarks(res, now, i, restLabel);
       const svg = renderStaffRecognitionPage(bin, [...marks, ...(insertedByPage.get(i) ?? [])], view, barsByPage.get(i) ?? [], othersByPage.get(i) ?? []);
       svg.dataset.page = String(i);
-      // 可疑黄框（Rust 识别的可疑清单；画在命中层下面，不挡点击）
-      const k = pages[i]!.scale ?? 1;
-      const mine = doubts.map((d, n) => ({ d, n })).filter((x) => x.d.at.page === i + 1);
-      if (mine.length) {
-        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        g.setAttribute("class", "omr-doubt");
-        for (const { d, n } of mine) {
-          const b = { x: d.rect.x * k, y: d.rect.y * k, w: d.rect.w * k, h: d.rect.h * k };
-          const r = doubtBox(b, Math.max(3, Math.min(b.w, b.h) * 0.15), doubtTitle([d.code]) + (d.note ? `（${d.note}）` : ""));
-          r.dataset.doubt = String(n);
-          g.appendChild(r);
-        }
-        const hits = svg.querySelector(".omr-hits");
-        if (hits) svg.insertBefore(g, hits);
-        else svg.appendChild(g);
-      }
-      this.omr.ai.drawLlmBoxes(svg, i, k);
+      this.omr.review.markPage(svg, false);
       return svg;
     }, {
       aspectRatio: (i) => `${pages[i]!.result.raster!.bin.w} / ${pages[i]!.result.raster!.bin.h}`,
@@ -309,8 +304,9 @@ export class OmrStaff {
     return ok;
   }
 
-  /** Alt+点原图（五线谱、有 Rust 会话）：在那儿开窗找头补一个音（找不到按位置补四分音符）。处理了回 true */
-  staffInsertAt(ev: MouseEvent): boolean {
+  /** Alt+点原图（五线谱、有 Rust 会话）：在那儿开窗找头补一个音（找不到按位置补四分音符）。处理了回 true。
+   *  补音要重建整份谱；已有放不回去的改动（手插的音、记号）时不重建，交给 `fallback` 直接在现在的谱里插 */
+  staffInsertAt(ev: MouseEvent, fallback: () => void): boolean {
     const res = this.staffResult as RustReviewResult | null;
     if (this.omr.host.mode !== "recognize" || !res?.apply) return false;
     const svg = ev.target instanceof Element ? ev.target.closest<SVGSVGElement>("svg.omr-recognize") : null;
@@ -319,18 +315,28 @@ export class OmrStaff {
     if (!svg || !m || page < 0) return false;
     const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse());
     const k = res.pages[page]?.scale ?? 1;
-    void this.staffSessionOp({ op: "insert", page, x: p.x / k, y: p.y / k }, () => t("omr.inserted"));
+    void (async () => {
+      if (((await this.captureStaffEdits())?.lost ?? 0) > 0) fallback();
+      else await this.staffSessionOp({ op: "insert", page, x: p.x / k, y: p.y / k }, () => t("omr.inserted"));
+    })();
     return true;
   }
 
-  /** Alt+右键有落选候选的音：列出候选，选了换上（会话 `choose`）。 */
-  private showAltsMenu(x: number, y: number, rid: string): boolean {
+  /** 这个音识别时落选的读法，选了换上（会话 `choose`）；没有为空 */
+  altsOf(rid: string): { label: string; run: () => void }[] {
     const res = this.staffResult as RustReviewResult | null;
-    const alts = res?.alts.get(rid);
-    if (!res?.apply || !alts?.length) return false;
+    const alts = res?.alts?.get(rid);
+    if (!res?.apply || !alts?.length) return [];
     const label = (a: (typeof alts)[number]): string =>
       a.kind === "drop" ? t("omr.alt.drop") : t("omr.alt.duration", { type: t(`omr.alt.type.${a.type}` as never), dots: "·".repeat(a.dots) });
-    this.popMenu(x, y, "omr-alts-menu", alts.map((a, i) => ({ label: label(a), run: () => void this.staffSessionOp({ op: "choose", rid, alt: i }, () => t("omr.altChosen")) })));
+    return alts.map((a, i) => ({ label: label(a), run: () => void this.staffSessionOp({ op: "choose", rid, alt: i }, () => t("omr.altChosen")) }));
+  }
+
+  /** Alt+右键有落选读法的音：弹菜单 */
+  private showAltsMenu(x: number, y: number, rid: string): boolean {
+    const alts = this.altsOf(rid);
+    if (!alts.length) return false;
+    this.popMenu(x, y, "omr-alts-menu", alts);
     return true;
   }
 
@@ -493,7 +499,6 @@ export class OmrStaff {
   /** 识别（或上次重建）落地之后的手改：按识别 id 记下改过的和弦（音高、休止、时值、连音、倚音、歌词）与删掉的；`lost` 是回放不了的处数（新插的音、记下的回放不出现在的谱）。 */
   private async captureStaffEdits(): Promise<StaffEdits | null> {
     if (this.staffEmitted === null || this.omr.host.getText() === this.staffEmitted || this.omr.host.formats.source?.pristineOf?.(this.staffEmitted)) return null;
-    const { loadScoreDoc } = await import("../model/fromxml");
     const base = this.staffBaseSig(loadScoreDoc);
     const doc = this.omr.host.currentScoreDoc();
     const sv = this.staffViewOf(doc);
@@ -534,7 +539,6 @@ export class OmrStaff {
   /** 把记下的手改按识别 id 放回重建出来的谱上；对不上的（那一行谱忽略掉了）算没回放上。 */
   private async replayStaffEdits(xml: string, edits: StaffEdits): Promise<{ xml: string; doc: ScoreDoc; replayed: number; missed: number }> {
     const { dropEmbeddedLayout } = await import("../model/xmlsurface");
-    const { loadScoreDoc } = await import("../model/fromxml");
     const { scoreDocToMusicXml } = await import("../model/toxml");
     const doc = loadScoreDoc(xml);
     const song = doc.songs[0];

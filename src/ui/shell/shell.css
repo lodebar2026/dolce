@@ -14,7 +14,7 @@
 .sh-dirty { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .sh-center { display: flex; align-items: center; gap: var(--sp-3); }
 /* 识别途中：工具占着位置但看不见，出结果时画面不跳 */
-#app.is-recognizing :is(#toolbar, #rail, #view-bar) > *, #app.is-recognizing :is(.sh-center, .sh-actions) > *, #app.is-recognizing #visual-mode { visibility: hidden; }
+#app.is-recognizing :is(#toolbar, #rail, #view-bar) > *, #app.is-recognizing :is(.sh-center, .sh-actions) > *, #app.is-recognizing :is(#visual-mode, #btn-digit-keys, #sel-info, .sh-status-group) { display: none; }
 .sh-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); flex: 1 1 0; }
 #btn-save { margin-left: var(--sp-2); }
 
@@ -38,6 +38,7 @@
 .sh-tool:hover:not(:disabled) { background: var(--surface-hover); }
 .sh-tool[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .sh-tool:disabled { color: var(--text-disabled); cursor: default; }
+.sh-review { gap: 2px; }
 .sh-compare { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; }
 
 /* 主区 */
@@ -68,6 +69,13 @@
 .pane-splitter-abs { position: absolute; bottom: 0; left: var(--side-w, 50%); width: 6px; margin: 0; }
 #body.resizing { cursor: col-resize; user-select: none; }
 #body.resizing :is(#code-pane, #score-pane, .omr-side) { pointer-events: none; }
+/* 没识别成：说明盖在谱面区上，原图照旧在旁边 */
+#recognize-failed { position: absolute; inset: 0 0 0 var(--side-w, 50%); z-index: 14; display: grid; place-items: center; overflow: auto; background: var(--bg); }
+#recognize-failed[hidden] { display: none; }
+.side-stack > #recognize-failed { inset: var(--side-h, 45%) 0 0; }
+.sh-failed { box-sizing: border-box; width: min(400px, 100%); padding: var(--sp-6) var(--sp-4); color: var(--text-secondary); line-height: 1.6; }
+.sh-failed h2 { margin: var(--sp-2) 0; color: var(--text); font-size: var(--fs-title); }
+.sh-failed > div { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
 #body.drag-active :is(#start-screen, #score-pane-shell, #export-page) { box-shadow: inset 0 0 0 2px var(--accent); }
 
 #view-bar { position: relative; }

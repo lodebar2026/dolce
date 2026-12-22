@@ -1,15 +1,15 @@
-// **识别的原图页面板**（工具栏「原图页」）：这次识别用了哪几份原图，按什么顺序合成一首。
+// 识别用的原图：按什么顺序、哪几张合成一首。左栏「原图页」改的就是这张表（`src/ui/panels/PagesPanel.tsx`）。
 //
-// 可以上下挪、删掉、再加几张，图片还能旋转 90°、裁掉边上不要的部分；改完点「按这些页重新识别」整首重跑。
-// 不做「只重跑一页」：整曲识别里各页串着前一页的拍号调号，
-// 一页单独重跑会和前后对不上；其余页原样输入、识别是确定的，重跑结果不变，只是要等。
-// PDF 只能挪和删（页面里的位图要经 pdf.js 取，不在这里改）。
+// 可以挪、删、再加几张，图片还能旋转 90°、裁掉边上不要的部分；改完整首重新识别。
+// 不做「只重跑一页」：整曲识别里各页串着前一页的拍号调号，一页单独重跑会和前后对不上；
+// 其余页原样输入、识别是确定的，重跑结果不变，只是要等。
+// PDF 只能挪和删（页面里的位图要另外取，不在这里改）。
 
-import { showFormDialog } from "./dialogs";
-import type { RecogInput } from "./omrctl";
+import { computed, signal } from "@preact/signals-core";
+import type { OmrRun, RecogInput } from "./omrrun";
 import { t } from "../i18n";
 
-const isPdf = (f: RecogInput): boolean => f.mime === "application/pdf" || /\.pdf$/i.test(f.name ?? "");
+export const isPdf = (f: RecogInput): boolean => f.mime === "application/pdf" || /\.pdf$/i.test(f.name ?? "");
 
 /** 图片字节 → 位图（读不了的抛错） */
 async function bitmapOf(f: RecogInput): Promise<ImageBitmap> {
@@ -104,7 +104,7 @@ function pickCrop(f: RecogInput): Promise<{ x: number; y: number; w: number; h: 
       start = null;
       ok.disabled = !rect || rect.w < 0.02 || rect.h < 0.02;
     });
-    // Esc 只关裁剪框：捕获阶段先截下，别让底下的原图页对话框也收到（它会当「取消」整个关掉）
+    // Esc 只关裁剪框：捕获阶段先截下，别的快捷键不跟着响应
     const onKey = (ev: KeyboardEvent): void => {
       if (ev.key !== "Escape") return;
       ev.stopImmediatePropagation();
@@ -123,186 +123,75 @@ function pickCrop(f: RecogInput): Promise<{ x: number; y: number; w: number; h: 
   });
 }
 
-/**
- * 原图页面板。`inputs` 是这次识别的原图（顺序即合成的顺序）；确定时把改过的列表交给 `apply`（由它决定要不要先问「丢弃改动」）。
- */
-export function showPagesDialog(
-  inputs: readonly RecogInput[], apply: (files: RecogInput[]) => void,
-  opts: { okLabel?: string; hint?: string; onCancel?: () => void } = {},
-): void {
-  let list = [...inputs];
-  /** 对话框关了：还在编码的旋转 / 裁剪回来不再重画（不再建缩略图的 ObjectURL） */
-  let closed = false;
-  /** 手上正在做的旋转 / 裁剪（「确定」等它做完再交列表） */
-  let pending: Promise<void> = Promise.resolve();
-  const busy = (): boolean => table.classList.contains("busy");
-  const body = document.createElement("div");
-  body.className = "settings-form omr-pages";
-  const table = document.createElement("div");
-  table.className = "omr-pages-list";
-  const urls: string[] = [];
-  const hint = document.createElement("div");
-  hint.style.cssText = "margin-top:8px;opacity:0.75;font-size:12px;line-height:1.6";
-  hint.textContent = opts.hint ?? t("pages.hint");
-  const render = (): void => {
-    for (const u of urls.splice(0)) URL.revokeObjectURL(u);
-    if (closed) return;
-    table.replaceChildren();
-    list.forEach((f, i) => {
-      const row = document.createElement("div");
-      row.className = "omr-pages-row";
-      // 拖动换顺序：拖起这一行、放到哪一行上就挪到那儿
-      row.draggable = true;
-      row.addEventListener("dragstart", (ev) => {
-        ev.dataTransfer?.setData("text/x-omr-page", String(i));
-        row.classList.add("dragging");
-      });
-      row.addEventListener("dragend", () => row.classList.remove("dragging"));
-      // 落在这一行的上半截 = 插到它前面，下半截 = 插到它后面（提示线画在对应那一边）
-      const below = (ev: DragEvent): boolean => {
-        const b = row.getBoundingClientRect();
-        return ev.clientY > b.top + b.height / 2;
-      };
-      row.addEventListener("dragover", (ev) => {
-        if (ev.dataTransfer?.types.includes("text/x-omr-page") && !busy()) {
-          ev.preventDefault();
-          row.classList.toggle("drop-before", !below(ev));
-          row.classList.toggle("drop-after", below(ev));
-        }
-      });
-      row.addEventListener("dragleave", () => row.classList.remove("drop-before", "drop-after"));
-      row.addEventListener("drop", (ev) => {
-        if (!ev.dataTransfer?.types.includes("text/x-omr-page")) return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        row.classList.remove("drop-before", "drop-after");
-        const from = Number(ev.dataTransfer.getData("text/x-omr-page"));
-        if (!Number.isInteger(from) || busy()) return;
-        let to = i + (below(ev) ? 1 : 0);
-        if (from < to) to--;
-        if (from === to) return;
-        const [moved] = list.splice(from, 1);
-        list.splice(to, 0, moved!);
-        render();
-      });
-      const idx = document.createElement("span");
-      idx.className = "omr-pages-idx";
-      idx.textContent = String(i + 1);
-      const thumb = document.createElement(isPdf(f) ? "span" : "img");
-      thumb.className = "omr-pages-thumb";
-      if (thumb instanceof HTMLImageElement) {
-        const u = URL.createObjectURL(new Blob([f.bytes as BlobPart], { type: f.mime ?? "image/png" }));
-        urls.push(u);
-        thumb.src = u;
-        thumb.alt = f.name ?? "";
-      } else thumb.textContent = "PDF";
-      const name = document.createElement("span");
-      name.className = "omr-pages-name";
-      name.textContent = f.name ?? t("pages.nth", { n: i + 1 });
-      const btn = (label: string, title: string, on: () => void | Promise<void>, disabled = false): HTMLButtonElement => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = label;
-        b.title = title;
-        b.disabled = disabled;
-        // 旋转、裁剪要编码一会儿：这期间整张表锁住，免得点到还没换掉的旧按钮（它捏着旧图）
-        b.addEventListener("click", () => {
-          if (busy() || closed) return;
-          table.classList.add("busy");
-          pending = Promise.resolve(on()).catch((e) => {
-            hint.textContent = t("pages.failed") + (e instanceof Error ? e.message : String(e));
-          }).finally(() => {
-            table.classList.remove("busy");
-            render();
-          });
-        });
-        return b;
-      };
-      const swap = (a: number, b: number): void => {
-        [list[a], list[b]] = [list[b]!, list[a]!];
-      };
-      row.append(
-        idx, thumb, name,
-        btn("↑", t("pages.up"), () => swap(i, i - 1), i === 0),
-        btn("↓", t("pages.down"), () => swap(i, i + 1), i === list.length - 1),
-        // 编码回来按对象找回它现在的位置（期间加了图，下标可能已变）
-        btn(t("pages.rotate"), t("pages.rotate.title"), async () => {
-          const out = await rotateImage(f);
-          const k = list.indexOf(f);
-          if (k >= 0) list[k] = out;
-        }, isPdf(f)),
-        btn(t("pages.crop"), t("pages.crop.title"), async () => {
-          const r = await pickCrop(f);
-          if (!r) return;
-          const out = await cropImage(f, r);
-          const k = list.indexOf(f);
-          if (k >= 0) list[k] = out;
-        }, isPdf(f)),
-        btn(t("pages.delete"), t("pages.delete.title"), () => {
-          list = list.filter((_, k) => k !== i);
-        }, list.length <= 1),
-      );
-      table.append(row);
-    });
-  };
-  render();
-  const add = document.createElement("input");
-  add.type = "file";
-  add.multiple = true;
-  add.accept = "image/*,application/pdf";
-  add.hidden = true;
-  const addFiles = async (files: readonly File[]): Promise<void> => {
-    for (const file of files) {
-      if (!/^image\/|^application\/pdf$/.test(file.type) && !/\.(pdf|png|jpe?g|webp|bmp|gif|tiff?)$/i.test(file.name)) continue;
-      list.push({ bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type || undefined, name: file.name });
-    }
-    if (!busy()) render();
-  };
-  add.addEventListener("change", async () => {
-    const files = Array.from(add.files ?? []);
-    add.value = "";
-    await addFiles(files);
-  });
-  // 外面拖进来的图片 / PDF 当「加图」（别让浏览器把图打开、离开本页）
-  body.addEventListener("dragover", (ev) => {
-    if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
-  });
-  body.addEventListener("drop", (ev) => {
-    if (!ev.dataTransfer?.files.length) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    void addFiles(Array.from(ev.dataTransfer.files));
-  });
-  const addBtn = document.createElement("button");
-  addBtn.type = "button";
-  addBtn.textContent = t("pages.add");
-  addBtn.addEventListener("click", () => add.click());
-  body.append(table, addBtn, add, hint);
-  showFormDialog(t("pages.title"), body, () => {
-    closed = true;
-    for (const u of urls.splice(0)) URL.revokeObjectURL(u);
-    // 旋转 / 裁剪还在编码：等它做完再交（交出去的才是转过的那张）
-    void pending.then(() => apply(list));
-  }, opts.okLabel ?? t("pages.rerun"), () => {
-    closed = true;
-    for (const u of urls.splice(0)) URL.revokeObjectURL(u);
-    opts.onCancel?.();
-  });
-}
+const ACCEPTED = /\.(pdf|png|jpe?g|webp|bmp|gif|tiff?)$/i;
 
-/** 识别**之前**先调整原图（起始页勾了「识别前先调整原图」）：确定返回调好的列表，取消返回 null。 */
-export function adjustBeforeRecognize(files: readonly RecogInput[]): Promise<RecogInput[] | null> {
-  return new Promise((resolve) => {
-    let done = false;
-    showPagesDialog(files, (list) => {
-      done = true;
-      resolve(list);
-    }, {
-      okLabel: t("pages.start"),
-      hint: t("pages.beforeHint"),
-      onCancel: () => {
-        if (!done) resolve(null);
-      },
-    });
+/** 左栏「原图页」正在改的列表。没动过就是这次识别用的那几份；换了一次识别，改了一半的作废 */
+export class OmrPages {
+  constructor(private readonly run: OmrRun) {}
+
+  private readonly edited = signal<{ of: readonly RecogInput[]; list: readonly RecogInput[] } | null>(null);
+  readonly list = computed<readonly RecogInput[]>(() => {
+    const e = this.edited.value;
+    return e && e.of === this.run.inputs ? e.list : this.run.inputs;
   });
+  readonly changed = computed(() => this.list.value !== this.run.inputs);
+  /** 正在旋转、裁剪（编码要一会儿）：这期间整张表锁住 */
+  readonly busy = signal(false);
+  readonly error = signal("");
+
+  private set(list: readonly RecogInput[]): void {
+    const of = this.run.inputs;
+    // 挪回原样 = 没改
+    this.edited.value = list.length === of.length && list.every((f, i) => f === of[i]) ? null : { of, list };
+  }
+
+  /** 第 `from` 份挪到第 `to` 个位置 */
+  move(from: number, to: number): void {
+    const list = [...this.list.peek()];
+    if (this.busy.peek() || from === to || !list[from] || to < 0 || to >= list.length) return;
+    const [f] = list.splice(from, 1);
+    list.splice(to, 0, f!);
+    this.set(list);
+  }
+
+  /** 至少留一份 */
+  remove(i: number): void {
+    const list = this.list.peek();
+    if (!this.busy.peek() && list.length > 1) this.set(list.filter((_, k) => k !== i));
+  }
+
+  async add(files: readonly File[]): Promise<void> {
+    const more: RecogInput[] = [];
+    for (const f of files) {
+      if (!/^image\/|^application\/pdf$/.test(f.type) && !ACCEPTED.test(f.name)) continue;
+      more.push({ bytes: new Uint8Array(await f.arrayBuffer()), ...(f.type ? { mime: f.type } : {}), name: f.name });
+    }
+    if (more.length) this.set([...this.list.peek(), ...more]);
+  }
+
+  rotate(f: RecogInput): Promise<void> {
+    return this.change(f, () => rotateImage(f));
+  }
+
+  crop(f: RecogInput): Promise<void> {
+    return this.change(f, async () => {
+      const r = await pickCrop(f);
+      return r && cropImage(f, r);
+    });
+  }
+
+  /** 做完按对象找回它现在的位置：期间可能加过图；整次识别都换了就不写回 */
+  private async change(f: RecogInput, job: () => Promise<RecogInput | null>): Promise<void> {
+    if (this.busy.peek()) return;
+    this.busy.value = true;
+    this.error.value = "";
+    try {
+      const out = await job();
+      if (out && this.list.peek().includes(f)) this.set(this.list.peek().map((x) => (x === f ? out : x)));
+    } catch (e) {
+      this.error.value = t("pages.failed") + (e instanceof Error ? e.message : String(e));
+    } finally {
+      this.busy.value = false;
+    }
+  }
 }

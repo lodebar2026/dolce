@@ -19,7 +19,6 @@ import type { SyncEntry } from "./sync";
 import type { DocFormatId } from "./formats";
 import { confirmDiscardEdits, type FormatOption, type FormatSource, type FormatSwitch } from "./formatswitch";
 import { reprojectRecognized, type Reprojected } from "../omr/reproject";
-import { doubtItems } from "../omr/overlay";
 import type { ProjectKind, ProjectSnapshot } from "./omrproject";
 import { t } from "../i18n";
 import type { StaffReviewResult } from "../omr/review";
@@ -27,7 +26,10 @@ import { carryIds, StaffLinks, xmlShape, type StaffView } from "./omrlinks";
 import { type OmrDocHandle, type PageBinary } from "../omrrust/engine";
 import { OmrRun, type RecogInput } from "./omrrun";
 import { OmrSide } from "./omrcompare";
-import { OmrDoubts } from "./omrdoubts";
+import { OmrPages } from "./omrpages";
+import { OmrReview } from "./omrreview";
+import type { SyncIndex } from "./sync";
+import type { VisualEditController } from "./visual/controller";
 import { OmrLlm, llmSettingsOf } from "./omrllm";
 import { OmrStaff } from "./omrstaff";
 import { OmrHits } from "./omrhits";
@@ -107,6 +109,15 @@ export interface OmrHost {
   visualDblClick(ev: MouseEvent): void;
   /** 核对视图重画完了：App 按新的命中框重绑索引条目、重画光标 */
   recognizeRendered(): void;
+  /** 待检查清单按它们取拍数问题、选中的音、原文位置 */
+  readonly visual: VisualEditController;
+  readonly sync: SyncIndex;
+  /** 建索引用的那份模型（元素 id 与 `sync` 的相同） */
+  syncDoc(): ScoreDoc | null;
+  /** 索引跟得上当前原文 */
+  syncFresh(): boolean;
+  /** 确认记录变了：算有没存的内容、写草稿 */
+  reviewChanged(): void;
   /** 排版稿里选中这个音（并排原图上点了它） */
   selectNote(id: ElementId): void;
 }
@@ -114,10 +125,12 @@ export interface OmrHost {
 export class OmrController implements FormatSource {
   /** 识别与落地（omrrun.ts） */
   readonly run = new OmrRun(this);
+  /** 左栏「原图页」改的列表（omrpages.ts） */
+  readonly pages = new OmrPages(this.run);
   /** 对照原图：并排与跟随（omrcompare.ts） */
   readonly sideView = new OmrSide(this);
-  /** 可疑项：计数与逐处跳转（omrdoubts.ts） */
-  readonly doubts = new OmrDoubts(this);
+  /** 待检查清单：拍数、可疑的音与字、AI 建议（omrreview.ts） */
+  readonly review = new OmrReview(this);
   /** AI 复核（omrllm.ts） */
   readonly ai = new OmrLlm(this);
   /** 五线谱核对：叠加、补漏、手改回放（omrstaff.ts） */
@@ -183,6 +196,7 @@ export class OmrController implements FormatSource {
       kind: this.sessionKind, docFormat, text: this.host.getText(),
       emitted: this.sessionKind === "jianpu" ? this.emitted : this.staff.staffEmitted,
       omrFormat: this.format, recogKind: this.kind, recogView: this.view,
+      review: { confirmed: [...this.review.confirmed.peek()], compare: this.sideView.on },
       sources: this.run.lastInputs.map((f, k) => ({ name: f.name ?? `source-${k + 1}`, ...(f.mime ? { mime: f.mime } : {}), bytes: f.bytes })),
     };
     if (this.sessionKind === "jianpu" && this.score && this.bin) base.jianpu = { score: this.score, bin: this.bin, meta: this.meta };
@@ -208,7 +222,8 @@ export class OmrController implements FormatSource {
       this.emitted = s.emitted;
       this.sessionKind = "jianpu";
       this.host.setKind("jianpu");
-      await this.sideView.enterAfterRecognize("original"); // 同刚识别完
+      this.review.setConfirmed(s.review?.confirmed ?? [], false);
+      await this.sideView.enterAfterRecognize("original", s.review?.compare); // 同刚识别完
       return;
     }
     // 五线谱会话：识别原文（`emitted`，MusicXML）是格式下拉的原稿；存的时候换成了文本格式的，接着在那种格式里改、旁表照存的还原
@@ -224,10 +239,11 @@ export class OmrController implements FormatSource {
     this.fromProject = true;
     this.staff.staleIds = !!s.staleIds;
     this.host.setKind("staff");
+    this.review.setConfirmed(s.review?.confirmed ?? [], false);
     if ((s.kind === "staff" || s.kind === "vector") && this.run.lastInputs.length) {
       if (s.kind === "staff") this.sideView.originals.of(this.run.lastInputs); // 并排原图的原样底图先画起来，不等补对照数据
       // 对照方式同刚识别完；档位不动（还没补回对照数据，不知道是不是简线混排谱）。对照数据由并排 / 叠加视图自己从原图补
-      await this.sideView.enterAfterRecognize(null);
+      await this.sideView.enterAfterRecognize(null, s.review?.compare);
     }
   }
 
@@ -291,7 +307,9 @@ export class OmrController implements FormatSource {
     if (rec && bin) {
       // 保持当前预览模式（对照 / 简谱），只换文本——切格式不该把用户踢出正在看的视图。
       const wasRecognize = this.host.mode === "recognize";
+      const confirmed = this.review.confirmed.peek(); // 键是识别时的编号，换格式照旧认得
       this.emit(rec, bin);
+      this.review.setConfirmed(confirmed, false);
       if (wasRecognize && this.host.mode !== "recognize") await this.switchProof();
       this.host.setStatus(t("omr.formatSwitched", { format: omrEmitter(format).label }));
     }
@@ -343,7 +361,6 @@ export class OmrController implements FormatSource {
       this.setLayout(false);
       await this.host.reload(this.host.getText());
       this.sideView.syncSide(null); // 回到排版稿：并排原图（开着的话）铺回来（等谱面铺好再铺）
-      this.doubts.setCount(0);
     } else {
       this.host.setRecognizeMode(true);
       this.setLayout(true);
@@ -383,17 +400,14 @@ export class OmrController implements FormatSource {
     this.hits.playingEl = null;
     if (!this.bin || !this.score) return;
     const bin = this.bin;
-    // 代码区改过：把当前模型投回原识别框（改过的标蓝、删掉的划灰、新插的插值定位）
-    const doc = this.host.currentScoreDoc();
-    const map = this.hits.idMapOf(doc);
-    this.shown = doc && map ? reprojectRecognized(this.score, doc, map.toI) : null;
+    this.shown = this.reprojected();
     this.renderSeq++;
     const score = this.shown?.score ?? this.score;
     // 可视化编辑开着时拍数红框由它按当前模型画（随改随变）；识别完那一份只在不能编辑时画
     const marks = this.host.visualEnabled() ? [] : this.hits.beatMarks.map((m) => ({ ...m, tag: beatTag(m.issue) }));
     this.host.renderPagesWith(1, () => {
       const svg = renderRecognitionSvg(bin, score, this.view, marks, this.shown ?? undefined);
-      this.ai.drawLlmBoxes(svg, 0, 1);
+      this.review.markPage(svg, false);
       return svg;
     }, {
       aspectRatio: () => `${bin.w} / ${bin.h}`,
@@ -405,8 +419,22 @@ export class OmrController implements FormatSource {
       pane.scrollTop = scroll.top;
       pane.scrollLeft = scroll.left;
     }
-    this.doubts.setCount(doubtItems(score, this.shown?.lyricFixes ?? []).length);
     this.host.recognizeRendered();
+  }
+
+  private reprojectCache: { score: RecognizedScore; doc: ScoreDoc; map: unknown; out: Reprojected } | null = null;
+
+  /** 简谱：把当前模型投回原识别框（改过的标蓝、删掉的划灰、新插的插值定位）。叠加视图与待检查清单共用；没有点选映射为 null */
+  reprojected(): Reprojected | null {
+    const doc = this.host.currentScoreDoc();
+    const map = this.hits.idMapOf(doc);
+    const { score } = this;
+    if (!score || !doc || !map) return null;
+    const c = this.reprojectCache;
+    if (c?.score === score && c.doc === doc && c.map === map) return c.out;
+    const out = reprojectRecognized(score, doc, map.toI);
+    this.reprojectCache = { score, doc, map, out };
+    return out;
   }
 
   /** 清掉本次 OMR 的识别叠加产物并禁用识别按钮；若正处识别模式则退回简谱模式。 */
@@ -427,8 +455,8 @@ export class OmrController implements FormatSource {
     if (this.host.formats.source === this) this.host.formats.use(null);
     this.hits.hidePopup();
     this.sideView.sideKey = null;
-    this.doubts.doubtAt = -1;
-    this.doubts.setCount(0);
+    this.review.reset();
+    this.run.failed.value = null;
     this.ai.llmReset();
     this.staff.staffResult = null;
     this.sessionKind = null;

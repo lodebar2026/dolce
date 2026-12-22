@@ -1,10 +1,11 @@
 // 把谱带进来的几条路：打开、最近文件、识别（选图、拖入）、新建、示例、恢复草稿，以及回开始页。
-// 落地由 `FileSession` / `Importer` / `OmrRun` 做，这里管前后：没存的先问、进工作台、识别没成退回开始页说明原因。
+// 落地由 `FileSession` / `Importer` / `OmrRun` 做，这里管前后：没存的先问、进工作台、识别没成停在原图上说明原因。
+import { signal } from "@preact/signals-core";
 import { isTauriRuntime } from "./fileio";
 import { byFileName, IMAGE_ACCEPT, IMAGE_EXT, isConvertedFile, isDocFile, isImageFile } from "../common/filetypes";
 import { encodeJpwabc } from "./fileio";
 import { newScoreText, type NewScoreSpec } from "./newscore";
-import { notify } from "./ask";
+import { askConfirm, notify } from "./ask";
 import { SAMPLE } from "./sample";
 import { t } from "../i18n";
 import type { App } from "./app";
@@ -17,8 +18,15 @@ export class OpenFlow {
     app.omr.run.onEarlyView = () => this.app.task.enterWork();
   }
 
+  /** 没识别成时有没有原来的谱可回 */
+  readonly canReturn = signal(false);
+
   home(): void {
     this.app.playback.stop();
+    if (this.app.omr.run.failed.peek()) {
+      this.app.omr.run.dropFailed();
+      this.app.task.visited.value = this.canReturn.peek();
+    }
     this.app.task.enterStart();
   }
 
@@ -29,7 +37,7 @@ export class OpenFlow {
   async openRecent(path: string): Promise<void> {
     if (!(await this.app.confirmReplace())) return;
     if (await this.app.files.openPath(path)) this.app.task.enterWork();
-    else this.app.task.startMessage.value = { text: this.app.status, retry: false };
+    else this.app.task.startMessage.value = this.app.status;
   }
 
   async sample(): Promise<void> {
@@ -98,35 +106,54 @@ export class OpenFlow {
   private async recognize(files: readonly RecogInput[]): Promise<void> {
     if (!files.length) return;
     this.app.omr.kind = "auto";
-    await this.watch(() => this.app.omr.run.recognizeFiles(files));
+    await this.watch(files);
   }
 
-  /** 识别前后的界面：开始时盖一层进度；没成的，从开始页来的退回去说明原因，在工作台里的出提示条 */
-  private async watch(job: () => Promise<boolean>): Promise<void> {
-    const { task } = this.app;
-    const fromStart = task.atStart.peek();
+  /** 换了原图（转正、裁剪、增删）或改判简谱 / 五线谱，整首重新识别。改过谱的先说明会丢掉；没成就留着原来的结果 */
+  async recognizeAgain(files: readonly RecogInput[] = this.app.omr.run.inputs, kind: "auto" | "jianpu" | "staff" = this.app.omr.kind): Promise<boolean> {
+    const { omr, task } = this.app;
+    const was = omr.kind;
+    if (omr.run.failed.peek() || omr.sessionKind === null) {
+      omr.kind = kind;
+      return this.watch(files);
+    }
+    if (omr.run.editedSinceRecognition() && !(await askConfirm({ title: t("pages.lose.title"), message: t("pages.lose.body"), ok: t("pages.rerun"), danger: true }))) return false;
+    omr.kind = kind;
+    const ok = await omr.run.recognizeFiles(files);
+    if (ok) task.enterReview();
+    else {
+      omr.kind = was;
+      if (omr.run.error !== null) notify({ id: "recognize", kind: "warn", message: t("omr.failed", { error: omr.run.error }) });
+    }
+    return ok;
+  }
+
+  /** 不要没识别成的那批图了，回到原来的谱 */
+  backToScore(): void {
+    this.app.omr.run.dropFailed();
+  }
+
+  /** 识别前后的界面：开始时盖一层进度，原图一出来就进工作台。没成的停在原图上说明原因；取消的回到来的地方 */
+  private async watch(files: readonly RecogInput[]): Promise<boolean> {
+    const { task, omr } = this.app;
+    const again = omr.run.failed.peek() !== null;
+    const fromStart = task.atStart.peek(), visited = task.visited.peek();
+    if (!again) this.canReturn.value = visited || !fromStart;
     task.startMessage.value = null;
     task.board.value = "edit";
     task.covering.value = true;
-    let ok = false;
     try {
-      ok = await job();
+      const ok = await omr.run.recognizeFiles(files, { stay: true });
+      if (ok) task.enterReview();
+      else if (omr.run.failed.peek()) task.enterWork();
+      else if (omr.run.cancelled && (fromStart || again && !this.canReturn.peek())) {
+        task.enterStart();
+        task.visited.value = this.canReturn.peek();
+      }
+      return ok;
     } finally {
       task.covering.value = false;
-      if (ok) task.enterWork();
-      else if (fromStart) {
-        task.enterStart();
-        task.startMessage.value = { text: this.app.status || t("start.recognizeFailed"), retry: this.app.omr.run.hasInputs };
-      } else notify({ id: "recognize", kind: "warn", message: this.app.status || t("start.recognizeFailed") });
     }
-  }
-
-  /** 识别没成：转正、裁掉页边再认一次（横着拍、带了邻页的照片常见） */
-  retryAdjusted(): void {
-    void this.app.omr.run.showPages((ok) => {
-      if (ok) this.app.task.enterWork();
-      else this.app.task.startMessage.value = { text: this.app.status || t("start.recognizeFailed"), retry: true };
-    });
   }
 
   // ---------------- 拖放 ----------------

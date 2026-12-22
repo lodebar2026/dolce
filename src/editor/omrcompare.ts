@@ -5,10 +5,24 @@
 import { signal } from "@preact/signals-core";
 import type { ElementId, ScoreDoc } from "../model/doc";
 import { attachPinchZoom } from "./pinchzoom";
-import { OriginalCache, plainPages, sidePage, staffPageViews, wholePageView } from "./omrside";
+import type { Binary } from "../omr";
+import { cropPage, OriginalCache, plainPages, sidePage, staffPageViews, wholePageView, type PageView } from "./omrside";
 import type { OmrController } from "./omrctl";
+import type { ReviewBox } from "./omrreview";
 
 export type CompareStyle = "side" | "overlay";
+
+const STACK_KEY = "dolce-compare-stack";
+
+/** 并排是左右还是上下：记住用户选的；没选过的，手机上窄，缺省上下 */
+function loadStack(): boolean {
+  try {
+    const v = localStorage.getItem(STACK_KEY);
+    return v === null ? matchMedia("(max-width: 680px)").matches : v === "1";
+  } catch {
+    return false;
+  }
+}
 
 export class OmrSide {
   constructor(private readonly omr: OmrController) {}
@@ -22,6 +36,8 @@ export class OmrSide {
   get style(): CompareStyle { return this._style.value; }
   /** 叠加时垫着原图；关掉只看识别结果 */
   readonly source = signal(true);
+  /** 并排时原图在上、结果在下（缺省左右） */
+  readonly stack = signal(loadStack());
   /** 在「版面」「导出」板块：原图先收起，回到「编辑」再摆出来（开关不动） */
   private held = false;
   /** 排版稿里选中的音（源模型的 id），原图上框的就是它 */
@@ -34,12 +50,17 @@ export class OmrSide {
 
   /** 有没有原图可对照（界面据此给不给「对照原图」） */
   get available(): boolean {
-    return this.omr.sessionKind !== null || this.omr.run.pending !== null;
+    return this.omr.sessionKind !== null || this.onlyOriginal;
+  }
+
+  /** 只有原图、没有结果可对照：正在识别，或没识别成。这时一律并排摆着原图，不看开关 */
+  private get onlyOriginal(): boolean {
+    return this.omr.run.pending !== null || this.omr.run.failed.value !== null;
   }
 
   /** 正对照着原图 */
   get showing(): boolean {
-    return this.available && this.on;
+    return this.available && (this.on || this.onlyOriginal);
   }
 
   /** 有没有识别位图可叠（矢量 PDF 没有底图） */
@@ -59,6 +80,21 @@ export class OmrSide {
     this.on = true;
     if (keep) this.omr.host.saveSettings();
     await this.apply();
+    this.omr.review.reveal();
+  }
+
+  /** 并排 ↔ 叠加（叠不了的不动） */
+  flipStyle(): void {
+    if (this.canOverlay) void this.setStyle(this.style === "side" ? "overlay" : "side");
+  }
+
+  setStack(on: boolean): void {
+    this.stack.value = on;
+    try {
+      localStorage.setItem(STACK_KEY, on ? "1" : "0");
+    } catch { /* 记不住就算了 */ }
+    this.syncSide(null);
+    this.omr.review.reveal();
   }
 
   setSource(on: boolean): void {
@@ -87,9 +123,14 @@ export class OmrSide {
     return this.setOn(b.on);
   }
 
+  /** 识别开始、没识别成、又回到原来的谱：重新摆 */
+  refresh(): Promise<void> {
+    return this.apply();
+  }
+
   /** 按开关与方式摆好：该叠加就进核对视图，不该就退出来，并排栏跟着显隐。叠不了的（矢量 PDF 没有底图）摆成并排。 */
   private async apply(): Promise<void> {
-    const overlay = this.on && !this.held && this.style === "overlay" && this.canOverlay;
+    const overlay = this.on && !this.held && !this.onlyOriginal && this.style === "overlay" && this.canOverlay;
     if (overlay !== (this.omr.host.mode === "recognize")) await this.omr.switchProof();
     this.syncSide(null);
   }
@@ -100,11 +141,11 @@ export class OmrSide {
     this.syncSide(id);
   }
 
-  /** 识别完（含重开识别项目）进视图：先切档（`tier`，null 不切），再按用户上次的方式对照。 */
-  async enterAfterRecognize(tier: "original" | "staff" | "mixed" | null): Promise<void> {
+  /** 识别完（含重开识别项目）进视图：先切档（`tier`，null 不切），再按用户上次的方式对照。`on`：项目里存的开关 */
+  async enterAfterRecognize(tier: "original" | "staff" | "mixed" | null, on = true): Promise<void> {
     if (this.before) this._style.value = this.before.style; // 临时进的叠加不带到下一份
     this.before = null;
-    this.on = true;
+    this.on = on;
     // 切档要在排版稿里切（核对视图里换档只会退出来）
     if (this.omr.host.mode === "recognize") await this.omr.switchProof();
     if (tier) await this.omr.host.setViewMode(tier);
@@ -192,8 +233,11 @@ export class OmrSide {
   syncSide(id: ElementId | null): void {
     const box = this.sideEl;
     if (!box) return;
-    const on = this.on && !this.held && this.omr.host.mode !== "recognize" && (this.omr.bin !== null && this.omr.score !== null || this.omr.staff.staffResult !== null || this.omr.sessionKind === "staff" || this.omr.sessionKind === "vector" || this.omr.run.pending !== null);
+    const on = !this.held && this.omr.host.mode !== "recognize" && (this.onlyOriginal
+      || this.on && (this.canOverlay || this.omr.staff.staffResult !== null));
+    const stack = on && this.stack.value;
     box.hidden = !on;
+    document.getElementById("score-pane-shell")?.classList.toggle("side-stack", stack);
     document.getElementById("score-pane")?.classList.toggle("with-omr-side", on);
     // 原图｜排版之间的分隔条（editor/splitters.ts）跟着原图栏显隐
     const split = document.getElementById("split-side");
@@ -205,7 +249,7 @@ export class OmrSide {
     }
     const pane = document.getElementById("score-pane");
     if (pane) {
-      box.style.top = `${pane.offsetTop}px`;
+      box.style.top = stack ? "" : `${pane.offsetTop}px`; // 上下摆时在正常的排列里，不用定位
       if (split) split.style.top = box.style.top;
     }
     void this.drawSide(id);
@@ -213,6 +257,15 @@ export class OmrSide {
 
   private async drawSide(id: ElementId | null): Promise<void> {
     const box = this.sideEl!;
+    const failed = this.omr.run.failed.value;
+    if (failed && !this.omr.run.pending) {
+      if (this.sideKey === failed) return;
+      this.sideKey = failed;
+      this.setSideZoom(1);
+      const pages = await plainPages(this.originals.of(failed.files));
+      if (this.sideKey === failed) box.replaceChildren(...pages);
+      return;
+    }
     // 识别途中：先放这次的原图（不带框；上一次的结果还没清，别画回旧图），识别完 `enterAfterRecognize` 再摆一次
     if (this.omr.run.pending) {
       if (this.sideKey === "plain") return;
@@ -241,7 +294,11 @@ export class OmrSide {
       const prev = this.sideKey;
       if (!Array.isArray(prev) || prev[0] !== key[0] || prev[1] !== key[1]) this.setSideZoom(1);
       this.sideKey = key;
-      box.replaceChildren(...(await this.sidePages(doc)));
+      const pages = await this.sidePages(doc);
+      if (this.sideKey !== key) return; // 等的时候又换了
+      pages.forEach((svg, i) => { svg.dataset.page = String(i); });
+      box.replaceChildren(...pages);
+      this.omr.review.drawMarks();
     }
     for (const r of box.querySelectorAll("rect.omr-side-hit.on")) r.classList.remove("on");
     if (id === null) return;
@@ -256,7 +313,7 @@ export class OmrSide {
       const res = this.omr.staff.staffResult;
       const ids = await this.omr.staff.staffIds(doc);
       const byOmr = new Map([...ids].map(([k, v]) => [v, k]));
-      const views = staffPageViews(this.originals.of(this.omr.run.lastInputs), res, this.omr.rustPlace, this.omr.rustPages);
+      const views = this.views();
       return res.pages.map((p, i) => sidePage(p.result.raster!.bin, [...res.noteBoxes].filter(([oid, b]) => b.page === i && byOmr.has(oid))
         .map(([oid, b]) => ({ id: byOmr.get(oid)!, x: b.box.left, y: b.box.top, w: b.box.right - b.box.left, h: b.box.bottom - b.box.top })), views[i]));
     }
@@ -269,7 +326,32 @@ export class OmrSide {
       return id !== undefined && b ? [{ id, x: b.x, y: b.y, w: b.w, h: b.h }] : [];
     }) : [];
     // 简谱的位图就是各张原图上下拼起、等比缩放来的、没纠斜：各张按拼的位置铺上就对得上
-    return [sidePage(bin, boxes, wholePageView(this.originals.of(this.omr.run.lastInputs), bin))];
+    return [sidePage(bin, boxes, this.views()[0])];
+  }
+
+  private viewCache: { key: unknown; views: Promise<PageView>[] } | null = null;
+
+  /** 各页的整页底图（并排栏与右栏的局部放大共用） */
+  private views(): Promise<PageView>[] {
+    const res = this.omr.staff.staffResult;
+    const key = res ?? this.omr.bin;
+    if (!key) return [];
+    if (this.viewCache?.key !== key) {
+      const o = this.originals.of(this.omr.run.lastInputs);
+      this.viewCache = { key, views: res ? staffPageViews(o, res, this.omr.rustPlace, this.omr.rustPages) : [wholePageView(o, this.omr.bin!)] };
+    }
+    return this.viewCache.views;
+  }
+
+  private binOf(page: number): Binary | null {
+    const res = this.omr.staff.staffResult;
+    return (res ? res.pages[page]?.result.raster?.bin : page === 0 ? this.omr.bin : null) ?? null;
+  }
+
+  /** 原图上 `box` 那一块的放大图；没有底图为 null */
+  async crop(box: ReviewBox): Promise<SVGSVGElement | null> {
+    const bin = this.binOf(box.page);
+    return bin && cropPage(bin, await (this.views()[box.page] ?? null), box);
   }
 
   /** 原图与各页整页渲染图（按输入列表缓存，`omrside.ts`） */

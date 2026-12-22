@@ -45,6 +45,35 @@
 .p-text:hover { background: var(--surface-hover); }
 .p-props-tip { margin-top: var(--sp-4); }
 
+/* 待检查 */
+.p-look { margin-bottom: var(--sp-3); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
+.p-crop { height: 132px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--paper); }
+.p-crop svg { display: block; width: 100%; height: 100%; }
+.p-crop rect { fill: none; stroke: rgb(var(--ink-select)); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.p-look-text { margin: var(--sp-2) 0; line-height: 1.5; }
+.p-look-text small { display: block; color: var(--text-muted); font-size: var(--fs-small); }
+.p-look-alts, .p-look-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin-top: var(--sp-2); }
+.p-look-alts span { flex: 1 0 100%; color: var(--text-secondary); font-size: var(--fs-small); }
+.p-review { margin: var(--sp-2) 0; padding: 0; list-style: none; }
+.p-review button { position: relative; width: 100%; padding: var(--sp-1) var(--sp-2); border: 0; border-left: 2px solid var(--warn); background: none; color: var(--text); font-size: var(--fs-body); line-height: 1.5; text-align: left; cursor: pointer; }
+.p-review button[data-kind="ai"] { border-left-color: var(--accent); }
+.p-review button:hover { background: var(--surface-hover); }
+.p-review button.active { background: var(--accent-soft); }
+.p-review small { display: block; color: var(--text-muted); font-size: var(--fs-small); }
+.p-review em { position: absolute; top: var(--sp-1); right: var(--sp-2); color: var(--accent-text); font-size: var(--fs-small); font-style: normal; }
+
+/* 原图页 */
+.p-pages { margin: 0 0 var(--sp-2); padding: 0; list-style: none; }
+.p-pages.busy { opacity: 0.6; }
+.p-page { display: flex; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); cursor: grab; }
+.p-page.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.p-page.drop-after { box-shadow: 0 2px 0 var(--accent); }
+.p-page > div { flex: 1; min-width: 0; }
+.p-page-thumb { display: grid; place-items: center; flex: 0 0 56px; width: 56px; height: 72px; object-fit: contain; border: 1px solid var(--border); background: var(--paper); color: var(--text-muted); font-size: var(--fs-small); }
+.p-page-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-page-acts { display: flex; margin: var(--sp-1) 0 0 -6px; }
+.p-pages-run { margin: var(--sp-4) 0 var(--sp-1); }
+
 /* 版面右栏 */
 .lay-switches { display: grid; gap: var(--sp-1); padding: var(--sp-1) 0; }
 .lay-break { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) 0; }

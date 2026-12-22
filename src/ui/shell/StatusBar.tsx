@@ -26,12 +26,13 @@ export function StatusBar({ app }: { app: App }) {
   const { visual, omr, pages } = app;
   // 这几处直接把 signal 交给 DOM：当场更新，不等下一轮重画（播放、连续按键时改得很勤，脚本也会紧跟着读）
   const noSel = useComputed(() => !visual.selInfo.value);
-  const noBeats = useComputed(() => visual.beatIssues.value === 0);
+  // 对照原图时拍数问题并在待检查里，不另报
+  const noBeats = useComputed(() => visual.beatIssues.value === 0 || omr.review.active);
+  const noReview = useComputed(() => omr.review.items.value.length === 0);
+  const left = useComputed(() => t("review.left", { n: omr.review.items.value.length }));
   const beats = useComputed(() => t("beat.count", { n: visual.beatIssues.value }));
   const modeText = useComputed(() => visual.modeInfo.value?.text ?? "");
   const mode = visual.modeInfo.value?.mode;
-  const doubts = omr.doubts.count.value;
-  const llm = omr.ai.state.value;
   void visual.tick.value;
   void visual.digitKeys.value;
   void app.scoreKind.value;
@@ -43,12 +44,7 @@ export function StatusBar({ app }: { app: App }) {
       {omr.run.busy && <Button id="btn-cancel-recognize" kind="quiet" size="small" icon={X} onClick={() => omr.run.cancel()}>{t("progress.cancel")}</Button>}
       <span id="sel-info" title={t("pane.selInfo.title")} hidden={noSel}>{visual.selInfo}</span>
       <button id="beat-count" type="button" class="sh-issue" title={t("pane.beatCount.title")} hidden={noBeats} onClick={() => visual.nav.nextBeatIssue(1)}>{beats}</button>
-      {doubts > 0 && <button id="btn-doubt" type="button" class="sh-issue" title={t("toolbar.doubt.title")} onClick={() => omr.doubts.nextDoubt()}>{t("omr.doubts", { n: doubts })}</button>}
-      {llm.usable && (
-        <button id="btn-llm" type="button" class="sh-issue" title={t("toolbar.llm.title")} disabled={llm.busy} onClick={(e) => void omr.ai.click(e.currentTarget)}>
-          {llm.busy ? t("omr.llm.asking") : llm.pending === null ? t("omr.llm.ask") : t("omr.llm.count", { n: llm.pending })}
-        </button>
-      )}
+      <button id="review-count" type="button" class="sh-issue" title={t("review.left.title")} hidden={noReview} onClick={() => omr.review.step(1)}>{left}</button>
       <span id="visual-mode" data-mode={mode} title={t("pane.visualMode.title")} hidden={!mode}>{modeText}</span>
       {mode && <button id="btn-digit-keys" type="button" class="sh-num" title={t("keyset.title")} onClick={(e) => digitMenu(app, e.currentTarget)}>{t("keyset.now", { what: t(`keyset.${visual.runner.keySet}`) })}</button>}
       {total > 1 && (

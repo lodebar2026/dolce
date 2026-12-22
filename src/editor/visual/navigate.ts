@@ -24,7 +24,7 @@ export class Navigator {
     else this.ctl.host.setStatus(tr("issue.none"));
   }
 
-  private goBeat(m: BeatMark): void {
+  goBeat(m: BeatMark): void {
     if ("empty" in m) {
       this.ctl.select(m.empty.from + 1, m.empty.from + 1);
       this.ctl.host.setStatus(tr("beat.emptyCursor"));
@@ -284,24 +284,22 @@ export class Navigator {
   }
 
   /**
-   * F8 / Shift+F8：下一处 / 上一处问题（PhotoScore 的坏小节导航）。拍数不对的小节与识别核对的可疑项（`VisualHost.doubtStops`）
-   * 并成一张按原文位置排的表，从当前选区往后 / 往前找，到头绕回。
+   * F8 / Shift+F8：下一处 / 上一处问题（PhotoScore 的坏小节导航）。拍数不对的小节按原文位置排，从当前选区往后 / 往前找，到头绕回；
+   * 对照原图时走待检查清单（`VisualHost.review`），那里连可疑的音与字一起排。
    */
   nextIssue(dir: 1 | -1): boolean {
+    const review = this.ctl.host.review?.();
+    if (review) {
+      review.step(dir);
+      return true;
+    }
     // 按跳过去之后选区落在哪儿比（空小节光标落在小节线后一格、音符只罩音头），否则往回找会一直找到同一处
     const land = (m: BeatMark): number => {
       if ("empty" in m) return m.empty.from + 1;
       const first = this.ctl.host.sync.ordered().find((e) => e.kind === "note" && m.issue.ids.includes(e.id));
       return first ? this.ctl.noteSel(first).from : m.at;
     };
-    const stops: { at: number; go(): void }[] = [
-      ...this.beat.marks().map((m) => ({ at: land(m), go: () => this.goBeat(m) })),
-      // 可疑项给的是 token 起点：点中后选区只罩音头，同样换成落点
-      ...(this.ctl.host.doubtStops?.() ?? []).map((x) => {
-        const e = this.ctl.host.sync.at(x.at);
-        return { ...x, at: e?.kind === "note" ? this.ctl.noteSel(e).from : x.at };
-      }),
-    ].sort((a, b) => a.at - b.at);
+    const stops = this.beat.marks().map((m) => ({ at: land(m), go: () => this.goBeat(m) })).sort((a, b) => a.at - b.at);
     if (!stops.length) {
       this.ctl.host.setStatus(tr("issue.none"));
       return true;
