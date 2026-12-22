@@ -6,13 +6,15 @@
 
 import { isOtherAppData, isTauriRuntime, saveBytes } from "./fileio";
 import { DOC_EXT, acceptAttr, isConvertedFile, isProjectFile } from "../common/filetypes";
-import { clearDraft, loadDraft, saveDraft, type Draft } from "./autosave";
+import { signal } from "@preact/signals-core";
+import { clearDraft, loadDraft, loadKept, saveDraft, saveKept, type Draft } from "./autosave";
 import { formatOf, type DocFormatId, type FormatAdapter } from "./formats";
 import { describeLosses, planSave, TARGET_LABEL } from "../convert/capability";
 import { scoreDocToGp, type GpTarget } from "./gp-import";
 import { packProject, PROJECT_EXT, type ProjectSnapshot } from "./omrproject";
-import { clearLastFile, loadLastFile, saveLastFile } from "./settings";
+import { clearLastFile, forgetRecent, loadLastFile, loadRecent, pushRecent, saveLastFile } from "./settings";
 import { targetSpec, type ConvertTarget } from "../convert/targets";
+import { askChoice } from "./ask";
 import { showConfirmDialog } from "./dialogs";
 import { ensureJcx } from "../common/jcx";
 import { t } from "../i18n";
@@ -33,6 +35,9 @@ export interface FileHost {
   openProject(bytes: Uint8Array, name: string, opts?: { draft?: boolean }): Promise<boolean>;
   adoptText(format: DocFormatId, text: string, filePath: string | null): void;
   readonly style: { loadBookSheet(): Promise<void> };
+  /** 按谱种类进默认档 */
+  showKindView(): Promise<void>;
+  setKind(): void;
   onDocumentOpened(): Promise<void>;
   /** 当前文档的 `ScoreDoc`（丢失清单要用） */
   scoreDoc(): ScoreDoc | null;
@@ -49,6 +54,29 @@ export class FileSession {
   /** 记住上次打开/保存的文件路径（仅 Tauri：浏览器路径不可复读）。 */
   rememberLastFile(path: string): void {
     saveLastFile(path);
+    this.recent.value = pushRecent(path);
+  }
+
+  /** 最近打开、存过的文件（仅桌面版有路径可记），新的在前 */
+  readonly recent = signal<readonly string[]>(isTauriRuntime() ? loadRecent() : []);
+
+  /** 按路径打开（打开对话框选的、拖入的、最近文件）。读不出就报在状态栏，并从最近文件里去掉。 */
+  async openPath(path: string): Promise<boolean> {
+    let bytes: Uint8Array;
+    try {
+      const { readFile } = await import("@tauri-apps/plugin-fs");
+      bytes = await readFile(path);
+    } catch (e) {
+      this.recent.value = forgetRecent(path);
+      this.host.setStatus(t("file.openFailed", { name: path.replace(/^.*[\\/]/, ""), error: e instanceof Error ? e.message : String(e) }));
+      return false;
+    }
+    if (isConvertedFile(path)) return this.host.openConverted(bytes, path);
+    this.host.importBytes(bytes, path);
+    this.host.filePath = path;
+    this.rememberLastFile(path);
+    void this.host.onDocumentOpened();
+    return true;
   }
 
   /** 启动时尝试复读上次打开的文件（仅 Tauri）。返回 true 表示已加载，false 则保持示例文本。 */
@@ -65,6 +93,7 @@ export class FileSession {
       } else this.host.importBytes(bytes, path);
       this.host.filePath = path;
       void this.host.style.loadBookSheet();
+      if (!isProjectFile(path)) await this.host.showKindView();
       return true;
     } catch {
       // 文件已被移动/删除/不可读 — 忘掉它，回退到示例
@@ -78,7 +107,6 @@ export class FileSession {
     if (this.isDirty() && !(await this.confirmReplace())) return false;
     if (isTauriRuntime()) {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const { readFile } = await import("@tauri-apps/plugin-fs");
       const sel = await open({
         multiple: false,
         filters: [
@@ -89,14 +117,7 @@ export class FileSession {
           },
         ],
       });
-      if (typeof sel !== "string") return false;
-      const bytes = await readFile(sel);
-      if (isConvertedFile(sel)) return await this.host.openConverted(bytes, sel);
-      this.host.importBytes(bytes, sel);
-      this.host.filePath = sel;
-      this.rememberLastFile(sel);
-      void this.host.onDocumentOpened();
-      return true;
+      return typeof sel === "string" && this.openPath(sel);
     }
 
     return await new Promise<boolean>((resolve) => {
@@ -131,31 +152,32 @@ export class FileSession {
     });
   }
 
-  async saveFile(): Promise<void> {
+  /** 保存。返回存成了没有（对话框里取消了为 false）。 */
+  async saveFile(): Promise<boolean> {
     // 有识别会话：存成识别项目（原图、识别结果、在改的原文一起），重开接着核对；只要文本用「另存为」
     if (this.host.omr.snapshot()) {
-      await this.saveProject(false);
-      return;
+      return this.saveProject(false);
     }
     if (this.host.filePath && isTauriRuntime()) {
       // 存回原文件 = 原格式进原格式出，不会丢东西，不必问
       await this.writeTo(this.host.filePath);
       this.markClean();
-      return;
+      return true;
     }
-    await this.saveFileAs();
+    return this.saveFileAs();
   }
 
-  async saveFileAs(): Promise<void> {
+  async saveFileAs(): Promise<boolean> {
     // 落盘细节（对话框 / a[download]）统一在 fileio.saveBytes，这里只管记住路径。
     const dest = await saveBytes(await this.encodeForSave(), this.defaultSaveName());
     // 桌面版没给路径 = 对话框里取消了，没存
-    if (!dest && isTauriRuntime()) return;
+    if (!dest && isTauriRuntime()) return false;
     // 浏览器版下载不回路径，也算存过了
     this.markClean();
-    if (!dest) return;
+    if (!dest) return true;
     this.host.filePath = dest;
     this.rememberLastFile(dest);
+    return true;
   }
 
   /** 跨格式另存为：**先算会丢什么，列给用户，确认了再写**（`convert/capability.ts`）。
@@ -203,7 +225,17 @@ export class FileSession {
 
   // ---------------- 自动保存与崩溃恢复（`autosave.ts`） ----------------
   /** 与盘上（或刚打开时）一致的那份原文；null = 还没有这样一份（刚识别完、恢复的草稿） */
-  _cleanText: string | null = null;
+  private _cleanText: string | null = null;
+  /** 有没有没存的内容（标题旁的圆点）；`isDirty()` 随时现算，这个给界面用 */
+  readonly dirty = signal(false);
+  syncDirty(): void {
+    this.dirty.value = this.isDirty();
+  }
+  /** 这份原文算是存过的（启动时的示例、新建的空谱） */
+  adoptClean(text: string): void {
+    this._cleanText = text;
+    this.syncDirty();
+  }
   private _draftTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** 有没存的内容：与盘上（或刚打开时）那份不一样，或根本没有那样一份（刚识别完、恢复的草稿）。 */
@@ -214,12 +246,26 @@ export class FileSession {
   /** 要用别的内容换掉当前文档（打开、拖入、示例、识别）或关窗之前：有没存的内容就先问。返回 false = 用户不换了。 */
   async confirmReplace(closing = false): Promise<boolean> {
     if (!this.isDirty()) return true;
-    return showConfirmDialog(t("unsaved.title"), t(closing ? "unsaved.closeBody" : "unsaved.body"));
+    const pick = await askChoice({
+      title: t("unsaved.title"),
+      message: t(closing ? "unsaved.closeBody" : "unsaved.body"),
+      choices: [{ value: "discard", label: t("unsaved.discard"), kind: "danger" }, { value: "save", label: t("unsaved.save"), kind: "primary" }],
+      cancel: t("dlg.cancel"),
+    });
+    if (pick === "discard") return true;
+    if (pick !== "save") return false;
+    // 没存成（取消了选路径、写盘出错）就停下，内容还在
+    try {
+      return await this.saveFile();
+    } catch (e) {
+      this.host.setStatus(t("file.saveFailed", { error: e instanceof Error ? e.message : String(e) }));
+      return false;
+    }
   }
 
   /** 现在的内容与盘上一致（刚存盘、刚打开）：草稿作废。 */
   markClean(): void {
-    this._cleanText = this.host.getText();
+    this.adoptClean(this.host.getText());
     clearTimeout(this._draftTimer);
     void clearDraft();
   }
@@ -227,41 +273,62 @@ export class FileSession {
   /** 改过之后 3 秒存一份草稿；内容与盘上一致就删掉草稿。识别会话连原图一起打包（恢复后不必重新识别）。 */
   _scheduleDraft(): void {
     clearTimeout(this._draftTimer);
-    this._draftTimer = setTimeout(() => {
-      const text = this.host.getText();
-      if (text === this._cleanText) {
-        void clearDraft();
-        return;
-      }
-      const snap = this.host.omr.snapshot();
-      void saveDraft({
-        time: Date.now(), filePath: this.host.filePath, docFormat: this.host.docFormat, text,
-        ...(snap ? { project: packProject(snap, __APP_VERSION__, true) } : {}),
-      });
-    }, 3000);
+    this._draftTimer = setTimeout(() => void this.writeDraft(), 3000);
   }
 
-  /** 启动时先把草稿读出来——之后恢复上次的文件会 `markClean` 删掉它（`offerDraftRestore` 拿这份问）。 */
-  takeDraft(): Promise<Draft | null> {
-    return loadDraft();
+  private async writeDraft(): Promise<void> {
+    const text = this.host.getText();
+    if (text === this._cleanText) return clearDraft();
+    const snap = this.host.omr.snapshot();
+    await saveDraft({
+      time: Date.now(), filePath: this.host.filePath, docFormat: this.host.docFormat, text,
+      ...(snap ? { project: packProject(snap, __APP_VERSION__, true) } : {}),
+    });
   }
 
-  /** 启动时：有上次没存的草稿（且与现在打开的不同）就问要不要恢复。恢复了返回 true。 */
-  async offerDraftRestore(d: Draft | null): Promise<boolean> {
-    if (!d || d.text === this.host.getText()) return false;
-    const when = new Date(d.time).toLocaleString();
-    const what = d.project ? t("draft.session") : d.filePath ? d.filePath.replace(/^.*[\\/]/, "") : t("draft.untitled");
-    const ok = await showConfirmDialog(t("draft.title"), t("draft.body", { what, when }));
-    if (!ok) {
-      void clearDraft();
-      return false;
+  /** 上几次没存、还没决定要不要的草稿，新的在前（开始页列出来）。单独留着，新的草稿盖不掉它们。 */
+  readonly kept = signal<readonly Draft[]>([]);
+
+  /** 启动时先调：把上次的草稿收进 `kept`——之后重开上次的文件会 `markClean` 删掉「当前草稿」那一份。 */
+  async keepDrafts(): Promise<void> {
+    const [cur, old] = [await loadDraft(), await loadKept()];
+    if (!cur) {
+      this.kept.value = old;
+      return;
     }
-    // 恢复回来的还没存：草稿留着（不 markClean），打不开识别项目就只恢复文本
+    this.kept.value = [cur, ...old.filter((d) => d.text !== cur.text)].slice(0, 3);
+    if (await saveKept(this.kept.value)) await clearDraft();
+  }
+
+  /** 与现在打开的一字不差的草稿没有恢复的必要 */
+  async dropSameDrafts(): Promise<void> {
+    const text = this.host.getText();
+    if (this.kept.value.some((d) => d.text === text)) await this.setKept(this.kept.value.filter((d) => d.text !== text));
+  }
+
+  private async setKept(list: readonly Draft[]): Promise<void> {
+    this.kept.value = list;
+    await saveKept(list);
+  }
+
+  discardDraft(d: Draft): Promise<void> {
+    return this.setKept(this.kept.value.filter((x) => x !== d));
+  }
+
+  /** 恢复一份草稿（现在开着的没存就先问）。恢复了返回 true。 */
+  async restoreDraft(d: Draft): Promise<boolean> {
+    if (!(await this.confirmReplace())) return false;
+    // 恢复回来的还没存：当场再写成「当前草稿」，再从 `kept` 里去掉。打不开识别项目就只恢复文本
     if (!d.project || !(await this.host.openProject(d.project, d.filePath ?? "", { draft: true }))) {
       this.host.adoptText(d.docFormat as DocFormatId, d.text, d.filePath);
+      this.host.setKind();
+      await this.host.showKindView();
     }
     this._cleanText = null;
-    this._scheduleDraft();
+    this.syncDirty();
+    clearTimeout(this._draftTimer);
+    await this.writeDraft();
+    await this.discardDraft(d);
     this.host.setStatus(t("draft.restored"));
     return true;
   }

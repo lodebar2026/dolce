@@ -1,4 +1,5 @@
 // 把可疑处交给用户自己装的 AI 命令行复核，逐条给建议、由用户采纳或不采纳。
+import { signal } from "@preact/signals-core";
 import { doubtBox } from "../omr/overlay";
 import { t } from "../i18n";
 import { type LlmSuggestion } from "../omrrust/engine";
@@ -71,18 +72,15 @@ export class OmrLlm {
   llm: LlmSettings = { ...LLM_OFF };
 
   // ---------------- LLM 复核建议（桌面版；Rust `Handle::llm_suggest`） ----------------
-  private llmEl: HTMLButtonElement | null = null;
   /** 这次识别问到的建议；null = 还没问。`state`：待定 / 接受了 / 不要（或发不出去） */
   private llmList: { s: LlmSuggestion; state: "pending" | "done" | "dropped" }[] | null = null;
   private llmBusy = false;
+  /** 给按钮看的：能不能问、正在问、问到几条待定（null = 还没问） */
+  readonly state = signal<{ usable: boolean; busy: boolean; pending: number | null }>({ usable: false, busy: false, pending: null });
+  /** 建议没有框可贴时，菜单弹在这个按钮下面 */
+  private anchor: Element | null = null;
   /** 问的时候是第几次识别（问回来识别换了就丢掉） */
   private llmGen = -1;
-
-  setLlmEl(el: HTMLButtonElement): void {
-    this.llmEl = el;
-    el.addEventListener("click", () => void this.llmClick());
-    this.syncLlmEl();
-  }
 
   /** 能不能问：桌面版、设置里选了 agent，有五线谱会话，或有简谱识别结果且源码有点选映射（换字按它改到源码；.jpwabc / ABC 没有） */
   private get llmUsable(): boolean {
@@ -98,18 +96,21 @@ export class OmrLlm {
   llmReset(): void {
     this.llmList = null;
     this.llmAt = -1;
-    this.syncLlmEl();
+    this.sync();
   }
 
-  syncLlmEl(): void {
-    const el = this.llmEl;
-    if (!el) return;
-    el.hidden = !this.llmUsable || this.omr.host.mode !== "recognize";
-    el.disabled = this.llmBusy;
-    el.textContent = this.llmBusy ? t("omr.llm.asking") : this.llmList === null ? t("omr.llm.ask") : t("omr.llm.count", { n: this.llmPending().length });
+  /** 状态变了（问完、收了几条、进出核对视图、换了识别结果、改了设置） */
+  sync(): void {
+    this.state.value = {
+      usable: this.llmUsable && this.omr.host.mode === "recognize",
+      busy: this.llmBusy,
+      pending: this.llmList === null ? null : this.llmPending().length,
+    };
   }
 
-  private async llmClick(): Promise<void> {
+  /** 点了按钮：没问过就问，问过跳到下一条 */
+  async click(anchor: Element | null): Promise<void> {
+    this.anchor = anchor;
     if (this.llmBusy) return;
     if (this.llmList === null) await this.llmAsk();
     else this.llmNext();
@@ -123,7 +124,7 @@ export class OmrLlm {
     const g = this.omr.run.gen;
     const a = this.llm;
     this.llmBusy = true;
-    this.syncLlmEl();
+    this.sync();
     this.omr.host.setStatus(t("omr.llm.asking"));
     try {
       // 简谱：识别结果在这边，交回识别时的那份（手改在源码上，接受时再对）
@@ -142,7 +143,7 @@ export class OmrLlm {
       if (g === this.omr.run.gen) this.omr.host.setStatus(t("omr.llm.failed", { error: e instanceof Error ? e.message : String(e) }));
     } finally {
       this.llmBusy = false;
-      this.syncLlmEl();
+      this.sync();
     }
   }
 
@@ -162,7 +163,7 @@ export class OmrLlm {
     box?.scrollIntoView({ block: "center", inline: "nearest" });
     const desc = llmDesc(next.s);
     this.omr.host.setStatus(t("omr.llm.at", { i: pend.indexOf(next) + 1, n: pend.length, desc }));
-    const r = (box ?? this.llmEl)?.getBoundingClientRect();
+    const r = (box ?? this.anchor)?.getBoundingClientRect();
     if (!r) return;
     this.omr.staff.popMenu(r.left, r.bottom + 4, "omr-llm-menu", [
       { label: desc, enabled: false, run: () => undefined },
@@ -200,7 +201,7 @@ export class OmrLlm {
       return last;
     });
     if (ok) this.omr.host.setStatus(t("omr.llm.accepted", { n: sent }) + (lost ? t("omr.llm.lost", { n: lost }) : ""));
-    this.syncLlmEl();
+    this.sync();
   }
 
   /**
@@ -246,7 +247,7 @@ export class OmrLlm {
     if (changes.size) this.omr.host.view.dispatch({ changes: [...changes.values()].sort((a, b) => a.from - b.from) });
     else this.omr.renderPages();
     this.omr.host.setStatus(sent ? t("omr.llm.accepted", { n: sent }) + (lost ? t("omr.llm.lost", { n: lost }) : "") : t("omr.llm.noneSent"));
-    this.syncLlmEl();
+    this.sync();
   }
 
   /** 简谱第 `i` 个音（框序）第 `verse` 段有没有待定的换字建议（可疑导航顺带提示）。 */
@@ -266,7 +267,7 @@ export class OmrLlm {
     if (!it) return;
     it.state = "dropped";
     document.querySelectorAll(`#score-pane .omr-llm-box[data-llm="${k}"]`).forEach((b) => b.remove());
-    this.syncLlmEl();
+    this.sync();
     this.omr.host.setStatus(t("omr.llm.rejected"));
   }
 

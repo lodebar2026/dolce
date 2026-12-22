@@ -27,18 +27,10 @@ export interface PersistedSettings {
   playMetronome?: unknown;
   /** 交 OmrController 自己校验 */
   omrFormat?: unknown;
-  /** 排版稿里跟随选中显示原图片段（同上） */
-  omrFollow?: unknown;
-  omrSide?: unknown;
-  /** 识别完的核对方式（「核对」下拉的六个值之一），用户亲手选过才有（同上） */
+  /** 对照原图的方式：`side` 并排 / `overlay` 叠加（旧值由 `OmrSide.loadStyle` 归并） */
   omrCompare?: unknown;
-  /** 并排原图时收起代码区 */
-  sideHideCode?: unknown;
-  omrAdjust?: unknown;
   /** LLM 复核用哪个 agent（桌面版；同上） */
   omrLlm?: unknown;
-  /** 识别为：自动 / 简谱 / 五线谱（同上） */
-  omrKind?: unknown;
   /** 当前排版输出（投影 / 简谱），两种格式各记一个：简谱 normal|pptx、文本谱 print|slide（slide = 投影）。 */
   jpProfile?: "normal" | "pptx";
   originalProfile?: "print" | "slide";
@@ -48,8 +40,6 @@ export interface PersistedSettings {
   beatCheck?: unknown;
   /** 可视化编辑改音时发声（同上） */
   noteSound?: unknown;
-  /** 可视化编辑的记号面板显示与否（同上） */
-  showPalette?: unknown;
   /** “转记…”的用户预设与上次使用项（由 VisualEditController 校验）。 */
   transcriptionPresets?: unknown;
   transcriptionPreset?: unknown;
@@ -99,3 +89,28 @@ export function clearLastFile(): void {
     // 同上
   }
 }
+
+const RECENT_KEY = "dolce-recent-files";
+const RECENT_MAX = 8;
+
+/** 最近打开、存过的文件路径，新的在前 */
+export function loadRecent(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((p): p is string => typeof p === "string").slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecent(list: string[]): string[] {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch {
+    // 同上
+  }
+  return list;
+}
+
+export const pushRecent = (path: string): string[] => saveRecent([path, ...loadRecent().filter((p) => p !== path)].slice(0, RECENT_MAX));
+export const forgetRecent = (path: string): string[] => saveRecent(loadRecent().filter((p) => p !== path));

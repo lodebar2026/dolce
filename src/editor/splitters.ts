@@ -37,7 +37,7 @@ export function setupSplitters(): void {
   apply();
 
   /** `key` 那一栏的百分比 = 指针 x 相对 `ref` 的比例，夹在 [lo, hi]，`minRest` 是右边至少留的像素 */
-  const wire = (bar: HTMLElement, ref: HTMLElement, key: keyof Widths, lo: number, hi: number, minRest: number) => {
+  const wire = (bar: HTMLElement, ref: HTMLElement, pane: HTMLElement, key: keyof Widths, lo: number, hi: number, minRest: number) => {
     bar.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -47,7 +47,9 @@ export function setupSplitters(): void {
       const move = (ev: PointerEvent) => {
         const rc = ref.getBoundingClientRect();
         if (rc.width <= 0) return;
-        const x = Math.min(ev.clientX - rc.left, rc.width - minRest);
+        // 栏宽从它自己的左沿量起：源码栏左边还有图标列
+        const left = pane.getBoundingClientRect().left;
+        const x = Math.min(ev.clientX, rc.right - minRest) - left;
         widths[key] = Math.round(Math.min(hi, Math.max(lo, (x / rc.width) * 100)) * 10) / 10;
         apply();
       };
@@ -68,6 +70,6 @@ export function setupSplitters(): void {
       save(widths);
     });
   };
-  wire(splitCode, body, "code", 15, 70, 240);
-  wire(splitSide, scoreShell, "side", 15, 85, 160);
+  wire(splitCode, body, document.getElementById("code-pane-shell")!, "code", 15, 70, 240);
+  wire(splitSide, scoreShell, document.getElementById("omr-side")!, "side", 15, 85, 160);
 }

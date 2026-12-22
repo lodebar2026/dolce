@@ -12,13 +12,11 @@ import { scoreDocToMusicXml } from "../model/toxml";
 import { sectionLineStarts, staffLayoutDoc } from "../jianpu/layoutdoc";
 import { loadScoreDoc } from "../model/fromxml";
 import { jpwToScoreDoc } from "../model/fromjpw";
-import { emitJly } from "../jly/tojly";
 import type { ScoreDoc } from "../model/doc";
 import { JpwFile } from "../jpword/jpwfile";
 import { engravedMusicXml } from "./xmllayout";
 import { colorToCss } from "../common/geom";
-import { t } from "../i18n";
-import { openModal } from "./dialogs";
+import { t, type MsgKey } from "../i18n";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -132,20 +130,6 @@ export async function exportMusicXml(app: App): Promise<void> {
   );
 }
 
-/** 导出 jianpu-ly 文本（`.jly`），交给上游 `jianpu-ly` 预处理器生成 LilyPond（`jianpu-ly 文件.jly > 文件.ly`）。
- *
- *  **单向**：不承诺能再读回编辑器（回读要另加方言，见 `docs/模块/导出.md`）。
- *  **装不下的东西写在文件里当 `%` 注释**（写出端的 warnings），随文件走，不静默丢。 */
-export async function exportJly(app: App): Promise<void> {
-  // ⚠ 这里必须是 `app.scoreDoc()`（它认 `.jpwabc`，会自己解析原文），**不能**用 `app.currentScoreDoc()`：
-  //   JPWABC 适配器没有 `toScoreDoc`，那个访问器对 `.jpwabc` 恒返回 null →
-  //   导出直接抛"没有曲行"（用户在「导出 → jianpu-ly」实测踩到）。另存为那条路走的是 `scoreDoc()`，所以没事。
-  const doc = app.scoreDoc();
-  if (!doc) throw new Error(t("export.noLines"));
-  const { text } = emitJly(doc);
-  await saveBytes(new TextEncoder().encode(text), `${baseName(app)}.jly`, "text/plain");
-}
-
 /** 当前文档 → MusicXML 文本。**保存回 `.musicxml` 原文件与「导出 MusicXML」共用这一条**。
  *
  *  只有两条路：混排预览有底本 → 底本原样；否则由唯一写出端
@@ -200,10 +184,6 @@ export async function exportFanqieMusicXml(app: App): Promise<void> {
 /** 五线谱这一路的会话：五线谱 / 混排档，或五线谱识别（`.musicxml`）的核对视图。导出图按五线谱排版出。 */
 // 五线谱识别的对照视图，原文换成了 ABC / 123 也是五线谱会话
 const isStaffSession = (app: App): boolean => app.mode === "mixed" || (app.mode === "recognize" && app.omr.staff.staffSession);
-/** 投影档（含简谱识别的核对视图停在投影档）：出 PPTX，不出 PNG/PDF。 */
-const isExpanded = (app: App): boolean => !isStaffSession(app) && app.layoutMode === "expanded";
-/** 当前那一档排出来是不是长图（不分页）：长图出一张 PNG，分页纸出 PDF。 */
-const isLongImage = (app: App): boolean => (isStaffSession(app) ? app.staffPage.heightPt === null : app.jpLongImage);
 
 /** 简谱档排版器。屏幕上已是简谱档就直接用；识别模式（谱面区是核对视图、不随改动重排）与别的档另排一份。 */
 async function originalPainter(app: App): Promise<ScorePainter> {
@@ -274,46 +254,20 @@ export async function exportLayoutPdf(app: App): Promise<void> {
   }
 }
 
-/** 一个导出项：显示名 + 在什么状态下可用 + 怎么导。
- *  以前这份规则散在 6 处（对话框里按 (docFormat, mode) 元组分三支，每个 exporter 内部
- *  又各自重判一次），加一种导出格式要挨个找齐。 */
-interface ExportItem {
+/** 一个导出项。`note`：一句补充（按哪个版面排、是什么） */
+export interface ExportItem {
+  id: string;
   label: string;
-  available(app: App): boolean;
+  note?: string;
   run(app: App): Promise<void>;
 }
 
-const isMixed = (app: App): boolean => app.mode === "mixed";
-/** 走 `ScoreDoc` 排版的格式（文本谱、123、ABC、MusicXML 的简谱档）：导出项与 `.jpwabc` 那档不同。 */
-const isFanqie = (app: App): boolean => app.adapter.caps.layout === "scoredoc" && !isMixed(app);
-const isJp = (app: App): boolean => !isFanqie(app) && !isMixed(app);
-/** jianpu-ly 文本**哪一种非混排档都能写**（写出端 `jly/emit.rs` 同时收简谱形状与
- *  `.jpwabc` 两种投影），所以不能挂在 `isFanqie` 或 `isJp` 单独一边：`isJp` 只在 `.jpwabc` 下为真，
- *  挂它会让 123 / 文本谱 / ABC 文档都看不到这一项（第一版就是这么错的，用户当场撞上）。 */
-const canJly = (app: App): boolean => !isMixed(app);
-
-/** 顺序即对话框里的顺序。**导出只出别的媒介**（图片、PPT、音频、给第三方软件的 MusicXML）；
- *  换源格式（123 / JPWABC / ABC / 文本谱）走「另存为」（`showSaveAsDialog`），
- *  `.musicxml` 转成简谱编辑在打开时选（`App._importBytes`）。
- *  **谱面出图按档分**：投影档只出 PPTX；其余各档（简谱档、五线谱 / 混排、识别模式）按排版效果出图，
- *  长图出 PNG、分页纸出 PDF，二选一。识别模式出的是排版稿，不是核对视图那张叠加图。 */
-const EXPORT_ITEMS: readonly ExportItem[] = [
-  { label: "PPTX", available: isExpanded, run: exportPptx },
-  { label: "PNG", available: (a) => !isExpanded(a) && isLongImage(a), run: exportLayoutPng },
-  { label: "PDF", available: (a) => !isExpanded(a) && !isLongImage(a), run: exportLayoutPdf },
-  // 文本谱（非混排预览）
-  { label: "MIDI", available: isFanqie, run: exportMidi },
-  { label: "MusicXML", available: isFanqie, run: exportFanqieMusicXml },
-  // 混排（五线谱预览）
-  { label: "MIDI", available: isMixed, run: exportMidi },
-  { label: "MusicXML", available: isMixed, run: exportMusicXml },
-  // 简谱
-  { label: "MIDI", available: isJp, run: exportMidi },
-  { label: "MusicXML", available: isJp, run: exportMusicXml },
-  // jianpu-ly：上面三档之外，`isFanqie` 那一档（文本谱 / 123 / ABC / MusicXML）也要能导出，
-  // 所以单独一条、用 `canJly`（非混排即可）——见那条注释。
-  { label: "jianpu-ly", available: canJly, run: exportJly },
-];
+/** 导出页的一组，按用途分。`more` 收在「更多格式」里 */
+export interface ExportGroup {
+  id: "print" | "slides" | "listen" | "apps" | "save";
+  items: ExportItem[];
+  more?: ExportItem[];
+}
 
 /** 当前文档就是这种格式（文本谱按方言分）。 */
 const isCurrentFormat = (app: App, id: ConvertTarget): boolean => {
@@ -321,86 +275,46 @@ const isCurrentFormat = (app: App, id: ConvertTarget): boolean => {
   return app.docFormat === spec.docFormat && (spec.docFormat !== "fanqie" || app.fanqieDialect === id);
 };
 
-/** 另存为的选项：当前格式另存一份，外加换成其它源格式。
- *  **换格式前会列出目标格式装不下的东西**（`convert/capability.ts`），确认了才写。
- *  - 文本格式：写一份新文件，编辑器里仍是原文档（`App.saveAsFormat`）。
- *  - `.musicxml`：没有代码区，另存成文本格式就是「转成它再编辑」——转过去（`convertToTextDoc`）再落盘，
- *    之后编辑的就是新存的那份。
- *  - Guitar Pro（.gp5 / .gp）：二进制、给第三方软件，只写一份新文件（`FileSession.saveAsGp`）；打开 GP 时已转成编辑格式，没有「当前就是 GP」。 */
-function saveAsItems(app: App): ExportItem[] {
-  const items: ExportItem[] = [];
-  // 有识别会话：识别项目排第一（原图、识别结果与在改的谱一起，重开接着核对）
-  if (app.omr.snapshot()) {
-    items.push({ label: t("export.project"), available: () => true, run: async (a) => void (await a.saveProject(true)) });
-  }
-  items.push({
-    label: t("export.currentFormat", {
-      // 扩展名大写当名字："123"/"JPWABC"/"ABC" 恰好就是名字，但 `.jly`/`.jcx` 会变成难看的 "JLY"/"JCX" —— 用它自己的名。
-      format: app.docFormat === "musicxml" ? "MusicXML"
-        : app.docFormat === "jly" ? t("fmt.target.jly")
-        : app.docFormat === "jcx" ? t("fmt.target.jcx")
-        : app.adapter.defaultExt.replace(/^\./, "").toUpperCase(),
-    }),
-    available: () => true,
-    run: (a) => a.saveFileAs(),
-  });
-  for (const t of CONVERT_TARGETS) {
-    if (isCurrentFormat(app, t.id)) continue;
-    items.push({
-      label: t.label,
-      available: () => true,
-      run: async (a) => {
-        if (a.docFormat !== "musicxml") return a.saveAsFormat(t.id);
-        await a.importer.convertToTextDoc(t.id);
-        if (a.docFormat !== "musicxml") await a.saveFileAs(); // 用户在丢失提示里取消了就还是 musicxml
-      },
-    });
-  }
-  for (const target of ["gp5", "gp"] as const) {
-    items.push({ label: t(`fmt.target.${target}`), available: () => true, run: (a) => a.saveAsGp(target) });
-  }
-  return items;
+/** 换一种源格式另存（`FileSession.saveAsFormat`）：**写之前先列出目标格式装不下的东西**（`convert/capability.ts`），确认了才写，编辑器里仍是原文档。
+ *  `.musicxml` 没有代码区，另存成文本格式就是「转成它再编辑」——转过去（`convertToTextDoc`）再落盘，之后编辑的就是新存的那份。 */
+async function saveAsText(app: App, id: ConvertTarget): Promise<void> {
+  if (app.docFormat !== "musicxml") return app.saveAsFormat(id);
+  await app.importer.convertToTextDoc(id);
+  if ((app.docFormat as string) !== "musicxml") await app.saveFileAs(); // 用户在丢失提示里取消了就还是 musicxml
 }
 
-/** 一列按钮的对话框（导出 / 另存为）。点一项就执行，成功后关掉；出错留在框里显示。 */
-function showListDialog(app: App, titleText: string, items: readonly ExportItem[], failText: string): void {
-  const list = document.createElement("div");
-  list.style.cssText = "display:flex;flex-direction:column;gap:8px";
-  const error = document.createElement("div");
-  error.style.cssText = "display:none;color:var(--danger);font-size:12px;line-height:1.4";
-
-  const cancel = document.createElement("button");
-  cancel.textContent = t("dlg.cancel");
-  const { close } = openModal({ title: titleText, body: [list, error], footer: [cancel] });
-  cancel.onclick = close;
-  for (const it of items) {
-    if (!it.available(app)) continue;
-    const btn = document.createElement("button");
-    btn.textContent = it.label;
-    btn.style.cssText = "padding:8px 12px;text-align:left;cursor:pointer";
-    btn.onclick = async () => {
-      btn.disabled = true;
-      error.style.display = "none";
-      try {
-        await it.run(app);
-        close();
-      } catch (e) {
-        console.error(e);
-        error.textContent = failText + "：" + (e instanceof Error ? e.message : String(e));
-        error.style.display = "block";
-        btn.disabled = false;
-      }
-    };
-    list.append(btn);
-  }
-
+/** 当前格式的显示名 */
+function currentFormatName(app: App): string {
+  if (app.docFormat === "musicxml") return "MusicXML";
+  const same = CONVERT_TARGETS.find((x) => isCurrentFormat(app, x.id));
+  return same?.label ?? app.adapter.defaultExt.replace(/^\./, "").toUpperCase();
 }
 
-export function showExportDialog(app: App): void {
-  // 不加「· 五线谱」「· 简谱」之类的后缀：会被读成「导出成五线谱」。PNG/PDF 导出的就是当前谱面视图。
-  showListDialog(app, t("export.title"), EXPORT_ITEMS, t("export.failed"));
-}
-
-export function showSaveAsDialog(app: App): void {
-  showListDialog(app, t("saveAs.title"), saveAsItems(app), t("saveAs.failed"));
+/** 导出页摆什么。**版面图与 PPTX 不看现在停在哪一档**：打印一律出简谱档（在五线谱 / 混排档就出那一档），投影一律出投影档，
+ *  不必先切过去才找得到。长图出一张 PNG，分页纸出 PDF。识别来的谱出的是排版稿，不是原图上的叠加。 */
+export function exportGroups(app: App): ExportGroup[] {
+  const staff = isStaffSession(app);
+  const view = staff ? (app.mixedShowJianpuLayer ? "mixed" : "staff") : "original";
+  const note = t("export.byView", { view: t(`view.${view}` as MsgKey) });
+  const long = staff ? app.staffPage.heightPt === null : app.jpLongImage;
+  const text = CONVERT_TARGETS.filter((x) => !isCurrentFormat(app, x.id))
+    .map((x): ExportItem => ({ id: x.id, label: x.label, run: (a) => saveAsText(a, x.id) }));
+  const save: ExportItem[] = [
+    ...(app.omr.snapshot() ? [{ id: "project", label: t("export.project"), note: t("export.projectNote"), run: async (a: App) => void (await a.saveProject(true)) }] : []),
+    { id: "current", label: t("export.currentFormat", { format: currentFormatName(app) }), run: async (a) => void (await a.saveFileAs()) },
+  ];
+  return [
+    { id: "print", items: [long ? { id: "png", label: "PNG", note: t("export.longNote", { by: note }), run: exportLayoutPng } : { id: "pdf", label: "PDF", note, run: exportLayoutPdf }] },
+    { id: "slides", items: [{ id: "pptx", label: "PPTX", note: t("export.byView", { view: t("view.expanded") }), run: exportPptx }] },
+    { id: "listen", items: [{ id: "midi", label: "MIDI", run: exportMidi }] },
+    {
+      id: "apps",
+      items: [
+        { id: "musicxml", label: "MusicXML", note: "MuseScore · Dorico · Sibelius · Finale", run: app.adapter.caps.layout === "scoredoc" && app.mode !== "mixed" ? exportFanqieMusicXml : exportMusicXml },
+        ...(["gp5", "gp"] as const).map((g): ExportItem => ({ id: g, label: t(`fmt.target.${g}`), run: (a) => a.saveAsGp(g) })),
+      ],
+      more: text,
+    },
+    { id: "save", items: save },
+  ];
 }

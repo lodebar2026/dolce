@@ -16,6 +16,7 @@ import { FEEDBACK_EMAIL, openFeedbackMail } from "./feedback";
 import { VISUAL_ACTIONS, groupLabel } from "./visual/keys";
 import { getLang, t } from "../i18n";
 import { openModal } from "./dialogs";
+import { openDialog } from "./ask";
 import { FEATURE_TOPICS_EN, GLOSSARY_EN, NOTATION_TEXT_EN, SHORTCUTS_EN, VISUAL_TOPICS_EN } from "./help.en";
 import { EXAMPLES_123_TEXT_EN, GLOSSARY_123_EN, INTRO_123_EN } from "./help123.en";
 import { EXAMPLES_123, GLOSSARY_123, INTRO_123, SPEC_123_URL, wrap123, type NotationExample } from "./help123";
@@ -894,6 +895,11 @@ function labeledRow(label: string, control: HTMLElement): HTMLElement {
 
 // ---- 对话框 ----------------------------------------------------------------
 
+/** 「关于」：版本、检查更新、主页 */
+export function showAboutDialog(): void {
+  openDialog({ title: t("help.tab.about"), size: "confirm", body: [buildAboutPane()], buttons: [{ label: t("help.close"), kind: "primary" }] });
+}
+
 export function showHelpDialog(app: App): void {
   // 标签页：{ 标签, 内容, 首次显示时的补做 }
   const notationPane = buildNotationHelp(app);
@@ -903,7 +909,6 @@ export function showHelpDialog(app: App): void {
     { label: t("help.tab.visual"), pane: buildVisualHelp() },
     { label: t("help.tab.123"), pane: pane123 },
     { label: t("help.tab.notation"), pane: notationPane },
-    { label: t("help.tab.about"), pane: buildAboutPane() },
   ];
 
   const tabs = el("div", "help-tabs");

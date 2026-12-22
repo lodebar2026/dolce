@@ -1,34 +1,29 @@
 import "./ui/tokens.css";
 import "./styles.css";
 import "./ui/kit/kit.css";
+import "./ui/shell/shell.css";
 import { MetaData } from "./smufl/smufl";
 import { recordMeasure, setMeasureBackend } from "./common/measure";
 import { browserMeasure, ensureFontsReady } from "./common/measure.browser";
 import { asset } from "./common/asset";
-import { App, type ViewMode } from "./editor/app";
-import { IMAGE_EXT, IMAGE_ACCEPT, byFileName, isDocFile, isImageFile, isConvertedFile } from "./common/filetypes";
-import { showOptionsDialog, showHanConvDialog, showSingDialog } from "./editor/dialogs";
-import { showPartsPanel } from "./editor/parts";
-import { showExportDialog, showSaveAsDialog } from "./editor/export";
+import { App } from "./editor/app";
+import { closeAllDialogs, notify } from "./editor/ask";
+import { isTauriRuntime } from "./editor/fileio";
 import { showHelpDialog } from "./editor/help";
-import { encodeJpwabc, isTauriRuntime } from "./editor/fileio";
+import { OpenFlow } from "./editor/openflow";
+import { attachPinchZoom } from "./editor/pinchzoom";
+import { SAMPLE } from "./editor/sample";
+import { setupSplitters } from "./editor/splitters";
+import { initTheme } from "./editor/theme";
 import { maybeAutoCheck } from "./editor/update";
 import { PaintResources, ScorePainter } from "./layout/painter";
 import { installLayoutHost, wasmPages, wireDump } from "./layout/rustlayout";
 import { initLang, onLangChange, t } from "./i18n";
-import { closeAllDialogs } from "./editor/ask";
-import { initTheme } from "./editor/theme";
 import { mountOverlays } from "./ui/overlays";
-import { setupPopover } from "./editor/toolpop";
-import { setupCompareSelect } from "./editor/comparemode";
-import { attachPinchZoom } from "./editor/pinchzoom";
-import { setupSplitters } from "./editor/splitters";
-import { SAMPLE } from "./editor/sample";
+import { mountShell } from "./ui/shell/mount";
+import { draftName } from "./ui/shell/StartScreen";
 import { loadDolce } from "./common/dolce";
 import { preloadJcx } from "./common/jcx";
-
-/** 工具栏「每行 N 小节」上次选的 N */
-const BARS_PER_LINE_KEY = "dolce-bars-per-line";
 
 // 注册 Bravura 与 Bravura Text @font-face（替代 styles.css 里的静态声明），按 Vite base
 // 解析字体 URL。和弦内的 csym 字形必须走真实 Text 变体，不能用普通 Bravura 等比模拟。
@@ -67,23 +62,10 @@ async function boot() {
 
   const codePane = document.getElementById("code-pane")!;
   const scorePane = document.getElementById("score-pane")!;
-  const appRoot = document.getElementById("app")!;
-  const workspace = document.getElementById("body")!;
-  const startScreen = document.getElementById("start-screen")!;
-  const startFeedback = document.getElementById("start-feedback")!;
-  const recognitionProgress = document.getElementById("recognition-progress")!;
 
   const app = new App(meta, scorePane);
   app.loadSettings();
-  app.visual.attach({
-    mode: document.getElementById("visual-mode"),
-    selInfo: document.getElementById("sel-info"),
-    marksBtn: document.getElementById("btn-format-marks") as HTMLButtonElement | null,
-    beatBtn: document.getElementById("btn-beat-check") as HTMLButtonElement | null,
-    beatCount: document.getElementById("beat-count"),
-    palette: document.getElementById("visual-palette"),
-    paletteBtn: document.getElementById("btn-palette") as HTMLButtonElement | null,
-  });
+  app.visual.attach();
   app.mountEditor(codePane, SAMPLE);
   const win = window as unknown as { __app: App; __paint: ReturnType<typeof paintProbe>; __project: unknown; __xmlout: unknown; __fanqie: unknown;
     __j123: unknown; __pptx: unknown; __play: unknown };
@@ -124,251 +106,69 @@ async function boot() {
   ]).then(([layout, jianpuinput, fromxml, fromjpw, jpwfile, parse]) =>
     ({ ...layout, ...jianpuinput, ...fromxml, ...fromjpw, ...jpwfile, ...parse }));
 
-  const revealWorkspace = () => {
-    startScreen.hidden = true;
-    appRoot.classList.remove("is-starting");
-  };
-  const showStartScreen = () => {
-    startScreen.hidden = false;
-    appRoot.classList.add("is-starting");
-  };
-  const showSample = async () => {
-    if (!(await app.confirmReplace())) return;
-    // 走导入那条路：当前开着别的格式或识别会话时，示例（`.jpwabc`）也按自己的格式读
-    app.importer.importBytes(encodeJpwabc(SAMPLE), "sample.jpwabc");
-    app.filePath = null;
-    app.markClean(); // 示例谱不算没存的内容
-    revealWorkspace();
-  };
-  const recognitionDetail = document.getElementById("recognition-progress-detail");
-  const setRecognitionBusy = (busy: boolean) => {
-    recognitionProgress.hidden = !busy;
-    // 副标题识别途中被逐页进度改写过（`omrctl.ts::progress`）：再开一次时还原，别挂着上一次的「第几页」
-    if (busy && recognitionDetail) recognitionDetail.textContent = t("start.progress.sub");
-  };
-  const setStartFeedback = (message: string) => {
-    startFeedback.textContent = message;
-    startFeedback.hidden = !message;
-    // 识别失败了还有原图：给一个「旋转 / 裁剪后重试」（横着拍、带了邻页的照片常见）
-    if (message && app.omr.run.hasInputs) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "start-feedback-retry";
-      retry.textContent = t("start.retryAdjust");
-      retry.addEventListener("click", () => void app.omr.run.showPages((ok) => {
-        if (ok) {
-          setStartFeedback("");
-          setMobileView("score");
-          revealWorkspace();
-        } else setStartFeedback(app.status || t("start.recogFailed"));
-      }));
-      startFeedback.append(" ", retry);
-    }
-  };
-  const mobileCodeBtn = document.getElementById("btn-mobile-code") as HTMLButtonElement;
-  const mobileScoreBtn = document.getElementById("btn-mobile-score") as HTMLButtonElement;
-  const setMobileView = (view: "code" | "score") => {
-    const showCode = view === "code";
-    workspace.classList.toggle("mobile-code", showCode);
-    mobileCodeBtn.classList.toggle("active", showCode);
-    mobileScoreBtn.classList.toggle("active", !showCode);
-    mobileCodeBtn.setAttribute("aria-pressed", String(showCode));
-    mobileScoreBtn.setAttribute("aria-pressed", String(!showCode));
-  };
-  // 识别起止：先挂整块遮罩；位图五线谱一开始就能给原图与逐页进度（`omrctl.ts::showPending`），那时撤掉遮罩、离开开始页。
-  // 从开始页进来的没识别成：退回开始页说明原因（工作区里那时铺的是占位，`endPending` 已还原）
-  let fromStart = false;
-  app.omr.run.onEarlyView = () => {
-    setRecognitionBusy(false);
-    setMobileView("score");
-    revealWorkspace();
-  };
-  const recognitionStart = () => {
-    fromStart = appRoot.classList.contains("is-starting");
-    setStartFeedback("");
-    setRecognitionBusy(true);
-  };
-  const recognitionDone = (success: boolean) => {
-    setRecognitionBusy(false);
-    if (success) {
-      setMobileView("score");
-      revealWorkspace();
-    } else if (fromStart) {
-      showStartScreen();
-      setStartFeedback(app.status || t("start.recognizeFailed"));
-    }
-  };
-  const recognizeFromPicker = () => void pickRecognitionFile(app, { onPicked: recognitionStart, onDone: recognitionDone });
-
-  // toolbar
-  const on = (id: string, fn: () => void) =>
-    document.getElementById(id)?.addEventListener("click", fn);
-  on("btn-save", () => void app.saveFile());
-  on("btn-saveas", () => showSaveAsDialog(app));
-  on("btn-prev", () => app.pages.prevPage());
-  on("btn-next", () => app.pages.nextPage());
-  on("btn-options", () => showOptionsDialog(app));
-  on("btn-parts", () => showPartsPanel(app));
-  const hanziBtn = document.getElementById("btn-hanzi") as HTMLButtonElement | null;
-  if (hanziBtn) {
-    app.conv.setHanziButton(hanziBtn);
-    hanziBtn.addEventListener("click", () => showHanConvDialog(app));
-  }
-  on("btn-sing", () => showSingDialog(app));
-  on("btn-export", () => showExportDialog(app));
-  on("btn-help", () => showHelpDialog(app));
-  // 顶栏的应用级四项在手机宽度收进「⋯」（电脑上那个钮不显示，四项照常排在顶栏）
-  const headerMore = document.getElementById("btn-header-more") as HTMLButtonElement | null;
-  const headerTools = document.getElementById("header-tools");
-  if (headerMore && headerTools) setupPopover(headerMore, headerTools);
-  // 排版模式（投影 / 简谱 / 五线谱 / 混排）。四档 = 「哪个排版器」×「哪一档版面」的组合，
-  // 配法由 App.setViewMode 说了算，这里只负责接线。
-  const viewSwitch = document.getElementById("view-mode-switch");
-  const viewBtns = new Map<ViewMode, HTMLButtonElement>();
-  for (const [mode, id] of [
-    ["expanded", "btn-view-expanded"], ["original", "btn-view-original"],
-    ["staff", "btn-view-staff"], ["mixed", "btn-view-mixed"],
-  ] as const) {
-    const btn = document.getElementById(id) as HTMLButtonElement | null;
-    if (btn) {
-      viewBtns.set(mode, btn);
-      btn.addEventListener("click", () => void app.views.setViewMode(mode));
-    }
-  }
-  if (viewSwitch) app.views.setViewModeButtons(viewSwitch, viewBtns);
-  const layoutSel = document.getElementById("sel-layout") as HTMLSelectElement | null;
-  if (layoutSel) app.views.setLayoutSelect(layoutSel);
-  const recognizeBtn = document.getElementById("btn-recognize") as HTMLButtonElement | null;
-  if (recognizeBtn) {
-    app.omr.setRecognizeBtn(recognizeBtn);
-    recognizeBtn.addEventListener("click", () => void app.omr.toggle());
-  }
-  app.omr.run.setKindSelects(
-    document.getElementById("sel-recog-kind-start") as HTMLSelectElement | null,
-    document.getElementById("sel-recog-kind") as HTMLSelectElement | null,
-  );
-  const adjustChk = document.getElementById("chk-adjust-first") as HTMLInputElement | null;
-  if (adjustChk) {
-    adjustChk.checked = app.omr.run.adjustFirst;
-    adjustChk.addEventListener("change", () => {
-      app.omr.run.adjustFirst = adjustChk.checked;
-      app.saveSettings();
-    });
-  }
-  const doubtBtn = document.getElementById("btn-doubt") as HTMLButtonElement | null;
-  if (doubtBtn) app.omr.doubts.setDoubtEl(doubtBtn);
-  const llmBtn = document.getElementById("btn-llm") as HTMLButtonElement | null;
-  if (llmBtn) app.omr.ai.setLlmEl(llmBtn);
-  const pagesBtn = document.getElementById("btn-src-pages") as HTMLButtonElement | null;
-  if (pagesBtn) app.omr.run.setPagesBtn(pagesBtn);
-  const codeChk = document.getElementById("chk-code") as HTMLInputElement | null;
-  if (codeChk) app.omr.sideView.setCodeCheckbox(codeChk);
-  const sideBtn = document.getElementById("btn-src-side") as HTMLButtonElement | null;
-  if (sideBtn) app.omr.sideView.setSideBtn(sideBtn, document.getElementById("omr-side"));
-  const followBtn = document.getElementById("btn-src-follow") as HTMLButtonElement | null;
-  if (followBtn) app.omr.sideView.setFollowBtn(followBtn, document.getElementById("omr-follow"));
-  const recogViewSel = document.getElementById("sel-recog-view") as HTMLSelectElement | null;
-  if (recogViewSel) {
-    app.omr.setRecogViewSelect(recogViewSel);
-    recogViewSel.addEventListener("change", () => app.omr.setRecogView(recogViewSel.value as import("./omr").RecogView));
-  }
-  // 状态栏「对照」下拉：驱动上面几个控件（它们藏在 .compare-legacy 里，显隐仍表示能不能用）
-  {
-    const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
-    const select = byId<HTMLSelectElement>("sel-compare");
-    const field = byId<HTMLElement>("compare-field");
-    const recognize = byId<HTMLButtonElement>("btn-recognize");
-    const side = byId<HTMLButtonElement>("btn-src-side");
-    const follow = byId<HTMLButtonElement>("btn-src-follow");
-    if (select && field && recognize && side && follow && recogViewSel) {
-      const compare = setupCompareSelect({
-        select, field, recognize, side, follow, view: recogViewSel,
-        // 用户选过的核对方式：以后识别完照它进
-        onUserChange: (v) => app.omr.sideView.setComparePreference(v),
-      });
-      app.omr.sideView.applyCompare = (v) => compare.apply(v);
-    }
-  }
-  const docFormatSel = document.getElementById("sel-doc-format") as HTMLSelectElement | null;
-  if (docFormatSel) app.formats.bind(docFormatSel); // 选项由来源（识别结果 / 打开的文件）给，见 editor/formatswitch.ts
-  const docFormatNote = document.getElementById("doc-format-note");
-  if (docFormatNote) app.formats.bindNote(docFormatNote);
-  const originalLayoutBtn = document.getElementById("btn-layout-original") as HTMLButtonElement | null;
-  const phraseBtn = document.getElementById("btn-phrase") as HTMLButtonElement | null;
-  const barsBtn = document.getElementById("btn-bars") as HTMLButtonElement | null;
-  const barsSel = document.getElementById("sel-bars-per-line") as HTMLSelectElement | null;
-  if (originalLayoutBtn && phraseBtn && barsBtn && barsSel) {
-    try {
-      const last = localStorage.getItem(BARS_PER_LINE_KEY);
-      if (last && [...barsSel.options].some((o) => o.value === last)) barsSel.value = last;
-    } catch { /* 存储不可用：用出厂的 4 */ }
-    app.lines.setPhraseButtons(originalLayoutBtn, phraseBtn, barsBtn, barsSel);
-    const bakeBtn = document.getElementById("btn-bake-lines") as HTMLButtonElement | null;
-    if (bakeBtn) {
-      app.lines.setBakeButton(bakeBtn);
-      bakeBtn.addEventListener("click", () => app.lines.bakeLineBreaks());
-    }
-    originalLayoutBtn.addEventListener("click", () => app.lines.setLineMode("original"));
-    phraseBtn.addEventListener("click", () => app.lines.setLineMode("phrase"));
-    barsBtn.addEventListener("click", () => app.lines.setLineMode("bars"));
-    barsSel.addEventListener("change", () => {
-      try {
-        localStorage.setItem(BARS_PER_LINE_KEY, barsSel.value);
-      } catch { /* 记不住就算了 */ }
-      app.lines.setLineMode("bars", Number(barsSel.value));
-    });
-  }
-  const playBtn = document.getElementById("btn-play") as HTMLButtonElement | null;
-  if (playBtn) {
-    app.playback.setPlaybackBtn(playBtn);
-    playBtn.addEventListener("click", () => void app.playback.toggle());
-  }
-  const stopBtn = document.getElementById("btn-stop") as HTMLButtonElement | null;
-  if (stopBtn) app.playback.setStopBtn(stopBtn);
-  const progress = document.getElementById("play-progress") as HTMLInputElement | null;
-  if (progress) app.playback.bindProgress(progress, document.getElementById("play-time"));
-  const speedSel = document.getElementById("sel-speed") as HTMLSelectElement | null;
-  if (speedSel) app.playback.bindSpeedSelect(speedSel);
-  app.playback.bindToggles(document.getElementById("btn-loop") as HTMLButtonElement | null, document.getElementById("btn-metronome") as HTMLButtonElement | null);
-  const openScore = async () => { if (await app.openFile()) revealWorkspace(); };
-  document.getElementById("btn-open")?.addEventListener("click", () => void openScore());
-  document.getElementById("btn-start-score")?.addEventListener("click", () => void openScore());
-  document.getElementById("btn-image-open")?.addEventListener("click", recognizeFromPicker);
-  document.getElementById("btn-start-image")?.addEventListener("click", recognizeFromPicker);
-  document.getElementById("btn-start-sample")?.addEventListener("click", () => void showSample());
-  document.getElementById("btn-home")?.addEventListener("click", showStartScreen);
-  mobileCodeBtn.addEventListener("click", () => setMobileView("code"));
-  mobileScoreBtn.addEventListener("click", () => setMobileView("score"));
-
-  const updateZoom = wireZoomControls(app, scorePane, on);
+  const flow = new OpenFlow(app);
+  mountShell(app, flow);
   setupSplitters();
+  app.pages.attachScroll();
+  app.omr.sideView.attach(document.getElementById("omr-side")!);
+  // 指针锚定的滚轮 / 捏合缩放（与并排原图栏共用）
+  attachPinchZoom(scorePane, {
+    get: () => app.zoom,
+    set: (z) => app.setZoom(z),
+    pages: () => scorePane.querySelectorAll(".score-page-wrap"),
+  });
+  wireKeys(app);
   // 切换界面语言：已开的对话框关掉（下次打开按新语言建），代码写的控件文字重出
   onLangChange(() => {
     closeAllDialogs();
     app.relabel();
-    if (!startFeedback.hidden) setStartFeedback("");
   });
+  await flow.attachDrop(document.getElementById("body")!);
+  await guardClose(app);
 
-  // paging / zoom keys
+  // 上次没存的内容（自动保存的草稿）先收起来：自动加载上次的文件会把草稿当作已存删掉
+  await app.files.keepDrafts();
+  // 自动加载上次打开的文件（仅 Tauri；失败则保持示例文本，停在开始页）
+  if (await app.tryRestoreLastFile()) app.task.enterWork();
+  await app.files.dropSameDrafts();
+  // 草稿在开始页列着；已经直接进了工作台就用提示条说一声
+  const draft = app.files.kept.value[0];
+  if (draft && !app.task.atStart.value) {
+    notify({ id: "draft", message: t("start.draftToast", { what: draftName(draft) }), actions: [
+      { label: t("start.draftRestore"), run: () => void flow.restoreDraft(draft) },
+      { label: t("start.draftDiscard"), run: () => void app.files.discardDraft(draft) },
+    ] });
+  }
+
+  // 静默检查新版本（仅桌面版，自身还会判开关与 24h 节流）。延后是为了不和
+  // 启动页、OMR 模型加载抢资源；查不到就什么都不做。
+  setTimeout(() => void maybeAutoCheck(), 8000);
+}
+
+/** 不分板块、不看焦点的键：缩放、翻页、帮助、取消识别。谱面、弹窗已经接走的（`defaultPrevented`）不再管 */
+function wireKeys(app: App): void {
   window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && (e.key === "=" || e.key === "+")) { e.preventDefault(); app.zoomBy(1.2); updateZoom(); }
-    else if (mod && e.key === "-") { e.preventDefault(); app.zoomBy(1 / 1.2); updateZoom(); }
-    else if (mod && e.key === "0") { e.preventDefault(); app.resetZoom(); updateZoom(); }
+    const act = (fn: () => void): void => {
+      e.preventDefault();
+      fn();
+    };
+    if (e.key === "F1") return act(() => showHelpDialog(app));
+    if (e.key === "Escape") return void (app.omr.run.busy && act(() => app.omr.run.cancel()));
+    if (app.task.atStart.value) return;
+    if (mod && (e.key === "=" || e.key === "+")) act(() => app.zoomBy(1.2));
+    else if (mod && e.key === "-") act(() => app.zoomBy(1 / 1.2));
+    else if (mod && e.key === "0") act(() => app.resetZoom());
     else if (e.key === "PageDown") app.pages.nextPage();
     else if (e.key === "PageUp") app.pages.prevPage();
     else if (e.key === "Home" && e.ctrlKey) app.pages.goToPage(0);
     else if (e.key === "End" && e.ctrlKey) app.pages.goToPage(1e9);
   });
+}
 
-  await wireDragDrop(app, workspace, {
-    onOpened: revealWorkspace,
-    onRecognitionStart: recognitionStart,
-    onRecognitionDone: recognitionDone,
-  });
-
-  // 关页 / 关窗前有没存的内容先拦一下（草稿照存，真关了下次还能恢复）。
-  // 无头回归脚本（`navigator.webdriver`）不拦：没人去点那个离开确认框。
+/** 关页 / 关窗前有没存的内容先拦一下（草稿照存，真关了下次还能恢复）。 */
+async function guardClose(app: App): Promise<void> {
   if (isTauriRuntime()) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     let asking = false; // 确认框开着时再点关闭：不叠第二个框
@@ -384,195 +184,13 @@ async function boot() {
         asking = false;
       }
     });
-  } else if (!navigator.webdriver) {
-    window.addEventListener("beforeunload", (ev) => {
-      if (app.isDirty()) ev.preventDefault();
-    });
-  }
-
-  // 上次没存的内容（自动保存的草稿）先读出来：自动加载上次的文件会把草稿当作已存删掉
-  const draft = await app.takeDraft();
-  // 自动加载上次打开的文件（仅 Tauri；失败则保持示例文本）
-  if (await app.tryRestoreLastFile()) revealWorkspace();
-  // 草稿：问要不要恢复
-  if (await app.offerDraftRestore(draft)) revealWorkspace();
-
-  // 静默检查新版本（仅桌面版，自身还会判开关与 24h 节流）。延后是为了不和
-  // 启动页、OMR 模型加载抢资源；查不到就什么都不做。
-  setTimeout(() => void maybeAutoCheck(), 8000);
-}
-
-/** 缩放：按钮 + 指针锚定的滚轮/捏合手势。自成一体的一块，从 boot() 里拆出来。
- *  返回 updateZoom，供快捷键那边刷新百分比标签。 */
-function wireZoomControls(
-  app: App,
-  scorePane: HTMLElement,
-  on: (id: string, fn: () => void) => void,
-): () => void {
-  const zoomLabel = document.getElementById("btn-zoom-reset");
-  const updateZoom = () => {
-    if (zoomLabel) zoomLabel.textContent = `${Math.round(app.zoom * 100)}%`;
-  };
-  on("btn-zoom-in", () => { app.zoomBy(1.2); updateZoom(); });
-  on("btn-zoom-out", () => { app.zoomBy(1 / 1.2); updateZoom(); });
-  on("btn-zoom-reset", () => { app.resetZoom(); updateZoom(); });
-  updateZoom();
-  // 指针锚定的滚轮/捏合缩放（与并排原图栏共用，见 editor/pinchzoom.ts）
-  attachPinchZoom(scorePane, {
-    get: () => app.zoom,
-    set: (z) => app.setZoom(z),
-    pages: () => scorePane.querySelectorAll(".score-page-wrap"),
-    onChange: updateZoom,
-  });
-
-  return updateZoom;
-}
-
-interface RecognitionPickerHooks {
-  onPicked: () => void;
-  onDone: (success: boolean) => void;
-}
-
-async function pickRecognitionFile(app: App, hooks: RecognitionPickerHooks): Promise<void> {
-  // 没有没存的内容时不 await：浏览器版的 `input.click()` 得留在点击手势的同步调用栈里
-  if (app.isDirty() && !(await app.confirmReplace())) return;
-  if (isTauriRuntime()) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const { readFile } = await import("@tauri-apps/plugin-fs");
-    const sel = await open({
-      multiple: true,
-      filters: [{ name: t("start.filterImage"), extensions: [...IMAGE_EXT] }],
-    });
-    const paths = (Array.isArray(sel) ? sel : typeof sel === "string" ? [sel] : []).sort(byFileName);
-    if (!paths.length) return;
-    const raw = [];
-    for (const p of paths) raw.push({ bytes: await readFile(p), name: p });
-    const files = await app.omr.run.prepareInputs(raw);
-    if (!files) return;
-    hooks.onPicked();
-    let success = false;
-    try {
-      success = await app.omr.run.recognizeFiles(files);
-    } finally {
-      hooks.onDone(success);
-    }
     return;
   }
-
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = IMAGE_ACCEPT;
-  input.multiple = true;
-  input.onchange = async () => {
-    const picked = [...(input.files ?? [])].sort((a, b) => byFileName(a.name, b.name));
-    if (!picked.length) return;
-    const raw = [];
-    for (const f of picked) raw.push({ bytes: new Uint8Array(await f.arrayBuffer()), mime: f.type, name: f.name });
-    const files = await app.omr.run.prepareInputs(raw);
-    if (!files) return;
-    hooks.onPicked();
-    let success = false;
-    try {
-      success = await app.omr.run.recognizeFiles(files);
-    } finally {
-      hooks.onDone(success);
-    }
-  };
-  input.click();
-}
-
-interface DropHooks {
-  onOpened: () => void;
-  onRecognitionStart: () => void;
-  onRecognitionDone: (success: boolean) => void;
-}
-
-async function wireDragDrop(app: App, dropTarget: HTMLElement, hooks: DropHooks): Promise<void> {
-  if (isTauriRuntime()) {
-    const { getCurrentWebview } = await import("@tauri-apps/api/webview");
-    const { readFile } = await import("@tauri-apps/plugin-fs");
-    await getCurrentWebview().onDragDropEvent(async (event) => {
-      if (event.payload.type === "drop") {
-        const path = event.payload.paths[0];
-        if (!path) return;
-        if (!isImageFile(path) && !isDocFile(path)) return;
-        if (!(await app.confirmReplace())) return;
-        if (isImageFile(path)) {
-          // 拖入图片 → 本地 OMR 识别，完成后默认显示可编辑的排版结果。一次拖几张（五线谱的多页）按文件名排成一首
-          const imgs = event.payload.paths.filter((p) => isImageFile(p)).sort(byFileName);
-          const raw = [];
-          for (const p of imgs) raw.push({ bytes: await readFile(p), name: p });
-          const files = await app.omr.run.prepareInputs(raw);
-          if (!files) return;
-          hooks.onRecognitionStart();
-          let success = false;
-          try {
-            success = await app.omr.run.recognizeFiles(files);
-          } finally {
-            hooks.onRecognitionDone(success);
-          }
-          return;
-        }
-        if (!isDocFile(path)) return;
-        const bytes = await readFile(path);
-        if (isConvertedFile(path)) {
-          if (await app.importer.openConverted(bytes, path)) hooks.onOpened();
-          return;
-        }
-        app.importer.importBytes(bytes, path);
-        app.filePath = path;
-        app.rememberLastFile(path);
-        hooks.onOpened();
-        void app.onDocumentOpened();
-      }
-    });
-  } else {
-    dropTarget.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      dropTarget.classList.add("drag-active");
-    });
-    dropTarget.addEventListener("dragleave", (e) => {
-      if (!dropTarget.contains(e.relatedTarget as Node | null)) dropTarget.classList.remove("drag-active");
-    });
-    dropTarget.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      dropTarget.classList.remove("drag-active");
-      const file = e.dataTransfer?.files?.[0];
-      if (!file) return;
-      // 文件清单在事件回调返回后就读不到了：先全取出来，再问要不要换掉没存的内容
-      const dropped = [...(e.dataTransfer?.files ?? [])];
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const isImage = (f: File) => isImageFile(f.name) || f.type.startsWith("image/");
-      if (!isImage(file) && !isDocFile(file.name)) return;
-      if (!(await app.confirmReplace())) return;
-      if (isImageFile(file.name) || file.type.startsWith("image/")) {
-        // 一次拖几张（五线谱的多页）按文件名排成一首
-        const all = dropped.filter((f) => isImageFile(f.name) || f.type.startsWith("image/"))
-          .sort((a, b) => byFileName(a.name, b.name));
-        const raw = [];
-        for (const f of all) raw.push({ bytes: f === file ? buf : new Uint8Array(await f.arrayBuffer()), mime: f.type, name: f.name });
-        const files = await app.omr.run.prepareInputs(raw);
-        if (!files) return;
-        hooks.onRecognitionStart();
-        let success = false;
-        try {
-          success = await app.omr.run.recognizeFiles(files);
-        } finally {
-          hooks.onRecognitionDone(success);
-        }
-        return;
-      }
-      // 与 Tauri 分支同一套白名单：以前这里不判，拖进任意文件都会试着导入。
-      if (!isDocFile(file.name)) return;
-      if (isConvertedFile(file.name)) {
-        if (await app.importer.openConverted(buf, file.name)) hooks.onOpened();
-        return;
-      }
-      app.importer.importBytes(buf, file.name);
-      hooks.onOpened();
-      void app.onDocumentOpened();
-    });
-  }
+  // 无头回归脚本（`navigator.webdriver`）不拦：没人去点那个离开确认框
+  if (navigator.webdriver) return;
+  window.addEventListener("beforeunload", (ev) => {
+    if (app.isDirty()) ev.preventDefault();
+  });
 }
 
 window.addEventListener("DOMContentLoaded", () => {

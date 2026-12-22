@@ -1,4 +1,5 @@
 // 把排好的页铺进谱面区，翻页、点选、播放高亮。
+import { signal } from "@preact/signals-core";
 import type { ElementId } from "../model/doc";
 import { hitThroughOverlay } from "./visual/overlay";
 import type { App } from "./app";
@@ -6,9 +7,31 @@ import type { App } from "./app";
 export class PageView {
   constructor(private readonly app: App) {}
 
-  pageEls: HTMLElement[] = [];
-  pageIndex = 0;
-  /** 试听/导出 MIDI 的速度倍率（1 = 谱面标注速度）。持久化。 */
+  private readonly _pageEls = signal<HTMLElement[]>([]);
+  get pageEls(): HTMLElement[] { return this._pageEls.value; }
+  set pageEls(v: HTMLElement[]) { this._pageEls.value = v; }
+  private readonly _pageIndex = signal(0);
+  get pageIndex(): number { return this._pageIndex.value; }
+  set pageIndex(v: number) { this._pageIndex.value = v; }
+  /** 翻页的平滑滚动走完之前，滚动不改页码：不然连按几下「下一页」会被途中的位置拉回去 */
+  private jumpUntil = 0;
+
+  /** 滚到哪一页，页码跟到哪一页（视口上沿往下三分之一处落在哪页） */
+  attachScroll(): void {
+    let queued = false;
+    this.app.scorePane.addEventListener("scroll", () => {
+      if (queued || performance.now() < this.jumpUntil) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        const rc = this.app.scorePane.getBoundingClientRect();
+        const y = rc.top + rc.height / 3;
+        const at = this.pageEls.findIndex((el) => el.getBoundingClientRect().bottom > y);
+        if (at >= 0) this.pageIndex = at;
+      });
+    }, { passive: true });
+  }
+
   // Selected note (for "play from here"): its chord + which verse/pass row.
   _selectedId: ElementId | null = null;
   _selectedVerse = 0;
@@ -32,7 +55,7 @@ export class PageView {
     } = {},
   ): void {
     this.app.scorePane.replaceChildren();
-    this.pageEls = [];
+    const els: HTMLElement[] = [];
     for (let i = 0; i < count; i++) {
       const svg = svgOf(i);
       const wrap = document.createElement("div");
@@ -42,8 +65,9 @@ export class PageView {
       wrap.appendChild(svg);
       opts.onPage?.(svg, wrap, i);
       this.app.scorePane.appendChild(wrap);
-      this.pageEls.push(wrap);
+      els.push(wrap);
     }
+    this.pageEls = els;
     this.pageIndex = opts.resetPageIndex
       ? 0
       : Math.min(this.pageIndex, Math.max(0, this.pageEls.length - 1));
@@ -153,6 +177,7 @@ export class PageView {
   goToPage(i: number): void {
     const np = Math.max(0, Math.min(i, this.pageEls.length - 1));
     this.pageIndex = np;
+    this.jumpUntil = performance.now() + 600;
     this.pageEls[np]?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 

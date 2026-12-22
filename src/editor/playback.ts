@@ -1,10 +1,12 @@
-// 试听播放的编辑器侧控制器：播放器实例、速度倍率与分声部音量、播放/暂停/停止按钮、进度条与速度下拉。
+// 试听播放的编辑器侧控制器：播放器实例、速度倍率与分声部音量、播放状态与进度。
+// 界面（`src/ui/`）读这里的 signal、调这里的方法。
 //
 // 从 App 里切出来的一块。**谱面高亮不在这里**——按元素 id + 遍次找到画出来的那个音
 // （`ScorePainter.highlight`），那属于「谁在画谱面」，由 App 转给排版器。
 // 控制器只通过 PlaybackHost 要「当前该播哪份谱」（由 ScoreDoc 拼的 `PlaySource`）与「高亮到这个元素」。
+import { batch, signal } from "@preact/signals-core";
 import { anchorSeconds, ScorePlayer, spanSeconds, timelineSeconds, type PlayPoint, type PlayState } from "./player";
-import { SPEED_STEPS, type PlayOptions, type PlaySource, type Timeline } from "../score/playtypes";
+import { type PlayOptions, type PlaySource, type Timeline } from "../score/playtypes";
 import { tempoBpm } from "../score/play";
 import type { ElementId } from "../model/doc";
 import { t } from "../i18n";
@@ -34,14 +36,11 @@ export function fmtTime(sec: number): string {
 
 export class PlaybackController {
   private player: ScorePlayer | null = null;
-  private btnEl: HTMLButtonElement | null = null;
-  private stopBtnEl: HTMLButtonElement | null = null;
-  private speedSelEl: HTMLSelectElement | null = null;
-  private progressEl: HTMLInputElement | null = null;
-  private timeEl: HTMLElement | null = null;
-  /** 时间显示「剩余」而不是「已播」（点时间切换）。 */
-  private showRemaining = false;
-  /** 正在拖进度条：播放器的位置回报先不往进度条上写。 */
+  /** 播放状态（`state` 是它的读数） */
+  readonly stateSig = signal<PlayState>("stopped");
+  /** 进度：当前位置与总长（秒）；总长 0 = 没有可播的 */
+  readonly progress = signal<{ at: number; dur: number }>({ at: 0, dur: 0 });
+  /** 正在拖进度条：播放器的位置回报先不往进度上写。 */
   private scrubbing = false;
   /** 停止状态下拖进度条 / 点音符定下的起播秒数；开播后清掉。 */
   private cueSec: number | null = null;
@@ -50,13 +49,17 @@ export class PlaybackController {
   /** 逐声部线性音量 [0,1]，下标 = 声部序号。缺省视为 1（满音量）。 */
   readonly partVolumes: number[] = [];
   /** 播放速度倍率（相对谱面标注速度）。持久化。 */
-  speed = 1;
+  get speed(): number { return this._speed.value; }
+  set speed(v: number) { this._speed.value = v; }
+  private readonly _speed = signal(1);
   /** 节拍器（每拍一声）。持久化 */
-  metronome = false;
+  get metronome(): boolean { return this._metronome.value; }
+  set metronome(v: boolean) { this._metronome.value = v; }
+  private readonly _metronome = signal(false);
   /** 循环播放：有选区循环选区，没有循环整首。会话内 */
-  loop = false;
-  private loopBtnEl: HTMLButtonElement | null = null;
-  private metroBtnEl: HTMLButtonElement | null = null;
+  get loop(): boolean { return this._loop.value; }
+  set loop(v: boolean) { this._loop.value = v; }
+  private readonly _loop = signal(false);
 
   constructor(private host: PlaybackHost) {}
 
@@ -80,37 +83,17 @@ export class PlaybackController {
       this.speed = clampSpeed(s.playSpeed);
     }
     this.metronome = s.playMetronome === true;
-    this.syncToggles();
-  }
-
-  /** 循环、节拍器两个开关按钮。 */
-  bindToggles(loop: HTMLButtonElement | null, metronome: HTMLButtonElement | null): void {
-    this.loopBtnEl = loop;
-    this.metroBtnEl = metronome;
-    loop?.addEventListener("click", () => this.setLoop(!this.loop));
-    metronome?.addEventListener("click", () => this.setMetronome(!this.metronome));
-    this.syncToggles();
-  }
-
-  private syncToggles(): void {
-    for (const [el, on] of [[this.loopBtnEl, this.loop], [this.metroBtnEl, this.metronome]] as const) {
-      if (!el) continue;
-      el.classList.toggle("active", on);
-      el.setAttribute("aria-pressed", String(on));
-    }
   }
 
   /** 循环开关：播放中立即按当前选区（没有选区整首）定循环段。 */
   setLoop(on: boolean): void {
     this.loop = on;
-    this.syncToggles();
     if (this.player && this.active) this.player.setLoop(on ? this.loopRange() : null);
   }
 
   /** 节拍器开关（持久化）：播放中从当前位置接着播。 */
   setMetronome(on: boolean): void {
     this.metronome = on;
-    this.syncToggles();
     this.host.saveSettings();
     const p = this.player;
     const src = this.host.playable();
@@ -129,72 +112,22 @@ export class PlaybackController {
     return (pts && spanSeconds(t.tl, t.spq, pts.first, pts.last)) ?? { from: 0, to: t.tl.duration * t.spq };
   }
 
-  // ---------------- 工具条绑定 ----------------
-  setPlaybackBtn(el: HTMLButtonElement): void {
-    this.btnEl = el;
-    this.onState("stopped");
+  // ---------------- 给界面的 ----------------
+  /** 拖着进度条：只改显示，松手（`seekSec`）才定位。 */
+  scrub(sec: number): void {
+    this.scrubbing = true;
+    this.renderProgress(sec);
   }
 
-  setStopBtn(el: HTMLButtonElement): void {
-    this.stopBtnEl = el;
-    el.addEventListener("click", () => this.stop());
-    this.onState(this.state);
+  /** 谱面标的速度与按倍率算出的实际速度；没标为 0。 */
+  tempo(): { marked: number; bpm: number } {
+    const tempo = this.host.playable()?.playData.tempo ?? 0;
+    return { marked: tempo, bpm: Math.round(tempoBpm(tempo, { speed: clampSpeed(this.speed) })) };
   }
 
-  /** 界面语言变了：按钮、速度下拉与时间提示重写。 */
-  relabel(): void {
-    if (this.speedSelEl) {
-      for (const o of this.speedSelEl.options) if (o.value === "1") o.textContent = t("play.normal");
-      this.refreshSpeedUi();
-    }
-    this.onState(this.state);
-  }
-
-  /** 进度条（`<input type=range>`）与时间显示。拖动时只改显示，松手才定位。 */
-  bindProgress(range: HTMLInputElement, time: HTMLElement | null): void {
-    this.progressEl = range;
-    this.timeEl = time;
-    range.min = "0";
-    range.step = "any";
-    range.addEventListener("input", () => {
-      this.scrubbing = true;
-      this.renderProgress(parseFloat(range.value) || 0);
-    });
-    range.addEventListener("change", () => {
-      this.scrubbing = false;
-      void this.seekSec(parseFloat(range.value) || 0);
-    });
-    time?.addEventListener("click", () => {
-      this.showRemaining = !this.showRemaining;
-      this.refreshProgress();
-    });
-    this.refreshProgress();
-  }
-
-  bindSpeedSelect(el: HTMLSelectElement): void {
-    this.speedSelEl = el;
-    el.innerHTML = "";
-    for (const v of SPEED_STEPS) {
-      const o = document.createElement("option");
-      o.value = String(v);
-      o.textContent = v === 1 ? t("play.normal") : `×${v}`;
-      el.append(o);
-    }
-    el.addEventListener("change", () => this.setSpeed(parseFloat(el.value) || 1));
-    this.refreshSpeedUi();
-  }
-
-  /** 工具条速度下拉与谱速提示的同步（换谱、改倍率后调用）。进度条总长随之刷新。 */
+  /** 换谱、改倍率、换模式后：总长跟着变。 */
   refreshSpeedUi(): void {
     this.refreshProgress();
-    const sel = this.speedSelEl;
-    if (!sel) return;
-    sel.value = String(this.speed);
-    const src = this.host.playable();
-    const tempo = src?.playData.tempo ?? 0;
-    const bpm = Math.round(tempoBpm(tempo, { speed: clampSpeed(this.speed) }));
-    const marked = tempo > 0 ? t("play.marked", { tempo }) : t("play.unmarked");
-    sel.title = t("play.speedTitle", { marked, bpm });
   }
 
   /** 设置速度倍率并持久化；有播放会话时从当前位置按新速度接着播（暂停中仍停着）。 */
@@ -362,6 +295,7 @@ export class PlaybackController {
 
   /** 定位到第 `sec` 秒（进度条松手）。 */
   async seekSec(sec: number): Promise<void> {
+    this.scrubbing = false;
     const p = this.player;
     if (p && this.active) {
       await this.run(() => p.seek(sec));
@@ -421,54 +355,24 @@ export class PlaybackController {
   private durationSec(): number {
     const p = this.player;
     if (p && this.active) return p.duration;
-    if (!this.progressEl && !this.timeEl) return 0;
     const src = this.host.canPlay ? this.host.playable() : null;
     const t = src ? this.timeline(src) : null;
     return t ? t.tl.duration * t.spq : 0;
   }
 
   private renderProgress(pos: number): void {
-    const range = this.progressEl;
-    const time = this.timeEl;
-    if (!range && !time) return;
     const dur = this.durationSec();
     const at = Math.max(0, Math.min(pos, dur));
-    if (range) {
-      range.max = String(dur || 1);
-      range.value = String(at);
-      range.disabled = dur <= 0;
-      range.style.setProperty("--progress", `${dur > 0 ? (at / dur) * 100 : 0}%`);
-    }
-    if (time) {
-      time.textContent = this.showRemaining ? `-${fmtTime(dur - at)} / ${fmtTime(dur)}` : `${fmtTime(at)} / ${fmtTime(dur)}`;
-      time.title = t("play.timeTitle", { at: fmtTime(at), left: fmtTime(dur - at), total: fmtTime(dur) });
-    }
+    const p = this.progress.peek();
+    if (p.at !== at || p.dur !== dur) this.progress.value = { at, dur };
   }
 
   private onState(state: PlayState): void {
-    if (this.stopBtnEl) this.stopBtnEl.disabled = state === "stopped";
-    if (state === "stopped" || state === "paused") this.refreshProgress();
-    if (!this.btnEl) return;
-    const label = t(state === "loading" ? "play.loading" : state === "playing" ? "play.pause" : state === "paused" ? "play.resume" : "play.play");
-    const icon = this.btnEl.querySelector<HTMLElement>(".playback-icon");
-    const labelEl = this.btnEl.querySelector<HTMLElement>(".playback-label");
-    this.btnEl.dataset.state = state;
-    this.btnEl.disabled = state === "loading";
-    this.btnEl.setAttribute("aria-label", label);
-    this.btnEl.title =
-      t(state === "playing" ? "play.titlePause" : state === "paused" ? "play.titleResume" : state === "loading" ? "play.titleLoading" : "play.titlePlay");
-    if (labelEl) labelEl.textContent = label;
-    if (icon) {
-      icon.classList.toggle("is-loading", state === "loading");
-      icon.innerHTML = state === "playing" ? ICON_PAUSE : state === "loading" ? "" : ICON_PLAY;
-    }
+    batch(() => {
+      this.stateSig.value = state;
+      if (state === "stopped" || state === "paused") this.refreshProgress();
+    });
   }
 }
-
-/** 播放键图标：与停止键（index.html）同一 10×10 viewBox，不靠字形——▶ ❚❚ ■ 走系统字体回落，大小基线各不相同。 */
-const ICON_PLAY = '<svg viewBox="0 0 10 10"><path d="M2 0.8 L9.2 5 L2 9.2 Z" fill="currentColor"/></svg>';
-const ICON_PAUSE =
-  '<svg viewBox="0 0 10 10"><rect x="1.3" y="0.8" width="2.6" height="8.4" rx="0.6" fill="currentColor"/>' +
-  '<rect x="6.1" y="0.8" width="2.6" height="8.4" rx="0.6" fill="currentColor"/></svg>';
 
 const clampSpeed = (v: number): number => Math.max(0.25, Math.min(3, v));

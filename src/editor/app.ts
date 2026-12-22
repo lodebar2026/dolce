@@ -1,6 +1,7 @@
 // App controller: CodeMirror editor <-> live relayout/render <-> paging <-> file I/O.
 // Mirrors EditorController in CodeEditor.kt (doBind/tryLoad/updateLayout/paint/load/doSave).
 
+import { batch, computed, signal } from "@preact/signals-core";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { Compartment, EditorState, MapMode, Prec } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, insertTab } from "@codemirror/commands";
@@ -17,7 +18,6 @@ import type { LayoutKind } from "./stylestate";
 import { LayoutState } from "./layoutstate";
 import type { JpwMeta, JpwRange } from "../omr/types";
 import { diffRegion } from "../common/lines";
-import type { Draft } from "./autosave";
 import { formatOf, musicXmlFormat, type DocFormatId, type FormatAdapter, type FormatHost, type ScoreDocAdapter } from "./formats";
 import type { SyncIndex, SyncEntry } from "./sync";
 import { SyncView } from "./syncview";
@@ -43,7 +43,7 @@ import { playSourceOf, unplayedMeasures } from "../score/play";
 import { OmrController, type OmrHost } from "./omrctl";
 import { FileSession } from "./filesession";
 import { MixedSession } from "./mixedsession";
-import { FormatSwitch, type FileSwitchHost, type FormatSwitchHost } from "./formatswitch";
+import { FormatSwitch, type FileSwitchHost } from "./formatswitch";
 import type { JianpuLayoutMode, JpProfileName } from "../jianpu/profile";
 import { loadPersistedSettings, savePersistedSettings } from "./settings";
 import { type GpTarget } from "./gp-import";
@@ -53,6 +53,8 @@ import { Importer } from "./importer";
 import { PageView } from "./pageview";
 import { PartSession } from "./partsession";
 import { TextConverter } from "./textconv";
+import { TaskState } from "./task";
+import { hasStrings, kindOfFormat, type ScoreKind, viewFor } from "./scorekind";
 export type { OmrFormat } from "../omr";
 
 export type { PaperEngine, PaperChoice } from "./stylestate";
@@ -62,7 +64,7 @@ export type ViewMode = JianpuLayoutMode | "staff" | "mixed";
 
 /** 文本谱的扩展名。`.txt` 太泛，靠 sniffDialect 兜底，认不出就不动。 */
 
-export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost, FileSwitchHost, VisualHost {
+export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, VisualHost {
   /** 分行：照原谱 / 按乐句 / 每行 N 小节（linemode.ts） */
   readonly lines = new LineModeController(this);
   /** 档位：投影 / 简谱 / 五线谱 / 混排与自定义版面（viewmodes.ts） */
@@ -76,20 +78,55 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   /** 简繁转换与演唱顺序（textconv.ts） */
   readonly conv = new TextConverter(this);
 
+  /** 开始页还是工作台、哪个板块、左栏开着哪项（task.ts） */
+  readonly task = new TaskState();
+
+  /** 随文档变的派生量（声部、拍数、自定义版面……）没有各自的 signal：重排、换格式之后这里加一，组件读它就跟着重算 */
+  readonly revision = signal(0);
+  touch(): void {
+    this.revision.value = this.revision.peek() + 1;
+  }
+
+  /** 打开、识别完、新建时定下的种类（吉他谱另看有没有六线谱，见 `scoreKind`） */
+  private readonly _baseKind = signal<"jianpu" | "staff">("jianpu");
+  /** 用户在界面里改判的种类；只影响界面，不进文件 */
+  readonly kindOverride = signal<ScoreKind | null>(null);
+  /** 这份谱是简谱、五线谱还是吉他谱：界面按它摆（`scorekind.ts`） */
+  readonly scoreKind = computed<ScoreKind>(() => {
+    void this.revision.value;
+    return this.kindOverride.value ?? (this._hasStrings.value ? "guitar" : this._baseKind.value);
+  });
+  private readonly _hasStrings = signal(false);
+  /** 换了一份谱：按原文件格式（识别来的按识别结果）定种类 */
+  setKind(kind: "jianpu" | "staff" = kindOfFormat(this.docFormat)): void {
+    this.kindOverride.value = null;
+    this._baseKind.value = kind;
+  }
+
   /** 预览排版器（唯一的 `ScorePainter`）：简谱 / 投影档、原样文档（文本谱与多声部）、五线谱 / 混排档
    *  都由它排、铺页、高亮。 */
   painter: ScorePainter;
   view!: EditorView;
   scorePane: HTMLElement;
-  filePath: string | null = null;
-  mode: "jp" | "mixed" | "recognize" = "jp";
+  private readonly _filePath = signal<string | null>(null);
+  get filePath(): string | null { return this._filePath.value; }
+  set filePath(v: string | null) { this._filePath.value = v; }
+  private readonly _mode = signal<"jp" | "mixed" | "recognize">("jp");
+  get mode(): "jp" | "mixed" | "recognize" { return this._mode.value; }
+  set mode(v: "jp" | "mixed" | "recognize") { this._mode.value = v; }
   /** 当前编辑的是哪种源格式。每种格式的差异全在 `editor/formats.ts` 的适配器表里，
    *  **不要在这里再长出 `docFormat === …` 的三目式**。 */
-  docFormat: DocFormatId = "jpwabc";
+  get docFormat(): DocFormatId { return this._docFormat.value; }
+  set docFormat(v: DocFormatId) { this._docFormat.value = v; }
+  private readonly _docFormat = signal<DocFormatId>("jpwabc");
   /** 文本谱当前的排版输出：`slide` = 展开、`print` = 原样（名字沿用存量设置）。 */
-  originalProfile: "print" | "slide" = "slide";
+  get originalProfile(): "print" | "slide" { return this._originalProfile.value; }
+  set originalProfile(v: "print" | "slide") { this._originalProfile.value = v; }
+  private readonly _originalProfile = signal<"print" | "slide">("slide");
   /** 简谱版面档：`normal` = 当前观感；`pptx` = 排版重构之前的笔画（导出 PPTX 用的那一档）。 */
-  jpProfile: JpProfileName = "pptx";
+  get jpProfile(): JpProfileName { return this._jpProfile.value; }
+  set jpProfile(v: JpProfileName) { this._jpProfile.value = v; }
+  private readonly _jpProfile = signal<JpProfileName>("pptx");
   /** 最近一次排版用的 `.Layout` 分页描述（导出 PPTX 按投影档另排一遍时要用同一份）。 */
   private _breakDesc: string | null = null;
   /** 已解析出的文本谱方言，用于代码区标签（解析前未知）。 */
@@ -128,7 +165,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   /** 在途的排版（简谱、五线谱 / 混排都是异步排、排完铺页），`whenIdle` 等它。只记最近一份，旧的已被排版器的版本号作废。 */
   private _pendingLayout: Promise<unknown> | null = null;
   /** 代码区标题栏的格式下拉：识别结果与打开的文件共用（见 editor/formatswitch.ts）。 */
-  readonly formats: FormatSwitch = new FormatSwitch(this);
+  readonly formats: FormatSwitch = new FormatSwitch();
   /** 简谱 OMR 的那一摊（识别、叠加核对、点选定位、输出格式）——见 editor/omrctl.ts。 */
   readonly omr: OmrController = new OmrController(this);
   /** 投影档最近点中的那一处音（`Painter.slotAt`） */
@@ -149,6 +186,18 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   async onDocumentOpened(notes: readonly string[] = []): Promise<void> {
     await this.style.loadBookSheet();
     await this.importer.promptMusicXmlImport(notes);
+    await this.showKindView();
+  }
+
+  /** 按谱种类进这种谱的默认档（用户换过就进上次那一档）。 */
+  async showKindView(): Promise<void> {
+    const v = viewFor(this.scoreKind.value);
+    if (v !== this.viewMode && !this.views.viewDisabled(v)) await this.setViewMode(v);
+  }
+
+  /** OmrHost：打开「声部」 */
+  showParts(): void {
+    void import("./parts").then((m) => m.showPartsPanel(this));
   }
 
   /** 简谱档换纸（「长图」也是其中一档）。 */
@@ -160,13 +209,19 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   /** 用户打开单声部 MusicXML 时怎么办：`ask` 每次问；`musicxml` 保持原文进五线谱；其余是转成哪种源格式编辑。 */
   /** MusicXML（打开的 `.musicxml`、五线谱识别结果）落地后用哪种源码格式编辑；`musicxml` = 保持原样（没有代码区） */
   musicXmlImport: "musicxml" | ConvertTarget = "abc";
-  mixedShowJianpuLayer = true;
-  zoom = 1; // 谱面显示缩放（应用到 #score-pane 的 --score-zoom）
+  private readonly _mixedShowJianpuLayer = signal(true);
+  get mixedShowJianpuLayer(): boolean { return this._mixedShowJianpuLayer.value; }
+  set mixedShowJianpuLayer(v: boolean) { this._mixedShowJianpuLayer.value = v; }
+  /** 谱面显示缩放（应用到 #score-pane 的 --score-zoom） */
+  private readonly _zoom = signal(1);
+  get zoom(): number { return this._zoom.value; }
+  set zoom(v: number) { this._zoom.value = v; }
   /** SMuFL 字体元数据。help.ts 渲染记谱法示例时也要用同一份。 */
   readonly meta: MetaData;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
   private zoomSaveTimer: ReturnType<typeof setTimeout> | undefined;
-  statusEl: HTMLElement | null = null;
+  /** 状态栏那句话 */
+  readonly statusText = signal("");
   /** 试听播放的那一摊（播放器、速度倍率、分声部音量）——见 editor/playback.ts。 */
   readonly playback: PlaybackController = new PlaybackController(this);
   /** 可视化编辑（谱面上选中、光标、快捷键），入口 `app.visual.*` */
@@ -186,7 +241,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     // 换档连字号与配色也换了一套（两档各记各的，排版时按档取样式）；
     // 纸底那层是 CSS 变量、不经排版器，得单独刷一次
     this._applyPageBg();
-    this.views._syncViewModeButtons();
     this.saveSettings();
     if (this.adapter.profileKnob === "jp") void this.reload(this.getText());
     return this.whenIdle();
@@ -242,19 +296,13 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
       playSpeed: this.playback.speed,
       playMetronome: this.playback.metronome,
       omrFormat: this.omr.format,
-      omrFollow: this.omr.sideView.follow,
-      omrSide: this.omr.sideView.side,
-      ...(this.omr.sideView.compare ? { omrCompare: this.omr.sideView.compare } : {}),
-      sideHideCode: this.omr.sideView.hideCode,
-      omrAdjust: this.omr.run.adjustFirst,
+      omrCompare: this.omr.sideView.style,
       omrLlm: this.omr.ai.llm,
-      omrKind: this.omr.kind,
       jpProfile: this.jpProfile,
       originalProfile: this.originalProfile,
       showFormatMarks: this.visual.showFormatMarks,
       beatCheck: this.visual.beatCheck,
       noteSound: this.visual.noteSound,
-      showPalette: this.visual.showPalette,
       transcriptionPresets: this.visual.transcriptionPresets,
       transcriptionPreset: this.visual.transcriptionPreset,
     });
@@ -294,6 +342,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
         this.omr.staff.remapStaffLinks((pos) => u.changes.mapPos(pos, 1, MapMode.TrackDel));
         this.scheduleReload();
         this.files._scheduleDraft();
+        this.files.syncDirty();
       }
       // 光标/选区一动就同步到谱面。文档改了不在这里同步——索引还是旧偏移，
       // 等 reload 重建完索引再由 SyncView.build 刷一次。
@@ -329,7 +378,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
         ],
       }),
     });
-    this.files._cleanText = initialText; // 启动时的示例不算没存的内容
+    this.files.adoptClean(initialText); // 启动时的示例不算没存的内容
     void this.reload(initialText);
   }
 
@@ -363,6 +412,11 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
    *  排版异步，Promise 在铺好页、绑好元素后落定。读不出、排不了、被更新的重排取代时为 false（原文照留）。 */
   reload(text: string): Promise<boolean> {
     const done = this._reload(text);
+    // 索引与模型在 `_reload` 返回前已跟上原文
+    batch(() => {
+      this._hasStrings.value = hasStrings(this.syncView.doc);
+      this.touch();
+    });
     this.playback.sourceChanged(); // 识别核对视图不重排、不停试听：旧谱的会话在这里作废
     return done.then((ok) => {
       if (ok) this._reportPlayHint();
@@ -397,8 +451,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   }
 
   private async _reload(text: string): Promise<boolean> {
-    this.formats.refreshNote(); // 改过没有：下拉旁「回到原稿」的提示跟着变
-    this.views._layoutPicker?.sync();
     // 识别模式：谱面区是核对视图，不重排成排版稿；但索引跟着原文重建、叠加层按当前模型重画（改过的标出来）
     if (this.mode === "recognize") {
       if (this.adapter.caps.layout === "jpwabc") this._refreshJpwDoc(text);
@@ -575,7 +627,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     this.lines._syncPhraseBase(text);
     // 只有文本谱的解析带方言（代码区标签要它），别的格式归 null
     this._fanqieDialect = (doc.fanqieDialect ?? (adapter.id === "fanqie" ? "tomato" : null)) as Dialect | null;
-    this._syncFormatLabel();
     const req = jianpuPaintRequest(this._jianpuSource(doc)!, this.layoutMode, this.style.styleOf(this.layoutMode));
     if (!req) {
       this.setStatus(t("status.noLines", { what }));
@@ -792,7 +843,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     if (this.originalProfile === profile) return this.whenIdle();
     this.originalProfile = profile;
     this._applyPageBg(); // 同 setJpProfile：配色两档各记各的，纸底那层不经排版器
-    this.views._syncViewModeButtons();
     this.saveSettings();
     if (this.adapter.profileKnob === "original") void this.reload(this.getText());
     return this.whenIdle();
@@ -871,25 +921,16 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
       this._fanqieDialect = null;
       this._scoreDoc = null;
       }
-    // 没有代码区的格式（`.musicxml`）把代码区收起来
-    document.getElementById("body")?.classList.toggle("no-code", !this.adapter.caps.textEditor);
-    this.omr.sideView.applyCodePane(); // 「源码」复选框跟着有没有代码区
     if (this.mode === "mixed") this._syncMixedReadOnly(); // 混排档里换格式：只读随格式走
-    // 两种格式各记一个档位（jpProfile / originalProfile），换格式可能就换了档：下次重排按新档取样式
-    this.views._syncViewModeButtons();
-    this._syncFormatLabel();
   }
 
   setStatus(s: string): void {
-    if (!this.statusEl) this.statusEl = document.getElementById("status");
-    if (this.statusEl) this.statusEl.textContent = s;
+    this.statusText.value = s;
   }
 
-  /** 当前状态栏文本。main.ts 以前直接 getElementById("status").textContent 反读，
-   *  两边各自硬编码同一个 DOM id 做通信。 */
+  /** 当前状态栏文本。 */
   get status(): string {
-    if (!this.statusEl) this.statusEl = document.getElementById("status");
-    return this.statusEl?.textContent ?? "";
+    return this.statusText.peek();
   }
   // ---------------- playback（控制器在 editor/playback.ts，这里只留与谱面相关的部分） ----------------
   /** PlaybackHost：三个预览模式都能试听（识别核对播的也是代码区那份，高亮落在识别框上）。 */
@@ -969,6 +1010,11 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     this.playback.stop();
   }
 
+  /** 代码区现在看得见（左栏开着「源码」，且这种格式有代码区）。双击改字据此决定去代码区还是就地输入 */
+  codeVisible(): boolean {
+    return this.task.panel.value === "code" && this.task.board.value === "edit" && this.hasCodePane();
+  }
+
   /** OmrHost：现在有没有代码区（`.musicxml` 没有）。 */
   hasCodePane(): boolean {
     return this.adapter.caps.textEditor;
@@ -977,29 +1023,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   /** FormatHost：五线谱/混排那份跟上 MusicXML 原文。打开/落地时已按这份原文读过，原文没变就不再读。 */
   syncMixedXml(text: string): void {
     if (!this.mixed.mixedDoc || this.mixed._mixedXmlText !== text) this.mixed._setMixedXml(text);
-  }
-
-  /** OmrHost：上下文相关控件的显隐。 */
-  setContextControl(el: Element | null, visible: boolean): void {
-    this._setContextControl(el as HTMLElement | null, visible);
-  }
-
-  /** OmrHost：所在 context-tool-group 的整体显隐同步。 */
-  syncContextGroup(el: Element | null | undefined): void {
-    this._syncContextGroup((el ?? null) as HTMLElement | null);
-  }
-
-  private _setContextControl(el: HTMLElement | null, visible: boolean): void {
-    if (!el) return;
-    el.hidden = !visible;
-    if (el instanceof HTMLButtonElement) el.disabled = !visible;
-    this._syncContextGroup(el);
-  }
-
-  _syncContextGroup(el: HTMLElement | null): void {
-    if (!el) return;
-    const group = el.closest<HTMLElement>(".context-tool-group");
-    if (group) group.hidden = !group.querySelector("[data-context-control]:not([hidden])");
   }
 
   /** 简繁转换用的解析：`.jpwabc` 走 `jpwToScoreDoc`，其余用格式自己的 `toScoreDoc`。 */
@@ -1077,8 +1100,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     this.pages.deselect();
     this.mode = next;
     if (next === "mixed") this.views._setMixedLayout(true);
-    // 识别模式沿用「简谱」这个预览档（工具条上它不是独立一档）。
-    this.views._syncViewModeButtons();
   }
 
   _syncMixedReadOnly(mixed = this.mode === "mixed"): void {
@@ -1087,41 +1108,18 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
     this.view.dispatch({
       effects: this._readOnlyCompartment.reconfigure(EditorState.readOnly.of(ro)),
     });
-    const meta = document.getElementById("code-pane-meta");
-    if (meta) {
-      meta.textContent = ro ? t("pane.readOnly") : this._formatLabel();
-      meta.dataset.readOnly = ro ? "1" : "";
-    }
   }
 
   /** 界面语言变了：各控件里由代码写的文字重出（静态 DOM 由 `applyI18n` 刷）。 */
   relabel(): void {
-    this.formats.relabel();
-    this.playback.relabel();
     this.visual.relabel();
-    this.omr.relabel();
-    this._syncMixedReadOnly();
-    this._syncFormatLabel();
     this.setStatus("");
   }
 
-  /** 代码区右上角的格式标签。 */
-  private _formatLabel(): string {
+  /** 源码栏上的格式名（没有可切的格式时显示它）。 */
+  formatLabel(): string {
+    void this.revision.value;
     return this.adapter.label(this);
-  }
-
-  /** `FormatSwitchHost`：格式下拉显隐变了，格式标签跟着让位。 */
-  syncFormatLabel(): void {
-    this._syncFormatLabel();
-  }
-
-  /** 同步代码区右上角：有可切的格式时那儿是格式下拉（`#doc-format-field`），标签让位。 */
-  private _syncFormatLabel(): void {
-    const meta = document.getElementById("code-pane-meta");
-    if (!meta) return;
-    if (!meta.dataset.readOnly) meta.textContent = this._formatLabel();
-    const field = document.getElementById("doc-format-field");
-    meta.hidden = !!field && !field.hidden;
   }
 
   _renderMixedPages(): Promise<void> {
@@ -1199,15 +1197,13 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   rememberLastFile(path: string): void { this.files.rememberLastFile(path); }
   tryRestoreLastFile(): Promise<boolean> { return this.files.tryRestoreLastFile(); }
   openFile(): Promise<boolean> { return this.files.openFile(); }
-  saveFile(): Promise<void> { return this.files.saveFile(); }
-  saveFileAs(): Promise<void> { return this.files.saveFileAs(); }
+  saveFile(): Promise<boolean> { return this.files.saveFile(); }
+  saveFileAs(): Promise<boolean> { return this.files.saveFileAs(); }
   saveAsFormat(target: ConvertTarget): Promise<void> { return this.files.saveAsFormat(target); }
   saveAsGp(target: GpTarget): Promise<void> { return this.files.saveAsGp(target); }
   isDirty(): boolean { return this.files.isDirty(); }
   confirmReplace(closing = false): Promise<boolean> { return this.files.confirmReplace(closing); }
   markClean(): void { this.files.markClean(); }
-  takeDraft(): Promise<Draft | null> { return this.files.takeDraft(); }
-  offerDraftRestore(d: Draft | null): Promise<boolean> { return this.files.offerDraftRestore(d); }
   saveProject(asNew: boolean): Promise<boolean> { return this.files.saveProject(asNew); }
   /** FileHost：存到 XML 路径上时写的那份 MusicXML。 */
   musicXmlForSave(): Promise<string> { return buildMusicXml(this); }
@@ -1258,7 +1254,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FormatSwitchHost,
   get viewMode(): ViewMode { return this.views.viewMode; }
   setViewMode(mode: ViewMode, keepLayout?: boolean): Promise<void> { return this.views.setViewMode(mode, keepLayout); }
   _setMixedAvailable(available: boolean): void { this.views._setMixedAvailable(available); }
-  syncViewModes(): void { this.views.syncViewModes(); }
   setRecognizeMode(on: boolean): void { this.views.setRecognizeMode(on); }
 
   // 打开、导入与格式转换

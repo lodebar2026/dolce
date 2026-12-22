@@ -6,8 +6,9 @@
 //     切到别的格式 = 从真身的模型写出（装不下的先列出来、给出装得下的建议格式）；切回真身的格式 = 逐字还原。
 // 两者出文本走同一张转换目标表（`convert/targets.ts`）。
 //
-// 下拉顶掉格式标签（`index.html` 的 `#doc-format-field`）：切的本来就是代码区里这份文本是什么格式。
+// 没有来源时界面只显示格式名（`App.formatLabel`）。
 
+import { signal } from "@preact/signals-core";
 import type { ScoreDoc } from "../model/doc";
 import { CONVERT_TARGETS, targetSpec, type ConvertTarget } from "../convert/targets";
 import { describeLosses, planSave, type Loss } from "../convert/capability";
@@ -53,109 +54,45 @@ export function confirmDiscardEdits(): Promise<boolean> {
   );
 }
 
-export interface FormatSwitchHost {
-  /** 上下文相关控件的显隐 */
-  setContextControl(el: Element | null, on: boolean): void;
-  /** 下拉显隐变了：格式标签跟着让位 */
-  syncFormatLabel(): void;
-}
-
 export class FormatSwitch {
-  private selectEl: HTMLSelectElement | null = null;
-  private fieldEl: HTMLElement | null = null;
-  private noteEl: HTMLElement | null = null;
-  private src: FormatSource | null = null;
-
-  constructor(private host: FormatSwitchHost) {}
+  private readonly src = signal<FormatSource | null>(null);
+  /** 来源没换、它的当前格式或提示变了：加一，界面重读 */
+  private readonly rev = signal(0);
 
   get source(): FormatSource | null {
-    return this.src;
+    return this.src.value;
   }
 
-  bind(el: HTMLSelectElement): void {
-    this.selectEl = el;
-    this.fieldEl = el.closest<HTMLElement>(".pane-select-field, .toolbar-select-field") ?? el;
-    // 等 change 事件整个返回再切：WKWebView 的原生下拉在回调里还拿着选项，切格式同步重建选项会让 WebContent 进程崩掉
-    // （页面随即自动重载，启动时就问「恢复未保存的内容」）
-    el.addEventListener("change", () => {
-      const value = el.value;
-      setTimeout(() => void this.choose(value), 0);
-    });
-    this.render();
+  /** 下拉要的：选项、当前值、旁边的提示。没有可切的为 null。组件里读它会跟着变 */
+  view(): { options: readonly FormatOption[]; current: string; note: FormatNote | null } | null {
+    void this.rev.value;
+    const src = this.src.value;
+    return src && { options: src.options(), current: src.current(), note: src.note?.() ?? null };
   }
 
-  /** 下拉旁的提示（`#doc-format-note`：一段字 + 一个链接样的按钮）。 */
-  bindNote(el: HTMLElement): void {
-    this.noteEl = el;
-    this.refreshNote();
-  }
-
-  /** 原文改了（或换了来源）：提示重出。 */
-  refreshNote(): void {
-    const el = this.noteEl;
-    if (!el) return;
-    const note = this.src?.note?.() ?? null;
-    el.hidden = note === null;
-    el.replaceChildren();
-    if (!note) return;
-    const txt = document.createElement("span");
-    txt.textContent = note.text;
-    if (note.title) el.title = note.title;
-    else el.removeAttribute("title");
-    el.append(txt);
-    if (note.action) {
-      const { label, run } = note.action;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "link-btn";
-      btn.textContent = label;
-      btn.addEventListener("click", () => run());
-      el.append(btn);
-    }
-  }
-
-  /** 换来源（`null` = 没有可切的，收起下拉、露出格式标签）。 */
+  /** 换来源（`null` = 没有可切的）。 */
   use(source: FormatSource | null): void {
-    this.src = source;
-    this.render();
+    this.src.value = source;
+    this.sync();
   }
 
-  /** 界面语言变了：选项文字重出。 */
-  relabel(): void {
-    this.render();
-  }
-
-  /** 来源的当前格式变了（不经下拉切的）：同步下拉的值。 */
+  /** 来源的当前格式变了（不经下拉切的）。 */
   sync(): void {
-    if (this.selectEl && this.src) this.selectEl.value = this.src.current();
-    this.refreshNote();
+    this.rev.value = this.rev.peek() + 1;
+  }
+
+  /** 下拉选了一项。
+   *  等 change 事件整个返回再切：WKWebView 的原生下拉在回调里还拿着选项，切格式同步重建选项会让 WebContent 进程崩掉
+   *  （页面随即自动重载，启动时就问「恢复未保存的内容」） */
+  pick(value: string): void {
+    setTimeout(() => void this.choose(value), 0);
   }
 
   private async choose(value: string): Promise<void> {
-    const src = this.src;
+    const src = this.src.peek();
     if (!src || value === src.current()) return;
     await src.switchTo(value);
     this.sync(); // 没切成就拨回原值
-  }
-
-  private render(): void {
-    const el = this.selectEl;
-    const opts = this.src?.options() ?? [];
-    const same = el !== null && el.options.length === opts.length
-      && opts.every((o, i) => el.options[i].value === o.value && el.options[i].textContent === o.label);
-    if (el && !same) {
-      // 选项没变就不重建
-      el.replaceChildren();
-      for (const { value, label } of opts) {
-        const opt = document.createElement("option");
-        opt.value = value;
-        opt.textContent = label;
-        el.appendChild(opt);
-      }
-    }
-    this.sync();
-    this.host.setContextControl(this.fieldEl, this.src !== null);
-    this.host.syncFormatLabel();
   }
 }
 

@@ -1,152 +1,126 @@
-// 原图摆在结果旁边对照：并排栏、跟着选中滚动、缩放，以及识别后进哪种对照方式。
-import { renderRowSource } from "../omr";
+// 对照原图：开关、并排还是叠加、叠加时垫不垫原图；并排栏的画、跟着选中滚动、缩放。
+//
+// 三个状态（`on` / `style` / `source`）只写在这里，界面读它们；进出叠加视图（`OmrController.switchProof`）与并排栏显隐都由 `apply` 照着摆，
+// 别处不要直接切。
+import { signal } from "@preact/signals-core";
 import type { ElementId, ScoreDoc } from "../model/doc";
-import { COMPARE_VALUES, type CompareValue } from "./comparemode";
 import { attachPinchZoom } from "./pinchzoom";
 import { OriginalCache, plainPages, sidePage, staffPageViews, wholePageView } from "./omrside";
 import type { OmrController } from "./omrctl";
 
+export type CompareStyle = "side" | "overlay";
+
 export class OmrSide {
   constructor(private readonly omr: OmrController) {}
 
-  // ---------------- 原图片段跟随 ----------------
-  /** 排版稿（简谱 / 五线谱 / 混排档）里选中音符时，右下角小窗显示原图上那一行并框出这个音。持久化 */
-  follow = false;
-  followBtn: HTMLButtonElement | null = null;
-  private followEl: HTMLElement | null = null;
+  /** 对照开关：识别来的谱默认开着；直接打开的谱没有识别会话，开着也不起作用。每次识别完回到开 */
+  private readonly _on = signal(true);
+  get on(): boolean { return this._on.value; }
+  set on(v: boolean) { this._on.value = v; }
+  /** 并排（左边整页原图，右边排版稿）还是叠加（识别结果叠在原图上）。持久化 */
+  private readonly _style = signal<CompareStyle>("side");
+  get style(): CompareStyle { return this._style.value; }
+  /** 叠加时垫着原图；关掉只看识别结果 */
+  readonly source = signal(true);
+  /** 在「版面」「导出」板块：原图先收起，回到「编辑」再摆出来（开关不动） */
+  private held = false;
+  /** 排版稿里选中的音（源模型的 id），原图上框的就是它 */
+  readonly selected = signal<ElementId | null>(null);
 
-  setFollowBtn(btn: HTMLButtonElement, box: HTMLElement | null): void {
-    this.followBtn = btn;
-    this.followEl = box;
-    this.omr.host.setContextControl(btn, false);
-    btn.addEventListener("click", () => {
-      this.follow = !this.follow;
-      this.omr.host.saveSettings();
-      this.syncFollowBtn();
-      if (!this.follow) this.followSelection(null);
-    });
-    this.syncFollowBtn();
+  /** 读设置：旧版的六种里「原位叠加」「仅原图」归叠加，其余归并排 */
+  loadStyle(v: unknown): void {
+    this._style.value = v === "overlay" || v === "inplace" || v === "original" ? "overlay" : "side";
   }
 
-  syncFollowBtn(): void {
-    this.followBtn?.classList.toggle("active", this.follow);
-    this.followBtn?.setAttribute("aria-pressed", String(this.follow));
+  /** 有没有原图可对照（界面据此给不给「对照原图」） */
+  get available(): boolean {
+    return this.omr.sessionKind !== null || this.omr.run.pending !== null;
   }
 
-  /** 排版稿里选中了元素 `id`（源模型的 id）：小窗换到它那一行；null / 关着 / 没有识别结果 / 对不上框 → 收起。 */
+  /** 有没有识别位图可叠（矢量 PDF 没有底图） */
+  get canOverlay(): boolean {
+    const k = this.omr.sessionKind;
+    return this.omr.hasResult || k === "staff" || k === "vector";
+  }
+
+  setOn(on: boolean): Promise<void> {
+    this.on = on;
+    return this.apply();
+  }
+
+  /** `keep`：用户亲手选的，记成以后识别完用的方式 */
+  async setStyle(style: CompareStyle, keep = true): Promise<void> {
+    this._style.value = style;
+    this.on = true;
+    if (keep) this.omr.host.saveSettings();
+    await this.apply();
+  }
+
+  setSource(on: boolean): void {
+    this.source.value = on;
+    this.omr.host.scorePane.classList.toggle("omr-no-source", !on);
+  }
+
+  hold(on: boolean): Promise<void> {
+    if (this.held === on) return Promise.resolve();
+    this.held = on;
+    return this.apply();
+  }
+
+  /** 临时进叠加、出来还原（`OmrController.toggle`）：不动用户选的方式 */
+  private before: { on: boolean; style: CompareStyle } | null = null;
+  enterProof(): Promise<void> {
+    this.before = { on: this.on, style: this.style };
+    return this.setStyle("overlay", false);
+  }
+  leaveProof(): Promise<void> {
+    const b = this.before;
+    this.before = null;
+    // 不是临时进来的（用户选了叠加）：关掉对照
+    if (!b || (b.on && b.style === "overlay")) return this.setOn(false);
+    this._style.value = b.style;
+    return this.setOn(b.on);
+  }
+
+  /** 按开关与方式摆好：该叠加就进核对视图，不该就退出来，并排栏跟着显隐。叠不了的（矢量 PDF 没有底图）摆成并排。 */
+  private async apply(): Promise<void> {
+    const overlay = this.on && !this.held && this.style === "overlay" && this.canOverlay;
+    if (overlay !== (this.omr.host.mode === "recognize")) await this.omr.switchProof();
+    this.syncSide(null);
+  }
+
+  /** 排版稿里选中了元素 `id`（null = 没有选中）：原图上跟着框。 */
   followSelection(id: ElementId | null): void {
+    this.selected.value = id;
     this.syncSide(id);
-    const box = this.followEl;
-    if (!box) return;
-    const i = id !== null && this.follow && this.omr.bin && this.omr.score && this.omr.host.mode !== "recognize"
-      ? this.omr.hits.idMapOf(this.omr.host.currentScoreDoc())?.toI.get(id)
-      : undefined;
-    if (i === undefined || !this.omr.bin || !this.omr.score) {
-      box.hidden = true;
-      box.replaceChildren();
-      return;
-    }
-    const ri = this.omr.hits.rowIndexOfFlat(i);
-    const svg = renderRowSource(this.omr.bin, this.omr.score, ri);
-    // 框出这个音（坐标就是源图像素，与浮窗同一坐标系）
-    const flat = this.omr.score.rows.flatMap((r) => r.nums);
-    const b = flat[i]?.bbox;
-    if (b) {
-      const pad = Math.max(3, b.h * 0.25);
-      const r = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      r.setAttribute("class", "omr-follow-hit");
-      r.setAttribute("x", String(b.x - pad));
-      r.setAttribute("y", String(b.y - pad));
-      r.setAttribute("width", String(b.w + pad * 2));
-      r.setAttribute("height", String(b.h + pad * 2));
-      r.setAttribute("rx", String(pad));
-      svg.appendChild(r);
-    }
-    // 以这个音为中心横向裁一段（约 8 个行高宽），整行太宽缩下来字就看不清了
-    const vb = svg.getAttribute("viewBox")?.split(/\s+/).map(Number);
-    if (b && vb && vb.length === 4) {
-      const w = Math.min(this.omr.bin.w, vb[3]! * 8);
-      const x = Math.max(0, Math.min(this.omr.bin.w - w, b.x + b.w / 2 - w / 2));
-      svg.setAttribute("viewBox", `${x} ${vb[1]} ${w} ${vb[3]}`);
-    }
-    box.replaceChildren(svg);
-    box.hidden = false;
   }
 
-  // ---------------- 识别完进哪儿 ----------------
-  /** 用户在状态栏「核对」下拉里亲手选过的那一项（持久化 `omrCompare`，`comparemode.ts` 的六个值）；
-   *  null = 没选过，识别完按**并排原图**。程序自己切的（识别完自动进、重开项目）不算 */
-  compare: CompareValue | null = null;
-  /** 让「核对」下拉选中某一项并照它切（`main.ts` 接上 `comparemode.ts::apply`）；无头环境里没有，退到只开并排 */
-  applyCompare: ((value: CompareValue) => void) | null = null;
-
-  /** 「核对」下拉上的用户选择 → 记下来 */
-  setComparePreference(value: string): void {
-    if (!(COMPARE_VALUES as readonly string[]).includes(value)) return;
-    this.compare = value as CompareValue;
-    this.omr.host.saveSettings();
-  }
-
-  /**
-   * 识别完（含重开识别项目）进视图：先切档——简谱进**简谱**档、五线谱进**五线谱**、简线混排谱进**混排**；
-   * 再按用户在「核对」下拉里选过的方式进核对（没选过就并排原图）。`tier` 为 null 不切档。
-   */
+  /** 识别完（含重开识别项目）进视图：先切档（`tier`，null 不切），再按用户上次的方式对照。 */
   async enterAfterRecognize(tier: "original" | "staff" | "mixed" | null): Promise<void> {
-    const pref = this.compare ?? "side";
-    // 「并排原图」「原图页」按会话显出来（识别流程里它本在更晚处同步，「核对」下拉按它判这一项能不能选）
-    this.omr.run.syncPagesBtn();
-    // 切档要在排版稿里切（核对视图里档位按钮不管用）
-    if (this.omr.host.mode === "recognize") await this.omr.toggle();
+    if (this.before) this._style.value = this.before.style; // 临时进的叠加不带到下一份
+    this.before = null;
+    this.on = true;
+    // 切档要在排版稿里切（核对视图里换档只会退出来）
+    if (this.omr.host.mode === "recognize") await this.omr.switchProof();
     if (tier) await this.omr.host.setViewMode(tier);
-    if (this.applyCompare) this.applyCompare(pref);
-    else {
-      this.side = pref === "side";
-      this.syncSide(null);
-    }
+    await this.apply();
   }
 
   // ---------------- 并排原图 ----------------
-  /** 排版稿（简谱 / 五线谱 / 混排档）左边铺整页原图：选中的音框出来并滚到眼前，点原图上的音反选到排版稿。持久化 */
-  side = false;
-  sideBtn: HTMLButtonElement | null = null;
+  /** 并排栏该不该摆着（回归脚本也读写它） */
+  get side(): boolean { return this.on && this.style === "side"; }
+  set side(v: boolean) {
+    this.on = v;
+    if (v) this._style.value = "side";
+  }
+  /** 左边铺整页原图：选中的音框出来并滚到眼前，点原图上的音反选到排版稿 */
   sideEl: HTMLElement | null = null;
   /** 并排面板现在画的是哪份（换了识别结果、改了谱才重画底图与命中框） */
   sideKey: unknown = null;
 
-  /** 收起代码区（`#body.hide-code`），任何模式下都生效；并排时原图与排版稿各占一半。持久化（设置键沿用 `sideHideCode`） */
-  hideCode = false;
-  private codeCheck: HTMLInputElement | null = null;
-
-  /** 状态栏「源码」复选框：勾着显示代码区。 */
-  setCodeCheckbox(chk: HTMLInputElement): void {
-    this.codeCheck = chk;
-    chk.addEventListener("change", () => {
-      const on = chk.checked;
-      this.hideCode = !on;
-      this.omr.host.saveSettings();
-      this.applyCodePane();
-      // `.musicxml` 没有代码区：勾上就转成文本格式来改（取消了转换，复选框拨回没勾）
-      if (on && !this.omr.host.hasCodePane()) void this.omr.host.openSourceView().then(() => this.applyCodePane());
-    });
-    this.applyCodePane();
-  }
-
-  /** 按 `hideCode` 收起 / 放出代码区，复选框跟着。 */
-  applyCodePane(): void {
-    document.getElementById("body")?.classList.toggle("hide-code", this.hideCode);
-    if (this.codeCheck) this.codeCheck.checked = !this.hideCode && this.omr.host.hasCodePane();
-  }
-
-  setSideBtn(btn: HTMLButtonElement, box: HTMLElement | null): void {
-    this.sideBtn = btn;
+  /** 接上并排栏（`#omr-side`）：点选、缩放、拖动平移 */
+  attach(box: HTMLElement): void {
     this.sideEl = box;
-    this.omr.host.setContextControl(btn, false);
-    btn.addEventListener("click", () => {
-      this.side = !this.side;
-      this.omr.host.saveSettings();
-      this.syncSide(null);
-    });
-    if (!box) return;
     // 鼠标拖动平移的状态（见下面 pointer* 三个监听）
     let drag: { id: number; x: number; y: number; left: number; top: number } | null = null;
     let dragged = false;
@@ -209,13 +183,11 @@ export class OmrSide {
     this.sideEl?.style.setProperty("--side-zoom", String(this.sideZoom));
   }
 
-  /** 并排面板：开关、底图、框出 `id`。排版稿选区一变就调（`followSelection` 顺带调）。 */
+  /** 并排面板：开关、底图、框出 `id`。排版稿选区一变就调。叠不了的（没有核对视图可进）也摆它。 */
   syncSide(id: ElementId | null): void {
-    this.sideBtn?.classList.toggle("active", this.side);
-    this.sideBtn?.setAttribute("aria-pressed", String(this.side));
     const box = this.sideEl;
     if (!box) return;
-    const on = this.side && this.omr.host.mode !== "recognize" && (this.omr.bin !== null && this.omr.score !== null || this.omr.staff.staffResult !== null || this.omr.sessionKind === "staff" || this.omr.sessionKind === "vector" || this.omr.run.pending !== null);
+    const on = this.on && !this.held && this.omr.host.mode !== "recognize" && (this.omr.bin !== null && this.omr.score !== null || this.omr.staff.staffResult !== null || this.omr.sessionKind === "staff" || this.omr.sessionKind === "vector" || this.omr.run.pending !== null);
     box.hidden = !on;
     document.getElementById("score-pane")?.classList.toggle("with-omr-side", on);
     // 原图｜排版之间的分隔条（editor/splitters.ts）跟着原图栏显隐

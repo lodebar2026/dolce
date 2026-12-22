@@ -7,6 +7,7 @@
 // 识别产物的关键性质：`RecognizedScore` 与输出格式无关，留在内存里；换格式只重走
 // omr/emit.ts 的 emitter，绝不重跑识别。输出格式的下拉与打开文件后切格式是同一个
 // （`formatswitch.ts`），这里作为它的一种来源（`FormatSource`）。
+import { signal } from "@preact/signals-core";
 import { recognizedBeatIssues } from "../omr/beats";
 import { beatTag } from "../model/beatcheck";
 import { EditorView } from "@codemirror/view";
@@ -21,7 +22,6 @@ import { reprojectRecognized, type Reprojected } from "../omr/reproject";
 import { doubtItems } from "../omr/overlay";
 import type { ProjectKind, ProjectSnapshot } from "./omrproject";
 import { t } from "../i18n";
-import { COMPARE_VALUES, type CompareValue } from "./comparemode";
 import type { StaffReviewResult } from "../omr/review";
 import { carryIds, StaffLinks, xmlShape, type StaffView } from "./omrlinks";
 import { type OmrDocHandle, type PageBinary } from "../omrrust/engine";
@@ -39,6 +39,8 @@ export interface OmrHost {
   readonly mode: "jp" | "mixed" | "recognize";
   /** 编辑器里的 CodeMirror 视图（点选定位要用）。 */
   readonly view: EditorView;
+  /** 谱面区 */
+  readonly scorePane: HTMLElement;
 
   getText(): string;
   setText(text: string): void;
@@ -67,14 +69,10 @@ export interface OmrHost {
   viaCurrentFormat(doc: ScoreDoc): ScoreDoc | null;
   /** 现在有没有代码区（`.musicxml` 没有）：「源码」复选框按它显示勾没勾。 */
   hasCodePane(): boolean;
-  /** 没有代码区时勾「源码」：转成默认编辑格式（`App.openSourceView`）。 */
-  openSourceView(): Promise<void>;
   /** MusicXML 落地后转成设置里的默认编辑格式（缺省 ABC，装不下改用建议的；`App.openInEditFormat`）。返回状态栏的说明 */
   openInEditFormat(): string;
   /** 简谱识别产物落地：识别直出的模型与它写成的 123 核对文本。 */
   importOmrDoc(doc: ScoreDoc, text: string): void;
-  /** 识别产物有无变了：同步排版档按钮（简谱识别期间不露「五线谱」「混排」两档）。 */
-  syncViewModes(): void;
   /** 切排版档（投影 / 简谱 / 五线谱 / 混排），`App.setViewMode` */
   setViewMode(mode: "expanded" | "original" | "staff" | "mixed"): Promise<void>;
 
@@ -98,9 +96,10 @@ export interface OmrHost {
   adoptText(format: DocFormatId, text: string, filePath: string | null): void;
   /** 代码区标题栏的格式下拉（识别结果是它的一种来源） */
   readonly formats: FormatSwitch;
-  /** 上下文相关控件的显隐（工具条）。 */
-  setContextControl(el: Element | null, on: boolean): void;
-  syncContextGroup(el: Element | null | undefined): void;
+  /** 这次识别落地的是哪种谱（界面按谱种类摆） */
+  setKind(kind: "jianpu" | "staff"): void;
+  /** 打开「声部」面板（五线谱核对时改谱表归哪个声部） */
+  showParts(): void;
   /** 核对视图里能不能可视化编辑（有代码区、有点选映射）。能就把点击交给它 */
   visualEnabled(): boolean;
   /** 核对视图上的单击 / 双击交给可视化编辑（选中、落光标、改字） */
@@ -127,12 +126,14 @@ export class OmrController implements FormatSource {
   readonly hits = new OmrHits(this);
 
   /** 识别模式：二值图 + 带源图坐标的识别结果，供叠加核对。 */
-  bin: Binary | null = null;
-  score: RecognizedScore | null = null;
-  btnEl: HTMLButtonElement | null = null;
+  private readonly _bin = signal<Binary | null>(null);
+  get bin(): Binary | null { return this._bin.value; }
+  set bin(v: Binary | null) { this._bin.value = v; }
+  private readonly _score = signal<RecognizedScore | null>(null);
+  get score(): RecognizedScore | null { return this._score.value; }
+  set score(v: RecognizedScore | null) { this._score.value = v; }
   /** 叠加视图样式（原位叠加 / 附近浮窗 / 仅原图）。 */
-  view: RecogView = "floating";
-  private viewSelectEl: HTMLSelectElement | null = null;
+  view: RecogView = "inplace";
   /** 「音符/歌词/标题/著作者 → 编辑器代码区间」映射，点选定位用。 */
   meta: JpwMeta | null = null;
   /** 识别结果的输出格式。产物本身与格式无关，切换只是重出文本，不重跑识别。 */
@@ -152,23 +153,17 @@ export class OmrController implements FormatSource {
   }
 
   // ---------------- 持久化 ----------------
-  loadSettings(s: { omrFormat?: unknown; recogView?: unknown; omrFollow?: unknown; omrKind?: unknown; omrSide?: unknown; omrAdjust?: unknown; sideHideCode?: unknown; omrCompare?: unknown; omrLlm?: unknown }): void {
+  loadSettings(s: { omrFormat?: unknown; omrCompare?: unknown; omrLlm?: unknown }): void {
     this.ai.llm = llmSettingsOf(s.omrLlm);
     if (isOmrFormat(s.omrFormat)) this.format = s.omrFormat;
-    if ((COMPARE_VALUES as readonly unknown[]).includes(s.omrCompare)) this.sideView.compare = s.omrCompare as CompareValue;
-    if (typeof s.omrFollow === "boolean") this.sideView.follow = s.omrFollow;
-    if (typeof s.omrSide === "boolean") this.sideView.side = s.omrSide;
-    if (typeof s.sideHideCode === "boolean") this.sideView.hideCode = s.sideHideCode;
-    this.sideView.applyCodePane();
-    if (typeof s.omrAdjust === "boolean") this.run.adjustFirst = s.omrAdjust;
-    if (s.omrKind === "auto" || s.omrKind === "jianpu" || s.omrKind === "staff") this.kind = s.omrKind;
-    this.sideView.syncFollowBtn();
-    this.run.syncKindSelects();
+    this.sideView.loadStyle(s.omrCompare);
   }
 
   // ---------------- 识别类型（分流） ----------------
-  /** 识别为：自动判断（按有没有五线谱表，Rust 判路）/ 简谱 / 五线谱。持久化 */
-  kind: "auto" | "jianpu" | "staff" = "auto";
+  /** 识别为：自动判断（按有没有五线谱表，Rust 判路）/ 简谱 / 五线谱。只管手上这份图：选新图时回到自动 */
+  private readonly _kind = signal<"auto" | "jianpu" | "staff">("auto");
+  get kind(): "auto" | "jianpu" | "staff" { return this._kind.value; }
+  set kind(v: "auto" | "jianpu" | "staff") { this._kind.value = v; }
   /** 正在识别的那份文档（Esc 叫它停） */
   recDoc: OmrDocHandle | null = null;
   /** Rust 五线谱结果各页：对应文档的第几页、底图在页上的位置（并排原图按它摆整页图） */
@@ -176,7 +171,9 @@ export class OmrController implements FormatSource {
   rustPlace: PageBinary["place"][] = [];
 
   /** 这次识别走的哪条路（识别项目按它存与还原）；没有识别会话为 null */
-  sessionKind: ProjectKind | null = null;
+  private readonly _sessionKind = signal<ProjectKind | null>(null);
+  get sessionKind(): ProjectKind | null { return this._sessionKind.value; }
+  set sessionKind(v: ProjectKind | null) { this._sessionKind.value = v; }
 
   /** 识别会话的快照（存 `.dolce` 与自动保存用）；没有会话为 null。 */
   snapshot(): ProjectSnapshot | null {
@@ -202,8 +199,6 @@ export class OmrController implements FormatSource {
     this.clear();
     if (s.omrFormat && isOmrFormat(s.omrFormat)) this.format = s.omrFormat;
     if (s.recogKind === "auto" || s.recogKind === "jianpu" || s.recogKind === "staff") this.kind = s.recogKind;
-    if (s.recogView === "inplace" || s.recogView === "floating" || s.recogView === "original") this.setRecogView(s.recogView);
-    this.run.syncKindSelects();
     this.run.lastInputs = s.sources.map((x) => ({ bytes: x.bytes, ...(x.mime ? { mime: x.mime } : {}), name: x.name }));
     if (s.kind === "jianpu" && s.jianpu) {
       this.emit(s.jianpu.score, s.jianpu.bin);
@@ -212,8 +207,7 @@ export class OmrController implements FormatSource {
       this.hits.idMap = null;
       this.emitted = s.emitted;
       this.sessionKind = "jianpu";
-      this.host.setContextControl(this.kindField(), true);
-      this.run.syncPagesBtn();
+      this.host.setKind("jianpu");
       await this.sideView.enterAfterRecognize("original"); // 同刚识别完
       return;
     }
@@ -229,11 +223,8 @@ export class OmrController implements FormatSource {
     this.sessionKind = s.kind;
     this.fromProject = true;
     this.staff.staleIds = !!s.staleIds;
-    this.host.setContextControl(this.kindField(), true);
-    this.run.syncPagesBtn();
+    this.host.setKind("staff");
     if ((s.kind === "staff" || s.kind === "vector") && this.run.lastInputs.length) {
-      if (this.btnEl) this.btnEl.textContent = t("omr.compare");
-      this.host.setContextControl(this.btnEl, true);
       if (s.kind === "staff") this.sideView.originals.of(this.run.lastInputs); // 并排原图的原样底图先画起来，不等补对照数据
       // 对照方式同刚识别完；档位不动（还没补回对照数据，不知道是不是简线混排谱）。对照数据由并排 / 叠加视图自己从原图补
       await this.sideView.enterAfterRecognize(null);
@@ -242,10 +233,6 @@ export class OmrController implements FormatSource {
 
   /** 这个会话是重开的项目（`restore`），对照数据要从原图补；识别出来的会话为 false */
   fromProject = false;
-
-  kindField(): Element | null {
-    return this.run.kindSelects[1]?.closest(".toolbar-select-field") ?? null;
-  }
 
   /** App 换原文格式之前（`adoptText`）：记下现在各音的识别 id，换完照拍点、音高带过去（`afterAdoptText`）。 */
   beforeAdoptText(): StaffView | null {
@@ -271,19 +258,6 @@ export class OmrController implements FormatSource {
     if (this.meta) this.meta = map(this.meta);
   }
 
-  // ---------------- 工具条绑定 ----------------
-  /** Register the #btn-recognize element so App can enable/disable it. */
-  setRecognizeBtn(el: HTMLButtonElement): void {
-    this.btnEl = el;
-    this.host.setContextControl(el, false);
-  }
-
-  /** Register the #sel-recog-view dropdown (识别视图切换)。 */
-  setRecogViewSelect(el: HTMLSelectElement): void {
-    this.viewSelectEl = el;
-    el.value = this.view;
-  }
-
   // ---------------- 输出格式（代码区标题栏的格式下拉） ----------------
   options(): readonly FormatOption[] {
     return OMR_EMITTERS.map(({ id, label }) => ({ value: id, label }));
@@ -297,10 +271,9 @@ export class OmrController implements FormatSource {
     return isOmrFormat(value) ? this.setFormat(value) : Promise.resolve(false);
   }
 
-  /** 切换识别视图（原位叠加/附近浮窗/仅原图）。识别模式下即时重渲。 */
+  /** 切换识别视图。界面只用原位叠加；另两种留给回归脚本。识别模式下即时重渲。 */
   setRecogView(v: RecogView): void {
     this.view = v;
-    if (this.viewSelectEl) this.viewSelectEl.value = v;
     if (this.host.mode === "recognize") this.renderPages();
   }
 
@@ -319,7 +292,7 @@ export class OmrController implements FormatSource {
       // 保持当前预览模式（对照 / 简谱），只换文本——切格式不该把用户踢出正在看的视图。
       const wasRecognize = this.host.mode === "recognize";
       this.emit(rec, bin);
-      if (wasRecognize && this.host.mode !== "recognize") await this.toggle();
+      if (wasRecognize && this.host.mode !== "recognize") await this.switchProof();
       this.host.setStatus(t("omr.formatSwitched", { format: omrEmitter(format).label }));
     }
     return true;
@@ -348,21 +321,17 @@ export class OmrController implements FormatSource {
     this.bin = bin;
     this.score = rec;
     this.emitted = this.host.getText();
-    if (this.btnEl) this.btnEl.textContent = t("omr.compare");
-    this.host.setContextControl(this.btnEl, true);
-    this.host.setContextControl(this.sideView.followBtn, true);
     this.host.formats.use(this);
-    this.host.syncViewModes();
-  }
-
-  /** 界面语言变了：对照按钮文字跟着换。 */
-  relabel(): void {
-    if (this.btnEl) this.btnEl.textContent = t(this.host.mode === "recognize" ? "omr.back" : "omr.compare");
   }
 
   // ---------------- 核对视图 ----------------
-  /** 在「简谱模式」与「识别模式」（二值图+半透明识别叠加）之间切换。需先有 OMR 识别结果。 */
-  async toggle(): Promise<void> {
+  /** 进出叠加对照（回归脚本用；界面走 `sideView.setOn` / `setStyle`）。出来时开关与方式还原成进去之前的 */
+  toggle(): Promise<void> {
+    return this.host.mode === "recognize" ? this.sideView.leaveProof() : this.sideView.enterProof();
+  }
+
+  /** 在排版稿与核对视图（二值图+半透明识别叠加）之间切换。需先有识别结果。只管切，开关状态在 `sideView`。 */
+  async switchProof(): Promise<void> {
     if (this.host.mode !== "recognize" && !this.staff.staffResult && (this.sessionKind === "staff" || this.sessionKind === "vector")) {
       // 补数据期间连点：只进一次（前一下已经进了核对视图）
       if (!(await this.staff.ensureStaffResult()) || (this.host.mode as string) === "recognize") return;
@@ -372,27 +341,20 @@ export class OmrController implements FormatSource {
     if (this.host.mode === "recognize") {
       this.host.setRecognizeMode(false);
       this.setLayout(false);
-      if (this.btnEl) this.btnEl.textContent = t("omr.compare");
       await this.host.reload(this.host.getText());
       this.sideView.syncSide(null); // 回到排版稿：并排原图（开着的话）铺回来（等谱面铺好再铺）
-      this.doubts.syncDoubtEl(0);
+      this.doubts.setCount(0);
     } else {
-      this.sideView.followSelection(null); // 核对视图本身就是原图，小窗收起
       this.host.setRecognizeMode(true);
       this.setLayout(true);
-      if (this.btnEl) this.btnEl.textContent = t("omr.back");
       this.renderPages();
       this.sideView.syncSide(null); // 核对视图本身就是原图：并排面板收起
     }
   }
 
-  /** 识别模式布局钩子：打 body.recognize 类 + 显示/隐藏视图下拉。 */
+  /** 识别模式布局钩子：打 body.recognize 类。 */
   private setLayout(on: boolean): void {
     document.getElementById("body")?.classList.toggle("recognize", on);
-    const field = this.viewSelectEl?.closest<HTMLElement>("label"); // 状态栏里那个（`status-select-field`）
-    if (field) field.hidden = !on;
-    else if (this.viewSelectEl) this.viewSelectEl.hidden = !on;
-    this.host.syncContextGroup(this.btnEl ?? field ?? this.viewSelectEl);
     if (!on) this.hits.hidePopup();
   }
 
@@ -443,7 +405,7 @@ export class OmrController implements FormatSource {
       pane.scrollTop = scroll.top;
       pane.scrollLeft = scroll.left;
     }
-    this.doubts.syncDoubtEl(doubtItems(score, this.shown?.lyricFixes ?? []).length);
+    this.doubts.setCount(doubtItems(score, this.shown?.lyricFixes ?? []).length);
     this.host.recognizeRendered();
   }
 
@@ -464,16 +426,10 @@ export class OmrController implements FormatSource {
     this.staff.staffLoadFailed = false;
     if (this.host.formats.source === this) this.host.formats.use(null);
     this.hits.hidePopup();
-    if (this.btnEl) this.btnEl.textContent = t("omr.compare");
-    this.host.setContextControl(this.btnEl, false);
-    this.host.setContextControl(this.sideView.followBtn, false);
-    this.host.setContextControl(this.run.pagesBtn, false);
-    this.host.setContextControl(this.sideView.sideBtn, false);
     this.sideView.sideKey = null;
     this.doubts.doubtAt = -1;
-    this.doubts.syncDoubtEl(0);
+    this.doubts.setCount(0);
     this.ai.llmReset();
-    this.host.setContextControl(this.kindField(), false);
     this.staff.staffResult = null;
     this.sessionKind = null;
     this.sideView.followSelection(null);
@@ -481,7 +437,6 @@ export class OmrController implements FormatSource {
       this.host.setRecognizeMode(false);
       this.setLayout(false);
     }
-    this.host.syncViewModes();
     this.sideView.syncSide(null);
   }
 
@@ -490,20 +445,12 @@ export class OmrController implements FormatSource {
   set busy(v: boolean) { this.run.busy = v; }
   get gen(): number { return this.run.gen; }
   set gen(v: number) { this.run.gen = v; }
-  get adjustFirst(): boolean { return this.run.adjustFirst; }
-  set adjustFirst(v: boolean) { this.run.adjustFirst = v; }
-  prepareInputs(files: RecogInput[]): Promise<RecogInput[] | null> { return this.run.prepareInputs(files); }
   recognizeFiles(files: readonly RecogInput[]): Promise<boolean> { return this.run.recognizeFiles(files); }
   recognizeBytes(picked: { bytes: Uint8Array; mime?: string }, jianpuOnly?: boolean): Promise<boolean> { return this.run.recognizeBytes(picked, jianpuOnly); }
 
   // 对照原图：并排与跟随
-  get follow(): boolean { return this.sideView.follow; }
-  set follow(v: boolean) { this.sideView.follow = v; }
-  setComparePreference(value: string): void { this.sideView.setComparePreference(value); }
   get side(): boolean { return this.sideView.side; }
   set side(v: boolean) { this.sideView.side = v; }
-  get hideCode(): boolean { return this.sideView.hideCode; }
-  set hideCode(v: boolean) { this.sideView.hideCode = v; }
 
   // 五线谱核对：叠加、补漏、手改回放
   get staffResult(): StaffReviewResult | null { return this.staff.staffResult; }

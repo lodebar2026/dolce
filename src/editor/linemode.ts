@@ -1,4 +1,5 @@
 // 分行：照原谱、按乐句、每行 N 小节三档的切换，手动断点，把现在的分行写进原文。
+import { signal } from "@preact/signals-core";
 import type { ElementId } from "../model/doc";
 import { measureDocument } from "../layout/painter";
 import type { BarsOverflow, FitMeasure } from "../jianpu/phrase";
@@ -13,19 +14,35 @@ import { t, type MsgKey } from "../i18n";
 import type { JianpuLayoutMode } from "../jianpu/profile";
 import type { App } from "./app";
 
-/** 工具栏「分行」三档：照原文 / 按乐句重排 / 每行 N 小节（后两档都重写原文）。 */
+const BARS_KEY = "dolce-bars-per-line";
+/** 「每行 N 小节」可选的 N */
+export const BARS_CHOICES = [2, 3, 4, 5, 6, 7, 8] as const;
+
+function loadBars(): number {
+  try {
+    const v = Number(localStorage.getItem(BARS_KEY));
+    return (BARS_CHOICES as readonly number[]).includes(v) ? v : 4;
+  } catch {
+    return 4;
+  }
+}
+
+/** 「分行」三档：照原文 / 按乐句重排 / 每行 N 小节（后两档都重写原文）。 */
 export type LineMode = "original" | "phrase" | "bars";
 
 export class LineModeController {
   constructor(private readonly app: App) {}
 
   // 分行三档：缓存导入时的「原始排版」文本以便无损切回；_lineMode 记当前是哪一档（按乐句 / 每行 N 小节都是重排原文）。
-  private _originalLayoutBtnEl: HTMLButtonElement | null = null;
-  private _phraseBtnEl: HTMLButtonElement | null = null;
-  private _barsBtnEl: HTMLButtonElement | null = null;
-  private _barsSelEl: HTMLSelectElement | null = null;
   _origLayoutText: string | null = null;
-  private _lineMode: LineMode = "original";
+  /** 现在是哪一档 */
+  readonly mode = signal<LineMode>("original");
+  private get _lineMode(): LineMode { return this.mode.value; }
+  private set _lineMode(v: LineMode) { this.mode.value = v; }
+  /** 这种格式能不能重新分行 */
+  readonly available = signal(false);
+  /** 「每行 N 小节」的 N（记住上次选的） */
+  readonly bars = signal(loadBars());
   /** 文本谱：上一次重排**产出的**那份原文。文本与它不同了就说明用户自己动过手。 */
   _phraseText: string | null = null;
   /** 当前「每行 N 小节」排的是几小节（不在这一档时 null）。 */
@@ -49,66 +66,36 @@ export class LineModeController {
     }
     if (this.app.layouts.inText) {
       this._syncLineModeFromText();
-      this._setPhraseAvailable(true);
+      this.available.value = true;
       return;
     }
     if (this._lineMode !== "original" && text !== this._phraseText) {
       this._lineMode = "original";
-      this._setPhraseActive();
     }
     if (this._lineMode === "original") this._origLayoutText = text;
-    this._setPhraseAvailable(true);
+    this.available.value = true;
   }
 
   _disablePhrase(): void {
     this._origLayoutText = null;
     this._lineMode = "original";
-    this._setPhraseActive();
-    this._setPhraseAvailable(false);
+    this.available.value = false;
   }
 
-  setPhraseButtons(original: HTMLButtonElement, phrase: HTMLButtonElement, bars: HTMLButtonElement, barsSel: HTMLSelectElement): void {
-    this._originalLayoutBtnEl = original;
-    this._phraseBtnEl = phrase;
-    this._barsBtnEl = bars;
-    this._barsSelEl = barsSel;
-    this._setPhraseActive();
-    this._setPhraseAvailable(false);
-  }
-
-  private _setPhraseAvailable(available: boolean): void {
-    const switchEl = this._phraseBtnEl?.closest<HTMLElement>(".layout-mode-switch");
-    if (!switchEl) return;
-    switchEl.hidden = !available;
-    for (const el of [this._originalLayoutBtnEl, this._phraseBtnEl, this._barsBtnEl, this._barsSelEl]) {
-      if (el) el.disabled = !available;
-    }
-    this.app._syncContextGroup(switchEl);
-  }
-
-  private _bakeBtnEl: HTMLButtonElement | null = null;
-
-  /** 「固化断行」按钮：123 / ABC 的简谱档写了 `linebreak=` 按乐句或每行 N 小节时才露出 */
-  setBakeButton(el: HTMLButtonElement): void {
-    this._bakeBtnEl = el;
-    this._setPhraseActive();
-  }
-
-  private _setPhraseActive(): void {
-    if (this._bakeBtnEl) this._bakeBtnEl.hidden = !(this.app.layouts.inText && this.app.layoutMode === "original" && this.app.mode !== "mixed" && this._lineMode !== "original");
-    const pairs: Array<[HTMLElement | null, LineMode]> = [
-      [this._originalLayoutBtnEl, "original"], [this._phraseBtnEl, "phrase"], [this._barsBtnEl, "bars"],
-    ];
-    for (const [el, mode] of pairs) {
-      el?.classList.toggle("active", this._lineMode === mode);
-      el?.setAttribute("aria-pressed", String(this._lineMode === mode));
-    }
-    this._barsSelEl?.closest(".bars-per-line")?.classList.toggle("active", this._lineMode === "bars");
+  /** 「把自动断行写进原文」能不能用：123 / ABC 的简谱档写了 `linebreak=` 按乐句或每行 N 小节时 */
+  get canBake(): boolean {
+    return this.app.layouts.inText && this.app.layoutMode === "original" && this.app.mode !== "mixed" && this._lineMode !== "original";
   }
 
   /** 切分行档：原始排版 / 按乐句重排 / 每行 `n` 小节。 */
   setLineMode(mode: LineMode, n?: number): void {
     if (!this.app.adapter.caps.phraseRelayout) return;
+    if (n !== undefined) {
+      this.bars.value = n;
+      try {
+        localStorage.setItem(BARS_KEY, String(n));
+      } catch { /* 记不住就算了 */ }
+    }
     if (this.app.layouts.inText) this._setLayoutLinebreak(mode, n);
     else this._setLineMode(mode, n);
   }
@@ -120,8 +107,7 @@ export class LineModeController {
     const bars = lb?.startsWith("bars:") ? Number(lb.slice(5)) : NaN;
     this._lineMode = lb === "phrase" ? "phrase" : Number.isInteger(bars) ? "bars" : "original";
     this._barsAt = this._lineMode === "bars" ? bars : null;
-    if (this._barsAt !== null && this._barsSelEl && [...this._barsSelEl.options].some((o) => o.value === String(bars))) this._barsSelEl.value = String(bars);
-    this._setPhraseActive();
+    if (this._barsAt !== null && (BARS_CHOICES as readonly number[]).includes(bars)) this.bars.value = bars;
   }
 
   /** 切档（视图）后按钮跟着这一档的版面亮 */
@@ -134,7 +120,7 @@ export class LineModeController {
    * （简谱档 `jianpu/layoutdoc.ts`，投影档 Rust 展开时）。「原始排版」= 去掉 `linebreak=`（简谱照 `$`，投影回缺省推断）。一次改动一步撤销。
    */
   private _setLayoutLinebreak(mode: LineMode, n?: number): void {
-    const bars = n ?? this._barsN;
+    const bars = n ?? this.bars.peek();
     const value = mode === "phrase" ? "phrase" : mode === "bars" ? `bars:${bars}` : "";
     const text = this.app.getText();
     const songs = Math.max(1, this.app.currentScoreDoc()?.songs.length ?? 1);
@@ -230,7 +216,7 @@ export class LineModeController {
    * 切回「原始排版」= 把那份原文放回去（逐字相同，Ctrl+Z 也能整体撤销）。
    */
   private _setLineMode(mode: LineMode, n?: number): void {
-    const bars = n ?? this._barsN;
+    const bars = n ?? this.bars.peek();
     if (this._lineMode === mode && (mode !== "bars" || bars === this._barsAt)) return;
     const base = this._lineMode === "original" ? this.app.getText() : this._origLayoutText;
     if (base === null) return;
@@ -238,7 +224,6 @@ export class LineModeController {
     const sing = this.app.conv._hasSing();
     if (mode === "original") {
       this._lineMode = "original";
-      this._setPhraseActive();
       if (base !== this.app.getText()) this.app.setText(base);
       else if (sing) void this.app.reload(base);
       return;
@@ -266,7 +251,6 @@ export class LineModeController {
       this._phraseText = out;
       this._lineMode = mode;
       this._barsAt = mode === "bars" ? bars : null;
-      this._setPhraseActive();
       if (out !== this.app.getText()) this.app.setText(out);
       else if (sing) void this.app.reload(out);
       if (overflow !== null) this.app.setStatus(overflowText(overflow));
@@ -274,12 +258,6 @@ export class LineModeController {
       console.error("重排失败", e);
       this.app.setStatus(t("status.phraseFailed", { error: (e instanceof Error ? e.message : String(e)) }));
     }
-  }
-
-  /** 「每行 N 小节」的 N（工具栏下拉，记住上次选的）。 */
-  private get _barsN(): number {
-    const v = Number(this._barsSelEl?.value);
-    return Number.isInteger(v) && v > 0 ? v : 4;
   }
 
   /**

@@ -1,4 +1,5 @@
 // 识别拿不准的地方（拍数不对、候选接近）：计数、标黄、逐处跳转。
+import { signal } from "@preact/signals-core";
 import { doubtItems, doubtTitle } from "../omr/overlay";
 import { t } from "../i18n";
 import { type RustReviewResult } from "../omrrust/adapter";
@@ -9,22 +10,14 @@ export class OmrDoubts {
   constructor(private readonly omr: OmrController) {}
 
   // ---------------- 可疑项（复核标黄，`JpNum.doubt` / `lyricDoubt`） ----------------
-  private doubtEl: HTMLButtonElement | null = null;
+  /** 核对视图上标着几处可疑；不在核对视图为 0 */
+  readonly count = signal(0);
   /** 「下一处」上次跳到第几个 */
   doubtAt = -1;
 
-  setDoubtEl(el: HTMLButtonElement): void {
-    this.doubtEl = el;
-    el.addEventListener("click", () => this.nextDoubt());
-    this.syncDoubtEl(0);
-  }
-
-  syncDoubtEl(n: number): void {
-    const el = this.doubtEl;
-    if (!el) return this.omr.ai.syncLlmEl();
-    el.hidden = n === 0 || this.omr.host.mode !== "recognize";
-    el.textContent = t("omr.doubts", { n });
-    this.omr.ai.syncLlmEl(); // AI 建议按钮与可疑按钮同显隐时机（进出核对视图、识别落地）
+  /** 画核对视图时报数；离开时报 0 */
+  setCount(n: number): void {
+    this.count.value = this.omr.host.mode === "recognize" ? n : 0;
   }
 
   /** F8 导航用：各处可疑项在原文的位置（按点选映射）与跳过去的办法（同点命中框）。不在核对视图、没有映射时为空 */

@@ -36,7 +36,10 @@ export class OriginalCache {
     const pages = doc.then((d) => {
       let prev: Promise<unknown> = Promise.resolve();
       return d.sizes.map((sz, i): OriginalPage => {
-        const rendered = prev.then(() => renderPageUrl(d, i, Math.min(ORIGINAL_MAX_SCALE, ORIGINAL_W / sz.w))).catch(() => null);
+        const draw = () => renderPageUrl(d, i, Math.min(ORIGINAL_MAX_SCALE, ORIGINAL_W / sz.w));
+        // 图片直接给浏览器显示原文件：渲染与识别排在同一个 Worker 里，等它画就要等识别完才看得到原图
+        if (!d.pdf && d.sizes.length === inputs.length) return { ...sz, rendered: imageUrl(inputs[i]!.bytes, sz).then((r) => r ?? draw()).catch(() => null) };
+        const rendered = prev.then(draw).catch(() => null);
         prev = rendered;
         return { ...sz, rendered };
       });
@@ -52,6 +55,17 @@ export class OriginalCache {
     void o.pages.then((ps) => ps.forEach((p) => void p.rendered.then((r) => r && URL.revokeObjectURL(r.url)))).catch(() => undefined);
     void o.doc.then((d) => d.close()).catch(() => undefined);
   }
+}
+
+/** 原图文件的地址；浏览器解不开、或尺寸与 Rust 解出的对不上（两边都按 EXIF 摆正，应当一样）回 null */
+async function imageUrl(bytes: Uint8Array, size: { w: number; h: number }): Promise<{ url: string; w: number; h: number } | null> {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/png" })); // 类型只要是图片就行，浏览器按内容认
+  const img = new Image();
+  img.src = url;
+  const ok = await img.decode().then(() => img.naturalWidth === size.w && img.naturalHeight === size.h, () => false);
+  if (ok) return { url, ...size };
+  URL.revokeObjectURL(url);
+  return null;
 }
 
 /** 还没有对照数据时（项目重开、正从原图补）并排面板先放的原图：不带框，按页序，画好一页换上一页（之前铺白纸）。 */

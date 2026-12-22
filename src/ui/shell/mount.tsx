@@ -1,0 +1,71 @@
+// 外壳：把各块组件挂进 index.html 里的骨架，并按当前在做什么决定哪几块露出来。
+// 谱面、源码、原图栏的内部仍由各自的控制器画，这里不碰。
+import { effect } from "@preact/signals";
+import { render, type ComponentChild } from "preact";
+import type { App } from "../../editor/app";
+import type { OpenFlow } from "../../editor/openflow";
+import { t } from "../lang";
+import { ExportPage } from "./ExportPage";
+import { Header } from "./Header";
+import { LayoutPanel } from "./LayoutPanel";
+import { CodeHeading, Rail, SymbolPanel } from "./Rail";
+import { Progress, StartScreen } from "./StartScreen";
+import { StatusBar } from "./StatusBar";
+import { Toolbar } from "./Toolbar";
+import { ViewBar } from "./ViewBar";
+
+const byId = (id: string): HTMLElement => document.getElementById(id)!;
+
+export function mountShell(app: App, flow: OpenFlow): void {
+  const { task } = app;
+  const put = (id: string, node: ComponentChild): void => {
+    const el = byId(id);
+    el.replaceChildren(); // 开始页的静态文字（见 index.html）由组件接管
+    render(node, el);
+  };
+  put("app-header", <Header app={app} flow={flow} />);
+  put("toolbar", <Toolbar app={app} />);
+  put("rail", <Rail app={app} />);
+  put("side-panel", <SymbolPanel app={app} />);
+  put("code-heading", <CodeHeading app={app} />);
+  put("view-bar", <ViewBar app={app} />);
+  put("inspector", <LayoutPanel app={app} />);
+  put("export-page", <ExportPage app={app} />);
+  put("start-screen", <StartScreen app={app} flow={flow} />);
+  put("recognition-progress", <Progress app={app} />);
+  put("statusbar", <StatusBar app={app} />);
+
+  const root = byId("app"), body = byId("body");
+  effect(() => {
+    const start = task.atStart.value;
+    const board = task.board.value;
+    root.classList.toggle("is-starting", start);
+    root.dataset.board = board;
+    byId("start-screen").hidden = !start;
+    byId("toolbar").hidden = start || board !== "edit";
+    byId("statusbar").hidden = start || board === "export";
+    byId("rail").hidden = board !== "edit";
+    byId("side-panel").hidden = board !== "edit" || task.panel.value !== "symbols";
+    byId("inspector").hidden = board !== "layout";
+    byId("export-page").hidden = board !== "export";
+  });
+  // 识别途中只看原图与进度：工具照旧占着位置但不给用，出结果时画面不跳
+  effect(() => {
+    const on = app.omr.run.pending !== null;
+    root.classList.toggle("is-recognizing", on);
+    for (const id of ["toolbar", "rail", "view-bar"]) byId(id).inert = on;
+  });
+  effect(() => { byId("recognition-progress").hidden = !task.covering.value; });
+  // 源码栏藏着的时候量不出行高，露出来要让编辑器重量一遍
+  effect(() => {
+    const code = app.codeVisible();
+    if (body.classList.toggle("no-code", !code) === false) app.view.requestMeasure();
+  });
+  // 原图只在「编辑」板块摆着
+  effect(() => { void app.omr.sideView.hold(task.board.value !== "edit"); });
+  // 标签页上写曲名
+  effect(() => {
+    void app.revision.value;
+    document.title = task.atStart.value ? t("app.windowTitle") : `${app.documentTitle() || t("file.untitled")} - ${t("app.windowTitle")}`;
+  });
+}

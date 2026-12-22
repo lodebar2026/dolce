@@ -407,12 +407,13 @@ export class PointerInput {
     // 双击小节里的空白：选中整小节（第一下 click 已落了插入光标，这里覆盖成选区；双击音符不做事）
     if (!entry) return this.selectMeasureAt(ev.clientX, ev.clientY);
     if (!isText(entry) && !isChordName(entry)) return false;
-    // 没有可见代码区（`.musicxml`）：就地弹输入框改字
+    // 看不到源码（`.musicxml` 没有，别的格式是收起了）：就地弹输入框改字
     if (this.ctl.host.modelEditing()) {
       if (!isText(entry)) return false;
       this.ctl.entry.editTextInline(entry);
       return true;
     }
+    if (!this.ctl.host.codeVisible()) return this.ctl.entry.editInPlace(entry);
     const at = this.textCaretAt(entry, ev.clientX, ev.clientY);
     // 先置上改字会话再挪焦点：谱面失焦那次重画要认得出这是改字（字里照画光标），最后按新状态再画一遍
     this.ctl.entry.textEditing = true;

@@ -132,6 +132,9 @@ textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize:
 .modal-footer .modal-button-primary:hover:not(:disabled) { background: var(--accent-hover); }
 .modal-footer .modal-button-danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 .modal-footer .modal-button-danger:hover:not(:disabled) { background: var(--danger-hover); }
+/* 主按钮在场时，会丢东西的那个退成描边红字，不抢主按钮 */
+.modal-footer:has(.modal-button-primary) .modal-button-danger { background: var(--surface); border-color: var(--border-strong); color: var(--danger); }
+.modal-footer:has(.modal-button-primary) .modal-button-danger:hover:not(:disabled) { background: var(--danger-soft); }
 .modal-footer .aside { margin-right: auto; }
 
 .k-toasts { position: fixed; left: 50%; bottom: 44px; z-index: var(--z-toast); display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); transform: translateX(-50%); pointer-events: none; }

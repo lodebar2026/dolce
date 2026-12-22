@@ -793,7 +793,7 @@ export function showOptionsDialog(app: App): void {
     if (nextLlm && JSON.stringify(nextLlm) !== JSON.stringify(app.omr.ai.llm)) {
       app.omr.ai.llm = nextLlm;
       app.saveSettings();
-      app.omr.ai.syncLlmEl();
+      app.omr.ai.sync();
     }
     if (showNoteSound && noteSound.checked !== app.visual.noteSound) app.visual.setNoteSound(noteSound.checked);
     if (themeSel.value !== themePref.peek()) setTheme(themeSel.value as ThemePref);

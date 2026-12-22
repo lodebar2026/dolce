@@ -44,6 +44,7 @@ export class Importer {
     this.app._documentLoaded();
     this.app.formats.use(null);
     this._importBytes(bytes, name);
+    this.app.setKind();
     this.app.markClean();
     // 原文是真身：代码区标题栏的格式下拉可以换成别的格式看、切回来逐字还原（`DocFormatSource`）
     const origin = this._originFormat();

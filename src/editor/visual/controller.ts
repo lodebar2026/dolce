@@ -6,6 +6,7 @@
 //
 // 与 omr / playback 两个控制器同一个做法：通过一个**列全了的**宿主接口 `VisualHost` 向 App 要能力。
 
+import { batch, signal } from "@preact/signals-core";
 import { redo, undo } from "@codemirror/commands";
 import { type ChangeSpec, ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -13,7 +14,7 @@ import type { ElementId, ScoreDoc } from "../../model/doc";
 import type { SyncEntry, SyncIndex } from "../sync";
 import { deleteBreak } from "./breaks";
 import { setBeatSpans, setBreakSpans, setScoreFocus } from "./cursor";
-import { buildPalette, type MenuRunner, showMenu } from "./menu";
+import { type MenuRunner, showMenu } from "./menu";
 import type { MenuTarget } from "./menuplan";
 import { midiOf, NotePreview } from "./preview";
 import type { EditDialect, NoteDuration } from "./dialect";
@@ -108,6 +109,8 @@ export interface VisualHost {
   saveSettings(): void;
   /** 识别核对：Alt+点原图的那一处落在哪两个音之间（五线谱另给按位置推出的音高）；不在核对视图为 null */
   /** Alt+点原图补音交给识别会话（五线谱 Rust 识别）；处理了回 true（`OmrController.staffInsertAt`） */
+  /** 代码区此刻看得见：双击文字去代码区改；看不见就在谱面上就地改 */
+  codeVisible(): boolean;
   staffInsertAt?(ev: MouseEvent): boolean;
   sourcePoint?(ev: MouseEvent): { after: ElementId | null; before: ElementId | null; pitch?: { step: "A" | "B" | "C" | "D" | "E" | "F" | "G"; octave: number } } | null;
   /** 识别核对时的可疑项（F8 与拍数不对的小节按原文位置一起走）：各在原文的哪儿、怎么跳过去 */
@@ -141,25 +144,28 @@ export class VisualEditController {
   readonly tab = new TabEntry(this);
 
   /** 谱面上显示换行/换页符号。持久化。 */
-  showFormatMarks = true;
+  get showFormatMarks(): boolean { return this._showFormatMarks.value; }
+  set showFormatMarks(v: boolean) { this._showFormatMarks.value = v; }
+  private readonly _showFormatMarks = signal(true);
   /** 插入或改音后响一下（按键即发声）。持久化。 */
   noteSound = true;
   /** 发声用的音源；回归脚本可换成假的，断言它收到的音高 */
   preview: { play(midi: number): unknown } = new NotePreview();
   /** 小节时值自检：拍数对不上的小节标红。持久化。 */
-  beatCheck = true;
-  /** 记号面板：显示与否持久化 */
-  showPalette = false;
+  get beatCheck(): boolean { return this._beatCheck.value; }
+  set beatCheck(v: boolean) { this._beatCheck.value = v; }
+  private readonly _beatCheck = signal(true);
   /** “转记…”里的用户预设与上次使用项。 */
   transcriptionPresets: TranscriptionPreset[] = [];
   transcriptionPreset = FIXED_C_PRESET_ID;
-  private paletteEl: HTMLElement | null = null;
-  private paletteBtn: HTMLButtonElement | null = null;
-  private paletteRefresh: (() => void) | null = null;
-  private modeEl: HTMLElement | null = null;
-  /** 选中元素的读数（声部、小节、拍、音高、时值），见 `selinfo.ts` */
-  private selInfoEl: HTMLElement | null = null;
-  private marksBtn: HTMLButtonElement | null = null;
+  /** 选中元素的读数（声部、小节、拍、音高、时值，见 `selinfo.ts`）；没选中音为空 */
+  readonly selInfo = signal("");
+  /** 插入 / 编辑模式的那句话；不能可视化编辑时为 null */
+  readonly modeInfo = signal<{ mode: VisualMode; text: string } | null>(null);
+  /** 拍数不对的小节有几处 */
+  readonly beatIssues = signal(0);
+  /** 每次重画叠加层（选区、模式、原文变了）加一：工具行、符号库据此重算哪些能用 */
+  readonly tick = signal(0);
   /** 插入模式的「当前时值」：新插的音符用它 */
   curDur: NoteDuration = { halvings: 0, dots: 0 };
   /** 声部输入：插入模式新插的音落在光标所在谱表的第几声线（`.musicxml` 用；Ctrl+Alt+1–4）。
@@ -174,30 +180,15 @@ export class VisualEditController {
 
   // ---------------- 装配 ----------------
 
-  /** 界面语言变了：记号面板重建、模式标签与拍数提示重画。 */
+  /** 界面语言变了：模式标签与拍数提示重画。 */
   relabel(): void {
-    if (this.paletteEl) this.paletteRefresh = buildPalette(this.paletteEl, this.runner);
     this.refresh();
   }
 
-  /** 谱面可聚焦、接键盘；工具条上的模式标签与格式标记开关。 */
-  attach(els: {
-    mode: HTMLElement | null; selInfo?: HTMLElement | null; marksBtn: HTMLButtonElement | null;
-    beatBtn: HTMLButtonElement | null; beatCount: HTMLElement | null;
-    palette: HTMLElement | null; paletteBtn: HTMLButtonElement | null;
-  }): void {
-    const { mode: modeEl, marksBtn, beatBtn, beatCount: beatEl } = els;
+  /** 谱面可聚焦、接键盘与鼠标。 */
+  attach(): void {
     const pane = this.host.scorePane;
     pane.addEventListener("contextmenu", (ev) => this.onContextMenu(ev));
-    this.paletteEl = els.palette;
-    this.paletteBtn = els.paletteBtn;
-    if (els.palette) this.paletteRefresh = buildPalette(els.palette, this.runner);
-    els.paletteBtn?.addEventListener("click", () => {
-      this.showPalette = !this.showPalette;
-      this.syncButtons();
-      this.host.saveSettings();
-      this.refresh();
-    });
     pane.tabIndex = 0;
     pane.addEventListener("keydown", (ev) => this.onKeyDown(ev));
     // 复制剪切粘贴走浏览器的剪贴板事件（不用要剪贴板权限，桌面外壳里一样）；键盘那一下在 onKeyDown 里放过去
@@ -225,40 +216,21 @@ export class VisualEditController {
     pane.addEventListener("pointerdown", () => {
       if (this.host.visualEnabled()) pane.focus({ preventScroll: true });
     });
-    this.modeEl = modeEl;
-    this.selInfoEl = els.selInfo ?? null;
-    this.marksBtn = marksBtn;
     // 拖动挂件先挂：按住选中的挂件时由它接走（`stopImmediatePropagation`），框选就不开
     this.pointer.attachDrag(pane);
     this.pointer.attachMarquee(pane);
-    marksBtn?.addEventListener("click", () => this.toggleFormatMarks());
-    this.nav.beatBtn = beatBtn;
-    this.nav.beatEl = beatEl;
-    beatBtn?.addEventListener("click", () => this.toggleBeatCheck());
-    beatEl?.addEventListener("click", () => this.nav.nextBeatIssue());
-    this.syncButtons();
   }
 
-  loadSettings(s: { showFormatMarks?: unknown; beatCheck?: unknown; noteSound?: unknown; showPalette?: unknown }): void {
-    if (typeof s.showPalette === "boolean") this.showPalette = s.showPalette;
+  loadSettings(s: { showFormatMarks?: unknown; beatCheck?: unknown; noteSound?: unknown }): void {
     if (typeof s.showFormatMarks === "boolean") this.showFormatMarks = s.showFormatMarks;
     if (typeof s.noteSound === "boolean") this.noteSound = s.noteSound;
     if (typeof s.beatCheck === "boolean") this.beatCheck = s.beatCheck;
     Object.assign(this, loadTranscriptionSettings(s));
-    this.syncButtons();
   }
 
   private setFocus(on: boolean): void {
     this.host.view.dispatch({ effects: setScoreFocus.of(on && this.host.visualEnabled()) });
     this.refresh();
-  }
-
-  private syncButtons(): void {
-    for (const [btn, on] of [[this.marksBtn, this.showFormatMarks], [this.nav.beatBtn, this.beatCheck], [this.paletteBtn, this.showPalette]] as const) {
-      if (!btn) continue;
-      btn.classList.toggle("active", on);
-      btn.setAttribute("aria-pressed", String(on));
-    }
   }
 
   setNoteSound(on: boolean): void {
@@ -284,14 +256,12 @@ export class VisualEditController {
 
   toggleBeatCheck(): void {
     this.beatCheck = !this.beatCheck;
-    this.syncButtons();
     this.host.saveSettings();
     this.afterRebuild();
   }
 
   toggleFormatMarks(): void {
     this.showFormatMarks = !this.showFormatMarks;
-    this.syncButtons();
     this.host.saveSettings();
     this.refresh();
   }
@@ -330,27 +300,18 @@ export class VisualEditController {
     clearOverlay(pages, undefined, "vis-beat");
     this.overlay.breakEls.clear();
     const on = this.host.visualEnabled();
-    if (this.selInfoEl) {
-      const first = on && !this.host.view.state.selection.main.empty ? this.selectedEntries().find((e) => e.kind === "note") : undefined;
-      const info = first ? selectionInfo(this.host.syncDoc(), first.id) : null;
-      this.selInfoEl.hidden = !info;
-      this.selInfoEl.textContent = info ?? "";
-      this.selInfoEl.title = info ?? "";
-    }
-    if (this.modeEl) {
-      this.modeEl.hidden = !on;
-      this.modeEl.textContent = this.mode === "edit" ? tr("vis.modeEdit") : tr("vis.modeInsert", { dur: durName(this.curDur) }) + (this.curVoice !== null ? tr("vis.modeVoice", { n: this.curVoice }) : "");
-      this.modeEl.dataset.mode = this.mode;
-    }
-    if (this.paletteEl) {
-      this.paletteEl.hidden = !(on && this.showPalette);
-      this.paletteRefresh?.();
-    }
-    if (this.nav.beatEl) {
-      const n = on ? this.nav.beat.count : 0;
-      this.nav.beatEl.hidden = n === 0;
-      this.nav.beatEl.textContent = tr("beat.count", { n });
-    }
+    const picked = on && !this.host.view.state.selection.main.empty ? this.selectedEntries().find((e) => e.kind === "note") : undefined;
+    batch(() => {
+      this.selInfo.value = (picked && selectionInfo(this.host.syncDoc(), picked.id)) ?? "";
+      this.modeInfo.value = on
+        ? {
+          mode: this.mode,
+          text: this.mode === "edit" ? tr("vis.modeEdit") : tr("vis.modeInsert", { dur: durName(this.curDur) }) + (this.curVoice !== null ? tr("vis.modeVoice", { n: this.curVoice }) : ""),
+        }
+        : null;
+      this.beatIssues.value = on ? this.nav.beat.count : 0;
+      this.tick.value = this.tick.peek() + 1;
+    });
     this.nav.beat.draw(this.pages, this.overlay.geom, on);
     if (!on) return;
     const sel = this.host.view.state.selection.main;
@@ -405,7 +366,7 @@ export class VisualEditController {
   }
 
   /** 给面板与菜单用的那一面 */
-  private readonly runner: MenuRunner = this.makeRunner();
+  readonly runner: MenuRunner = this.makeRunner();
 
   /** 模型那一路（`.musicxml`）向控制器要的东西 */
   readonly modelCtx: ModelActionCtx = this.makeModelCtx();

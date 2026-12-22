@@ -1,4 +1,5 @@
 // 五线谱识别结果的核对：叠在原图上画、点选、框选补漏、拆并系统，重建后把手改过的地方放回去。
+import { signal } from "@preact/signals-core";
 import { popMenu } from "./popmenu";
 import { deleteChords, measureCtx, respellMeasure } from "../model/edit";
 import type { SystemOp } from "../omr/review";
@@ -77,7 +78,9 @@ export class OmrStaff {
   }
 
   /** 位图五线谱的识别结果（各页位图与音符坐标），对照视图用；简谱识别或清掉后为 null */
-  staffResult: StaffReviewResult | null = null;
+  private readonly _staffResult = signal<StaffReviewResult | null>(null);
+  get staffResult(): StaffReviewResult | null { return this._staffResult.value; }
+  set staffResult(v: StaffReviewResult | null) { this._staffResult.value = v; }
 
   /** 五线谱：模型和弦 id → 识别时写进 `<note id>` 的编号（按当前原文读，改过的谱也认得回来）。 */
   async staffIds(doc: ScoreDoc | null): Promise<Map<ElementId, string>> {
@@ -174,7 +177,7 @@ export class OmrStaff {
     const pages = res.pages;
     const view = this.omr.view;
     const doubts = this.omr.doubts.staffDoubts();
-    this.omr.doubts.syncDoubtEl(doubts.length);
+    this.omr.doubts.setCount(doubts.length);
     this.omr.host.renderPagesWith(pages.length, (i) => {
       const bin = pages[i]!.result.raster!.bin;
       const marks = pageNoteMarks(res, now, i, restLabel);
@@ -288,7 +291,7 @@ export class OmrStaff {
           void this.rebuildStaff(slots);
         },
       },
-      { label: t("omr.row.assign"), run: () => document.getElementById("btn-parts")?.click() },
+      { label: t("omr.row.assign"), run: () => this.omr.host.showParts() },
     ]);
   }
 

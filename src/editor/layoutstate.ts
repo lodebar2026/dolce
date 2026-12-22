@@ -1,6 +1,7 @@
 // 版面状态（123 / ABC 的 `%%layout`）：选中的自定义版面、各档当前排的版面名、各档实际排的那份模型（在副本上落断行）。
 // 只在内存，不进原文。切档、重排这些副作用在 App（`setCustomLayout` / `setViewMode`）；这里只管「现在排哪个版面、排的是哪份」。
 
+import { signal } from "@preact/signals-core";
 import type { LayoutSpec, ScoreDoc } from "../model/doc";
 import { activeLayout, applyLayoutBreaks, customLayouts, staffLayoutHard, viewOfLayout, VIEW_LAYOUT, withLinebreak } from "../jianpu/layoutdoc";
 import type { JianpuLayoutMode } from "../jianpu/profile";
@@ -26,7 +27,9 @@ export class LayoutState {
   constructor(private readonly host: LayoutStateHost) {}
 
   /** 选中的自定义版面名（123 `%%layout 名 base=…`，规范 §9.1）；null = 用各档内置版面。只在内存，不进原文 */
-  private _custom: string | null = null;
+  private readonly customSig = signal<string | null>(null);
+  private get _custom(): string | null { return this.customSig.value; }
+  private set _custom(v: string | null) { this.customSig.value = v; }
   private _docCache: { doc: ScoreDoc; key: string; docFor: JianpuSource["docFor"] } | null = null;
 
   get custom(): string | null {

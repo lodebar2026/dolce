@@ -16,8 +16,6 @@ export class Navigator {
 
   /** 小节时值自检的查、排、画（`beatnav.ts`） */
   readonly beat: BeatNav;
-  beatBtn: HTMLButtonElement | null = null;
-  beatEl: HTMLElement | null = null;
 
   /** 计数标签：选中下一处拍数不对的小节的第一个音；空小节把插入光标放进两条小节线中间。 */
   nextBeatIssue(dir: 1 | -1 = 1): void {

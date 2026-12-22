@@ -1,11 +1,13 @@
 // **自动保存与崩溃恢复**（参照 MuseScore 的自动保存）：改过还没存的内容隔几秒存进浏览器的 IndexedDB（桌面版的 WebView 里同样有），
 // 下次打开时问要不要恢复。识别会话连同原图一起存（识别项目的打包，`omrproject.ts`），恢复后接着核对、不必重新识别。
 //
-// 只存一份（最近那份）。存盘、打开新文件之后，内容与盘上一致就删掉。一切读写都包 try/catch：隐私窗口、存储被禁时什么也不做。
+// 正在改的只存一份（`current`），存盘、打开新文件之后，内容与盘上一致就删掉；上几次没存的开机时挪进 `kept`，等用户决定要不要。一切读写都包 try/catch：隐私窗口、存储被禁时什么也不做。
 
 const DB = "dolce";
 const STORE = "drafts";
 const KEY = "current";
+/** 上几次没存、用户还没决定要不要的那几份（`FileSession.kept`） */
+const KEPT_KEY = "kept";
 
 export interface Draft {
   /** 存的时刻（ms） */
@@ -65,4 +67,18 @@ export async function loadDraft(): Promise<Draft | null> {
 
 export async function clearDraft(): Promise<void> {
   await tx("readwrite", (st) => st.delete(KEY));
+}
+
+export async function loadKept(): Promise<Draft[]> {
+  const v = await tx<Draft[]>("readonly", (st) => st.get(KEPT_KEY));
+  return Array.isArray(v) ? v.filter((d) => typeof d?.text === "string") : [];
+}
+
+/** 写进去了没有（配额满时写不进，调用方就别删「当前草稿」） */
+export async function saveKept(list: readonly Draft[]): Promise<boolean> {
+  if (!list.length) {
+    await tx("readwrite", (st) => st.delete(KEPT_KEY));
+    return true;
+  }
+  return (await tx("readwrite", (st) => st.put([...list], KEPT_KEY))) !== undefined;
 }

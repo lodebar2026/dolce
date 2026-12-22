@@ -24,7 +24,7 @@ export class TextConverter {
 
   /** 非 123 按歌词生成的演唱顺序（挂在模型上，见 `withSing`）；换文档时清掉 */
   _singOverlay: SingOverlay | null = null;
-  private _hanziBtnEl: HTMLButtonElement | null = null;
+  private _hanBusy = false;
 
   /** 当前文档有没有逐遍演唱顺序 `%%sing`（含挂在模型上的） */
   _hasSing(): boolean {
@@ -85,30 +85,21 @@ export class TextConverter {
     return doc;
   }
 
-  /** 注册工具栏「简繁」按钮，供转换期间切换加载中状态。 */
-  setHanziButton(el: HTMLButtonElement): void {
-    this._hanziBtnEl = el;
-  }
-
   /**
    * 整篇简繁转换（`model/hanconv.ts`，以 ScoreDoc 为准，五种格式通用）。
    * 文本格式只改原文里文字所在的位置（单个 CodeMirror transaction，Ctrl+Z 可整体撤销）；
    * `.musicxml` 没有代码区，改模型后整份重写（`editScoreDoc`）。dir = "auto" 时按文字字形自动判定方向。
    */
   async convertHanzi(dir: "auto" | HanDirection): Promise<void> {
-    if (this.app.mode === "recognize") return;
+    if (this.app.mode === "recognize" || this._hanBusy) return;
     const parse = this.app._hanParser();
     const doc = parse ? this.app._tryParse(parse, this.app.getText()) : null;
     if (!parse || !doc) {
       this.app.setStatus(t("status.hanUnparsable"));
       return;
     }
-    const btn = this._hanziBtnEl;
-    const label = btn?.textContent ?? t("toolbar.hanzi");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = t("status.loading");
-    }
+    this._hanBusy = true;
+    this.app.setStatus(t("status.loading")); // 字表头一次用才下载
     try {
       const d = dir === "auto" ? detectHanDirection(doc, await loadConverter("t2s")) : dir;
       const conv = await loadConverter(d);
@@ -130,10 +121,7 @@ export class TextConverter {
       console.error("hanzi conversion failed", e);
       this.app.setStatus(t("status.hanFailed"));
     } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = label;
-      }
+      this._hanBusy = false;
     }
   }
 }

@@ -57,6 +57,35 @@ export class TextEntry {
     });
   }
 
+  /** 源码收起时双击文字：歌词、和弦名从那一个开始接着填，页眉与别的文字就地改原文那一段。 */
+  editInPlace(e: SyncEntry): boolean {
+    if (e.kind === "lyric") {
+      const at = this.lyricNotes().findIndex((n) => n.id === e.id);
+      if (at >= 0) {
+        this.openLyricBox(at, e.verseNo ?? (e.verse ?? 0) + 1);
+        return true;
+      }
+    } else if (e.kind === "mark") {
+      const at = this.chordNotes().findIndex((n) => n.id === e.id);
+      if (at < 0) return false;
+      this.openChordBox(at);
+      return true;
+    }
+    const el = this.ctl.host.textEls(e)[0];
+    if (!el) return false;
+    const raw = this.ctl.host.view.state.doc.sliceString(e.from, e.to);
+    openInlineEditor(el, raw, ({ value }) => {
+      // 换行会把一条拆成两条，原文是一行一条的
+      const next = value?.replace(/[\r\n]+/g, " ");
+      if (next !== undefined && next !== raw) {
+        this.ctl.host.view.dispatch({ changes: { from: e.from, to: e.to, insert: next }, userEvent: "input.visual" });
+        void this.ctl.host.reloadNow();
+      }
+      this.ctl.host.scorePane.focus({ preventScroll: true });
+    });
+    return true;
+  }
+
   /** 双击文字进来、焦点在代码区改字时的 Enter / Shift+Enter（代码区键位，`app.ts`）：
    *  歌词里在这个字的音处换行 / 换页（光标在字前 = 这个音之前，否则之后），按格式改原文，焦点回谱面；
    *  页眉字段里结束改字，回到谱面选中这个字段。光标不在文字里时返回 false，代码区照常插换行。 */
