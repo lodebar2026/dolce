@@ -311,7 +311,21 @@ fn jianpu(doc: &Doc, srcs: Vec<(usize, PageSource)>, ocr: &CachedOcr, hook: &Hoo
         }
     };
     let (score, binary) = dolce_omr_jianpu::recognize_prepared(&prep, ocr, hook)?;
+    if !ocr.stalled() && only_tab(&score, &binary) {
+        return Err("只有六线谱".into());
+    }
     Ok(Recognition::Jianpu { score, binary })
+}
+
+/// 单独的六线谱（没有五线谱，还不认）掉进简谱这一路时，弦线上的品位会被当成简谱数字。认出的数字行条条都压在六线谱的弦线之间，
+/// 就是这种谱；简谱下面配六线谱的，简谱那几行在弦线外，不算。
+fn only_tab(score: &RecognizedScore, binary: &Binary) -> bool {
+    let rows: Vec<f64> = score.rows.iter().map(|r| (r.top_y + r.bottom_y) / 2.0).collect();
+    if rows.is_empty() {
+        return false;
+    }
+    let tabs = dolce_omr_staff::tab::find(binary);
+    !tabs.is_empty() && rows.iter().all(|&y| tabs.iter().any(|t| t.covers(t.left, y)))
 }
 
 /// 几页灰度图上下拼起再二值化（矢量简谱的底图）。

@@ -28,6 +28,8 @@ pub struct Layout {
     pub jianpu: Vec<JpRow>,
     /// 谱表下挂的六线谱与读出的品位；TAB 的墨已从像素各层划出去。
     pub tabs: Vec<crate::tab::TabRow>,
+    /// 没配上谱表的六线谱（不认，只提示用户）。
+    pub stray_tabs: Vec<crate::tab::TabStaff>,
     /// 矢量页（框架与音符取自对象库）。
     pub vector: bool,
     /// 原图是排版软件贴的图像掩膜（[`ImageKind::Stencil`](dolce_omr_core::source::model::ImageKind::Stencil)），不是扫描件。只供判分分档。
@@ -131,7 +133,7 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
     let (mut bin, mut soft, up) = (im.bin, im.soft, im.up);
     crate::frame::staves::align_lefts(&bin, &mut staves);
     // 吉他谱：谱表下挂的 TAB 先读品位、再把整条的墨划掉（品位数字不当符头，弦线不挡小节线）
-    let tabs = crate::tab::claim(&mut bin, soft.as_mut(), &staves, &unit, ocr.map(|o| o as &dyn DigitReader));
+    let (tabs, stray_tabs) = crate::tab::claim(&mut bin, soft.as_mut(), &staves, &unit, ocr.map(|o| o as &dyn DigitReader));
     let gap = unit.thick.ceil().max(2.0) as usize;
     let layers = |bin: &Binary, soft: Option<&Binary>| {
         let ink = InkLayers::new(bin, &staves, &unit);
@@ -156,7 +158,7 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
         }
     }
     let (ink, segs, blobs, labels, systems, bars) = got;
-    let layout = Layout { up: up as f64, unit, staves, systems, bars, bands, jianpu, tabs, vector: false, clean: src.kind == dolce_omr_core::source::model::ImageKind::Stencil, paper: Paper::of_image(src, up as f64) };
+    let layout = Layout { up: up as f64, unit, staves, systems, bars, bands, jianpu, tabs, stray_tabs, vector: false, clean: src.kind == dolce_omr_core::source::model::ImageKind::Stencil, paper: Paper::of_image(src, up as f64) };
     Some(PageFrame { layout, bin, soft, ink, segs, blobs, labels, band_ink })
 }
 

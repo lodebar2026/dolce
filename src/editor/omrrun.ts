@@ -1,7 +1,7 @@
 // 识别一批图片：排队、取消、边识别边铺原图、结果落成文档。没识别成的留着那几张原图（`failed`），由界面请用户调一调再试。
 import { signal } from "@preact/signals-core";
 import type { Binary, RecognizedScore } from "../omr";
-import { t } from "../i18n";
+import { t, type MsgKey } from "../i18n";
 import { isCancelled, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
 import { reviewFromRust, type RustReviewResult } from "../omrrust/adapter";
 import type { OmrController } from "./omrctl";
@@ -17,6 +17,11 @@ export interface RecogInput {
 export function baseTitle(name: string): string {
   return name.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
 }
+
+/** 识别端（`dolce-omr::recognize`、`dolce-omr-jianpu`）说的原因 → 界面文字；别的错原样给 */
+const REASONS: readonly (readonly [string, MsgKey])[] = [
+  ["没有找到谱表", "failed.noStaff"], ["没有找到数字行", "failed.noNumbers"], ["没有页面", "failed.noPages"], ["只有六线谱", "failed.onlyTab"],
+];
 
 export class OmrRun {
   constructor(private readonly omr: OmrController) {}
@@ -142,7 +147,9 @@ export class OmrRun {
   }
 
   private fail(e: unknown): void {
-    this.error = e instanceof Error ? e.message : String(e);
+    const raw = e instanceof Error ? e.message : String(e);
+    const key = REASONS.find(([said]) => raw.includes(said))?.[1];
+    this.error = key ? t(key) : raw;
     this.omr.host.setStatus(t("omr.failed", { error: this.error }));
   }
 

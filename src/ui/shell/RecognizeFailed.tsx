@@ -12,8 +12,8 @@ export function RecognizeFailed({ app, flow }: { app: App; flow: OpenFlow }) {
     <div class="sh-failed" role="alert">
       <ImageOff size={28} aria-hidden="true" />
       <h2>{t("failed.title")}</h2>
-      <p>{t("failed.hint")}</p>
-      <p class="k-hint">{t("failed.reason", { text: failed.text })}</p>
+      <p>{t("failed.reason", { text: failed.text })}</p>
+      {failed.text !== t("failed.onlyTab") && <p class="k-hint">{t("failed.hint")}</p>}
       <div>
         {app.task.panel.value !== "pages" && <Button id="btn-failed-pages" onClick={() => app.task.setPanel("pages")}>{t("failed.adjust")}</Button>}
         {flow.canReturn.value && <Button id="btn-failed-back" kind="quiet" onClick={() => flow.backToScore()}>{t("failed.back")}</Button>}

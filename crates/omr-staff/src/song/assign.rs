@@ -116,9 +116,14 @@ fn twin_pitch(slots: &mut [Slot]) {
 
 /// 一个系统的 k 行保序落进 n 个槽位（一维 DP，分高者胜；打平时往下面的槽位放——少印的多半是上面的人声行，伴奏在最下）。
 fn place(rows: &[StaffProfile], slots: &[Slot], labels: bool) -> Vec<usize> {
+    place_but(rows, slots, labels, None).0
+}
+
+/// [`place`] 连同总分；`ban` = 第几行不许落进第几个槽位。行数不少于槽位的没得选，分记 0。
+fn place_but(rows: &[StaffProfile], slots: &[Slot], labels: bool, ban: Option<(usize, usize)>) -> (Vec<usize>, f64) {
     let (k, n) = (rows.len(), slots.len());
     if k >= n {
-        return (0..k).map(|i| i.min(n.saturating_sub(1))).collect();
+        return ((0..k).map(|i| i.min(n.saturating_sub(1))).collect(), 0.0);
     }
     const NEG: f64 = -1e18;
     let mut f = vec![vec![NEG; n + 1]; k + 1];
@@ -127,7 +132,7 @@ fn place(rows: &[StaffProfile], slots: &[Slot], labels: bool) -> Vec<usize> {
     for i in 1..=k {
         for j in 1..=n {
             let skip = f[i][j - 1];
-            let t = if f[i - 1][j - 1] > NEG { f[i - 1][j - 1] + fit(&rows[i - 1], &slots[j - 1], labels) } else { NEG };
+            let t = if f[i - 1][j - 1] > NEG && ban != Some((i - 1, j - 1)) { f[i - 1][j - 1] + fit(&rows[i - 1], &slots[j - 1], labels) } else { NEG };
             if t >= skip && t > NEG {
                 f[i][j] = t;
                 take[i][j] = true;
@@ -145,7 +150,17 @@ fn place(rows: &[StaffProfile], slots: &[Slot], labels: bool) -> Vec<usize> {
         }
         j -= 1;
     }
-    out
+    (out, f[k][n])
+}
+
+/// 一个系统配好之后，哪一行归哪个声部拿不准：不让它落进现在这个槽位，另一种配法的总分差不到音域一级的分（[`PITCH_W`]）——
+/// 谱号、花括号、有没有词、标签都分不出高下，只凭音域差一级，那是选哪几小节的事（见 [`twin_pitch`]）。取头一行。
+fn unsure(rows: &[StaffProfile], slots: &[Slot], labels: bool) -> Option<usize> {
+    if rows.is_empty() || rows.len() >= slots.len() {
+        return None;
+    }
+    let (won, best) = place_but(rows, slots, labels, None);
+    (0..rows.len()).find(|&i| best - place_but(rows, slots, labels, Some((i, won[i]))).1 < PITCH_W)
 }
 
 /// 同一档行数的系统之间把标签、花括号上下半传开（版式规矩：行数一样的系统各行身份也一样；标签只在声部进入处印一次）。只补空着的。
@@ -188,12 +203,14 @@ fn propagate(rows: &mut [Vec<StaffProfile>]) {
 /// **全局指派**：各系统各行落进哪个槽位（声部）。槽位数 = 行数最多的那一档系统，槽位特征由那一档的同位行定；
 /// 逐系统保序 DP。三遍：不看标签 → 给槽位定名（先认最满那一档同位行读出的，没有才按头一遍投票；一个名字只归一个槽位）后带标签再排 →
 /// 按第二遍的结果重估各槽位的音域再排（最满那一档往往是高潮段、整体偏高）。
-pub fn auto_slots(profiles: &[Vec<StaffProfile>]) -> Vec<Vec<usize>> {
+///
+/// 另交回拿不准的（第几个系统, 第几行；见 [`unsure`]）：行数一样、配法也一样的系统各行身份一样，只报头一个。
+pub(super) fn auto_slots(profiles: &[Vec<StaffProfile>]) -> (Vec<Vec<usize>>, Vec<(usize, usize)>) {
     let mut rows = profiles.to_vec();
     propagate(&mut rows);
     let n = rows.iter().map(|r| r.len()).max().unwrap_or(0);
     if n < 2 {
-        return rows.iter().map(|r| vec![0; r.len()]).collect();
+        return (rows.iter().map(|r| vec![0; r.len()]).collect(), Vec::new());
     }
     // 行数最多的那一档（只有这一个行数）
     let full: Vec<&Vec<StaffProfile>> = rows.iter().filter(|r| r.len() == n).collect();
@@ -245,7 +262,14 @@ pub fn auto_slots(profiles: &[Vec<StaffProfile>]) -> Vec<Vec<usize>> {
         }
     }
     twin_pitch(&mut slots);
-    run(&slots, labels)
+    let out = run(&slots, labels);
+    let mut guesses: Vec<(usize, usize)> = Vec::new();
+    for (n, r) in rows.iter().enumerate() {
+        if let Some(i) = unsure(r, &slots, labels).filter(|_| !guesses.iter().any(|g| out[g.0] == out[n])) {
+            guesses.push((n, i));
+        }
+    }
+    (out, guesses)
 }
 
 /// 各系统的调号读数（同系统互证过的）顺着乐曲定下来：没读出的沿用；孤零零一个系统与前后都不同的照前后改；
@@ -336,10 +360,18 @@ mod tests {
         let piano = vec![pf(g, false, 30), pf(f, false, 20)];
         // 只印人声三行
         let voice = vec![pf(g, true, 35), pf(g, true, 31), pf(f, true, 25)];
-        let got = auto_slots(&[full.clone(), piano, voice, full]);
+        let got = auto_slots(&[full.clone(), piano, voice, full]).0;
         assert_eq!(got[1], vec![3, 4]);
         assert_eq!(got[2], vec![0, 1, 2]);
         assert_eq!(got[0], vec![0, 1, 2, 3, 4]);
+    }
+
+    /// 单独一行：与两个槽位都像（谱号、词一样，音域差不到一级）的报拿不准，只报头一个系统；谱号分得出的不报。
+    #[test]
+    fn rows_that_fit_two_slots_equally_are_reported() {
+        let full = vec![pf(Clef::TREBLE, true, 6), pf(Clef::TREBLE, true, 6), pf(Clef::BASS, true, -6)];
+        let (_, g) = auto_slots(&[full.clone(), vec![pf(Clef::TREBLE, true, 6)], vec![pf(Clef::TREBLE, true, 6)], vec![pf(Clef::BASS, true, -6)], full]);
+        assert_eq!(g, vec![(1, 0)]);
     }
 
     #[test]
@@ -349,7 +381,7 @@ mod tests {
         let full = vec![lb(pf(g, true, 36), "S1"), lb(pf(g, true, 34), "S2"), lb(pf(g, true, 30), "A")];
         // 女高一部唱低了，音域更像女低，但印着 S1
         let two = vec![lb(pf(g, true, 31), "S1"), pf(g, true, 30)];
-        let got = auto_slots(&[full.clone(), full, two]);
+        let got = auto_slots(&[full.clone(), full, two]).0;
         assert_eq!(got[2], vec![0, 2]);
     }
 }

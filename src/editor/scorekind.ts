@@ -35,7 +35,7 @@ export const KIND_CONFIG: Readonly<Record<ScoreKind, KindConfig>> = {
       | oct.up oct.down | dur.halve dur.double dur.dot sus.add | acc.sharp acc.flat acc.natural ${LINES} ${TEXT}`) },
   staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"], symbols: ["text", "marks", "meas"], exports: ["print", "apps", "listen", "slides", "save"],
     tools: words(`${DURATIONS} | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
-      | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 ${TEXT}`) },
+      | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 voice.set:3 voice.set:4 ${TEXT}`) },
   guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"], symbols: ["tab", "text", "bars"], exports: ["print", "apps", "listen", "slides", "save"],
     tools: words(`tab.focus tab.stringUp tab.stringDown | ${DURATIONS} ${LINES}
       | tech.legato tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },

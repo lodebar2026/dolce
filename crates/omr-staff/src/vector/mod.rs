@@ -200,7 +200,7 @@ pub fn frame_vector(vp: &VecPage) -> Option<VecFrame> {
     let systems = find_systems(&ink, None, &staves, &unit);
     let bars = page_barlines(&ink, &segs, &staves, &systems, &unit);
     let paper = Paper { pt: 1.0 / vp.scale, origin: vp.origin, w: vp.origin.0 + vp.w as f64 / vp.scale, h: vp.origin.1 + vp.h as f64 / vp.scale };
-    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), tabs: Vec::new(), vector: true, clean: false, paper };
+    let layout = Layout { up: vp.scale, unit, staves, systems, bars, bands: Vec::new(), jianpu: Vec::new(), tabs: Vec::new(), stray_tabs: Vec::new(), vector: true, clean: false, paper };
     Some(VecFrame { layout, staff_lines, segs, tabs })
 }
 
@@ -295,7 +295,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
     }
     // 吉他谱：TAB 配谱表、读品位；TAB 一带的字与路径块不进字形、文字候选（同简谱带）
     let all_pieces = glyphs::path_pieces(&vp);
-    f.layout.tabs = crate::tab::claim_vector(&vp, std::mem::take(&mut f.tabs), &f.layout.staves, &all_pieces, ocr);
+    (f.layout.tabs, f.layout.stray_tabs) = crate::tab::claim_vector(&vp, std::mem::take(&mut f.tabs), &f.layout.staves, &all_pieces, ocr);
     let in_band = |r: &dolce_omr_core::image::Rect| f.layout.bands.iter().any(|b| mixed::inside(b, &f.layout.staves[b.anchor], r)) || f.layout.tabs.iter().any(|t| t.covers(r));
     // 字形：文字层里的音乐字体字，加上路径画的字形块（转曲页）
     // 带里的对象归简谱行，不进字形候选、不读字

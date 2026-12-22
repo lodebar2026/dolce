@@ -30,6 +30,16 @@ pub struct TabStaff {
 }
 
 impl TabStaff {
+    /// 这一点落在这条 TAB 一带（首末弦线外各放 [`PAD`] 格）。
+    pub fn covers(&self, x: f64, y: f64) -> bool {
+        let pad = self.space * PAD;
+        x >= self.left - self.space && x <= self.right + self.space && y >= self.top(x) - pad && y <= self.bottom(x) + pad
+    }
+    /// 整条的外框。
+    pub fn rect(&self) -> dolce_omr_core::image::Rect {
+        let (y0, y1) = (self.top(self.left), self.bottom(self.left));
+        dolce_omr_core::image::Rect::new(self.left, y0, self.right - self.left, y1 - y0)
+    }
     pub fn line_y(&self, k: usize, x: f64) -> f64 {
         self.ys[k] + self.curve.as_ref().map_or(0.0, |c| c.at(x))
     }
@@ -243,26 +253,30 @@ pub fn from_hsegs(hs: &[dolce_omr_core::sheet::prims::HSeg], lines: &[Vec<usize>
 }
 
 /// 矢量页认领 TAB：配谱表、读品位（[`read::vector_frets`]）。矢量页不划墨：TAB 的横段记作谱线，里面的字与路径块由调用方从字形、文字候选里剔掉（[`TabRow::covers`]）。
-pub fn claim_vector(vp: &dolce_omr_core::source::vector::VecPage, tabs: Vec<TabStaff>, staves: &[Staff], pieces: &[dolce_omr_core::source::vector::GlyphPiece], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<TabRow> {
+pub fn claim_vector(vp: &dolce_omr_core::source::vector::VecPage, tabs: Vec<TabStaff>, staves: &[Staff], pieces: &[dolce_omr_core::source::vector::GlyphPiece], ocr: Option<&dyn crate::attrs::DigitReader>) -> (Vec<TabRow>, Vec<TabStaff>) {
     let all = tabs.clone();
-    tabs.into_iter()
+    let mut stray = Vec::new();
+    let rows = tabs
+        .into_iter()
         .filter_map(|tab| {
-            let si = anchor(&tab, &all, staves)?;
+            let Some(si) = anchor(&tab, &all, staves) else {
+                stray.push(tab);
+                return None;
+            };
             let frets = read::vector_frets(vp, &tab, pieces, ocr);
             if std::env::var("OMR_TAB_DEBUG").is_ok() {
                 eprintln!("矢量 TAB y{:.0} {} 线 → 谱行 {si}；品位 {:?}", tab.ys[0], tab.ys.len(), frets.iter().map(|f| format!("{}弦{}@{:.0}", f.string, f.fret, f.x)).collect::<Vec<_>>());
             }
             Some(TabRow { staff: si, tab, frets })
         })
-        .collect()
+        .collect();
+    (rows, stray)
 }
 
 impl TabRow {
-    /// 框的中心落在这条 TAB 一带（首末弦线外各放 `PAD` 格）。
+    /// 框的中心落在这条 TAB 一带。
     pub fn covers(&self, r: &dolce_omr_core::image::Rect) -> bool {
-        let (cx, cy) = (r.cx(), r.cy());
-        let pad = self.tab.space * PAD;
-        cx >= self.tab.left - self.tab.space && cx <= self.tab.right + self.tab.space && cy >= self.tab.top(cx) - pad && cy <= self.tab.bottom(cx) + pad
+        self.tab.covers(r.cx(), r.cy())
     }
 }
 
@@ -284,15 +298,17 @@ pub(crate) fn anchor(tab: &TabStaff, others: &[TabStaff], staves: &[Staff]) -> O
 }
 
 /// 认领一页的 TAB：找、配谱表、读品位（有 OCR 才读），再把 TAB 一带的墨（连同从谱表伸下来的小节线那一截）从 `bin`、`soft` 上划掉。
-/// 配不上谱表的 TAB 不收、也不划（单独的六线谱还不认）。
-pub fn claim(bin: &mut Binary, soft: Option<&mut Binary>, staves: &[Staff], unit: &Unit, ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<TabRow> {
+/// 配不上谱表的 TAB 不收、也不划（单独的六线谱还不认），另交回来提示用户。
+pub fn claim(bin: &mut Binary, soft: Option<&mut Binary>, staves: &[Staff], unit: &Unit, ocr: Option<&dyn crate::attrs::DigitReader>) -> (Vec<TabRow>, Vec<TabStaff>) {
     let mut rows = Vec::new();
+    let mut stray = Vec::new();
     let found = find(bin);
     for tab in found.iter().cloned() {
         let Some(si) = anchor(&tab, &found, staves) else {
             if std::env::var("OMR_TAB_DEBUG").is_ok() {
                 eprintln!("TAB y{:.0} x{:.0}~{:.0} 配不上谱表", tab.ys[0], tab.left, tab.right);
             }
+            stray.push(tab);
             continue;
         };
         let frets = ocr.map(|o| read::frets(bin, &tab, o)).unwrap_or_default();
@@ -317,7 +333,7 @@ pub fn claim(bin: &mut Binary, soft: Option<&mut Binary>, staves: &[Staff], unit
         out.extend(b.data.iter().map(|&v| if v != 0 { 0u8 } else { 255 }));
         let _ = std::fs::write(path, out);
     }
-    rows
+    (rows, stray)
 }
 
 /// TAB 一带的墨划掉；谱表末线到 TAB 之间整段连着的竖笔（贯通的小节线、系统线）也划掉，免得谱表的小节线伸出一大截当别的东西认。

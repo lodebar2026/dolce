@@ -65,7 +65,11 @@ function DialogView({ d, top }: { d: OpenDialog; top: boolean }) {
   const titleId = `dialog-title-${d.id}`;
   const body = d.body;
   return (
-    <div class="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !edited.current) d.close(); }}>
+    <div class="modal-overlay" onMouseDown={(e) => {
+      if (e.target !== e.currentTarget) return;
+      e.preventDefault(); // 不拦的话浏览器接着把焦点挪到 body，盖掉关闭时还回去的焦点；没关的也别让正在填的那格失焦
+      if (!edited.current) d.close();
+    }}>
       <div ref={box} class={`modal-box k-dialog-${d.size ?? "form"} ${d.boxClass ?? ""}`} role="dialog" aria-modal="true"
         aria-labelledby={titleId} tabIndex={-1} onInput={() => { edited.current = true; }}>
         <h2 id={titleId} class="modal-title">{text(d.title)}</h2>

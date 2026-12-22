@@ -9,6 +9,7 @@
 //! 死音（品位印「X」）只有弦没有品：配对时与哪个音都不冲突，不进推调弦、不拿来改音高；调弦推出来后品位按「音 − 空弦音」补算。
 use super::Fret;
 use dolce_omr_core::sheet::music::{ClefSign, Key, Pitch};
+use dolce_omr_core::sheet::result::{codes, Src};
 use dolce_omr_core::sheet::score::{Measure, Score, TabFret};
 
 /// 品位与音横向至多差这么多（相对谱表线距）才算同一列。
@@ -141,10 +142,20 @@ fn mode(v: &[i32]) -> Option<i32> {
     dolce_omr_core::geom::mode(s).map(|b| b.0)
 }
 
-/// 整曲：逐声部推调弦、挪八度、按 TAB 改对不上的音高，调弦记到声部上。回改了几个音。
-pub fn settle(score: &mut Score) -> usize {
-    let mut changed = 0;
-    for part in score.parts.iter_mut() {
+/// [`settle`] 替用户定下、该请他看一眼的地方：哪个声部、第几小节、那个音的识别出处。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settled {
+    /// [`codes::TAB_PITCH`] 或 [`codes::TAB_TUNING`]。
+    pub code: &'static str,
+    pub part: usize,
+    pub measure: usize,
+    pub src: Src,
+}
+
+/// 整曲：逐声部推调弦、挪八度、按 TAB 改对不上的音高，调弦记到声部上。回改过的音，与推出来不是标准调弦的声部（指到它头一个带品位的音）。
+pub fn settle(score: &mut Score) -> Vec<Settled> {
+    let mut out = Vec::new();
+    for (pi, part) in score.parts.iter_mut().enumerate() {
         let pairs: Vec<(i32, u8, u8)> = part.measures.iter().flat_map(|m| m.events.iter()).flat_map(|e| e.frets.iter()).filter(|f| !f.dead).map(|f| (f.pitch.midi(), f.string, f.fret)).collect();
         if pairs.is_empty() {
             continue;
@@ -163,9 +174,13 @@ pub fn settle(score: &mut Score) -> usize {
                 mode(&v).filter(|o| (o - std[k]).abs() <= TUNE_DEV).unwrap_or(std[k])
             })
             .collect();
+        if open != std {
+            let first = part.measures.iter().enumerate().find_map(|(mi, m)| m.events.iter().find(|e| e.frets.iter().any(|f| !f.dead)).map(|e| (mi, src_of(e, None))));
+            out.extend(first.map(|(measure, src)| Settled { code: codes::TAB_TUNING, part: pi, measure, src }));
+        }
         // 对不上的按 TAB 改音高（调号照这一处现行的）
         let mut key = Key::default();
-        for m in part.measures.iter_mut() {
+        for (mi, m) in part.measures.iter_mut().enumerate() {
             if let Some(k) = m.attrs.key {
                 key = k;
             }
@@ -178,17 +193,22 @@ pub fn settle(score: &mut Score) -> usize {
                     }
                     let want = open[f.string as usize - 1] + f.fret as i32;
                     if f.pitch.midi() != want {
+                        out.push(Settled { code: codes::TAB_PITCH, part: pi, measure: mi, src: src_of(e, Some(f.pitch)) });
                         let np = Pitch::from_midi(want, key);
                         repitch(e, f.pitch, np, key);
                         e.frets[fi].pitch = np;
-                        changed += 1;
                     }
                 }
             }
         }
         part.tuning = Some(open.iter().map(|&m| Pitch::from_midi(m, Key::default())).collect());
     }
-    changed
+    out
+}
+
+/// 事件里这个音（没给或找不到取第一个头）的识别出处。
+fn src_of(e: &dolce_omr_core::sheet::score::Event, p: Option<Pitch>) -> Src {
+    e.src.iter().find(|h| p.is_some() && h.pitch == p).or(e.src.first()).map(|h| h.src).unwrap_or_default()
 }
 
 /// 一个事件里的音 `old` 改成 `new`：音、出处、明印的临时记号、叉形头、延音线所连的音都跟着改；新音不在调内的补印临时记号。
@@ -249,5 +269,27 @@ mod tests {
         assert_eq!(got, vec![(0, 0), (2, 1)]);
         assert_eq!(mode(&[3, 1, 3, 1, 2]), Some(1));
         assert_eq!(mod12(-11), 1);
+    }
+
+    /// 标准调弦下三个音：一个与品位对不上，按六线谱改音高并报出来；最低弦整条低一个全音（Drop D），推出调弦、报一次。
+    #[test]
+    fn settle_reports_what_it_decided() {
+        use dolce_omr_core::sheet::score::NoteType;
+        use dolce_omr_core::sheet::score::{Event, Part};
+        let ev = |midi: i32, string: u8, fret: u8| {
+            let p = Pitch::from_midi(midi, Key::default());
+            let mut e = Event::new(vec![p], NoteType::Quarter, 0, None);
+            e.frets.push(TabFret { pitch: p, string, fret, dead: false });
+            e
+        };
+        let score = |events: Vec<Event>| Score { title: None, credits: vec![], parts: vec![Part { measures: vec![Measure { events, ..Measure::default() }], staves: 1, name: None, credits: None, tuning: None }], layout: None };
+        let codes_of = |s: &mut Score| settle(s).iter().map(|x| x.code).collect::<Vec<_>>();
+        let mut same = score(vec![ev(64, 1, 0), ev(66, 1, 2), ev(60, 2, 1)]);
+        assert_eq!(codes_of(&mut same), Vec::<&str>::new());
+        let mut off = score(vec![ev(64, 1, 0), ev(66, 1, 2), ev(67, 1, 2)]);
+        assert_eq!(codes_of(&mut off), vec![codes::TAB_PITCH]);
+        assert_eq!(off.parts[0].measures[0].events[2].pitches[0].midi(), 66);
+        let mut drop_d = score(vec![ev(38, 6, 0), ev(40, 6, 2), ev(64, 1, 0)]);
+        assert_eq!(codes_of(&mut drop_d), vec![codes::TAB_TUNING]);
     }
 }

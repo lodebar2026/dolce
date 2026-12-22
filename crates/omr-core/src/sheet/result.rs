@@ -182,6 +182,14 @@ pub mod codes {
     pub const KEY_CARRIED: &str = "key.carried";
     /// 这一行没读出谱号，沿用的。
     pub const CLEF_CARRIED: &str = "clef.carried";
+    /// 少印了几行的系统，这一行归哪个声部换一种配法也说得过去（同样行数、同样配法的系统只报头一个）。
+    pub const PART_GUESS: &str = "part.guess";
+    /// 五线谱与六线谱印的不是同一个音，按六线谱取的。
+    pub const TAB_PITCH: &str = "tab.pitch";
+    /// 由音高与品位推出来的不是标准调弦（一个声部报一次）。
+    pub const TAB_TUNING: &str = "tab.tuning";
+    /// 有六线谱，但没读出品位，或没挂在哪行五线谱下面（单独的六线谱不认）。
+    pub const TAB_UNREAD: &str = "tab.unread";
 }
 
 #[cfg(test)]

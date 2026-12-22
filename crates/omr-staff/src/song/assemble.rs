@@ -12,6 +12,8 @@ pub(super) struct Plan<'a> {
     mixed: bool,
     profs: Vec<Vec<StaffProfile>>,
     slots_all: Vec<Vec<usize>>,
+    /// 声部归属拿不准的（第几个系统, 第几行）
+    guesses: Vec<(usize, usize)>,
     nparts: usize,
     /// 各系统的调号读数（同系统互证后各行相同，取第一个读出来的行）。
     sys_keys: Vec<Option<(i8, bool)>>,
@@ -37,9 +39,9 @@ impl<'a> Plan<'a> {
         let profs = profiles(pages);
         let nrows: usize = profs.iter().map(Vec::len).sum();
         // 关联表：给了、每个系统的行数都对得上、声部号不超过总行数（声部再多也多不过行）就照它，否则自动指派
-        let mut slots_all = match &c.slots {
+        let (mut slots_all, mut guesses) = match &c.slots {
             Some(s) if s.len() == profs.len() && s.iter().zip(&profs).all(|(a, b)| a.len() == b.len()) && s.iter().flatten().all(|&v| v < nrows.max(1)) => {
-                s.clone()
+                (s.clone(), Vec::new())
             }
             _ => auto_slots(&profs),
         };
@@ -75,6 +77,7 @@ impl<'a> Plan<'a> {
                 // 简线混排谱里只有一行谱表的系统就是旋律，一律归第一个声部（按特征配会落到靠下的声部，各行在两个声部间来回跳）
                 if mixed && slots_all[sys_no].len() == 1 {
                     slots_all[sys_no] = vec![0];
+                    guesses.retain(|g| g.0 != sys_no);
                 }
                 for r in clef_reads.iter_mut() {
                     r.push(None);
@@ -113,7 +116,7 @@ impl<'a> Plan<'a> {
         let calib = calibrate(pages, &slots_all, &clefs, &keys);
         let han_lines = pages.iter().flat_map(|p| p.text.rows.iter()).flat_map(|r| r.lyrics.iter()).filter(|l| !l.latin).map(|l| l.number).max().unwrap_or(0);
         let total_sys: usize = pages.iter().map(|p| p.layout.systems.len()).sum();
-        Plan { pages, c, mixed, profs, slots_all, nparts, sys_keys, keys, clef_reads, clefs, calib, han_lines, total_sys }
+        Plan { pages, c, mixed, profs, slots_all, guesses, nparts, sys_keys, keys, clef_reads, clefs, calib, han_lines, total_sys }
     }
 }
 
@@ -439,6 +442,17 @@ impl Asm {
         for (k, &p) in sc.slots.iter().enumerate() {
             if plan.clef_reads[p][sys_i].is_none() {
                 self.doubts.push(Doubt::new(Locus { page: pn + 1, system: sys_i, row: k, measure: Some(from), note: None }, sc.lead_rect(k), codes::CLEF_CARRIED));
+            }
+        }
+        if let Some(&(_, k)) = plan.guesses.iter().find(|g| g.0 == sys_i) {
+            self.doubts.push(Doubt::new(Locus { page: pn + 1, system: sys_i, row: k, measure: Some(from), note: None }, sc.lead_rect(k), codes::PART_GUESS));
+        }
+        // 六线谱没读成的，一页报一处（整行休止的本来就没有品位）
+        if si == 0 {
+            let unread = page.layout.tabs.iter().find(|t| t.frets.is_empty() && !page.notes[t.staff].chords.is_empty()).map(|t| &t.tab).or(page.layout.stray_tabs.first());
+            if let Some(r) = unread.map(|t| t.rect()) {
+                let at = Locus { page: pn + 1, system: sys_i, row: 0, measure: Some(from), note: None };
+                self.doubts.push(Doubt::new(at, Rect::new(r.x / f.up, r.y / f.up, r.w / f.up, r.h / f.up), codes::TAB_UNREAD));
             }
         }
         let mut used = vec![false; plan.nparts];
@@ -794,7 +808,7 @@ impl Asm {
 
     /// 全曲拼完：弧定类、行末提示记号、弱起与劈开小节、合大谱表、曲名与版面、分谱合订切开。
     pub(super) fn finish(self, plan: Plan, title: Option<String>) -> Song {
-        let Asm { mut parts, span_recs, cross_spans, doubts, stats, fused, geom, systems, .. } = self;
+        let Asm { mut parts, span_recs, cross_spans, mut doubts, stats, fused, geom, systems, .. } = self;
         let pages = plan.pages;
         for (part, recs) in parts.iter_mut().zip(span_recs) {
             mark_spans(part, recs);
@@ -814,7 +828,14 @@ impl Asm {
         let clean = !vector && pages.iter().filter(|p| p.layout.clean).count() as f64 >= pages.len() as f64 * super::CLEAN_PAGES;
         let layout = paper::source_layout(pages, &systems, &plan.slots_all, &slot_at);
         let mut score = Score { title, credits, parts, layout };
-        crate::tab::fuse::settle(&mut score);
+        for s in crate::tab::fuse::settle(&mut score) {
+            let Some(at) = s.src.at else { continue };
+            let here = |r: &RowLayout| slot_at.get(r.part).is_some_and(|x| x.0 == s.part) && (r.from..=r.to).contains(&s.measure);
+            let (system, row) = systems.iter().enumerate().find_map(|(n, y)| y.rows.iter().position(here).map(|k| (n, k))).unwrap_or_default();
+            // 改过的音记识别 id（用户再改就不列）；调弦说的是整个声部，不记
+            let rid = s.src.rid.filter(|_| s.code == codes::TAB_PITCH);
+            doubts.push(Doubt { rid, ..Doubt::new(Locus { page: at.page, system, row, measure: Some(s.measure), note: None }, at.rect, s.code) });
+        }
         apply_texts(&mut score, &plan.c.texts);
         let mut song = Song { score, systems, pages: geom, slot_at, assignment: plan.slots_all, doubts, meter: stats, fused, vector, clean };
         let gs = partbook::groups(pages);

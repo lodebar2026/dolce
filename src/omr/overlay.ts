@@ -551,6 +551,7 @@ const DOUBT_CODES = new Set([
   "beat.short", "beat.over", "beat.ambiguous", "beat.misaligned", "beat.fix", "beat.fix.bar",
   "beat.fix.div+", "beat.fix.div-", "beat.fix.dot+", "beat.fix.dot-", "beat.fix.aug+", "beat.fix.aug-",
   "meter.inferred", "meter.mismatch", "head.weak", "key.carried", "clef.carried",
+  "part.guess", "tab.pitch", "tab.tuning", "tab.unread",
 ]);
 
 /** 一行的竖向内容范围（含八度点 + 本行下方歌词带），供浮窗 viewBox 竖向裁剪。横向用整幅源图宽以便 1:1 对比。 */
