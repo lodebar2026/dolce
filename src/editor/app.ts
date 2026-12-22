@@ -492,6 +492,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
         return true;
       }
       if (this.adapter.caps.layout === "jpwabc") this._refreshJpwDoc(text); // 导出 MIDI 读它
+      // 要在派生五线谱之前：按不按乐句断行（`phraseOn`）从原文读，派生时就要用
+      this.lines._syncPhraseBase(text);
       if (!this.mixed._ensureMixedDoc()) return false;
       // 索引跟原文同步建（可视化编辑按它改原文），谱面元素等五线谱排完再绑（`_layoutStaff`）
       const src = this.adapter.caps.layout === "jpwabc" ? this._jpwDoc : this.currentScoreDoc();
