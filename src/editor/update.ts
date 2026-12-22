@@ -1,13 +1,13 @@
 // 桌面版的版本更新检测。
 //
-// **只查不装**：查 GitHub Releases API 比对版本号，发现新版就问一句，点确定用 opener 插件
+// **只查不装**：查 GitHub Releases API 比对版本号，发现新版就出提示条，点「去下载」用 opener 插件
 // 打开 release 页让用户自己装。没上 `tauri-plugin-updater`——那条路要生成并保管签名密钥、
 // 改 build.yml 注入 TAURI_SIGNING_PRIVATE_KEY 并产出 latest.json（动 workflow），
 // 而且存量用户仍得手动装一次新版才享受得到。接口留在这儿，日后想换只换本文件。
 //
 // Web 版不需要（刷新即最新），调用方一律先判 `isTauriRuntime()`；本文件的
 // `maybeAutoCheck` 自己也判一道，防漏。
-import { showConfirmDialog } from "./dialogs";
+import { notify } from "./ask";
 import { isTauriRuntime } from "./fileio";
 import { t } from "../i18n";
 
@@ -63,19 +63,18 @@ export async function fetchLatestRelease(): Promise<LatestRelease | null> {
   }
 }
 
-/** 用系统默认浏览器打开链接（桌面 webview 里 <a target=_blank> 不靠谱）。 */
+/** 打开网页链接：桌面版用系统浏览器（webview 里 <a target=_blank> 不靠谱），网页版开新标签。 */
 export async function openExternal(url: string): Promise<void> {
+  if (!isTauriRuntime()) return void window.open(url, "_blank", "noopener");
   const { openUrl } = await import("@tauri-apps/plugin-opener");
   await openUrl(url);
 }
 
-/** 发现新版本时的询问框。确定 → 打开 release 页。 */
-export async function promptUpdate(rel: LatestRelease): Promise<void> {
-  const ok = await showConfirmDialog(
-    t("update.title"),
-    t("update.body", { cur: APP_VERSION, latest: rel.version }),
-  );
-  if (ok) await openExternal(rel.url);
+/** 发现新版本：提示条，不挡操作。点「去下载」打开 release 页。 */
+export function announceUpdate(rel: LatestRelease): void {
+  notify({ id: "update", message: t("update.body", { cur: APP_VERSION, latest: rel.version }), actions: [
+    { label: t("update.go"), run: () => void openExternal(rel.url) },
+  ] });
 }
 
 // ---- 检查状态的持久化 -------------------------------------------------------
@@ -142,5 +141,5 @@ export async function maybeAutoCheck(): Promise<void> {
   if (cmpVersion(rel.version, APP_VERSION) <= 0) return;
   if (st.notified === rel.version) return;
   saveState({ notified: rel.version });
-  await promptUpdate(rel);
+  announceUpdate(rel);
 }

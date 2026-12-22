@@ -422,6 +422,11 @@ export class SyncView {
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
+  /** 谱面区变小了（开了抽屉、侧栏）：选中的那个滚回看得见的地方 */
+  keepInView(): void {
+    this._marked[0]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
   /** 谱面上点到的 `<g>` → 索引条目（从事件目标往上找最近的那个）。 */
   entryAt(target: EventTarget | null): SyncEntry | null {
     let el = target instanceof Element ? target : null;

@@ -2,11 +2,12 @@
 import { useSignal } from "@preact/signals";
 import { FileMusic, Headphones, Presentation, Printer, Share2, type LucideIcon } from "lucide-preact";
 import type { App } from "../../editor/app";
-import { exportGroups, type ExportGroup, type ExportItem } from "../../editor/export";
+import type { ExportUse } from "../../editor/scorekind";
+import { exportGroups, type ExportItem } from "../../editor/export";
 import { t } from "../lang";
 import { Fold } from "../kit/controls";
 
-const ICON: Record<ExportGroup["id"], LucideIcon> = { print: Printer, slides: Presentation, listen: Headphones, apps: Share2, save: FileMusic };
+const ICON: Record<ExportUse, LucideIcon> = { print: Printer, slides: Presentation, listen: Headphones, apps: Share2, save: FileMusic };
 
 export function ExportPage({ app }: { app: App }) {
   void app.revision.value;

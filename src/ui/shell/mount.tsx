@@ -5,6 +5,8 @@ import { render, type ComponentChild } from "preact";
 import type { App } from "../../editor/app";
 import type { OpenFlow } from "../../editor/openflow";
 import { t } from "../lang";
+import { HelpPanel } from "../help/HelpPanel";
+import { mountMidiDialog } from "../panels/MidiDialog";
 import { mountPitchDialog } from "../panels/PitchDialog";
 import { ExportPage } from "./ExportPage";
 import { Header } from "./Header";
@@ -36,8 +38,10 @@ export function mountShell(app: App, flow: OpenFlow): void {
   put("recognize-failed", <RecognizeFailed app={app} flow={flow} />);
   put("start-screen", <StartScreen app={app} flow={flow} />);
   put("recognition-progress", <Progress app={app} />);
+  put("help-panel", <HelpPanel app={app} flow={flow} />);
   put("statusbar", <StatusBar app={app} />);
   mountPitchDialog(app);
+  mountMidiDialog();
 
   const root = byId("app"), body = byId("body");
   effect(() => {
@@ -70,6 +74,16 @@ export function mountShell(app: App, flow: OpenFlow): void {
   effect(() => {
     const code = app.codeVisible();
     if (body.classList.toggle("no-code", !code) === false) app.view.requestMeasure();
+  });
+  effect(() => {
+    const open = task.help.value !== null;
+    byId("help-panel").hidden = !open;
+    body.classList.toggle("with-help", open);
+  });
+  // 侧栏、抽屉一开一收，谱面区跟着变：等排好了再看选中的音还在不在眼前
+  effect(() => {
+    void [task.panel.value, task.board.value, inspectorOpen(app), task.help.value];
+    requestAnimationFrame(() => app.syncView.keepInView());
   });
   // 原图只在「编辑」板块摆着
   effect(() => { void app.omr.sideView.hold(task.board.value !== "edit"); });

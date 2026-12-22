@@ -2,6 +2,7 @@
 //
 // 只有状态与切换规则，不碰 DOM；组件（`src/ui/`）读 signal、调这里的方法。
 import { signal } from "@preact/signals-core";
+import type { HelpId } from "../help";
 
 /** 三个板块：改谱、调版面、导出 */
 export type Board = "edit" | "layout" | "export";
@@ -56,6 +57,8 @@ export class TaskState {
   readonly review = signal(!narrow());
   /** 对照原图时右栏看哪一页；没有待检查的了就只有属性 */
   readonly reviewTab = signal<"review" | "props">("review");
+  /** 帮助栏：关着，开在首页，或开在某一条 */
+  readonly help = signal<"home" | HelpId | null>(null);
   /** 进过工作台：开始页给「回到正在编辑的谱」 */
   readonly visited = signal(false);
 
@@ -93,6 +96,9 @@ export class TaskState {
       localStorage.setItem(PROPS_KEY, on ? "1" : "0");
     } catch { /* 记不住就算了 */ }
   }
+
+  openHelp(at: "home" | HelpId = "home"): void { this.help.value = at; }
+  closeHelp(): void { this.help.value = null; }
 
   /** 点左栏图标：开着就收起 */
   togglePanel(p: SidePanel): void {

@@ -14,7 +14,7 @@ import { CONVERT_TARGETS, targetSpec, type ConvertTarget } from "../convert/targ
 import { describeLosses, planSave, type Loss } from "../convert/capability";
 import { scoreDocToMusicXml } from "../model/toxml";
 import type { DocFormatId } from "./formats";
-import { showChoiceDialog, showConfirmDialog } from "./dialogs";
+import { askChoice, askConfirm, notify } from "./ask";
 import { t } from "../i18n";
 
 /** 下拉里的一项。 */
@@ -48,10 +48,7 @@ export interface FormatSource {
 
 /** 代码区文本被手工改过时，切格式会用真身重出文本、丢掉这些改动：先问一声。 */
 export function confirmDiscardEdits(): Promise<boolean> {
-  return showConfirmDialog(
-    t("fs.confirmTitle"),
-    t("fs.confirmBody"),
-  );
+  return askConfirm({ title: t("fs.confirmTitle"), message: t("fs.confirmBody"), ok: t("fs.confirmOk"), danger: true });
 }
 
 export class FormatSwitch {
@@ -297,15 +294,16 @@ export class DocFormatSource implements FormatSource {
   /** 装不下的先列出来：有装得下全部的格式就建议改用它。返回最后要转成的格式，取消为 null。 */
   private async confirmLosses(doc: ScoreDoc, target: OriginFormat, losses: readonly Loss[]): Promise<OriginFormat | null> {
     const from = originName(this.truth.format);
-    const body = describeLosses(target, losses).replace(/\n\n[^\n]*$/, "") + "\n\n" + t("fs.lossHint", { from, to: originName(target) });
     // 真身自己的格式不算建议（那等于不转）
     const better = SUGGEST_ORDER.find((f) => f !== target && f !== this.truth.format && this.has(f) && planSave(doc, f).length === 0);
-    if (!better) return (await showConfirmDialog(t("fs.lossTitle"), body + "\n\n" + t("loss.continue"))) ? target : null;
-    const res = await showChoiceDialog(t("fs.lossTitle"), body, [
-      { value: better, label: t("fs.useSuggested", { format: originName(better) }) },
-      { value: target, label: t("fs.convertAnyway", { format: originName(target) }) },
-    ], { defaultValue: better });
-    return res?.value ?? null;
+    return askChoice({
+      title: t("fs.lossTitle", { format: originName(target) }),
+      message: { ...describeLosses(target, losses), after: t("fs.lossHint", { from, to: originName(target) }) },
+      choices: [
+        { value: target, label: t("fs.convertAnyway", { format: originName(target) }), kind: "danger" },
+        ...(better ? [{ value: better, label: t("fs.useSuggested", { format: originName(better) }), kind: "primary" as const }] : []),
+      ],
+    });
   }
 
   resume(value: string, text: string): void {
@@ -329,22 +327,31 @@ export class DocFormatSource implements FormatSource {
     if (!edited) {
       return {
         text: t("fs.noteLost", { from: origin, n: this.lost.length }), title,
-        action: { label: t("fs.noteBack", { format: origin }), run: () => void this.backToOrigin(false) },
+        action: { label: t("fs.noteBack", { format: origin }), run: () => this.backToOrigin() },
       };
     }
     return {
       text: t("fs.noteEdited", { n: this.lost.length }), title,
-      action: { label: t("fs.noteRevert", { format: origin }), run: () => void this.backToOrigin(true) },
+      action: { label: t("fs.noteRevert", { format: origin }), run: () => this.backToOrigin(true) },
     };
   }
 
-  /** 回到原稿；`discard`：之后的改动都丢，先问一声。 */
-  private async backToOrigin(discard: boolean): Promise<void> {
-    if (discard && !(await showConfirmDialog(t("fs.revertTitle"), t("fs.revertBody", { format: originName(this.origin.format) })))) return;
+  /** 回到原稿；`edited`：之后改过，直接回去，提示条里给「撤销」。 */
+  private backToOrigin(edited = false): void {
+    const was = { truth: this.truth, lost: this.lost, cur: { format: this.cur, text: this.host.getText(), filePath: this.host.filePath, doc: null } };
     this.truth = this.origin;
     this.adopt(this.origin);
     this.host.setStatus(t("fs.backToOrigin", { format: originName(this.origin.format) }));
     this.onSwitched?.();
+    if (!edited) return;
+    // 又动过原稿就不能再退回去了（那会丢掉新的改动）；换了文档提示条自己收掉（`App._documentLoaded`）
+    notify({ id: "doc", message: t("fs.reverted"), timeout: 15_000, actions: [{ label: t("ui.undo"), run: () => {
+      if (this.host.getText() !== this.emitted) return this.host.setStatus(t("fs.revertedGone"));
+      this.truth = was.truth;
+      this.adopt(was.cur);
+      this.lost = was.lost;
+      this.onSwitched?.();
+    } }] });
   }
 
   /** 不经下拉切了（提示里的链接）：App 同步下拉 */

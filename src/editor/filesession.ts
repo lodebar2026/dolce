@@ -14,8 +14,7 @@ import { scoreDocToGp, type GpTarget } from "./gp-import";
 import { packProject, PROJECT_EXT, type ProjectSnapshot } from "./omrproject";
 import { clearLastFile, forgetRecent, loadLastFile, loadRecent, pushRecent, saveLastFile } from "./settings";
 import { targetSpec, type ConvertTarget } from "../convert/targets";
-import { askChoice } from "./ask";
-import { showConfirmDialog } from "./dialogs";
+import { askChoice, askConfirm } from "./ask";
 import { ensureJcx } from "../common/jcx";
 import { t } from "../i18n";
 import { targetLabel } from "../i18n/labels";
@@ -187,7 +186,7 @@ export class FileSession {
     if (doc) {
       const losses = planSave(doc, target);
       if (losses.length) {
-        const ok = await showConfirmDialog(t("saveAs.lossTitle"), describeLosses(target, losses));
+        const ok = await askConfirm({ title: t("saveAs.lossTitle"), message: describeLosses(target, losses), ok: t("saveAs.anyway", { format: TARGET_LABEL[target] }), danger: true });
         if (!ok) return;
       }
     }
@@ -213,7 +212,7 @@ export class FileSession {
     }
     const losses = planSave(doc, target);
     if (losses.length) {
-      const ok = await showConfirmDialog(t("saveAs.lossTitle"), describeLosses(target, losses));
+      const ok = await askConfirm({ title: t("saveAs.lossTitle"), message: describeLosses(target, losses), ok: t("saveAs.anyway", { format: TARGET_LABEL[target] }), danger: true });
       if (!ok) return;
     }
     const ext = target === "gp5" ? ".gp5" : ".gp";

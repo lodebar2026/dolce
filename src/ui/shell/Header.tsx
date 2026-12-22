@@ -2,8 +2,6 @@
 import { useComputed, useSignal } from "@preact/signals";
 import { CircleHelp, Ellipsis, House, LoaderCircle, Metronome, Pause, Play, Redo2, Repeat, Save, Settings, Square, Undo2 } from "lucide-preact";
 import type { App } from "../../editor/app";
-import { showOptionsDialog } from "../../editor/dialogs";
-import { showAboutDialog, showHelpDialog } from "../../editor/help";
 import type { OpenFlow } from "../../editor/openflow";
 import { fmtTime } from "../../editor/playback";
 import { popMenu, type PopItem } from "../../editor/popmenu";
@@ -11,15 +9,17 @@ import type { Board } from "../../editor/task";
 import { asset } from "../../common/asset";
 import { SPEED_STEPS } from "../../score/playtypes";
 import { t } from "../lang";
+import { openAbout } from "../panels/AboutDialog";
+import { openSettings } from "../panels/SettingsDialog";
 import { Button } from "../kit/Button";
 import { Segmented, Switch } from "../kit/controls";
 
 function openMenu(app: App, flow: OpenFlow, anchor: Element): void {
   const { visual, omr } = app;
   const common: PopItem[] = [
-    { kind: "item", label: t("toolbar.options"), run: () => showOptionsDialog(app) },
-    { kind: "item", label: t("toolbar.help"), key: "F1", run: () => showHelpDialog(app) },
-    { kind: "item", label: t("ui.menu.about"), run: () => showAboutDialog() },
+    { kind: "item", label: t("toolbar.options"), run: () => openSettings(app) },
+    { kind: "item", label: t("toolbar.help"), key: "F1", run: () => app.task.openHelp() },
+    { kind: "item", label: t("ui.menu.about"), run: () => openAbout() },
   ];
   const doc: PopItem[] = app.task.atStart.peek() ? [] : [
     { kind: "item", label: `${t("header.saveAs")}…`, run: () => { app.task.board.value = "export"; } },
@@ -97,8 +97,8 @@ export function Header({ app, flow }: { app: App; flow: OpenFlow }) {
           <span>{t("header.subtitle")}</span>
         </div>
         <span class="sh-spacer" />
-        <Button kind="quiet" icon={Settings} title={t("toolbar.options")} onClick={() => showOptionsDialog(app)} />
-        <Button kind="quiet" icon={CircleHelp} title={t("toolbar.help")} onClick={() => showHelpDialog(app)} />
+        <Button kind="quiet" icon={Settings} title={t("toolbar.options")} onClick={() => openSettings(app)} />
+        <Button kind="quiet" icon={CircleHelp} title={t("toolbar.help")} onClick={() => app.task.openHelp()} />
         <Button id="btn-more" kind="quiet" icon={Ellipsis} title={t("header.more")} onClick={(e) => openMenu(app, flow, e.currentTarget)} />
       </>
     );

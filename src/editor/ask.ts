@@ -9,8 +9,10 @@ import { t } from "../i18n";
 export type ButtonKind = "primary" | "normal" | "danger";
 
 export interface DialogButton {
-  label: string;
+  label: string | (() => string);
   kind?: ButtonKind;
+  /** 选的是哪一项（写成 `data-value`：无头检查按它点，不随文字与配色变） */
+  value?: string;
   /** 点了做什么；缺省只关窗 */
   run?: () => void;
   /** 点了不自动关（由 `run` 自己决定何时关） */
@@ -19,13 +21,23 @@ export interface DialogButton {
   aside?: boolean;
 }
 
+/** 一张会丢什么的清单：先列三条，其余展开看 */
+export interface DialogList {
+  intro: string;
+  items: readonly string[];
+  after?: string;
+}
+
 export interface DialogSpec {
-  title: string;
+  /** 给函数的，切换界面语言时跟着换字（配 `keepOnLang`） */
+  title: string | (() => string);
+  /** 切换界面语言时不关（设置：语言就在里面改） */
+  keepOnLang?: boolean;
   /** 确认 400px / 表单 520px / 大面板 760px */
   size?: "confirm" | "form" | "panel";
   boxClass?: string;
   /** 正文：文字、现成的元素，或返回 Preact 节点的函数（界面层自己用） */
-  body: string | readonly HTMLElement[] | (() => unknown);
+  body: string | DialogList | readonly HTMLElement[] | (() => unknown);
   /** 现成的页脚元素（老对话框）；给了就不看 `buttons` */
   footer?: readonly HTMLElement[];
   buttons?: readonly DialogButton[];
@@ -54,15 +66,15 @@ export function openDialog(spec: DialogSpec): { close: () => void } {
   return { close };
 }
 
-/** 全部关掉（换界面语言时：开着的弹窗文字是旧语言的）。 */
-export function closeAllDialogs(): void {
-  for (const d of [...dialogs.peek()].reverse()) d.close();
+/** 换界面语言时：开着的弹窗文字是旧语言的，自己不会换字的都关掉。 */
+export function closeStaleDialogs(): void {
+  for (const d of [...dialogs.peek()].reverse()) if (!d.keepOnLang) d.close();
 }
 
 /** 几个按钮选一个；关掉、Esc 返回 null。`cancel: false` 不给「取消」钮。 */
 export function askChoice<T extends string>(opts: {
   title: string;
-  message: string | (() => unknown);
+  message: string | DialogList;
   choices: readonly { value: T; label: string; kind?: ButtonKind }[];
   cancel?: string | false;
 }): Promise<T | null> {
@@ -74,7 +86,7 @@ export function askChoice<T extends string>(opts: {
       body: opts.message,
       buttons: [
         ...(opts.cancel === false ? [] : [{ label: opts.cancel ?? t("dlg.cancel") }]),
-        ...opts.choices.map((c) => ({ label: c.label, kind: c.kind, run: () => { answer = c.value; } })),
+        ...opts.choices.map((c) => ({ label: c.label, kind: c.kind, value: c.value, run: () => { answer = c.value; } })),
       ],
       onClose: () => resolve(answer),
     });
@@ -82,7 +94,7 @@ export function askChoice<T extends string>(opts: {
 }
 
 /** 做不做这一件事。`ok` 写具体动作（「删除」「丢弃修改」），别写「确定」。 */
-export async function askConfirm(opts: { title: string; message: string; ok: string; danger?: boolean; cancel?: string }): Promise<boolean> {
+export async function askConfirm(opts: { title: string; message: string | DialogList; ok: string; danger?: boolean; cancel?: string }): Promise<boolean> {
   return (await askChoice({
     title: opts.title, message: opts.message, cancel: opts.cancel,
     choices: [{ value: "ok", label: opts.ok, kind: opts.danger ? "danger" : "primary" }],

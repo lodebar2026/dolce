@@ -35,7 +35,7 @@ export function PartsPanel({ app }: { app: App }) {
   const can = app.parts.partsEditable() === "structure";
   const names = parts.map((p, i) => p.name || t("parts.defaultName", { n: i + 1 }));
   return (
-    <Panel id="parts-panel" title={t("parts.title")} onClose={() => app.task.setPanel("none")}>
+    <Panel id="parts-panel" title={t("parts.title")} onHelp={() => app.task.openHelp("parts")} onClose={() => app.task.setPanel("none")}>
       {!can && <p class="k-hint">{t(app.docFormat === "jpwabc" ? "parts.note.jpw" : "parts.note.fanqie")}</p>}
       {!doc || !parts.length ? <p class="k-hint">{t("parts.note.none")}</p> : (
         <>

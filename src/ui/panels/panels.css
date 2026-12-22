@@ -85,3 +85,9 @@
 .lay-margins label > span { color: var(--text-muted); font-size: var(--fs-small); }
 .lay-margins .k-input[type="number"] { width: 100%; }
 .k-color { width: 44px; height: var(--h-small); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+
+/* 设置、新建：一行一项 */
+.settings-form { display: flex; flex-direction: column; gap: var(--sp-1); }
+.settings-form .k-switch { min-height: var(--h-control); }
+.p-about p { margin: 0 0 var(--sp-2); color: var(--text-secondary); }
+.p-about-do { display: flex; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); }

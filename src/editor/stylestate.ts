@@ -15,7 +15,7 @@ import { docPageLayer, layoutSpecLayer, pageMargins, resolvePaper, songPageDecl 
 import { headerFontsOf, headerLayerOfSong, type HeaderFonts, type HeaderRole } from "../style/header";
 import type { DeepPartial, PageDecl, StyleSheet } from "../style/sheet";
 import { jianpuSizes } from "../style/jianpu";
-import { LONG_IMAGE_WIDTH, PAGE_RATIOS, STAFF_LONG_IMAGE_WIDTH, THEMES, computeStyleForPaper, isPaper, themeOfMode } from "../style/themes";
+import { LONG_IMAGE_PAGED, LONG_IMAGE_WIDTH, PAGE_RATIOS, STAFF_LONG_IMAGE_WIDTH, THEMES, computeStyleForPaper, isPaper, themeOfMode } from "../style/themes";
 import type { JianpuLayoutMode } from "../jianpu/profile";
 import { t } from "../i18n";
 import { editorRules, findBookSheet, registerFontFaces, type BookSheet } from "./booksheet";
@@ -127,14 +127,15 @@ export class StyleState {
   // `header`：页眉四项（标题/副标题/经文/词曲作者）的字体字号，**各档共用一份**，叠在各档用户层之上（`style/header.ts`）
 
   /** 某一档、某把尺子看到的 computed 样式表（内置主题 → 曲内层 → 用户层）。
-   *  曲内层（谱里自带的纸，`style/paper.ts`）只垫在简谱档下面：投影档是投影片，不认纸。 */
-  styleOf(mode: JianpuLayoutMode): StyleSheet {
+   *  曲内层（谱里自带的纸，`style/paper.ts`）只垫在简谱档下面：投影档是投影片，不认纸。
+   *  `paged`：选的是长图也照同宽的纸分页（导出 PDF）。 */
+  styleOf(mode: JianpuLayoutMode, paged = false): StyleSheet {
     const theme = themeOfMode(mode);
     const page = theme === "print" && !this.userSetsPaper("jianpu") ? this._docLayer() : [];
     const lay = this.host.layoutFor(mode);
     const [plain, scoped] = splitByLayout(this.layers[theme], lay.name);
     return computeStyleForPaper(
-      [THEMES[theme], this._bookLayer, page, this._docHeaderLayer(theme === "print", theme !== "print"), plain, layoutSpecLayer(lay.spec, theme), scoped, this.layers.header],
+      [THEMES[theme], this._bookLayer, page, this._docHeaderLayer(theme === "print", theme !== "print"), plain, layoutSpecLayer(lay.spec, theme), scoped, this.layers.header, ...(paged ? [[{ set: { page: { paper: LONG_IMAGE_PAGED } } }]] : [])],
       { mode, engine: "jianpu", layout: lay.name },
     );
   }

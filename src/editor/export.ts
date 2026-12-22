@@ -15,6 +15,7 @@ import { jpwToScoreDoc } from "../model/fromjpw";
 import type { ScoreDoc } from "../model/doc";
 import { JpwFile } from "../jpword/jpwfile";
 import { engravedMusicXml } from "./xmllayout";
+import { KIND_CONFIG, type ExportUse } from "./scorekind";
 import { colorToCss } from "../common/geom";
 import { t, type MsgKey } from "../i18n";
 
@@ -186,10 +187,10 @@ export async function exportFanqieMusicXml(app: App): Promise<void> {
 const isStaffSession = (app: App): boolean => app.mode === "mixed" || (app.mode === "recognize" && app.omr.staff.staffSession);
 
 /** 简谱档排版器。屏幕上已是简谱档就直接用；识别模式（谱面区是核对视图、不随改动重排）与别的档另排一份。 */
-async function originalPainter(app: App): Promise<ScorePainter> {
+async function originalPainter(app: App, paged: boolean): Promise<ScorePainter> {
   const cur = app.painter;
-  if (app.mode === "jp" && cur.renderer === "jianpu" && cur.jianpuView === "original") return cur;
-  const req = app.originalRequest();
+  if (!paged && app.mode === "jp" && cur.renderer === "jianpu" && cur.jianpuView === "original") return cur;
+  const req = app.originalRequest(paged);
   if (!req) throw new Error(t("export.noLines"));
   const p = new ScorePainter(cur.resources);
   await p.load(req);
@@ -197,18 +198,21 @@ async function originalPainter(app: App): Promise<ScorePainter> {
 }
 
 /** 五线谱 / 混排排版器。混排档用屏幕上那个；五线谱识别的核对视图按混排档的设置另排一份。 */
-async function staffPainter(app: App): Promise<ScorePainter> {
-  if (app.mixedPainter) return app.mixedPainter;
-  const req = app.staffRequest();
+async function staffPainter(app: App, paged: boolean): Promise<ScorePainter> {
+  if (!paged && app.mixedPainter) return app.mixedPainter;
+  const req = app.staffRequest(paged);
   if (!req) throw new Error(t("export.noLines"));
   const p = new ScorePainter(app.painter.resources);
   await p.load(req);
   return p;
 }
 
-/** 按排版效果出图的那个排版器与文件名（不带扩展名）。 */
-async function layoutPainter(app: App): Promise<{ painter: ScorePainter; name: string }> {
-  const painter = isStaffSession(app) ? await staffPainter(app) : await originalPainter(app);
+/** 眼下的纸是长图 */
+const isLong = (app: App): boolean => (isStaffSession(app) ? app.staffPage.heightPt === null : app.jpLongImage);
+
+/** 按排版效果出图的那个排版器与文件名（不带扩展名）。`paged`：长图也要分页，另排一份。 */
+async function layoutPainter(app: App, paged = false): Promise<{ painter: ScorePainter; name: string }> {
+  const painter = isStaffSession(app) ? await staffPainter(app, paged) : await originalPainter(app, paged);
   if (painter.pageCount === 0) throw new Error(t("export.noSvg"));
   return { painter, name: painter.title.split("\n")[0] || baseName(app) };
 }
@@ -223,9 +227,9 @@ export async function exportLayoutPng(app: App): Promise<void> {
   }
 }
 
-/** 分页纸：全部页出一份 PDF。桌面版走原生矢量（`export_scene_pdf`）；网页版有本地字体授权出矢量、否则逐页栅格（`pdfexport.ts`）。 */
+/** 全部页出一份 PDF；纸选的是长图时照同宽的纸分页。桌面版走原生矢量（`export_scene_pdf`）；网页版有本地字体授权出矢量、否则逐页栅格（`pdfexport.ts`）。 */
 export async function exportLayoutPdf(app: App): Promise<void> {
-  const { painter, name } = await layoutPainter(app);
+  const { painter, name } = await layoutPainter(app, isLong(app));
 
   if (isTauriRuntime()) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -264,7 +268,7 @@ export interface ExportItem {
 
 /** 导出页的一组，按用途分。`more` 收在「更多格式」里 */
 export interface ExportGroup {
-  id: "print" | "slides" | "listen" | "apps" | "save";
+  id: ExportUse;
   items: ExportItem[];
   more?: ExportItem[];
 }
@@ -291,30 +295,30 @@ function currentFormatName(app: App): string {
 }
 
 /** 导出页摆什么。**版面图与 PPTX 不看现在停在哪一档**：打印一律出简谱档（在五线谱 / 混排档就出那一档），投影一律出投影档，
- *  不必先切过去才找得到。长图出一张 PNG，分页纸出 PDF。识别来的谱出的是排版稿，不是原图上的叠加。 */
+ *  不必先切过去才找得到。PDF 总有；纸选的是长图时另给一张 PNG。各组的次序、「给其他软件用」里谁在前随谱的种类（`scorekind.ts`）。识别来的谱出的是排版稿，不是原图上的叠加。 */
 export function exportGroups(app: App): ExportGroup[] {
   const staff = isStaffSession(app);
   const view = staff ? (app.mixedShowJianpuLayer ? "mixed" : "staff") : "original";
   const note = t("export.byView", { view: t(`view.${view}` as MsgKey) });
-  const long = staff ? app.staffPage.heightPt === null : app.jpLongImage;
+  const long = isLong(app);
+  const kind = app.scoreKind.value;
   const text = CONVERT_TARGETS.filter((x) => !isCurrentFormat(app, x.id))
     .map((x): ExportItem => ({ id: x.id, label: x.label, run: (a) => saveAsText(a, x.id) }));
   const save: ExportItem[] = [
     ...(app.omr.snapshot() ? [{ id: "project", label: t("export.project"), note: t("export.projectNote"), run: async (a: App) => void (await a.saveProject(true)) }] : []),
     { id: "current", label: t("export.currentFormat", { format: currentFormatName(app) }), run: async (a) => void (await a.saveFileAs()) },
   ];
-  return [
-    { id: "print", items: [long ? { id: "png", label: "PNG", note: t("export.longNote", { by: note }), run: exportLayoutPng } : { id: "pdf", label: "PDF", note, run: exportLayoutPdf }] },
+  const xml: ExportItem = { id: "musicxml", label: "MusicXML", note: "MuseScore · Dorico · Sibelius · Finale", run: app.adapter.caps.layout === "scoredoc" && app.mode !== "mixed" ? exportFanqieMusicXml : exportMusicXml };
+  const gp = (["gp5", "gp"] as const).map((g): ExportItem => ({ id: g, label: t(`fmt.target.${g}`), run: (a) => a.saveAsGp(g) }));
+  const groups: ExportGroup[] = [
+    { id: "print", items: [
+      { id: "pdf", label: "PDF", note: long ? t("export.pagedNote", { by: note }) : note, run: exportLayoutPdf },
+      ...(long ? [{ id: "png", label: "PNG", note: t("export.longNote", { by: note }), run: exportLayoutPng }] : []),
+    ] },
     { id: "slides", items: [{ id: "pptx", label: "PPTX", note: t("export.byView", { view: t("view.expanded") }), run: exportPptx }] },
     { id: "listen", items: [{ id: "midi", label: "MIDI", run: exportMidi }] },
-    {
-      id: "apps",
-      items: [
-        { id: "musicxml", label: "MusicXML", note: "MuseScore · Dorico · Sibelius · Finale", run: app.adapter.caps.layout === "scoredoc" && app.mode !== "mixed" ? exportFanqieMusicXml : exportMusicXml },
-        ...(["gp5", "gp"] as const).map((g): ExportItem => ({ id: g, label: t(`fmt.target.${g}`), run: (a) => a.saveAsGp(g) })),
-      ],
-      more: text,
-    },
+    { id: "apps", items: kind === "guitar" ? [...gp, xml] : [xml, ...gp], more: text },
     { id: "save", items: save },
   ];
+  return KIND_CONFIG[kind].exports.map((id) => groups.find((g) => g.id === id)!);
 }

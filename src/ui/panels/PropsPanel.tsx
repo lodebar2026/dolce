@@ -44,7 +44,7 @@ function current(app: App): { title: string; body: ComponentChildren } {
 export function PropsPanel({ app }: { app: App }) {
   const { title, body } = current(app);
   const close = (): void => { if (app.omr.sideView.showing) app.task.review.value = false; else app.task.setProps(false); };
-  return <Panel id="props-panel" title={title} onClose={close}>{body}</Panel>;
+  return <Panel id="props-panel" title={title} onHelp={() => app.task.openHelp("props")} onClose={close}>{body}</Panel>;
 }
 
 /** 与待检查分两页摆时的「属性」页 */

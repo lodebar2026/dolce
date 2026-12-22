@@ -8,6 +8,9 @@ import type { SymbolGroup } from "./visual/symbols";
 
 export type ScoreKind = "jianpu" | "staff" | "guitar";
 
+/** 导出页按用途分的几组：打印分享、投影、听、给其他软件、存乐谱文件 */
+export type ExportUse = "print" | "slides" | "listen" | "apps" | "save";
+
 export interface KindConfig {
   /** 打开后用哪一档看（用户换过就按种类各记一个） */
   readonly defaultView: ViewMode;
@@ -17,6 +20,8 @@ export interface KindConfig {
   readonly tools: readonly string[];
   /** 符号库里排在最前、先展开的几组；其余的跟在后面、收着 */
   readonly symbols: readonly SymbolGroup[];
+  /** 导出页各组的次序 */
+  readonly exports: readonly ExportUse[];
 }
 
 const words = (s: string): readonly string[] => s.trim().split(/\s+/);
@@ -25,13 +30,13 @@ const LINES = "| slur.toggle tie.toggle tuplet.toggle";
 const TEXT = "| lyric.entry chord.entry";
 
 export const KIND_CONFIG: Readonly<Record<ScoreKind, KindConfig>> = {
-  jianpu: { defaultView: "original", views: ["original", "expanded", "staff", "mixed"], symbols: ["bars", "marks", "text"],
+  jianpu: { defaultView: "original", views: ["original", "expanded", "staff", "mixed"], symbols: ["bars", "marks", "text"], exports: ["print", "slides", "listen", "apps", "save"],
     tools: words(`note.digit:1 note.digit:2 note.digit:3 note.digit:4 note.digit:5 note.digit:6 note.digit:7 note.digit:0
       | oct.up oct.down | dur.halve dur.double dur.dot sus.add | acc.sharp acc.flat acc.natural ${LINES} ${TEXT}`) },
-  staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"], symbols: ["text", "marks", "meas"],
+  staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"], symbols: ["text", "marks", "meas"], exports: ["print", "apps", "listen", "slides", "save"],
     tools: words(`${DURATIONS} | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
       | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 ${TEXT}`) },
-  guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"], symbols: ["tab", "text", "bars"],
+  guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"], symbols: ["tab", "text", "bars"], exports: ["print", "apps", "listen", "slides", "save"],
     tools: words(`tab.focus tab.stringUp tab.stringDown | ${DURATIONS} ${LINES}
       | tech.legato tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },
 };

@@ -1,5 +1,5 @@
 // 右栏：编辑板块是「属性」，对照原图时还有「待检查」；版面板块是版面设置。
-import { X } from "lucide-preact";
+import { CircleHelp, X } from "lucide-preact";
 import type { App } from "../../editor/app";
 import { Button } from "../kit/Button";
 import { Segmented } from "../kit/controls";
@@ -35,6 +35,7 @@ export function Inspector({ app }: { app: App }) {
           { value: "props", label: t("review.props"), id: "tab-props" },
         ]} />
         <span class="sh-spacer" />
+        <Button kind="quiet" size="small" icon={CircleHelp} title={t("kit.help")} onClick={() => task.openHelp(tab)} />
         <Button kind="quiet" size="small" icon={X} title={t("help.close")} onClick={() => { task.review.value = false; }} />
       </header>
       <div class="k-panel-body">{tab === "review" ? <ReviewPanel app={app} /> : <PropsBody app={app} />}</div>

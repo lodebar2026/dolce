@@ -100,7 +100,6 @@ textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize:
 .k-dialog-body { margin: 0 -3px; padding: 3px; }
 .modal-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-2); }
 .modal-row[hidden] { display: none; }
-.settings-form .modal-row { margin: 0; }
 .modal-row > span { color: var(--text-secondary); line-height: 1.4; }
 .modal-row > :only-child { grid-column: 1 / -1; }
 .modal-row :is(input, select, textarea) {
@@ -111,11 +110,6 @@ textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize:
 .modal-row input:is([type="checkbox"], [type="radio"]) { width: 16px; height: 16px; justify-self: start; accent-color: var(--accent); }
 .modal-row input[type="range"] { padding: 0; border: 0; accent-color: var(--accent); }
 .modal-row :is(input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.modal-hint { margin: 6px 0 0; color: var(--text-muted); font-size: var(--fs-small); line-height: 1.5; }
-.settings-tabs { display: flex; gap: var(--sp-1); margin: 0 0 var(--sp-3); border-bottom: 1px solid var(--border); }
-.k-dialog-body .settings-tabs button { min-height: 0; margin-bottom: -1px; border-radius: 0; padding: 6px var(--sp-3); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font-size: var(--fs-body); cursor: pointer; }
-.k-dialog-body .settings-tabs button:hover { color: var(--text); }
-.k-dialog-body .settings-tabs button.active { border-bottom-color: var(--accent); color: var(--text); font-weight: var(--fw-medium); }
 /* 正文里没另给样子的按钮、多行框 */
 .k-dialog-body button:not([class], [role]) { min-height: var(--h-small); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--fs-body); cursor: pointer; }
 .k-dialog-body button:not([class], [role]):hover:not(:disabled) { background: var(--surface-hover); }
@@ -124,6 +118,9 @@ textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize:
 .k-dialog-body :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .modal-footer button:disabled { opacity: 0.55; }
 .k-dialog-text { white-space: pre-line; line-height: 1.6; font-size: var(--fs-body); color: var(--text-secondary); }
+.k-dialog-list :is(p, ul) { margin: 0 0 var(--sp-2); white-space: normal; }
+.k-dialog-list ul { padding-left: 20px; }
+.k-dialog-list summary { margin-bottom: var(--sp-2); color: var(--accent-text); cursor: pointer; }
 .modal-footer { flex: 0 0 auto; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
 .modal-footer button {
   min-height: var(--h-control); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--radius);

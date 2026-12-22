@@ -42,7 +42,7 @@ export function PagesPanel({ app, flow }: { app: App; flow: OpenFlow }) {
     if (Number.isInteger(from)) pages.move(from, from < to ? to - 1 : to);
   };
   return (
-    <Panel id="pages-panel" title={t("pages.title")} onClose={() => app.task.setPanel("none")}>
+    <Panel id="pages-panel" title={t("pages.title")} onHelp={() => app.task.openHelp("pages")} onClose={() => app.task.setPanel("none")}>
       <div class="p-pages-drop"
         onDragOver={(e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); }}
         onDrop={(e) => {

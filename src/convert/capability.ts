@@ -2,7 +2,7 @@
 // 特性的名字（按界面语言）、目标格式名、丢失清单排序与给人看的那段话。
 //
 // 用途只有一个：另存为别的格式之前，算出「这份文档里用到、但目标格式装不下」的东西，
-// 列给用户，确认后再写（`editor/dialogs.ts::showConfirmDialog`）。
+// 列给用户，确认后再写（`editor/ask.ts::askConfirm`）。
 
 import type { ScoreDoc } from "../model/doc";
 import { dolce } from "../common/dolce";
@@ -182,11 +182,6 @@ function targetName(target: TargetFormat): string {
 }
 
 /** 丢失清单 → 给人看的一段话。 */
-export function describeLosses(target: TargetFormat, losses: readonly Loss[]): string {
-  if (losses.length === 0) return "";
-  return (
-    t("loss.body", { n: losses.length, format: targetName(target) }) + "\n\n" +
-    losses.map((l) => `　· ${l.name}`).join("\n") +
-    "\n\n" + t("loss.continue")
-  );
+export function describeLosses(target: TargetFormat, losses: readonly Loss[]): { intro: string; items: string[] } {
+  return { intro: t("loss.body", { n: losses.length, format: targetName(target) }), items: losses.map((l) => l.name) };
 }

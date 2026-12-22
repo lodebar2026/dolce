@@ -22,7 +22,7 @@ export function LayoutPanel({ app }: { app: App }) {
     </button>
   );
   return (
-    <Panel title={t("ui.board.layout")}>
+    <Panel title={t("ui.board.layout")} onHelp={() => app.task.openHelp("phrase")}>
       <h3 class="sh-group">{t("ui.lines")}</h3>
       {lines.available.value ? (
         <>

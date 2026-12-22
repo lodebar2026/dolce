@@ -30,7 +30,7 @@ export function SymbolsPanel({ app }: { app: App }) {
   const found = q ? groups.flatMap((x) => x.ids.flatMap(each)) : [];
   const hits = q ? [0, 1].flatMap((n) => found.filter((x) => rank(x) === n)) : null;
   return (
-    <Panel title={t("ui.symbols.title")} onClose={() => app.task.setPanel("none")}>
+    <Panel title={t("ui.symbols.title")} onHelp={() => app.task.openHelp("marks")} onClose={() => app.task.setPanel("none")}>
       <input id="symbol-search" class="k-input p-search" type="search" placeholder={t("sym.search")} aria-label={t("sym.search")} value={query.value}
         onInput={(e) => { query.value = e.currentTarget.value; }}
         onKeyDown={(e) => {

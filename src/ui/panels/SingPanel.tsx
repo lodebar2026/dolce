@@ -89,7 +89,7 @@ export function SingPanel({ app }: { app: App }) {
   const passes = r?.report.sing ? r.report.order.flatMap((p) => p.items).filter((x) => !x.section.startsWith("_")) : []; // `_` 开头的段没有音
   const only = new Set(passes.map((x) => x.section)).size === 1;
   return (
-    <Panel id="sing-panel" class="p-sing" title={t("sing.title")} onClose={() => app.task.setPanel("none")}>
+    <Panel id="sing-panel" class="p-sing" title={t("sing.title")} onHelp={() => app.task.openHelp("sing")} onClose={() => app.task.setPanel("none")}>
       <p class="k-hint">{t("sing.hint")}</p>
       <textarea class="k-input" rows={10} autofocus placeholder={t("sing.placeholder")} aria-label={t("sing.placeholder")} value={words.value}
         onInput={(e) => { words.value = e.currentTarget.value; }}

@@ -1,5 +1,5 @@
-// 「123 格式」帮助页的英文说明，与 help123.ts 一一对应（示例顺序相同；示例源码共用，只译说明）。
-// 改 help123.ts 的说明时同步改这里。
+// 「123 格式」帮助页的英文说明，与 fmt123.ts 一一对应（示例顺序相同；示例源码共用，只译说明）。
+// 改 fmt123.ts 的说明时同步改这里。
 
 export const INTRO_123_EN =
   "**123** is this project's **main jianpu format**: it keeps ABC notation's header fields (`X:` `T:` `K:` `M:` `w:` …) and structure, " +
@@ -92,7 +92,7 @@ export const EXAMPLES_123_TEXT_EN: { title: string; body: string[] }[] = [
     title: "Layouts %%layout",
     body: [
       "The same music has its own layout in each of the four views — Projection, Jianpu, Staff, Mixed: how lines break, where lines and pages are forced, how many lines a page holds. Write them after the music, one per line: `%%layout name key=value …`; several lines for one layout are merged.",
-      "`linebreak=` sets the line-break mode: `source` follows the `$` in the source (default for Jianpu, Staff and Mixed), `phrase` breaks by phrase, `bars:4` puts 4 measures per line, `fill` fills the page width, `auto` is the Projection default (`fill` with `%%sing`, otherwise source breaks plus the Projection view's own inference). The toolbar's Original / By phrase / N bars per line buttons write this key for the current view and leave the `$` alone; Bake lines writes the Jianpu view's lines into the source as `$`.",
+      "`linebreak=` sets the line-break mode: `source` follows the `$` in the source (default for Jianpu, Staff and Mixed), `phrase` breaks by phrase, `bars:4` puts 4 measures per line, `fill` fills the page width, `auto` is the Projection default (`fill` with `%%sing`, otherwise source breaks plus the Projection view's own inference). Lines in the Layout sidebar (As in the score, By phrase, Fixed bars per line) writes this key for the current layout and leaves the `$` alone; Write these line breaks into the score turns the Jianpu view's lines into `$`.",
       "`break=A,B` forces a line break after parts A and B, `newpage=B` a page break after B (parts are cut by `[P:x]`, and marks may sit mid-measure); write `A*2` for the second time A comes up in a pass. The Projection layout also takes `pass=N` (this pass only), `rows=N` (lines per page, default 4), `pair-pages=on|off` and `no-intro=on|off`.",
       "A layout with a name of your own (a large-print one, say) needs `base=` naming the view it follows, and may set `paper=`, `note-size=` and `style=`. Playback ignores `%%layout`. Only 123 and ABC can hold it; saving as another format warns you.",
       "You can also add breaks on the score: in the Projection view click a note and press `Enter` to break the line after it (`Shift+Enter` for a page), for the clicked pass only, or with `Alt` for every pass. A break inside a part splits it with an automatic `[P:A-2]` and updates `%%sing` to match. Select the first note of a line and press Backspace (or the last note and press `Delete`) to remove a written break; a part split this way is merged back when possible.",

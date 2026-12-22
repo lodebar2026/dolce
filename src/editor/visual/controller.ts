@@ -26,7 +26,7 @@ import {
 } from "./ops";
 import { halvingsOfKey, keyHit, type KeySet, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
 import { type Clip, clipFor } from "./clipboard";
-import { showConfirmDialog } from "../dialogs";
+import { askConfirm } from "../ask";
 import { moveAttachedText, moveSlurText, shiftLyricText } from "./moves";
 import { transposeText } from "./transpose";
 import { selectionInfo } from "./selinfo";
@@ -444,7 +444,7 @@ export class VisualEditController {
     if (!this.bridgeAsked) {
       const doc = this.host.bridgeModel?.();
       const same = doc ? this.host.bridgeWrite?.(doc) === this.host.view.state.doc.toString() : false;
-      if (!same && !(await showConfirmDialog(tr("ve.bridgeTitle"), tr("ve.bridgeBody")))) return;
+      if (!same && !(await askConfirm({ title: tr("ve.bridgeTitle"), message: tr("ve.bridgeBody"), ok: tr("ve.bridgeOk") }))) return;
       this.bridgeAsked = true;
     }
     runModelAction(this.bridgeCtx, a, key);

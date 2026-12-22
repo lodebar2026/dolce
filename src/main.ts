@@ -3,14 +3,14 @@ import "./styles.css";
 import "./ui/kit/kit.css";
 import "./ui/shell/shell.css";
 import "./ui/panels/panels.css";
+import "./ui/help/help.css";
 import { MetaData } from "./smufl/smufl";
 import { recordMeasure, setMeasureBackend } from "./common/measure";
 import { browserMeasure, ensureFontsReady } from "./common/measure.browser";
 import { asset } from "./common/asset";
 import { App } from "./editor/app";
-import { closeAllDialogs, notify } from "./editor/ask";
+import { closeStaleDialogs, notify } from "./editor/ask";
 import { isTauriRuntime } from "./editor/fileio";
-import { showHelpDialog } from "./editor/help";
 import { OpenFlow } from "./editor/openflow";
 import { attachPinchZoom } from "./editor/pinchzoom";
 import { SAMPLE } from "./editor/sample";
@@ -122,7 +122,7 @@ async function boot() {
   wireKeys(app);
   // 切换界面语言：已开的对话框关掉（下次打开按新语言建），代码写的控件文字重出
   onLangChange(() => {
-    closeAllDialogs();
+    closeStaleDialogs();
     app.relabel();
   });
   await flow.attachDrop(document.getElementById("body")!);
@@ -156,7 +156,7 @@ function wireKeys(app: App): void {
       e.preventDefault();
       fn();
     };
-    if (e.key === "F1") return act(() => showHelpDialog(app));
+    if (e.key === "F1") return act(() => app.task.openHelp());
     if (e.key === "Escape") return void (app.omr.run.busy && act(() => app.omr.run.cancel()));
     if (app.task.atStart.value) return;
     if (mod && (e.key === "=" || e.key === "+")) act(() => app.zoomBy(1.2));

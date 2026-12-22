@@ -39,6 +39,9 @@ export const ORIGINAL_PAPERS = ["A4", "A5", "B5", "Letter", "150×216mm", "155×
  *  从前取文本谱「原版」的 1000 宽、配 PPT 的 28pt，比 500 首宽出一倍多。 */
 export const LONG_IMAGE_WIDTH = STANDARD_PAPERS["150×216mm"]![0];
 
+/** 长图要分页时（导出 PDF）用的纸：与长图同宽，各行跟屏幕上一样 */
+export const LONG_IMAGE_PAGED = "150×216mm";
+
 /** 简谱档的出厂音符字号：照 500 首（实测 12.08pt），不借投影档投影片的 28。 */
 export const ORIGINAL_NOTE_SIZE = 12;
 

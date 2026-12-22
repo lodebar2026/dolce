@@ -1,6 +1,7 @@
 // App controller: CodeMirror editor <-> live relayout/render <-> paging <-> file I/O.
 // Mirrors EditorController in CodeEditor.kt (doBind/tryLoad/updateLayout/paint/load/doSave).
 
+import { dismiss } from "./ask";
 import type { BeatIssue } from "../model/beatcheck";
 import { batch, computed, signal } from "@preact/signals-core";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
@@ -11,7 +12,7 @@ import type { Diagnostic, ElementId, LayoutSpec, ScoreDoc } from "../model/doc";
 import { JpwFile, LayoutSection } from "../jpword/jpwfile";
 import { PaintResources, ScorePainter, type StaffPaintRequest, type SyncPaintRequest } from "../layout/painter";
 import { resolvePaper } from "../style/paper";
-import { STAFF_PAPER_DEFAULT } from "../style/themes";
+import { PAPER_SIZES, STAFF_PAPER_DEFAULT } from "../style/themes";
 import { colorToCss } from "../common/geom";
 import { MetaData } from "../smufl/smufl";
 import type { FitMeasure } from "../jianpu/phrase";
@@ -677,12 +678,12 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   }
 
   /** 简谱档的排版请求（导出 PNG/PDF 在别的档——识别模式、混排——另排一份用，`export.ts::originalPainter`）。没有文档时返回 null。 */
-  originalRequest(): SyncPaintRequest | null {
+  originalRequest(paged = false): SyncPaintRequest | null {
     const src = this._jianpuSource();
-    return src ? jianpuPaintRequest(src, "original", this.style.styleOf("original")) : null;
+    return src ? jianpuPaintRequest(src, "original", this.style.styleOf("original", paged)) : null;
   }
 
-  /** 简谱档的纸是不是长图（导出给 PNG 还是 PDF 按它分）。 */
+  /** 简谱档的纸是不是长图（导出多给一张 PNG，PDF 另分页）。 */
   get jpLongImage(): boolean {
     return resolvePaper(this.style.styleOf("original").page) === null;
   }
@@ -1031,6 +1032,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
 
   /** 换了一份文档（打开、导入、识别落地、转格式）：弱起重新认、简谱旋律回到第一声部、静音独奏作废。 */
   _documentLoaded(): void {
+    dismiss("doc"); // 说的是上一份文档的提示条
     this.conv.dropOverlays();
     this.visual.documentLoaded();
     this.parts.melodyPart = 0;
@@ -1179,12 +1181,14 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   }
 
   /** 五线谱/混排档的排版请求（屏幕铺页与识别模式下导出 PNG/PDF 共用）。不给 `doc` 就取混排底本、剔掉藏起来的声部；没有底本返回 null。 */
-  staffRequest(doc = this.mixedDoc && visibleStaffDoc(this.mixedDoc, this.parts.hiddenParts)): StaffPaintRequest | null {
+  /** 五线谱 / 混排的排版请求。`paged`：选的是长图也照出厂纸（同宽）分页（导出 PDF）。 */
+  staffRequest(paged = false): StaffPaintRequest | null {
+    const doc = this.mixedDoc && visibleStaffDoc(this.mixedDoc, this.parts.hiddenParts);
     if (!doc) return null;
     return staffPaintRequest(doc, {
       jianpuLayer: this.mixedShowJianpuLayer,
       style: this.style.staffStyle(),
-      page: this.staffPage,
+      page: paged && this.staffPage.heightPt === null ? { ...this.staffPage, heightPt: PAPER_SIZES[STAFF_PAPER_DEFAULT]![1] } : this.staffPage,
       hideBarNumber: this.mixedHideBarNumber,
       hiddenParts: this.parts.hiddenParts,
       melodyPart: this.parts.melodyPart,

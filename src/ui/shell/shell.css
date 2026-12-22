@@ -54,7 +54,7 @@
 
 #code-pane-shell { display: flex; flex-direction: column; flex: 0 0 var(--code-w, 36%); min-width: 0; min-height: 0; background: var(--surface); }
 #code-heading { display: flex; align-items: center; gap: var(--sp-2); flex: 0 0 var(--h-large); min-width: 0; padding: 0 var(--sp-1) 0 var(--sp-3); border-bottom: 1px solid var(--border); }
-.sh-code-close { margin-left: auto; }
+.sh-code-end { margin-left: auto; }
 #code-heading h2 { flex: 0 0 auto; margin: 0; font-size: var(--fs-body); font-weight: var(--fw-bold); }
 #code-pane-meta, #doc-format-note { color: var(--text-muted); font-size: var(--fs-small); }
 #doc-format-note { display: flex; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
@@ -169,32 +169,42 @@ button.sh-list-row:hover { background: var(--surface-hover); }
 
 :is(.sh-tool, .sh-rail-item, .sh-card, .sh-entry, .sh-list-row, .sh-export-item, .sh-issue, .sh-time, .sh-num, .sh-views button, .visual-palette button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+.sh-phone { display: none; }
 /* 窄窗口：先省说明文字，再让播放的展开部分缩短 */
 @media (max-width: 1100px) {
   #inspector { flex-basis: 248px; }
   #play-progress { width: 64px; }
   #sel-info { display: none; }
 }
-/* 手机：图标列放到底部，侧栏与源码盖在谱面上（docs/界面规范.md「版式」） */
+/* 手机：图标列放到底部，左右栏是它上面的抽屉，谱面缩到剩下的地方，不被盖住（docs/界面规范.md「版式」） */
 @media (max-width: 680px) {
+  /* 顶栏两行：标题、保存、⋯；板块、撤销重做、播放。播放展开后另占一行 */
   #app-header { flex-wrap: wrap; gap: 2px; padding: var(--sp-1) var(--sp-2); }
   .sh-brand span { display: none; }
-  .sh-title { flex: 1 1 40%; }
-  .sh-center { order: 3; flex: 1 0 100%; justify-content: space-between; padding-bottom: var(--sp-1); }
-  .sh-actions { flex: 0 1 auto; }
-  .sh-play { margin: 0; padding: 0; border: 0; }
-  .sh-play-more:has(#sel-speed), #play-progress { display: none; }
-  #btn-save { margin-left: 0; }
+  .sh-actions, .sh-play { display: contents; }
+  .sh-title { flex: 1 1 calc(100% - 200px); }
+  #btn-save { order: 1; margin-left: 0; }
+  #btn-more { order: 2; }
+  .sh-center { order: 3; flex: 1 1 auto; gap: var(--sp-2); }
+  #btn-undo, #btn-redo { order: 4; }
+  #btn-play { order: 5; }
+  .sh-time { order: 6; }
+  .sh-play-more { order: 7; }
+  .sh-play-more:has(#play-progress) { flex: 1 1 40%; }
+  #play-progress { flex: 1 1 0; min-width: 40px; }
+  .sh-center:has(#chk-compare) ~ .sh-actions .sh-time { display: none; }
   #toolbar { overflow-x: auto; scrollbar-width: none; }
   .sh-tools { flex: 0 0 auto; flex-wrap: nowrap; }
   .sh-tool { min-width: 36px; height: 36px; }
+  /* 倒排：图标列在最底下，抽屉在它上面 */
   #body { flex-direction: column-reverse; }
-  /* 倒排：图标列在最底下，右栏在它上面 */
   #rail { order: -2; flex: 0 0 auto; flex-direction: row; justify-content: space-around; border: 0; border-top: 1px solid var(--border); }
-  .sh-rail-item { flex: 1 1 0; }
-  #side-panel, #code-pane-shell { position: absolute; inset: 0 0 57px; z-index: 30; border: 0; }
-  #side-panel { top: 45%; border-top: 1px solid var(--border); box-shadow: var(--shadow-2); }
-  #inspector { order: -1; position: static; flex: 0 0 45%; border: 0; border-top: 1px solid var(--border); }
+  .sh-rail-item { display: flex; flex: 1 1 0; }
+  #btn-props { display: none; }
+  #side-panel, #side-panel[data-panel="sing"], #inspector { order: -1; flex: 0 0 45%; min-height: 0; border: 0; border-top: 1px solid var(--border); }
+  #side-panel[data-panel="sing"] { flex-basis: 60%; }
+  #side-panel:not([hidden]) ~ #inspector { display: none; } /* 一次一个抽屉 */
+  #code-pane-shell { position: absolute; inset: 0 0 57px; z-index: 30; border: 0; }
   .pane-splitter { display: none; }
   #visual-mode, #btn-zoom-out, #btn-zoom-in { display: none; }
   .sh-start { width: calc(100% - 32px); padding-top: var(--sp-6); }

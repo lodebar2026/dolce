@@ -1,0 +1,50 @@
+/* 帮助栏（HelpPanel）：贴右边占一栏；窄了盖住右栏，手机上整屏 */
+
+#help-panel { flex: 0 0 var(--help-w); min-width: 0; border-left: 1px solid var(--border); background: var(--surface); line-height: 1.6; }
+#body { --help-w: 360px; }
+#body.with-help :is(#start-screen, #export-page) { right: var(--help-w); }
+.hp-search { flex: 0 0 auto; padding: 0 var(--sp-3) var(--sp-2); }
+.hp-search .k-input { box-sizing: border-box; width: 100%; height: var(--h-control); }
+
+.hp-links { margin: 0 calc(-1 * var(--sp-2)); padding: 0; list-style: none; }
+.hp-links button { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%; min-height: var(--h-control); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius); background: none; color: var(--text); font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.hp-links button:hover { background: var(--surface-hover); }
+.hp-links button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hp-links small { flex: 0 0 auto; color: var(--text-muted); font-size: var(--fs-small); }
+
+.hp-topic h2 { margin: 0 0 var(--sp-1); font-size: var(--fs-title); font-weight: var(--fw-bold); }
+.hp-topic p { margin: 0 0 var(--sp-3); }
+.hp-topic > p:not(.k-hint) { color: var(--text-secondary); }
+.hp-topic :is(ol, ul:not(.hp-keys)) { margin: 0 0 var(--sp-3); padding-left: 20px; }
+.hp-topic :is(ol, ul:not(.hp-keys)) > li { margin-bottom: var(--sp-2); }
+.hp-topic .k-btn { margin-bottom: var(--sp-3); }
+.hp-topic code, .hp-gloss code { padding: 1px 4px; border-radius: 4px; background: var(--surface-sunken); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--fs-small); overflow-wrap: anywhere; }
+
+/* 一条快捷键：名字与键同一行，说明另起 */
+.hp-keys { margin: 0; padding: 0; list-style: none; }
+.hp-keys li { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--sp-3); padding: 6px 0; border-top: 1px solid var(--border); }
+.hp-keys li:first-child { border-top: 0; }
+.hp-keys kbd { color: var(--text-secondary); font-family: inherit; font-size: var(--fs-small); text-align: right; }
+.hp-keys small { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--fs-small); line-height: 1.5; }
+
+.hp-topic section > .sh-group { margin-top: var(--sp-4); }
+
+.hp-gloss { margin: 0; }
+.hp-gloss dt { margin-top: var(--sp-2); font-weight: var(--fw-bold); }
+.hp-gloss dd { margin: 0; color: var(--text-secondary); }
+.hp-example { padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
+.hp-example h3 { display: flex; justify-content: space-between; gap: var(--sp-2); margin: 0 0 var(--sp-1); font-size: var(--fs-body); font-weight: var(--fw-bold); }
+.hp-example h3 small { color: var(--text-muted); font-size: var(--fs-small); font-weight: var(--fw-normal); }
+.hp-example p { margin: 0 0 var(--sp-2); color: var(--text-secondary); }
+.hp-example pre { margin: 0; padding: var(--sp-2); overflow-x: auto; border-radius: var(--radius); background: var(--surface-sunken); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--fs-small); white-space: pre-wrap; }
+/* 示例照样是白纸黑谱，深色界面里也不变 */
+.hp-drawn { min-height: 40px; margin-top: var(--sp-2); padding: var(--sp-2); overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--paper-help); }
+.hp-drawn > svg { position: static; inset: auto; display: block; }
+
+@media (max-width: 1360px) {
+  #help-panel { position: absolute; inset: 0 0 0 auto; z-index: 50; width: var(--help-w); box-sizing: border-box; box-shadow: var(--shadow-2); }
+}
+@media (max-width: 680px) {
+  #help-panel { position: fixed; inset: 0; width: auto; border: 0; }
+  #body.with-help :is(#start-screen, #export-page) { right: 0; }
+}
