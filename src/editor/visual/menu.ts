@@ -3,7 +3,7 @@
 // 两者都从动作表（`keys.ts::VISUAL_ACTIONS`）生成——动作名、快捷键提示、在哪种模式下可用都取自那一份，
 // 点了调的是控制器同一个 `run`，不另写一套逻辑。
 
-import { groupLabel, keyTextOf, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
+import { groupLabel, DUR_KEYS, type KeySet, keyTextFor, keyTextOf, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
 import { t } from "../../i18n";
 import { popMenu, type PopItem } from "../popmenu";
 import { inMode, menuPlan, type MenuTarget } from "./menuplan";
@@ -12,13 +12,18 @@ import { inMode, menuPlan, type MenuTarget } from "./menuplan";
 const KEYBOARD_ONLY = new Set(["nav.prev", "nav.next", "nav.extendPrev", "nav.extendNext", "nav.home", "nav.end", "mark.next", "mark.prev",
   "nav.measPrev", "nav.measNext", "nav.extendMeasPrev", "nav.extendMeasNext",
   // 输品位要先进六线谱输入、按数字键（面板上点不出要输的那个数）
-  "tab.fret"]);
+  "tab.fret", "tab.noteUp", "tab.noteDown", "play.toggle"]);
 
+/** 时值按钮画的音符：64 分到全音符 */
+const DUR_FACE: Record<string, string> = {
+  "1": "\u{1D163}", "2": "\u{1D162}", "3": "\u{1D161}", "4": "\u{1D160}", "5": "\u{1D15F}", "6": "\u{1D15E}", "7": "\u{1D15D}",
+};
 /** 唱名那个动作展开成一排：1–7、0；音名 C–B；加和弦音 1–7；声部 1–4 */
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "0"];
 export const ROWS: Record<string, { keys: string[]; label: (d: string) => string; title: (d: string) => string }> = {
   "note.digit": { keys: DIGITS, label: (d) => d, title: (d) => (d === "0" ? t("vis.rest") : t("vis.degree", { d })) },
   "note.letter": { keys: ["c", "d", "e", "f", "g", "a", "b"], label: (d) => d.toUpperCase(), title: (d) => t("vis.letter", { d: d.toUpperCase() }) },
+  "dur.set": { keys: [...DUR_KEYS].reverse(), label: (d) => DUR_FACE[d]!, title: (d) => t(`vis.durName.${d as "1"}`) },
   "chord.add": { keys: DIGITS.slice(0, 7), label: (d) => `+${d}`, title: (d) => t("vis.chordAdd", { d }) },
   "voice.set": { keys: ["1", "2", "3", "4"], label: (d) => t("vis.voiceShort", { d }), title: (d) => t("vis.voiceTitle", { d }) },
 };
@@ -28,11 +33,15 @@ export interface MenuRunner {
   readonly surface?: "jianpu" | "staff" | "recognize";
   /** 当前格式能不能做这个动作（和弦音、声部只对 MusicXML；小节操作要格式有写法表）。缺省都能 */
   available?(a: VisualAction): boolean;
+  /** 现在按哪套键（提示里写的键跟着它） */
+  readonly keySet: KeySet;
   run(a: VisualAction, key?: string): boolean;
   /** 跑完把焦点还给谱面（键盘接着能用） */
   refocus(): void;
 }
 
+/** 提示：名称（键）：说明；没有键就不写括号 */
+const tip = (name: string, key: string, help: string): string => `${name}${key ? `（${key}）` : ""}：${help}`;
 const listed = (): VisualAction[] => VISUAL_ACTIONS.filter((a) => !KEYBOARD_ONLY.has(a.id));
 const usable = (a: VisualAction, mode: VisualMode): boolean => inMode(a.modes, mode);
 
@@ -98,7 +107,7 @@ export const SHORT: Record<string, string> = {
   "edit.redo": "\u21B7", // ↷
   "tab.focus": "TAB",
   "tab.stringUp": "\u2191\u2550", "tab.stringDown": "\u2193\u2550", // ↑═ ↓═ 换弦
-  "tech.hammer-on": "H", "tech.pull-off": "P", "tech.slide": "sl.", "tech.bend": "\u2934", // ⤴
+  "tech.legato": "H/P", "tech.hammer-on": "H", "tech.pull-off": "P", "tech.slide": "sl.", "tech.bend": "\u2934", // ⤴
   "tech.vibrato": "\u223F\u223F", "tech.palm-mute": "P.M.", "tech.let-ring": "l.r.", "tech.harmonic": "\u25C7", // ◇
   "tech.dead": "\u00D7", "tech.ghost": "( )", "tech.tap": "T",
 };
@@ -130,7 +139,7 @@ export function buildPalette(root: HTMLElement, r: MenuRunner): () => void {
     const row = ROWS[a.id];
     if (row) {
       for (const d of row.keys) {
-        const el = button(row.label(d), `${row.title(d)}（${keyTextOf(a)}）：${a.help}`, () => {
+        const el = button(row.label(d), tip(row.title(d), keyTextFor(a, r.keySet, d), a.help), () => {
           r.run(a, d);
           r.refocus();
         }, "visual-palette-digit");
@@ -139,7 +148,7 @@ export function buildPalette(root: HTMLElement, r: MenuRunner): () => void {
       }
       continue;
     }
-    const el = button(SHORT[a.id] ?? a.label, `${a.label}（${keyTextOf(a)}）：${a.help}`, () => {
+    const el = button(SHORT[a.id] ?? a.label, tip(a.label, keyTextOf(a, r.keySet), a.help), () => {
       r.run(a);
       r.refocus();
     });
@@ -168,7 +177,7 @@ export function showMenu(x: number, y: number, target: MenuTarget, r: MenuRunner
   const item = (id: string) => {
     const a = byId.get(id)!;
     return {
-      kind: "item" as const, label: a.label, key: keyTextOf(a), title: a.help,
+      kind: "item" as const, label: a.label, key: keyTextOf(a, r.keySet), title: a.help,
       run: () => { r.run(a); r.refocus(); },
     };
   };

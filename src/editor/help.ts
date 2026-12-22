@@ -13,7 +13,7 @@ import { THEMES, computeStyleForPaper, themeOfMode } from "../style/themes";
 import type { MetaData } from "../smufl/smufl";
 import { isTauriRuntime } from "./fileio";
 import { FEEDBACK_EMAIL, openFeedbackMail } from "./feedback";
-import { VISUAL_ACTIONS, groupLabel } from "./visual/keys";
+import { KEY_SETS, type KeySet, VISUAL_ACTIONS, groupLabel } from "./visual/keys";
 import { getLang, t } from "../i18n";
 import { openModal } from "./dialogs";
 import { openDialog } from "./ask";
@@ -536,7 +536,28 @@ const VISUAL_TOPICS_ZH: Topic[] = [
   },
 ];
 
+/** 打开帮助时谱面正用着的键组：快捷键表先列它 */
+let helpKeySet: KeySet = "jianpu";
+
+/** 快捷键表：三种谱的输入键不同，上面切换看哪一种 */
 function visualShortcutTable(): HTMLElement {
+  const box = el("div");
+  const bar = el("div", "k-seg small");
+  const show = (set: KeySet): void => {
+    for (const b of bar.children) b.className = (b as HTMLElement).dataset.set === set ? "active" : "";
+    box.replaceChildren(bar, actionTable(set));
+  };
+  for (const set of KEY_SETS) {
+    const b = el("button", undefined, t(`help.keySet.${set}`));
+    b.dataset.set = set;
+    b.addEventListener("click", () => show(set));
+    bar.append(b);
+  }
+  show(helpKeySet);
+  return box;
+}
+
+function actionTable(set: KeySet): HTMLElement {
   const table = el("table", "help-shortcuts");
   // 按分组归拢（动作表里同组的不一定挨着），组的先后按首次出现
   const groups = new Map<typeof VISUAL_ACTIONS[number]["group"], typeof VISUAL_ACTIONS[number][]>();
@@ -548,9 +569,12 @@ function visualShortcutTable(): HTMLElement {
     head.append(th);
     table.append(head);
     for (const a of actions) {
+      const own = set === "jianpu" ? undefined : a.sets?.[set];
+      // 别的谱才有的输入键（五线谱的「时值」在简谱里没有）不列
+      if (a.sets && !(own ?? a).keyText) continue;
       const tr = el("tr");
       const mode = a.modes ? t(a.modes[0] === "edit" ? "help.modeEdit" : "help.modeInsert") : "";
-      const keys = a.web ? t("help.webKeys", { keys: a.keyText, web: a.web.keyText }) : a.keyText;
+      const keys = own ? own.keyText : a.web ? t("help.webKeys", { keys: a.keyText, web: a.web.keyText }) : a.keyText;
       tr.append(el("td", undefined, a.label), el("td", undefined, keys), el("td", undefined, a.help + (mode && t("help.onlyMode", { mode }))));
       table.append(tr);
     }
@@ -901,6 +925,7 @@ export function showAboutDialog(): void {
 }
 
 export function showHelpDialog(app: App): void {
+  helpKeySet = app.visual.keySet();
   // 标签页：{ 标签, 内容, 首次显示时的补做 }
   const notationPane = buildNotationHelp(app);
   const pane123 = build123Help(app);

@@ -11,6 +11,7 @@ import { targetLabel } from "../i18n/labels";
 import type { SingFitNote } from "../layout/rustlayout";
 import type { SingPreview } from "./app";
 import { isTauriRuntime } from "./fileio";
+import type { DigitKeys } from "./visual/controller";
 import type { LlmSettings } from "./omrctl";
 import { openDialog } from "./ask";
 import { setTheme, themePref, type ThemePref } from "./theme";
@@ -667,6 +668,15 @@ export function showOptionsDialog(app: App): void {
   }
   pOther.append(labeled(t("theme.label"), themeSel));
   if (showNoteSound) pOther.append(labeled(t("settings.noteSound"), noteSound));
+  const digitSel = document.createElement("select");
+  for (const v of ["auto", "jianpu", "staff"] as const) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = t(v === "auto" ? "keyset.auto" : `keyset.always.${v}`);
+    o.selected = v === app.visual.digitKeys.peek();
+    digitSel.append(o);
+  }
+  pOther.append(labeled(t("keyset.label"), digitSel));
 
   // 诗集样式表：显示当前生效的那份与来源；选择 / 不用 / 恢复自动查找 /（123、ABC）写进文件
   const bs = app.style.bookSheet;
@@ -795,6 +805,7 @@ export function showOptionsDialog(app: App): void {
       app.saveSettings();
       app.omr.ai.sync();
     }
+    if (digitSel.value !== app.visual.digitKeys.peek()) app.visual.setDigitKeys(digitSel.value as DigitKeys);
     if (showNoteSound && noteSound.checked !== app.visual.noteSound) app.visual.setNoteSound(noteSound.checked);
     if (themeSel.value !== themePref.peek()) setTheme(themeSel.value as ThemePref);
     if (langSel.value !== getLangPref()) setLangPref(langSel.value as LangPref);

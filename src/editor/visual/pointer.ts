@@ -32,7 +32,6 @@ export class PointerInput {
       const onTab = ev.target instanceof Element && !!ev.target.closest(".tab-chord");
       if (onTab !== this.ctl.tab.tabFocus && (!onTab || this.ctl.tab.stringedId(entry.id))) {
         this.ctl.tab.tabFocus = onTab;
-        this.ctl.tab.lastFret = null;
         this.ctl.host.setStatus(tr(onTab ? "ve.tabFocusOn" : "ve.tabFocusOff"));
       }
     }
@@ -174,6 +173,14 @@ export class PointerInput {
       .sort((a, b) => b.y - a.y);
   }
 
+  /** 单独选中和弦 `id` 里从低到高第 `index` 个音 */
+  pickNote(id: ElementId, index: number): void {
+    const span = this.ctl.host.sync.spanOfNote(id);
+    if (!span) return;
+    this.pickedNote = { id, index, from: span.from, to: span.to };
+    this.ctl.select(span.from, span.to);
+  }
+
   private pickChordNote(entry: SyncEntry, cy: number): boolean {
     const heads = this.noteheadsOf(entry);
     if (heads.length < 2) return false;
@@ -183,9 +190,7 @@ export class PointerInput {
       const d = Math.abs(h.y - cy);
       if (d < best) (best = d), (k = i);
     });
-    const span = this.ctl.host.sync.spanOfNote(entry.id) ?? entry;
-    this.pickedNote = { id: entry.id, index: k, from: span.from, to: span.to };
-    this.ctl.select(span.from, span.to);
+    this.pickNote(entry.id, k);
     this.ctl.host.setStatus(tr("ve.chordNotePicked", { n: k + 1 }));
     return true;
   }

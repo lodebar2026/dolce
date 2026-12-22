@@ -280,10 +280,7 @@ export function insertLetter(ctx: EditCtx, pos: number, letter: string, dur: Not
   const nc = noteCtx(ctx, pos);
   const degree = degreeOfLetter(letter, nc.fifths);
   const ref = prevNotePos(ctx, pos);
-  let tok = ctx.dialect.newNote(degree, dur, nc);
-  const t = ref === null ? null : ctx.dialect.parseNote(tok, nc);
-  if (t && ref !== null) tok = ctx.dialect.printNote({ ...t, octave: nearestOct(degree, ref) }, nc);
-  const r = spacedInsert(ctx, pos, tok);
+  const r = spacedInsert(ctx, pos, newNote(ctx, degree, dur, nc, ref === null ? 0 : nearestOct(degree, ref)));
   return { changes: [r.change], anchor: r.end, head: r.end };
 }
 
@@ -319,6 +316,41 @@ export function setAccidental(ctx: EditCtx, from: number, to: number, acc: NoteT
     t.acc = t.acc === acc ? null : acc; // 再按一次取消
     return t;
   });
+}
+
+/** 直接设成某个时值（`halvings`：0 四分、−1 二分、−2 全音符，附点去掉）：比四分音符长的写成「四分音符 + 增时线」。 */
+export function setDuration(ctx: EditCtx, from: number, to: number, halvings: number): EditOutcome {
+  const want = extraBeats(halvings);
+  const more: EditResult["changes"] = [];
+  const out = rewriteNotes(ctx, from, to, (t, e) => {
+    t.halvings = Math.max(0, halvings);
+    t.dots = 0;
+    if (ctx.dialect.sustain === "inline") {
+      t.inlineSustains = want;
+      return t;
+    }
+    const su = sustainsOf(ctx, e);
+    for (const s of su.slice(want)) more.push(spaceAround(ctx, s.from, s.to));
+    if (su.length < want) {
+      const at = groupEnd(ctx, e);
+      more.push({ from: at, to: at, insert: (ctx.dialect.sep + "-").repeat(want - su.length) });
+    }
+    return t;
+  });
+  return withExtra(ctx, out, more);
+}
+
+/** 比四分音符长几拍：二分 1、全音符 3 */
+const extraBeats = (halvings: number): number => (halvings < 0 ? 2 ** -halvings - 1 : 0);
+
+/** 新写一个音：比四分音符长的，增时线跟着一起写 */
+function newNote(ctx: EditCtx, degree: number, dur: NoteDuration, nc: NoteCtx, octave = 0): string {
+  const extra = extraBeats(dur.halvings);
+  const inline = ctx.dialect.sustain === "inline" ? extra : 0;
+  let tok = ctx.dialect.newNote(degree, { ...dur, halvings: Math.max(0, dur.halvings) }, nc);
+  const t = octave || inline ? ctx.dialect.parseNote(tok, nc) : null;
+  if (t) tok = ctx.dialect.printNote({ ...t, octave, inlineSustains: inline }, nc);
+  return inline ? tok : tok + (ctx.dialect.sep + "-").repeat(extra);
 }
 
 /** 时值减半：有增时线先去掉一半拍数（`5 - - -` → `5 -`），否则加一条减时线。 */
@@ -391,7 +423,7 @@ export function spacedInsert(ctx: EditCtx, pos: number, tok: string): { change: 
 
 /** 插入一个音符（插入模式）。插完光标落在它后面，仍是插入模式。 */
 export function insertNote(ctx: EditCtx, pos: number, degree: number, dur: NoteDuration): EditOutcome {
-  const r = spacedInsert(ctx, pos, ctx.dialect.newNote(degree, dur, noteCtx(ctx, pos)));
+  const r = spacedInsert(ctx, pos, newNote(ctx, degree, dur, noteCtx(ctx, pos)));
   return { changes: [r.change], anchor: r.end, head: r.end };
 }
 

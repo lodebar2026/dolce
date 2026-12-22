@@ -303,6 +303,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
       showFormatMarks: this.visual.showFormatMarks,
       beatCheck: this.visual.beatCheck,
       noteSound: this.visual.noteSound,
+      digitKeys: this.visual.digitKeys.peek(),
       transcriptionPresets: this.visual.transcriptionPresets,
       transcriptionPreset: this.visual.transcriptionPreset,
     });
@@ -730,6 +731,14 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
 
   syncDoc(): ScoreDoc | null {
     return this.syncView.doc;
+  }
+
+  scoreKindNow(): ScoreKind {
+    return this.scoreKind.peek();
+  }
+
+  togglePlay(): void {
+    void this.playback.toggle();
   }
 
   playbackBusy(): boolean {

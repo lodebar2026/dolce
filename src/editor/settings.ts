@@ -40,6 +40,8 @@ export interface PersistedSettings {
   beatCheck?: unknown;
   /** 可视化编辑改音时发声（同上） */
   noteSound?: unknown;
+  /** 数字键固定成唱名 / 时值；`auto` 按谱种类（同上） */
+  digitKeys?: unknown;
   /** “转记…”的用户预设与上次使用项（由 VisualEditController 校验）。 */
   transcriptionPresets?: unknown;
   transcriptionPreset?: unknown;

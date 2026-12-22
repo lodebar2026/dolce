@@ -21,9 +21,9 @@ import type { EditDialect, NoteDuration } from "./dialect";
 import {
   addSustain, clearBeams, deleteEntries, double, dropInlineSustain, type EditCtx, type EditOutcome, groupEnd, halve,
   insertNote, insertToken, insertLetter, isError, noteCtx, shiftSemitones, toggleTupletText, noteSpans, notesIn,
-  setAccidental, setDegree, setLetter, shiftOctave, stepDegree, stepSemitone, toggleDeco, toggleDot, toggleSlur, toggleTie,
+  setAccidental, setDegree, setLetter, shiftOctave, stepDegree, stepSemitone, toggleDeco, toggleDot, toggleSlur, toggleTie, setDuration,
 } from "./ops";
-import { keyHit, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
+import { halvingsOfKey, keyHit, type KeySet, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
 import { type Clip, clipFor } from "./clipboard";
 import { showConfirmDialog } from "../dialogs";
 import { moveAttachedText, moveSlurText, shiftLyricText } from "./moves";
@@ -99,6 +99,10 @@ export interface VisualHost {
   reloadNow(): Promise<void>;
   /** 等在途的异步排版（五线谱 / 混排）落定、谱面元素绑好 */
   whenIdle(): Promise<void>;
+  /** 谱的种类：按哪套键组走（`scorekind.ts`） */
+  scoreKindNow(): "jianpu" | "staff" | "guitar";
+  /** 播放 / 暂停 */
+  togglePlay(): void;
   /** 正在试听：按键发声让路 */
   playbackBusy(): boolean;
   /** 索引是不是按代码区当前的原文建的（代码区刚改过、重排还在防抖里时为 false） */
@@ -127,6 +131,9 @@ const BRIDGED = new Set([...XML_ONLY, ...TAB_EDITS, "chord.add", "voice.set"].fi
  *  （文本那一路只改选区所在的那个 `V:`，`measureops.ts`） */
 const STAFF_BRIDGED = new Set(["meas.append", "meas.insert", "meas.delete", "meas.key", "meas.keyReread", "meas.time", "bar.insert"]);
 
+/** 数字键固定成哪一种；`auto` = 按谱种类 */
+export type DigitKeys = "auto" | "jianpu" | "staff";
+
 export class VisualEditController {
   /** 鼠标与触摸：点选、框选、拖动（pointer.ts） */
   readonly pointer = new PointerInput(this);
@@ -149,6 +156,8 @@ export class VisualEditController {
   private readonly _showFormatMarks = signal(true);
   /** 插入或改音后响一下（按键即发声）。持久化。 */
   noteSound = true;
+  /** 数字键当什么用：按谱种类，或固定成唱名 / 时值。持久化。 */
+  readonly digitKeys = signal<DigitKeys>("auto");
   /** 发声用的音源；回归脚本可换成假的，断言它收到的音高 */
   preview: { play(midi: number): unknown } = new NotePreview();
   /** 小节时值自检：拍数对不上的小节标红。持久化。 */
@@ -221,7 +230,8 @@ export class VisualEditController {
     this.pointer.attachMarquee(pane);
   }
 
-  loadSettings(s: { showFormatMarks?: unknown; beatCheck?: unknown; noteSound?: unknown }): void {
+  loadSettings(s: { showFormatMarks?: unknown; beatCheck?: unknown; noteSound?: unknown; digitKeys?: unknown }): void {
+    if (s.digitKeys === "jianpu" || s.digitKeys === "staff") this.digitKeys.value = s.digitKeys;
     if (typeof s.showFormatMarks === "boolean") this.showFormatMarks = s.showFormatMarks;
     if (typeof s.noteSound === "boolean") this.noteSound = s.noteSound;
     if (typeof s.beatCheck === "boolean") this.beatCheck = s.beatCheck;
@@ -236,6 +246,26 @@ export class VisualEditController {
   setNoteSound(on: boolean): void {
     this.noteSound = on;
     this.host.saveSettings();
+  }
+
+  setDigitKeys(v: DigitKeys): void {
+    this.digitKeys.value = v;
+    this.host.saveSettings();
+    this.refresh();
+  }
+
+  /** 吉他谱一打开就当焦点在六线谱上；用户固定了数字键的意思就不替他切 */
+  guitarByDefault(): boolean {
+    return this.digitKeys.peek() === "auto" && this.host.scoreKindNow() === "guitar";
+  }
+
+  /** 现在用哪套键：焦点在六线谱上、选中的音又在弦乐器声部里 → 六线谱；否则看用户固定的，再看谱种类。
+   *  **不看当前视图**：简谱文件切到五线谱视图数字仍是唱名，来回切不会按错。 */
+  keySet(): KeySet {
+    if (this.tab.tabFocus && this.tab.selectionStringed()) return "tab";
+    const fixed = this.digitKeys.peek();
+    if (fixed !== "auto") return fixed;
+    return this.host.scoreKindNow() === "jianpu" ? "jianpu" : "staff";
   }
 
   /** 响一下光标处的音：编辑模式是选中的第一个音，插入模式是光标前那个。 */
@@ -281,6 +311,7 @@ export class VisualEditController {
   documentLoaded(): void {
     this.nav.beat.reset();
     this.curVoice = null;
+    this.tab.documentLoaded();
     this.bridgeAsked = false;
   }
 
@@ -349,7 +380,7 @@ export class VisualEditController {
 
   private onKeyDown(ev: KeyboardEvent): void {
     if (!this.host.visualEnabled() || inlineEditing()) return;
-    const hit = keyHit(ev);
+    const hit = keyHit(ev, this.keySet());
     if (!hit) return;
     if (CLIPBOARD_ACTIONS.has(hit.action.id)) return; // 交给随后的 copy / cut / paste 事件
     if (this.runChecked(hit.action, hit.key)) {
@@ -413,6 +444,9 @@ export class VisualEditController {
       get pickedChordNote() {
         return ctl.pointer.pickedChordNote();
       },
+      get fretInput() {
+        return { string: ctl.tab.string, join: ctl.tab.joined };
+      },
       prompt: (hint, initial) => new Promise((resolve) => {
         const first = ctl.selectedEntries()[0] ?? [...ctl.nav.navigable()].reverse().find((e) => e.to <= ctl.host.view.state.selection.main.head);
         const anchor = (first && ctl.overlay.elOfEntry(first)) ?? ctl.host.scorePane;
@@ -443,6 +477,9 @@ export class VisualEditController {
       },
       get surface() {
         return ctl.host.surfaceKind();
+      },
+      get keySet() {
+        return ctl.keySet();
       },
       run: (a, key) => ctl.runChecked(a, key),
       available: (a) => ctl.available(a),
@@ -492,13 +529,16 @@ export class VisualEditController {
 
   /** 执行一个动作（键盘、菜单、面板共用）。做了返回 true。`key` 是按下的键（唱名动作要知道是几）。 */
   run(a: VisualAction, key = ""): boolean {
-    const remap = this.tab.tabRemap(a, key);
-    if (remap) ({ a, key } = remap);
-    if (a.id !== "tab.fret") this.tab.lastFret = null;
     if (a.id === "tab.focus") return this.tab.setTabFocus(!this.tab.tabFocus);
-    // 8、9 两个键只在六线谱输入里有用（1–7、0 平时是唱名）
-    if (a.id === "tab.fret" && !remap) {
-      this.host.setStatus(tr("ve.tabFocusHint"));
+    if (a.id === "tab.fret") {
+      // 8、9 两个键只在六线谱上有用（1–7、0 平时是唱名）
+      if (this.keySet() !== "tab") return this.status(tr("ve.tabFocusHint"));
+      key = String(this.tab.typeFret(Number(key)));
+    } else this.tab.lastFret = null;
+    if (a.id === "tab.noteUp") return this.tab.moveString(-1);
+    if (a.id === "tab.noteDown") return this.tab.moveString(1);
+    if (a.id === "play.toggle") {
+      this.host.togglePlay();
       return true;
     }
     if (TAB_EDITS.has(a.id) && !this.tab.selectionStringed()) {
@@ -526,6 +566,7 @@ export class VisualEditController {
       case "acc.flat": return this.editNotes((c, f, t) => setAccidental(c, f, t, "flat"), true);
       case "acc.natural": return this.editNotes((c, f, t) => setAccidental(c, f, t, "natural"), true);
       case "dur.dot": return this.editNotes(toggleDot);
+      case "dur.set": return this.durationTo(halvingsOfKey(key));
       case "dur.halve": return this.duration(-1);
       case "dur.double": return this.duration(1);
       case "sus.add": return this.sustain();
@@ -814,8 +855,10 @@ export class VisualEditController {
     const sel = this.host.view.state.selection.main;
     if (sel.empty) {
       const h = this.curDur.halvings - dir;
-      if (h < 0 || h > 4) {
-        this.host.setStatus(tr(h < 0 ? "vis.durMax" : "vis.durMin"));
+      // 唱名键组里比四分音符长的用增时线写；别的键组能直接选二分、全音符
+      const min = this.keySet() === "jianpu" ? 0 : -2;
+      if (h < min || h > 4) {
+        this.host.setStatus(tr(h < min ? "vis.durMax" : "vis.durMin"));
         return true;
       }
       this.curDur = { ...this.curDur, halvings: h };
@@ -823,6 +866,14 @@ export class VisualEditController {
       return true;
     }
     return this.editNotes(dir < 0 ? halve : double);
+  }
+
+  /** 直接设时值：编辑模式改选中的音，插入模式改「当前时值」。 */
+  private durationTo(halvings: number): boolean {
+    if (!this.host.view.state.selection.main.empty) return this.editNotes((c, f, t) => setDuration(c, f, t, halvings));
+    this.curDur = { halvings, dots: 0 };
+    this.refresh();
+    return true;
   }
 
   /** `-`：编辑模式给选中的（最后一个）音符加增时线；插入模式在光标处插一条。 */

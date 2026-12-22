@@ -13,12 +13,13 @@ import {
   removeChordNote, scaleDuration, setBarKind, setBreakBefore, setDegree, setKeyAt, setTempoAt, setTimeAt, shiftOctave, splitMeasure,
   pasteClip, type ClipItem, setDirectionText, toggleTuplet, setHarmony, setLyric, shiftSemitones, transposeScore, stepDegree, stepSemitone, setStep, degreeOfStep, anchorFifths, toggleAccidental, toggleDeco, toggleDot, toggleEnding, toggleJump, toggleSlur, toggleTie,
   type DecoKind, deleteDirection, setFret, shiftString, toggleTechnique, removeNotation, insertPitch, staffOfVoice, staffVoice, newDurationOf, dirPartner, moveDirection, moveHarmony, moveMarkEnd, type MovedMark, rereadKeyAt, setClefAt, shiftLyrics, toggleGrace, toggleOctaveShift, toggleWedge,
+  midiOfPitch, neighbourChord,
 } from "../../model/edit";
 import { parseClefInput, parseKeyInput, parseTempoInput, parseTimeInput } from "./measureinput";
 import { EDIT_HOOKS } from "../modelbridge";
 import type { SyncEntry, SyncIndex } from "../sync";
 import type { NoteDuration } from "./dialect";
-import type { VisualAction } from "./keys";
+import { halvingsOfKey, type VisualAction } from "./keys";
 import { t as tr } from "../../i18n";
 import { msg, msgText } from "../../model/msg";
 import { diffRegion } from "../../common/lines";
@@ -45,6 +46,8 @@ export interface ModelActionCtx {
   readonly curVoice: number | null;
   /** Alt+点击单独选中的和弦里某个音（从低到高第几个）；没有为 null */
   readonly pickedChordNote: { id: ElementId; index: number } | null;
+  /** 六线谱上插音用：插在哪根弦（null = 跟前一个音）、是不是接着上一位数字拼成两位品位 */
+  readonly fretInput: { string: number | null; join: boolean };
   /** 按键发声 */
   play(midi: number): void;
   /** 弹一个输入框问一句（调号、拍号、速度），放弃为 null */
@@ -196,29 +199,84 @@ function insertAnchor(ctx: ModelActionCtx, doc: ScoreDoc): InsertAnchor | null {
  * 光标在下谱表时新音一律要往 voice 1 的这一刻塞，上谱表这一刻有音就插不进（issue 23）。
  */
 function insertNote(ctx: ModelActionCtx, degreeAt: (doc: ScoreDoc, at: InsertAnchor) => number): boolean {
-  return commit(ctx, (doc) => {
-    const at = insertAnchor(ctx, doc);
-    if (!at) return { error: msg("ve.cantInsert") };
-    const d = degreeAt(doc, at);
-    const k = ctx.curVoice;
-    if (k === null) return insertChord(doc, at, d, ctx.curDur, EDIT_HOOKS);
-    if ("after" in at) {
-      const ref = locate(doc, at.after);
-      const voice = ref ? staffVoice(ref.part, ref.chord.staff, k) : null;
-      if (ref && voice !== null && ref.chord.voice !== voice) {
-        const onset = (chordOnset(doc, ref.chord.id) ?? 0) + ref.chord.duration.divisions;
-        return insertInVoice(doc, { si: ref.si, pi: ref.pi, mi: ref.mi, onset, staff: ref.chord.staff }, voice, d, ctx.curDur, EDIT_HOOKS, k);
-      }
-      return insertChord(doc, at, d, ctx.curDur, EDIT_HOOKS);
+  return commit(ctx, (doc) => insertInto(ctx, doc, degreeAt), true);
+}
+
+/** 在读出的模型上插一个音（落地由调用处的 `commit` 做） */
+function insertInto(ctx: ModelActionCtx, doc: ScoreDoc, degreeAt: (doc: ScoreDoc, at: InsertAnchor) => number): ModelEdit {
+  const at = insertAnchor(ctx, doc);
+  if (!at) return { error: msg("ve.cantInsert") };
+  const d = degreeAt(doc, at);
+  const k = ctx.curVoice;
+  if (k === null) return insertChord(doc, at, d, ctx.curDur, EDIT_HOOKS);
+  if ("after" in at) {
+    const ref = locate(doc, at.after);
+    const voice = ref ? staffVoice(ref.part, ref.chord.staff, k) : null;
+    if (ref && voice !== null && ref.chord.voice !== voice) {
+      const onset = (chordOnset(doc, ref.chord.id) ?? 0) + ref.chord.duration.divisions;
+      return insertInVoice(doc, { si: ref.si, pi: ref.pi, mi: ref.mi, onset, staff: ref.chord.staff }, voice, d, ctx.curDur, EDIT_HOOKS, k);
     }
-    const m = at.measureStart;
-    const part = doc.songs[m.si]?.parts[m.pi];
-    if (!part) return { error: msg("ve.cantInsert") };
-    const staff = staffOfVoice(part, m.voice);
-    const voice = staffVoice(part, staff, k);
-    if (voice !== m.voice) return insertInVoice(doc, { si: m.si, pi: m.pi, mi: m.mi, onset: 0, staff }, voice, d, ctx.curDur, EDIT_HOOKS, k);
     return insertChord(doc, at, d, ctx.curDur, EDIT_HOOKS);
+  }
+  const m = at.measureStart;
+  const part = doc.songs[m.si]?.parts[m.pi];
+  if (!part) return { error: msg("ve.cantInsert") };
+  const staff = staffOfVoice(part, m.voice);
+  const voice = staffVoice(part, staff, k);
+  if (voice !== m.voice) return insertInVoice(doc, { si: m.si, pi: m.pi, mi: m.mi, onset: 0, staff }, voice, d, ctx.curDur, EDIT_HOOKS, k);
+  return insertChord(doc, at, d, ctx.curDur, EDIT_HOOKS);
+}
+
+/** 六线谱上插一个音：按当前时值，弦跟前一个音（或 ↑↓ 选定的那根），音高由品位定。`join` 时改的是刚插的那个音。 */
+function insertFret(ctx: ModelActionCtx, fret: number): boolean {
+  return commit(ctx, (doc) => {
+    const prev = entryBeforeCaret(ctx);
+    const before = prev?.kind === "note" ? locate(doc, prev.id)?.chord : undefined;
+    const done = (r: ModelEdit): ModelEdit => ("select" in r && r.select[0] ? { caretAfter: r.select[0] } : r);
+    if (ctx.fretInput.join && before) return done(setFret(doc, [before.id], fret, null, EDIT_HOOKS));
+    // 先随便插一个音占住位置，再写上弦与品位，音高由 `setFret` 照品位改
+    const r = insertInto(ctx, doc, () => 1);
+    if (!("caretAfter" in r)) return r;
+    const note = r.caretAfter.notes[0];
+    if (!note) return { error: msg("ve.cantInsert") };
+    note.tab = { string: ctx.fretInput.string ?? before?.notes[0]?.tab?.string ?? 1, fret: 0, explicit: true };
+    return done(setFret(doc, [r.caretAfter.id], fret, null, EDIT_HOOKS));
   }, true);
+}
+
+/** 直接设时值（`halvings` 同 `NewDuration`，附点去掉）：一次改完，撤销一步。 */
+function setDurationModel(doc: ScoreDoc, ids: readonly ElementId[], halvings: number): ModelEdit {
+  let last: ModelEdit = { select: [] };
+  for (const id of ids) {
+    // 每一步只有「减半 / 加倍 / 去附点」三种动作，写不出的时值（带连音比例等）由 Rust 报原因；附点最多两个、时值最多差六档
+    for (let i = 0; i < 9; i++) {
+      const ch = locate(doc, id)?.chord;
+      if (!ch || ch.grace) break;
+      const now = newDurationOf(ch);
+      if (now.dots) last = toggleDot(doc, [id], EDIT_HOOKS);
+      else if (now.halvings !== halvings) last = scaleDuration(doc, [id], now.halvings < halvings ? 0.5 : 2, EDIT_HOOKS);
+      else break;
+      if (isEditError(last)) return last;
+    }
+  }
+  return { select: ids.map((id) => locate(doc, id)?.chord).filter((c): c is Chord => !!c) };
+}
+
+/** H：连到下一个音。下一个音更高是击弦、更低是勾弦；已经有其中一种就去掉。选了几个音时最后一个不往外连。 */
+function toggleLegato(doc: ScoreDoc, ids: readonly ElementId[], index: number | null): ModelEdit {
+  const from = ids.length > 1 ? ids.slice(0, -1) : ids;
+  for (const id of from) {
+    const ch = locate(doc, id)?.chord;
+    const note = ch?.notes[index ?? 0];
+    if (!note?.pitch) return { error: msg("ve.selectNote") };
+    const had = (["hammer-on", "pull-off"] as const).find((k) => note.tab?.techniques?.some((x) => x.kind === k && x.span === "start"));
+    const next = neighbourChord(doc, id, 1)?.notes[0]?.pitch;
+    if (!had && !next) return { error: msg("ve.legatoNoNext") };
+    const kind = had ?? (midiOfPitch(next!) < midiOfPitch(note.pitch) ? "pull-off" : "hammer-on");
+    const r = toggleTechnique(doc, [id], kind, index);
+    if (isEditError(r)) return r;
+  }
+  return { select: ids.map((id) => locate(doc, id)?.chord).filter((c): c is Chord => !!c) };
 }
 
 /**
@@ -436,9 +494,10 @@ export function runModelAction(ctx: ModelActionCtx, a: VisualAction, key: string
     const p = ctx.pickedChordNote;
     return p && list.length === 1 && list[0] === p.id ? p.index : null;
   };
+  if (a.id === "tech.legato") return need((doc, l) => toggleLegato(doc, l, picked(l)));
   if (a.id.startsWith("tech.")) return need((doc, l) => toggleTechnique(doc, l, a.id.slice(5), picked(l)));
   switch (a.id) {
-    case "tab.fret": return need((doc, l) => setFret(doc, l, Number(key), picked(l), EDIT_HOOKS), true);
+    case "tab.fret": return !edit ? insertFret(ctx, Number(key)) : need((doc, l) => setFret(doc, l, Number(key), picked(l), EDIT_HOOKS), true);
     case "tab.stringUp": return need((doc, l) => shiftString(doc, l, -1, picked(l)));
     case "tab.stringDown": return need((doc, l) => shiftString(doc, l, 1, picked(l)));
     case "note.digit": {
@@ -534,6 +593,7 @@ export function runModelAction(ctx: ModelActionCtx, a: VisualAction, key: string
     case "acc.flat": return need((doc, l) => toggleAccidental(doc, l, "flat", EDIT_HOOKS), true);
     case "acc.natural": return need((doc, l) => toggleAccidental(doc, l, "natural", EDIT_HOOKS), true);
     case "dur.dot": return need((doc, l) => toggleDot(doc, l, EDIT_HOOKS));
+    case "dur.set": return edit ? need((doc, l) => setDurationModel(doc, l, halvingsOfKey(key))) : null;
     case "dur.halve": return edit ? need((doc, l) => scaleDuration(doc, l, 0.5, EDIT_HOOKS)) : null;
     case "dur.double": return edit ? need((doc, l) => scaleDuration(doc, l, 2, EDIT_HOOKS)) : null;
     case "sus.add": {

@@ -30,7 +30,7 @@ const MEASURE: PlanRow = { kind: "sub", title: "va.group.meas", ids: ["meas.inse
 const BARS: PlanRow = { kind: "sub", title: "menu.bars", ids: ["bar.single", "bar.double", "bar.final", "bar.repeatStart", "bar.repeatEnd",
   "volta.1", "volta.2", "jump.segno", "jump.coda", "jump.dc", "jump.ds", "jump.fine"] };
 const BREAKS: PlanRow = { kind: "sub", title: "menu.breaks", ids: ["brk.line", "brk.page", "brk.lineAll", "brk.pageAll"] };
-const TAB: PlanRow = { kind: "sub", title: "va.group.tab", ids: ["tab.focus", "tab.stringUp", "tab.stringDown", "tech.hammer-on", "tech.pull-off",
+const TAB: PlanRow = { kind: "sub", title: "va.group.tab", ids: ["tab.focus", "tab.stringUp", "tab.stringDown", "tech.legato",
   "tech.slide", "tech.bend", "tech.vibrato", "tech.palm-mute", "tech.let-ring", "tech.harmonic", "tech.dead", "tech.ghost", "tech.tap"] };
 const SEP: PlanRow = { kind: "sep" };
 const more = (...ids: string[]): PlanRow => ({ kind: "sub", title: "menu.more", ids });

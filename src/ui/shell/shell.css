@@ -36,6 +36,7 @@
 .sh-tool-group + .sh-tool-group { margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--border); }
 .sh-tool { min-width: var(--h-small); height: var(--h-small); padding: 0 6px; overflow: hidden; border: 0; border-radius: var(--radius); background: none; color: var(--text); font-size: var(--fs-title); line-height: 1; white-space: nowrap; cursor: pointer; }
 .sh-tool:hover:not(:disabled) { background: var(--surface-hover); }
+.sh-tool[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .sh-tool:disabled { color: var(--text-disabled); cursor: default; }
 .sh-compare { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; }
 

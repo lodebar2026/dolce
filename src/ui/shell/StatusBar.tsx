@@ -2,8 +2,25 @@
 import { useComputed } from "@preact/signals";
 import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-preact";
 import type { App } from "../../editor/app";
+import { popMenu } from "../../editor/popmenu";
 import { t } from "../lang";
 import { Button } from "../kit/Button";
+
+/** 数字键当什么用：按谱种类，或固定成一种 */
+function digitMenu(app: App, at: HTMLElement): void {
+  const { visual } = app;
+  const r = at.getBoundingClientRect();
+  popMenu(r.left, r.top, [
+    ...(["auto", "jianpu", "staff"] as const).map((v) => ({
+      kind: "item" as const, label: t(v === "auto" ? "keyset.auto" : `keyset.always.${v}`), checked: visual.digitKeys.peek() === v,
+      run: () => { visual.setDigitKeys(v); visual.runner.refocus(); },
+    })),
+    ...(visual.tab.selectionStringed() ? [{ kind: "sep" as const }, {
+      kind: "item" as const, label: t("va.tab.focus.label"), checked: visual.keySet() === "tab", key: "Shift+T",
+      run: () => { visual.tab.setTabFocus(!visual.tab.tabFocus); visual.runner.refocus(); },
+    }] : []),
+  ]);
+}
 
 export function StatusBar({ app }: { app: App }) {
   const { visual, omr, pages } = app;
@@ -15,6 +32,9 @@ export function StatusBar({ app }: { app: App }) {
   const mode = visual.modeInfo.value?.mode;
   const doubts = omr.doubts.count.value;
   const llm = omr.ai.state.value;
+  void visual.tick.value;
+  void visual.digitKeys.value;
+  void app.scoreKind.value;
   const total = pages.pageEls.length;
   const at = pages.pageIndex + 1;
   return (
@@ -30,6 +50,7 @@ export function StatusBar({ app }: { app: App }) {
         </button>
       )}
       <span id="visual-mode" data-mode={mode} title={t("pane.visualMode.title")} hidden={!mode}>{modeText}</span>
+      {mode && <button id="btn-digit-keys" type="button" class="sh-num" title={t("keyset.title")} onClick={(e) => digitMenu(app, e.currentTarget)}>{t("keyset.now", { what: t(`keyset.${visual.runner.keySet}`) })}</button>}
       {total > 1 && (
         <div class="sh-status-group">
           <Button id="btn-prev" kind="quiet" size="small" icon={ChevronLeft} title={t("toolbar.prev")} disabled={at <= 1} onClick={() => pages.prevPage()} />

@@ -17,6 +17,7 @@ export interface KindConfig {
 }
 
 const words = (s: string): readonly string[] => s.trim().split(/\s+/);
+const DURATIONS = "dur.set:7 dur.set:6 dur.set:5 dur.set:4 dur.set:3 dur.dot sus.add";
 const LINES = "| slur.toggle tie.toggle tuplet.toggle";
 const TEXT = "| lyric.entry chord.entry";
 
@@ -25,17 +26,18 @@ export const KIND_CONFIG: Readonly<Record<ScoreKind, KindConfig>> = {
     tools: words(`note.digit:1 note.digit:2 note.digit:3 note.digit:4 note.digit:5 note.digit:6 note.digit:7 note.digit:0
       | oct.up oct.down | dur.halve dur.double dur.dot sus.add | acc.sharp acc.flat acc.natural ${LINES} ${TEXT}`) },
   staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"],
-    tools: words(`dur.halve dur.double dur.dot | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
+    tools: words(`${DURATIONS} | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
       | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 ${TEXT}`) },
   guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"],
-    tools: words(`tab.focus tab.stringUp tab.stringDown | dur.halve dur.double dur.dot ${LINES}
-      | tech.hammer-on tech.pull-off tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },
+    tools: words(`tab.focus tab.stringUp tab.stringDown | ${DURATIONS} ${LINES}
+      | tech.legato tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },
 };
 
-/** 工具行用哪一套：跟着眼前的谱面走——简谱文件切到五线谱视图就换成五线谱的工具 */
-export function toolsFor(kind: ScoreKind, surface: "jianpu" | "staff" | "recognize"): readonly string[] {
-  if (surface === "recognize") return KIND_CONFIG[kind].tools;
-  return KIND_CONFIG[surface === "jianpu" ? "jianpu" : kind === "guitar" ? "guitar" : "staff"].tools;
+/** 工具行用哪一套：选中的音在弦乐器声部里就给吉他谱的，点到人声就换回去；其余跟着眼前的谱面走——
+ *  简谱文件切到五线谱视图就换成五线谱的工具 */
+export function toolsFor(kind: ScoreKind, surface: "jianpu" | "staff" | "recognize", stringed: boolean): readonly string[] {
+  if (stringed) return KIND_CONFIG.guitar.tools;
+  return KIND_CONFIG[surface === "recognize" ? (kind === "jianpu" ? "jianpu" : "staff") : surface].tools;
 }
 
 /** 有带调弦的声部（六线谱） */

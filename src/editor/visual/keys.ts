@@ -24,6 +24,16 @@ export interface KeyBinding {
   alt?: boolean;
 }
 
+/** 键组：同一个动作在三种谱上各按各的键。通用键（移动、复制、小节……）三套相同，只有输入键分开：
+ *  - `jianpu`：数字是唱名，字母是音名；
+ *  - `staff`：数字是时值（1 = 64 分 … 5 = 四分、6 = 二分、7 = 全音符，同 MuseScore），0 休止，音高按字母；
+ *  - `tab`：数字是品位，↑↓ 在弦之间走，字母是技巧（H 击弦 / 勾弦、S 滑音、B 推弦、P 手掌闷音，同 Guitar Pro）。
+ *  用哪一套由 `VisualEditController.keySet()` 定。 */
+export type KeySet = "jianpu" | "staff" | "tab";
+export const KEY_SETS: readonly KeySet[] = ["jianpu", "staff", "tab"];
+
+interface Keys { keys: KeyBinding[]; keyText: string }
+
 export type ActionGroup = "mode" | "nav" | "note" | "dur" | "mark" | "brk" | "edit" | "meas" | "voice" | "tab";
 
 /** 分组显示名（界面语言）。 */
@@ -41,20 +51,34 @@ export interface VisualAction {
   /** 一句话说明（帮助页用） */
   help: string;
   /** 网页版另用的键（浏览器自己占着桌面版那组：Ctrl+G 查找下一个、Ctrl+L 地址栏、Ctrl/⌘+1–8 切标签……）；缺省两边一样 */
-  web?: { keys: KeyBinding[]; keyText: string };
+  web?: Keys;
+  /** 五线谱、六线谱键组另用的键；没写的三套相同（简谱键组就是 `keys`） */
+  sets?: { staff?: Keys; tab?: Keys };
 }
 
 /** 网页版（不在 Tauri 外壳里）：取 `web` 那组键 */
 const isWeb = (): boolean => !isTauriRuntime();
 
-/** 这个动作在当前运行环境下的键 */
-export function keysOf(a: VisualAction): KeyBinding[] {
-  return isWeb() && a.web ? a.web.keys : a.keys;
+function pick(a: VisualAction, set: KeySet): Keys {
+  const own = set === "jianpu" ? undefined : a.sets?.[set];
+  return own ?? (isWeb() && a.web ? a.web : a);
 }
 
-/** 这个动作在当前运行环境下怎么写（菜单、面板提示用；帮助表两组都列） */
-export function keyTextOf(a: VisualAction): string {
-  return isWeb() && a.web ? a.web.keyText : a.keyText;
+/** 这个动作在这套键组、当前运行环境下的键 */
+export function keysOf(a: VisualAction, set: KeySet): KeyBinding[] {
+  return pick(a, set).keys;
+}
+
+/** 这个动作的键怎么写（菜单、面板提示用；帮助表网页版与桌面版两组都列） */
+export function keyTextOf(a: VisualAction, set: KeySet): string {
+  return pick(a, set).keyText;
+}
+
+/** 成排按钮（唱名 5、音名 C、八分音符）里**这一个**的键；这套键组里没有它的键为空串 */
+export function keyTextFor(a: VisualAction, set: KeySet, key: string): string {
+  const k = pick(a, set).keys.find((x) => x.key === key);
+  if (!k) return "";
+  return `${k.mod ? "Ctrl/⌘+" : ""}${k.alt ? "Alt+" : ""}${k.shift ? "Shift+" : ""}${k.key.toUpperCase()}`;
 }
 
 /** 名字与说明按界面语言取（键 `va.<id>.label` / `va.<id>.help`，见 i18n/zh.ts）。 */
@@ -68,6 +92,16 @@ function act(a: Omit<VisualAction, "label" | "help">): VisualAction {
 
 /** 右键菜单「六线谱」里开关的技巧（同 Rust `tabedit::MENU_TECHNIQUES`；动作 id 是 `tech.<名字>`） */
 export const TAB_TECHNIQUES = ["hammer-on", "pull-off", "slide", "bend", "vibrato", "palm-mute", "let-ring", "harmonic", "dead", "ghost", "tap"] as const;
+
+/** 六线谱键组里技巧的键（击弦、勾弦合在 `tech.legato` 的 H 上） */
+const TECH_KEYS: Partial<Record<(typeof TAB_TECHNIQUES)[number], string>> = { slide: "s", bend: "b", vibrato: "v", "palm-mute": "p", dead: "x" };
+
+const NONE: Keys = { keys: [], keyText: "" };
+const chars = (...ks: string[]): KeyBinding[] => ks.map((key) => ({ key }));
+/** 「直接设时值」的七个值：64 分到全音符。值就是五线谱键组里的数字键 */
+export const DUR_KEYS = ["1", "2", "3", "4", "5", "6", "7"] as const;
+/** `DUR_KEYS` 的值 → 相对四分音符的减半次数（7 = 全音符 = −2） */
+export const halvingsOfKey = (key: string): number => 5 - Number(key);
 
 const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "mode.insert", group: "mode", keys: [{ key: "Insert" }, { key: "i" }], keyText: "Insert / i",
@@ -88,21 +122,28 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "nav.home", group: "nav", keys: [{ key: "Home" }], keyText: "Home" },
   { id: "nav.end", group: "nav", keys: [{ key: "End" }], keyText: "End" },
   { id: "note.digit", group: "note",
-    keys: ["0", "1", "2", "3", "4", "5", "6", "7"].map((key) => ({ key })), keyText: "1–7 · 0" },
+    keys: chars("0", "1", "2", "3", "4", "5", "6", "7"), keyText: "1–7 · 0",
+    sets: { staff: { keys: chars("0"), keyText: "0" }, tab: NONE } },
   { id: "note.letter", group: "note",
-    keys: ["a", "b", "c", "d", "e", "f", "g"].map((key) => ({ key })), keyText: "A–G" },
-  { id: "step.up", group: "note", keys: [{ key: "ArrowUp", alt: false }], keyText: "↑" },
-  { id: "step.down", group: "note", keys: [{ key: "ArrowDown", alt: false }], keyText: "↓" },
-  { id: "semi.up", group: "note", keys: [{ key: "ArrowUp", alt: true }], keyText: "Alt+↑" },
-  { id: "semi.down", group: "note", keys: [{ key: "ArrowDown", alt: true }], keyText: "Alt+↓" },
+    keys: chars("a", "b", "c", "d", "e", "f", "g"), keyText: "A–G", sets: { tab: NONE } },
+  { id: "step.up", group: "note", keys: [{ key: "ArrowUp", alt: false }], keyText: "↑", sets: { tab: NONE } },
+  { id: "step.down", group: "note", keys: [{ key: "ArrowDown", alt: false }], keyText: "↓", sets: { tab: NONE } },
+  { id: "semi.up", group: "note", keys: [{ key: "ArrowUp", alt: true }], keyText: "Alt+↑", sets: { tab: NONE } },
+  { id: "semi.down", group: "note", keys: [{ key: "ArrowDown", alt: true }], keyText: "Alt+↓", sets: { tab: NONE } },
   { id: "oct.up", group: "note", keys: [{ key: "'" }, { key: "ArrowUp", mod: true }], keyText: "' / Ctrl/⌘+↑" },
   { id: "oct.down", group: "note", keys: [{ key: "," }, { key: "ArrowDown", mod: true }], keyText: ", / Ctrl/⌘+↓" },
   { id: "acc.sharp", group: "note", keys: [{ key: "#" }], keyText: "#",
-    modes: ["edit"] },
+    sets: { tab: NONE }, modes: ["edit"] }, // 六线谱上 Shift+3 是时值
   { id: "acc.flat", group: "note", keys: [{ key: "b", shift: true }], keyText: "Shift+B",
     modes: ["edit"] },
   { id: "acc.natural", group: "note", keys: [{ key: "n" }], keyText: "n",
     modes: ["edit"] },
+  // 六线谱上数字是品位，时值改按 Shift+数字（同 MuseScore 的六线谱输入）；按物理键认，Shift+3 不会变成 `#`
+  { id: "dur.set", group: "dur", keys: [], keyText: "",
+    sets: {
+      staff: { keys: chars(...DUR_KEYS), keyText: "1–7" },
+      tab: { keys: DUR_KEYS.map((d) => ({ key: d, code: `Digit${d}`, shift: true })), keyText: "Shift+1–7" },
+    } },
   { id: "dur.halve", group: "dur", keys: [{ key: "_" }], keyText: "_" },
   { id: "dur.double", group: "dur", keys: [{ key: "=" }], keyText: "=" },
   { id: "dur.dot", group: "dur", keys: [{ key: "." }], keyText: ".",
@@ -116,6 +157,7 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "del.forward", group: "edit", keys: [{ key: "Delete" }], keyText: "Delete" },
   { id: "del.back", group: "edit", keys: [{ key: "Backspace" }], keyText: "Backspace" },
   { id: "slur.toggle", group: "mark", keys: [{ key: "s" }, { key: "(" }], keyText: "s / (",
+    sets: { tab: { keys: [{ key: "(" }], keyText: "(" } },
     modes: ["edit"] },
   { id: "tie.toggle", group: "mark", keys: [{ key: "t" }], keyText: "t",
     modes: ["edit"] },
@@ -181,12 +223,20 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "jump.dc", group: "meas", keys: [], keyText: "" },
   { id: "jump.ds", group: "meas", keys: [], keyText: "" },
   { id: "jump.fine", group: "meas", keys: [], keyText: "" },
-  // 六线谱（弦乐器声部）：Shift+T 或点六线谱上的品位进「六线谱输入」，这时数字键输品位、Alt+↑/↓ 换弦（`controller.ts::tabRemap`）
+  // 六线谱（弦乐器声部）：Shift+T 或点六线谱上的品位进「六线谱输入」，之后用六线谱键组
   { id: "tab.focus", group: "tab", keys: [{ key: "t", shift: true }], keyText: "Shift+T" },
-  { id: "tab.fret", group: "tab", keys: ["8", "9"].map((key) => ({ key })), keyText: "0–9", modes: ["edit"] },
-  { id: "tab.stringUp", group: "tab", keys: [], keyText: "Alt+↑", modes: ["edit"] },
-  { id: "tab.stringDown", group: "tab", keys: [], keyText: "Alt+↓", modes: ["edit"] },
-  ...TAB_TECHNIQUES.map((k) => ({ id: `tech.${k}`, group: "tab" as const, keys: [], keyText: "", modes: ["edit" as const] })),
+  { id: "tab.fret", group: "tab", keys: chars("8", "9"), keyText: "0–9",
+    sets: { staff: NONE, tab: { keys: chars("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), keyText: "0–9" } } },
+  { id: "tab.noteUp", group: "tab", keys: [], keyText: "", sets: { tab: { keys: [{ key: "ArrowUp", alt: false }], keyText: "↑" } } },
+  { id: "tab.noteDown", group: "tab", keys: [], keyText: "", sets: { tab: { keys: [{ key: "ArrowDown", alt: false }], keyText: "↓" } } },
+  { id: "tab.stringUp", group: "tab", keys: [], keyText: "", sets: { tab: { keys: [{ key: "ArrowUp", alt: true }], keyText: "Alt+↑" } }, modes: ["edit"] },
+  { id: "tab.stringDown", group: "tab", keys: [], keyText: "", sets: { tab: { keys: [{ key: "ArrowDown", alt: true }], keyText: "Alt+↓" } }, modes: ["edit"] },
+  { id: "tech.legato", group: "tab", keys: [], keyText: "", sets: { tab: { keys: chars("h"), keyText: "H" } }, modes: ["edit"] },
+  ...TAB_TECHNIQUES.map((k) => ({
+    id: `tech.${k}`, group: "tab" as const, keys: [], keyText: "", modes: ["edit" as const],
+    ...(TECH_KEYS[k] ? { sets: { tab: { keys: chars(TECH_KEYS[k]), keyText: TECH_KEYS[k].toUpperCase() } } } : {}),
+  })),
+  { id: "play.toggle", group: "edit", keys: [{ key: " " }], keyText: "Space" },
   { id: "view.formatMarks", group: "edit", keys: [{ key: "m", mod: true, shift: true }], keyText: "Ctrl/⌘+Shift+M" },
   { id: "edit.copy", group: "edit", keys: [{ key: "c", mod: true }], keyText: "Ctrl/⌘+C" },
   { id: "edit.cut", group: "edit", keys: [{ key: "x", mod: true }], keyText: "Ctrl/⌘+X" },
@@ -209,20 +259,20 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
 
 export const VISUAL_ACTIONS: readonly VisualAction[] = RAW_ACTIONS.map(act);
 
-/** 按下的键对应哪个动作、以及它代表的字符（按物理键认的绑定给 `KeyBinding.key`，不是 Option 打出来的 `£`）。 */
-export function keyHit(ev: KeyboardEvent): { action: VisualAction; key: string } | null {
+/** 按下的键在这套键组里对应哪个动作、以及它代表的字符（按物理键认的绑定给 `KeyBinding.key`，不是 Option 打出来的 `£`）。 */
+export function keyHit(ev: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">, set: KeySet): { action: VisualAction; key: string } | null {
   const mod = ev.ctrlKey || ev.metaKey;
   // 字母键带 Shift 时 `key` 是大写，统一按小写比
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
   // 先认按物理键的（Alt 组合）：Windows 上 Alt+1 的 `key` 仍是「1」，先走字符那一轮就被当成改唱名
   for (const a of VISUAL_ACTIONS) {
-    for (const k of keysOf(a)) {
+    for (const k of keysOf(a, set)) {
       if (!k.code || ev.code !== k.code || !!k.mod !== mod || !!k.alt !== ev.altKey || !!k.shift !== ev.shiftKey) continue;
       return { action: a, key: k.key };
     }
   }
   for (const a of VISUAL_ACTIONS) {
-    for (const k of keysOf(a)) {
+    for (const k of keysOf(a, set)) {
       if (k.code) continue;
       if (k.alt !== undefined && k.alt !== ev.altKey) continue;
       // 没写 alt 的字母键、方向键等不认 Alt 组合（Alt+C 不是改音名 C）；符号键放过——有的键盘布局要 AltGr / Option 才打得出

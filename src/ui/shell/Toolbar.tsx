@@ -2,7 +2,7 @@
 // 这份谱做不了的不列，只是现在的模式用不上的变灰。
 import type { App } from "../../editor/app";
 import { toolsFor } from "../../editor/scorekind";
-import { keyTextOf, VISUAL_ACTIONS } from "../../editor/visual/keys";
+import { halvingsOfKey, keyTextFor, keyTextOf, VISUAL_ACTIONS } from "../../editor/visual/keys";
 import { ROWS, SHORT, STAFF_SHORT } from "../../editor/visual/menu";
 import { inMode } from "../../editor/visual/menuplan";
 import type { CompareStyle } from "../../editor/omrcompare";
@@ -18,7 +18,7 @@ export function Toolbar({ app }: { app: App }) {
   void app.revision.value;
   const r = app.visual.runner;
   const surface = app.surfaceKind();
-  const tools = toolsFor(app.scoreKind.value, surface);
+  const tools = toolsFor(app.scoreKind.value, surface, app.visual.tab.selectionStringed());
   // 分组：一组里一个能用的都没有就整组不要，分隔线跟着少
   const groups: string[][] = [[]];
   for (const x of tools) {
@@ -44,8 +44,11 @@ export function Toolbar({ app }: { app: App }) {
               const row = key === undefined ? undefined : ROWS[id];
               const name = row ? row.title(key!) : a.label;
               const face = row ? row.label(key!) : (surface === "staff" ? STAFF_SHORT[id] : undefined) ?? SHORT[id] ?? (FACE[id] ? t(FACE[id]) : a.label);
+              const keyText = row ? keyTextFor(a, r.keySet, key!) : keyTextOf(a, r.keySet);
+              // 输入模式下当前时值是哪个，亮着
+              const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(key!) : undefined;
               return (
-                <button key={x} type="button" class="sh-tool" data-act={x} title={`${name}${keyTextOf(a) ? `（${keyTextOf(a)}）` : ""}`} aria-label={name}
+                <button key={x} type="button" class="sh-tool" data-act={x} title={`${name}${keyText ? `（${keyText}）` : ""}`} aria-label={name} aria-pressed={pressed}
                   disabled={!inMode(a.modes, r.mode)} onMouseDown={(e) => e.preventDefault()} onClick={() => { r.run(a, key); r.refocus(); }}>{face}</button>
               );
             })}

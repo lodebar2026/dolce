@@ -98,6 +98,8 @@ export const ACCIDENTAL_SPELLINGS: ReadonlyMap<string, readonly string[]> = new 
 
 /** 插入模式的当前时值怎么叫（模式标签上显示）。 */
 export function durName(d: NoteDuration): string {
+  if (d.halvings === -1) return tr("vis.durHalf");
+  if (d.halvings === -2) return tr("vis.durWhole");
   return d.halvings >= 0 && d.halvings <= 4 ? tr(`vis.dur${d.halvings as 0 | 1 | 2 | 3 | 4}`) : tr("vis.durN", { n: d.halvings });
 }
 
