@@ -96,6 +96,8 @@ pub struct NoteElement {
     pub dots: u32,
     #[serde(skip_serializing_if = "Option::is_none")] pub accidental: Option<Accidental>,
     pub ornaments: Vec<Ornament>,
+    /// 倚音对应的模型元素 id（正音的 id 在行视图的 `refs` 里）
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub grace_id: Option<i64>,
     #[serde(with = "tagged_notes")]
     pub grace_before: Vec<NoteElement>,
     #[serde(with = "tagged_notes")]

@@ -21,6 +21,7 @@
 // | kind | 原文 | `id`（谱面上靠哪个音符定位） |
 // |---|---|---|
 // | `note` | 音符/休止 token | 它自己 |
+// | `grace` | `{…}` 里的一颗倚音（只有 123 / ABC；`.musicxml` 的倚音就是 `note`） | 它自己 |
 // | `lyric` | 歌词音节 | 它跟的那个音符 |
 // | `sustain` | 增时线 `-` | 宿主音符（`own` 是增时线自己的 id） |
 // | `barline` | 小节线 | 小节线前面那个元素 |
@@ -48,7 +49,7 @@ import type { AttachedSource, ElementId, ScoreDoc } from "../model/doc";
 import { xmlSyncOf } from "../model/xmlsurface";
 import { docView } from "../jianpu/slots";
 
-export type SyncKind = "note" | "lyric" | "sustain" | "barline" | "mark" | "break" | "header";
+export type SyncKind = "note" | "grace" | "lyric" | "sustain" | "barline" | "mark" | "break" | "header";
 
 /** 索引里的一条：原文的一段 ↔ 谱面上的一个东西。 */
 export interface SyncEntry {
@@ -99,7 +100,7 @@ export interface BreakMark {
 export class SyncIndex {
   /** 按 `from` 升序；同起点时短的在前（歌词音节的区间比曲行短） */
   private entries: SyncEntry[] = [];
-  /** 音符 id → 它自己那条（`kind === "note"`） */
+  /** 音符、倚音 id → 它自己那条 */
   private byNote = new Map<ElementId, SyncEntry>();
   private breakList: BreakMark[] = [];
 
@@ -107,9 +108,11 @@ export class SyncIndex {
     return this.entries.length;
   }
 
-  /** 从模型重建。文本一变就要重建——偏移全变了。条目在 Rust 随排版行视图一趟建好（`docView(doc).sync`）。 */
-  build(doc: ScoreDoc): void {
-    this.adopt(docView(doc).sync as { entries: SyncEntry[]; breaks: BreakMark[] });
+  /** 从模型重建。文本一变就要重建——偏移全变了。条目在 Rust 随排版行视图一趟建好（`docView(doc).sync`）。
+   *  `graces`：这种格式的倚音单独改得动（`EditDialect.graces`），不然不收它们的条目。 */
+  build(doc: ScoreDoc, graces = false): void {
+    const r = docView(doc).sync as { entries: SyncEntry[]; breaks: BreakMark[] };
+    this.adopt(graces ? r : { ...r, entries: r.entries.filter((e) => e.kind !== "grace") });
   }
 
   /**
@@ -126,7 +129,7 @@ export class SyncIndex {
    *  拷一份再排：`docView` 按文档缓存，同一份文档可能再建一次索引。 */
   private adopt(r: { entries: SyncEntry[]; breaks: BreakMark[] }): void {
     this.byNote.clear();
-    for (const e of r.entries) if (e.kind === "note") this.byNote.set(e.id, e);
+    for (const e of r.entries) if (e.kind === "note" || e.kind === "grace") this.byNote.set(e.id, e);
     this.breakList = r.breaks;
     // **按偏移排序**——`at()` 的二分依赖它。同起点时短的在前。
     this.entries = [...r.entries].sort((a, b) => a.from - b.from || a.to - b.to);
@@ -167,7 +170,7 @@ export class SyncIndex {
    *  投影档里音符与它的歌词共用一个 `<g>`，增时线与记号也借宿主的 `<g>`，先来的音符条目该占住它。
    *  （`entries` 本身必须保持按偏移排序，那是 `at()` 的二分所依赖的。） */
   all(): SyncEntry[] {
-    const rank = (e: SyncEntry): number => (e.kind === "note" ? 0 : e.kind === "lyric" ? 1 : 2);
+    const rank = (e: SyncEntry): number => (e.kind === "note" || e.kind === "grace" ? 0 : e.kind === "lyric" ? 1 : 2);
     return [...this.entries].sort((a, b) => rank(a) - rank(b));
   }
 

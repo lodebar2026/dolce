@@ -74,13 +74,27 @@ export function mapper(state: EditorState, changes: ChangeSpec[]): (pos: number,
   return (pos, assoc = -1) => cs.mapPos(pos, assoc);
 }
 
-/** 选区覆盖（或光标所在）的音符条目。 */
-export function notesIn(ctx: EditCtx, from: number, to: number): SyncEntry[] {
+/** 选区覆盖（或光标所在）的音符条目。`graces`：连倚音一起要——只有改音高的动作要，
+ *  时值、弧、记号写在 `{…}` 里要么读不回、要么意思变了，那些动作不碰倚音。 */
+export function notesIn(ctx: EditCtx, from: number, to: number, graces = false): SyncEntry[] {
+  const ok = (e: SyncEntry): boolean => e.kind === "note" || (graces && e.kind === "grace");
   if (to <= from) {
     const at = ctx.sync.at(from);
-    return at?.kind === "note" ? [at] : [];
+    return at && ok(at) ? [at] : [];
   }
-  return ctx.sync.range(from, to).filter((e) => e.kind === "note");
+  return ctx.sync.range(from, to).filter(ok);
+}
+
+/** 选区里没有这个动作改得了的音：只选了倚音的说清楚倚音能改什么 */
+export const noNote = (ctx: EditCtx, from: number, to: number): { error: string } =>
+  ({ error: tr(ctx.sync.range(from, to).some((e) => e.kind === "grace") ? "ve.graceOnly" : "vis.selectNote") });
+
+/** 倚音 `e` 所在的那对 `{…}`（含花括号） */
+export function graceBraces(state: EditorState, e: SyncEntry): { from: number; to: number } {
+  const line = state.doc.lineAt(e.from);
+  const a = line.text.lastIndexOf("{", e.from - line.from);
+  const b = line.text.indexOf("}", e.to - line.from);
+  return { from: a < 0 ? e.from : line.from + a, to: b < 0 ? e.to : line.from + b + 1 };
 }
 
 /** 一个音符的增时线条目（独立 token 的那种）。 */
@@ -90,6 +104,8 @@ function sustainsOf(ctx: EditCtx, note: SyncEntry): SyncEntry[] {
 
 /** 音符连同它的增时线的结尾。 */
 export function groupEnd(ctx: EditCtx, note: SyncEntry): number {
+  // 接着倚音往后插的东西要落在 `}` 外面
+  if (note.kind === "grace") return graceBraces(ctx.state, note).to;
   if (note.kind !== "note") return note.to;
   const su = sustainsOf(ctx, note);
   return su.length ? su[su.length - 1]!.to : note.to;
@@ -134,10 +150,10 @@ export function rewriteToken(
 
 function rewriteNotes(
   ctx: EditCtx, from: number, to: number,
-  fn: (t: NoteToken, e: SyncEntry) => NoteToken | null | string,
+  fn: (t: NoteToken, e: SyncEntry) => NoteToken | null | string, graces = false,
 ): EditOutcome {
-  const notes = notesIn(ctx, from, to);
-  if (notes.length === 0) return { error: tr("vis.selectNote") };
+  const notes = notesIn(ctx, from, to, graces);
+  if (notes.length === 0) return noNote(ctx, from, to);
   const text = ctx.state.doc;
   const changes: EditResult["changes"] = [];
   let single: string | null = null;
@@ -172,7 +188,7 @@ export function setDegree(ctx: EditCtx, from: number, to: number, degree: number
       t.octave = 0;
     }
     return t;
-  });
+  }, degree !== 0);
 }
 
 export function shiftOctave(ctx: EditCtx, from: number, to: number, delta: number): EditOutcome {
@@ -180,7 +196,7 @@ export function shiftOctave(ctx: EditCtx, from: number, to: number, delta: numbe
     if (t.degree === 0) return null; // 休止不带八度点
     t.octave += delta;
     return Math.abs(t.octave) > 3 ? tr("vis.octMax") : t;
-  });
+  }, true);
 }
 
 // 唱名在八度里的半音位置（大调音阶）；简谱的升降号相对调号（ABC 的 token 也已换算成这样），按它算就与格式无关
@@ -196,7 +212,7 @@ export function stepDegree(ctx: EditCtx, from: number, to: number, delta: 1 | -1
     if (t.degree > 7) (t.degree = 1), (t.octave += 1);
     if (t.degree < 1) (t.degree = 7), (t.octave -= 1);
     return Math.abs(t.octave) > 3 ? tr("ve.octaveMax") : t;
-  });
+  }, true);
 }
 
 /** 半音走一步（`Alt+↑`/`Alt+↓`）：落在调内音上就写成本音，否则升调（`1=G` 等）写升号、降调写降号，C 调按走的方向。 */
@@ -217,7 +233,7 @@ export function shiftSemitones(ctx: EditCtx, from: number, to: number, n: number
     else if (fifths > 0 || (fifths === 0 && n > 0)) Object.assign(t, { degree: MAJOR.indexOf(r - 1) + 1, acc: "sharp", octave: oct });
     else Object.assign(t, { degree: MAJOR.indexOf(r + 1) + 1, acc: "flat", octave: oct });
     return Math.abs(t.octave) > 3 ? tr("ve.octaveMax") : t;
-  });
+  }, true);
 }
 
 /** 音名（`A`–`G`）在这个调里是几：`1=` 那个音名算 1（调号里本来带的升降不另写）。 */
@@ -243,7 +259,7 @@ export function setLetter(ctx: EditCtx, from: number, to: number, letter: string
     const ref = t.degree === 0 ? prevNotePos(ctx, e.from) : stepPos(t.degree, t.octave);
     Object.assign(t, { degree, acc: null, octave: ref === null ? 0 : nearestOct(degree, ref) });
     return t;
-  });
+  }, true);
 }
 
 /**
@@ -316,7 +332,7 @@ export function setAccidental(ctx: EditCtx, from: number, to: number, acc: NoteT
     if (t.degree === 0) return null;
     t.acc = t.acc === acc ? null : acc; // 再按一次取消
     return t;
-  });
+  }, true);
 }
 
 /** 直接设成某个时值（`halvings`：0 四分、−1 二分、−2 全音符，附点去掉）：比四分音符长的写成「四分音符 + 增时线」。 */
@@ -569,12 +585,18 @@ export function spaceAround(ctx: EditCtx, from: number, to: number): EditResult[
 }
 
 /** 一个条目删的时候连带删掉的原文区间：音符带上它的增时线与挂在它上面的和弦名、装饰；弧成对删括号。 */
-function spansToDelete(ctx: EditCtx, e: SyncEntry): { from: number; to: number }[] {
+function spansToDelete(ctx: EditCtx, e: SyncEntry, gone: readonly SyncEntry[]): { from: number; to: number }[] {
   if (e.kind === "note") {
     const out = [{ from: e.from, to: e.to }];
     for (const s of sustainsOf(ctx, e)) out.push({ from: s.from, to: s.to });
     for (const m of ctx.sync.marksOf(e.id)) if (m.markKind !== "slur" && m.id === e.id) out.push({ from: m.from, to: m.to });
     return out;
+  }
+  if (e.kind === "grace") {
+    // 一对 `{…}` 里的都删了，花括号跟着去掉（空的 `{}` 读不回）
+    const b = graceBraces(ctx.state, e);
+    const all = ctx.sync.range(b.from, b.to).filter((x) => x.kind === "grace");
+    return [all.every((x) => gone.includes(x)) ? b : { from: e.from, to: e.to }];
   }
   if (e.kind === "mark" && e.pair) return [{ from: e.from, to: e.to }, e.pair];
   return [{ from: e.from, to: e.to }];
@@ -583,7 +605,7 @@ function spansToDelete(ctx: EditCtx, e: SyncEntry): { from: number; to: number }
 /** 删掉这些条目。删完光标落在删除处（插入模式）。 */
 export function deleteEntries(ctx: EditCtx, entries: SyncEntry[]): EditOutcome {
   if (entries.length === 0) return { error: tr("vis.nothingToDelete") };
-  const raw = entries.flatMap((e) => spansToDelete(ctx, e)).sort((a, b) => a.from - b.from);
+  const raw = entries.flatMap((e) => spansToDelete(ctx, e, entries)).sort((a, b) => a.from - b.from);
   // 合并重叠的区间，再逐段带走空白
   const merged: { from: number; to: number }[] = [];
   for (const r of raw) {
@@ -600,7 +622,9 @@ export function deleteEntries(ctx: EditCtx, entries: SyncEntry[]): EditOutcome {
     else final.push({ ...c });
   }
   const map = mapper(ctx.state, final);
-  const at = map(merged[0]!.from, -1);
+  // 只删了一对 `{…}` 里的几颗：光标落到 `}` 外面，免得接着输入的音也成了倚音
+  const inBraces = entries.find((e) => e.kind === "grace" && e.from === merged[0]!.from);
+  const at = map(inBraces ? graceBraces(ctx.state, inBraces).to : merged[0]!.from, -1);
   return { changes: final, anchor: at, head: at };
 }
 
@@ -682,7 +706,7 @@ export function toggleSlur(ctx: EditCtx, from: number, to: number): EditOutcome 
 /** 延音线：选中的（第一个）音与它后面那个同音高的音之间加上或去掉——选中两个同音的，连的就是这两个；与模型那一路一致。 */
 export function toggleTie(ctx: EditCtx, from: number, to: number): EditOutcome {
   const note = notesIn(ctx, from, to)[0];
-  if (!note) return { error: tr("vis.selectNote") };
+  if (!note) return noNote(ctx, from, to);
   const after = groupEnd(ctx, note);
   const next = ctx.sync.ordered().find((e) => e.kind === "note" && e.from >= after);
   if (!next) return { error: tr("vis.noNext") };
@@ -729,7 +753,7 @@ export function toggleDeco(ctx: EditCtx, from: number, to: number, kind: DecoKin
     });
   }
   const notes = notesIn(ctx, from, to);
-  if (notes.length === 0) return { error: tr("vis.selectNote") };
+  if (notes.length === 0) return noNote(ctx, from, to);
   const changes: EditResult["changes"] = [];
   for (const e of notes) {
     // 原文里可能是别的叫法（`!dy!`、`!顿音!`）：同一个记号就算有

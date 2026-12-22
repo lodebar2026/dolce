@@ -58,6 +58,7 @@ export type Feature =
   | "rehearsal"      // 排练号（`<rehearsal>`、123 `!rehearsal=A!`）
   | "multiRest"      // 多小节休止（`<multiple-rest>`、123 `Zn`）
   | "notehead"       // 叉形、圈叉等换形的符头（`<notehead>`、123 `!head-x!`）
+  | "turn"           // 回音（`<turn>`、123/ABC `!turn!`）
   | "arpeggio"       // 琶音（`<arpeggiate>`、123/ABC `!arpeggio!`）
   | "staccatissimo"  // 楔形顿音（`<staccatissimo>`、123 `!wedge!`），与点状顿音分开记
   | "tremoloPair"    // 双音震音（两音或两和弦之间的几道杠，`<tremolo type="start|stop">`；123/ABC `!trem3!`）
@@ -115,6 +116,7 @@ export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
   multiRest: "多小节休止（会写成一小节一个休止）",
   staccatissimo: "楔形顿音（会与点状顿音并成同一个顿音）",
   arpeggio: "琶音",
+  turn: "回音",
   notehead: "叉形、圈叉等符头（简谱印成节奏音符 X）",
   tremoloPair: "两音之间的震音（会写成各占一半的两个音）",
   tablature: "六线谱的调弦与弦品（读回后按自动指法重排）",

@@ -121,6 +121,10 @@ fn part_extras(part: &Part, out: &mut Vec<SyncEntry>) {
         for el in &m.elements {
             push_attached(attached_of(el), el.id(), None, out);
             let Element::Chord(ch) = el else { continue };
+            // 倚音写在 `{…}` 里，单独一种条目：编辑器只有认得它的动作（改音高、删除、改回正音）才动它
+            if let (true, Some(s)) = (ch.grace.is_some(), real(ch.source.as_ref())) {
+                out.push(SyncEntry::new("grace", span_of(s), ch.id as i64));
+            }
             for (ord, su) in ch.sustains.iter().flatten().enumerate() {
                 if let Some(s) = real(su.source.as_ref()) {
                     let mut e = SyncEntry::new("sustain", span_of(s), ch.id as i64);

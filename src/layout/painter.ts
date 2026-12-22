@@ -184,7 +184,7 @@ function wireOf(req: PaintRequest): LayoutWire {
 // ---------------------------------------------------------------- 排版器
 
 /** 可视化编辑选中挂在音符上的子项的角色（就是身份标签的 kind）。 */
-export type VisualPartRole = "aug-dot" | "harmony" | "deco" | "annotation";
+export type VisualPartRole = "aug-dot" | "grace" | "harmony" | "deco" | "annotation";
 
 
 export class ScorePainter {
@@ -476,7 +476,7 @@ export class ScorePainter {
     return this.elsOf(this.index.parts(id, role, pass).map((h) => h.item));
   }
 
-  /** 不在音符格里的部件（增时线 `ownId` 上方的和弦），按页面树顺序。 */
+  /** 自带 id 的部件（增时线 `ownId` 上方的和弦、倚音 `ownId`），按页面树顺序。 */
   ownedPartEls(ownId: ElementId, role: VisualPartRole): SVGGElement[] {
     return this.elsOf(this.index.ownedParts(ownId, role).map((h) => h.item));
   }

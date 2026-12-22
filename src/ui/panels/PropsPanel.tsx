@@ -20,12 +20,14 @@ const enterCommits = (e: KeyboardEvent): void => {
   if (e.key === "Enter") (e.currentTarget as HTMLElement).blur();
 };
 
+const isNote = (e: SyncEntry): boolean => e.kind === "note" || e.kind === "grace";
+
 /** 选中的条目。连线、歌词这些不在光标走的那一串里，按选区起止对条目 */
 function pickedEntries(app: App): SyncEntry[] {
   const sel = app.view.state.selection.main;
   if (sel.empty) return [];
   const picked = app.visual.selectedEntries();
-  if (picked.some((e) => e.kind === "note")) return picked;
+  if (picked.some(isNote)) return picked;
   const same = app.sync.ordered().find((e) => e.from === sel.from && e.to === sel.to);
   return same ? [same] : picked;
 }
@@ -34,7 +36,7 @@ function pickedEntries(app: App): SyncEntry[] {
 function current(app: App): { title: string; body: ComponentChildren } {
   watchScore(app);
   const picked = pickedEntries(app);
-  const notes = picked.filter((e) => e.kind === "note");
+  const notes = picked.filter(isNote);
   if (notes.length) return { title: t(notes.length > 1 ? "props.notes" : "props.note", { n: notes.length }), body: <NoteProps app={app} notes={notes} /> };
   const one = picked[0];
   if (one && one.kind !== "header") return { title: kindName(one), body: <MarkProps app={app} entry={one} /> };
@@ -72,6 +74,8 @@ const DECO = ["deco.fermata", "deco.fermataInv", "deco.accent", "deco.staccato",
 function NoteProps({ app, notes }: { app: App; notes: readonly SyncEntry[] }) {
   const doc = app.syncDoc();
   const st = noteState(doc, notes.map((e) => e.id));
+  // 123 / ABC 的倚音只能改音高、改回正音：记号、歌词都写在正音上
+  const graces = notes.every((e) => e.kind === "grace");
   const only = notes.length === 1 ? st?.chords[0] : undefined;
   const info = only ? selectionParts(doc, only.id) : null;
   const text = (id: string, value: string) => canDo(app, id) && (
@@ -83,9 +87,9 @@ function NoteProps({ app, notes }: { app: App; notes: readonly SyncEntry[] }) {
     <>
       {info && <p class="p-read">{info.map((x) => <span key={x}>{x}</span>)}</p>}
       <Actions app={app} title={t("props.acc")} ids={ACC} on={st?.on} />
-      <Actions app={app} title={t("props.lines")} ids={LINES} on={st?.on} />
-      <Actions app={app} title={t("props.marks")} ids={DECO} on={st?.on} />
-      {only && (
+      <Actions app={app} title={t("props.lines")} ids={graces ? ["grace.toggle"] : LINES} on={st?.on} />
+      {!graces && <Actions app={app} title={t("props.marks")} ids={DECO} on={st?.on} />}
+      {only && !graces && (
         <>
           <h3 class="sh-group">{t("props.text")}</h3>
           {text("lyric.entry", (only.lyrics ?? []).map((l) => l.text).filter(Boolean).join(" / "))}

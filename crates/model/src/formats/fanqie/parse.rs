@@ -155,6 +155,7 @@ fn scan_note(ctx: &Ctx, src: &U16, start: usize, base_duration: u32) -> (NoteEle
         dots: 0,
         accidental: None,
         ornaments: vec![],
+        grace_id: None,
         grace_before: vec![],
         grace_after: vec![],
         stack: None,

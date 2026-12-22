@@ -343,24 +343,30 @@ fn paint_grace(c: &Ctx, g: &mut Node, note: &NoteElement, before: bool, x: f64, 
     let mc = c.env.mc;
     let f = font(&m.style.font.text.family, c.digit_font.size * m.style.size.grace, false);
     let geom = grace_layout(note, before, m, x, baseline);
-    for d in &geom.digits {
+    // 每颗倚音自成一组（数字、八度点、升降号），谱面上点得中、罩得住它自己
+    for (i, d) in geom.digits.iter().enumerate() {
+        let mut gg = Node::group();
         let b = f.char_bound(mc, &d.text);
         let mut t = text(&d.text, d.cx - (b.left + b.right) / 2.0, d.cy - (b.top + b.bottom) / 2.0, f.clone(), c.ink, c.env);
         t.add_class("grace");
-        g.push(t);
-    }
-    for o in &geom.dots {
-        g.push(dot(c.ink, o.cx, o.cy, o.r));
-    }
-    for acc in &geom.accidentals {
-        let Some(glyph) = accidental_glyph(acc.alter.as_str()) else { continue };
-        let probe = font("Bravura", 100.0, false);
-        let pb = probe.char_bound(mc, &glyph);
-        let h100 = (pb.bottom - pb.top).abs();
-        let ink_at_100 = if h100 != 0.0 && !h100.is_nan() { h100 } else { 68.0 };
-        let acc_font = font("Bravura", (acc.ink_height * 100.0) / ink_at_100, false);
-        let ab = acc_font.char_bound(mc, &glyph);
-        g.push(text(&glyph, acc.ink_right - ab.right, acc.ink_cy - (ab.top + ab.bottom) / 2.0, acc_font, c.ink, c.env));
+        gg.push(t);
+        for o in geom.dots.iter().filter(|o| o.note == i) {
+            gg.push(dot(c.ink, o.cx, o.cy, o.r));
+        }
+        for acc in geom.accidentals.iter().filter(|a| a.note == i) {
+            let Some(glyph) = accidental_glyph(acc.alter.as_str()) else { continue };
+            let probe = font("Bravura", 100.0, false);
+            let pb = probe.char_bound(mc, &glyph);
+            let h100 = (pb.bottom - pb.top).abs();
+            let ink_at_100 = if h100 != 0.0 && !h100.is_nan() { h100 } else { 68.0 };
+            let acc_font = font("Bravura", (acc.ink_height * 100.0) / ink_at_100, false);
+            let ab = acc_font.char_bound(mc, &glyph);
+            gg.push(text(&glyph, acc.ink_right - ab.right, acc.ink_cy - (ab.top + ab.bottom) / 2.0, acc_font, c.ink, c.env));
+        }
+        if let Some(id) = notes[i].grace_id {
+            gg.id = Some(Identity { id: Some(eid(id)), ..ident(IdentityKind::Grace) });
+        }
+        g.push(gg);
     }
     for bm in &geom.beams {
         let mut r = rect(c.ink, bm.x, bm.y, bm.w, bm.h);

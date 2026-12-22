@@ -51,6 +51,8 @@ pub struct GraceDigit {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GraceDot {
+    /// 第几颗倚音的
+    pub note: usize,
     pub cx: f64,
     pub cy: f64,
     pub r: f64,
@@ -58,6 +60,7 @@ pub struct GraceDot {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GraceAccidental {
+    pub note: usize,
     pub alter: GraceAlter,
     pub ink_right: f64,
     pub ink_cy: f64,
@@ -142,6 +145,7 @@ pub fn grace_geometry(notes: &[GraceNote], m: &GraceMetrics, x: f64, baseline: f
         out.digits.push(GraceDigit { text: gn.digit.clone(), cx: gx, cy: gy, size });
         if let Some(alter) = gn.alter {
             out.accidentals.push(GraceAccidental {
+                note: i,
                 alter,
                 ink_right: gx - half_beam - g_ink * 0.1,
                 ink_cy: gy + g_ink * 0.5 - g_ink * 0.34 + if alter.is_flat() { g_ink * 0.08 } else { 0.0 },
@@ -151,12 +155,12 @@ pub fn grace_geometry(notes: &[GraceNote], m: &GraceMetrics, x: f64, baseline: f
         let beams = lv_counts[i];
         let mut k = 0.0;
         while k < gn.octave {
-            out.dots.push(GraceDot { cx: gx, cy: high_dot_y(ink_top, k, &st), r: st.dot_radius });
+            out.dots.push(GraceDot { note: i, cx: gx, cy: high_dot_y(ink_top, k, &st), r: st.dot_radius });
             k += 1.0;
         }
         let mut k = 0.0;
         while k < -gn.octave {
-            out.dots.push(GraceDot { cx: gx, cy: low_dot_y(ink_bottom, beams, k, &st), r: st.dot_radius });
+            out.dots.push(GraceDot { note: i, cx: gx, cy: low_dot_y(ink_bottom, beams, k, &st), r: st.dot_radius });
             k += 1.0;
         }
         if i == anchor {

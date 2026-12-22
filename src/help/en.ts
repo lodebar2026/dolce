@@ -172,8 +172,9 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
       "If a mark is on the wrong note, select it and press `Alt+←` `→`, or drag it. For a slur, `Shift+Alt+←` `→` moves only its end.",
       "Adding an 8va or 8vb line leaves the noteheads in place and changes the sounding octave.",
       "With a note selected, `Tab` steps through its chord name, marks and lines.",
+      "Click a grace note to select it. Change its pitch as you would any note, or use **Grace ↔ regular note** to turn it back.",
     ],
-    keywords: "symbols slur tie fermata accent staccato crescendo diminuendo trill mordent grace ottava palette",
+    keywords: "symbols slur tie fermata accent staccato crescendo diminuendo trill mordent turn grace ottava palette",
   },
   measures: {
     title: "Bars, repeats and time signatures",

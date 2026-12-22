@@ -101,7 +101,7 @@ export class ScoreIndex {
   private headerHits: Hit[] = [];
   /** 各页标了页眉类名（`hdr` / `hdr-keysig` / `hdr-time`）的节点，前序 */
   private hdrNodes: IndexNode[][] = [];
-  /** 不在音符格里、标签自带 id 的部件（增时线上的和弦），按「种类:id」收 */
+  /** 标签自带 id 的部件（增时线上的和弦、倚音），按「种类:id」收 */
   private ownParts = new Map<string, Hit[]>();
   /** 带身份的全部图元（渲染后把 DOM 元素反查回图元用） */
   readonly all: Hit[] = [];
@@ -184,6 +184,7 @@ export class ScoreIndex {
           case "harmony":
           case "deco":
           case "annotation":
+          case "grace":
             if (ident.id !== undefined) push(this.ownParts, `${ident.kind}:${ident.id}`);
             break;
         }

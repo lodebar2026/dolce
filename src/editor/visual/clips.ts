@@ -1,5 +1,5 @@
 // 谱面选区的复制、剪切、粘贴（跨格式按唱名重写）与重复上一段。
-import { noteCtx, spacedInsert } from "./ops";
+import { graceBraces, noteCtx, spacedInsert } from "./ops";
 import { type Clip, clipFor, itemsToText, setClip } from "./clipboard";
 import { clipOfChords } from "../../model/edit";
 import { inlineEditing } from "./inline";
@@ -55,7 +55,9 @@ export class ClipboardInput {
         for (let k = 0; k < t.inlineSustains; k++) items.push({ kind: "sustain" });
       }
     }
-    const from = es[0]!.from;
+    // 打头那个音带着的倚音也在选区里：连 `{…}` 一起拷
+    const lead = this.ctl.selectedEntries()[0]!;
+    const from = lead.kind === "grace" ? graceBraces(c.state, lead).from : es[0]!.from;
     const to = this.ctl.groupEnd(es[es.length - 1]!);
     return { dialect: c.dialect, text: c.state.doc.sliceString(from, to), items };
   }

@@ -79,7 +79,7 @@ export class SyncView {
       // 模型不记原文位置：取原节点记的原文区间（`SyncIndex.buildXml`）
       if (!this.index.buildXml(doc, this._text)) host.setStatus(t("status.xmlUnaligned"));
     } else {
-      this.index.build(doc);
+      this.index.build(doc, !!host.editDialect()?.graces);
       const fields = host.editDialect()?.headerFields?.(this._text) ?? [];
       if (fields.length) this.index.addHeader(fields);
     }
@@ -217,6 +217,7 @@ export class SyncView {
       const part = this._markPartEl(entry);
       if (part) return part;
     }
+    if (entry.kind === "grace") return host.painter.ownedPartEls(entry.id, "grace")[0] ?? null;
     if (entry.kind === "lyric") return host.painter.lyricEl(entry.id, entry.verse ?? 0);
     if (entry.kind === "barline") return this.barlineEl(entry) ?? host.painter.entryEl(entry.id, 0);
     if (entry.kind === "sustain") return this.sustainEl(entry) ?? host.painter.entryEl(entry.id, 0);
@@ -271,6 +272,7 @@ export class SyncView {
     const p = this.host.painter;
     switch (entry.kind) {
       case "note":
+      case "grace":
         return mids(entry.id).flatMap((m) => p.noteEls(m));
       case "lyric": {
         const verse = entry.verseNo ?? (entry.verse ?? 0) + 1;
@@ -391,7 +393,7 @@ export class SyncView {
 
   /** 谱面 → 文本：把光标放到这个条目对应的原文区间上。 */
   scoreToCursor(entry: SyncEntry): void {
-    const span = entry.kind === "note"
+    const span = entry.kind === "note" || entry.kind === "grace"
       ? this.index.spanOfNote(entry.id)
       : { from: entry.from, to: entry.to };
     if (!span) return;

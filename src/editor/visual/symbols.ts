@@ -3,7 +3,7 @@
 // 加动作时要么放进一组，要么写进 `SEARCH_ONLY` / `NOT_IN_LIBRARY`：单测核对几边合起来就是整张动作表。
 import type { MsgKey } from "../../i18n";
 
-export type SymbolGroup = "dur" | "marks" | "text" | "bars" | "meas" | "breaks" | "tab" | "edit";
+export type SymbolGroup = "dur" | "marks" | "text" | "bars" | "meas" | "breaks" | "tab";
 
 const ids = (s: string): readonly string[] => s.trim().split(/\s+/);
 
@@ -17,13 +17,12 @@ export const SYMBOL_GROUPS: Readonly<Record<SymbolGroup, { title: MsgKey; ids: r
   breaks: { title: "menu.breaks", ids: ids("brk.line brk.page brk.lineAll brk.pageAll view.formatMarks") },
   tab: { title: "va.group.tab", ids: ids(`tab.focus tab.stringUp tab.stringDown tech.legato tech.hammer-on tech.pull-off tech.slide tech.bend tech.vibrato
     tech.palm-mute tech.let-ring tech.harmonic tech.dead tech.ghost tech.tap`) },
-  edit: { title: "sym.edit", ids: ids(`edit.repeat edit.transpose edit.transcribe move.prev move.next move.measPrev move.measNext span.endPrev span.endNext
-    sel.beamGroup nav.gotoMeasure`) },
 };
 
-/** 不是符号的：录入歌词和弦、改音高、换声部。工具行、键盘、右键菜单上有，符号库里不摆，搜得到 */
+/** 不是符号的：录入歌词和弦、改音高、换声部，以及挪动记号、移调、跳到小节这些操作。工具行、键盘、右键菜单上有，符号库里不摆，搜得到 */
 export const SEARCH_ONLY: readonly string[] = ids(`lyric.entry chord.entry note.digit note.letter chord.add oct.up oct.down step.up step.down
-  semi.up semi.down acc.sharp acc.flat acc.natural voice.set`);
+  semi.up semi.down acc.sharp acc.flat acc.natural voice.set
+  edit.repeat edit.transpose edit.transcribe move.prev move.next move.measPrev move.measNext span.endPrev span.endNext sel.beamGroup nav.gotoMeasure`);
 
 /** 不进符号库的：别处常驻（撤销、模式、问题数），或只有键盘按着才有意义的（移动、选择、输品位） */
 export const NOT_IN_LIBRARY: ReadonlySet<string> = new Set(ids(`mode.edit mode.insert edit.undo edit.redo edit.copy edit.cut edit.paste del.back del.forward sel.all

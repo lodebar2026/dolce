@@ -21,6 +21,8 @@ const ALIASES: Readonly<Record<string, readonly string[]>> = {
   xhy: ["falloff", "下滑音"],
   sby: ["uppermordent", "pralltriller", "inverted-mordent", "上波音", "danboyin"],
   xby: ["lowermordent", "mordent", "下波音"],
+  // 回音（文本谱没有这个记号，转文本谱时进丢失清单）
+  hy: ["turn", "回音"],
   cy: [],
   tr: ["trill", "trill-mark", "颤音"],
   // 弓法（123 的 `!upbow!` `!downbow!` 是 ABC 标准名；文本谱没有这两个记号，转文本谱时进丢失清单）

@@ -52,6 +52,7 @@ export const DIALECT_123: EditDialect = {
   headerFields: (text) => colonFields(text, { T: "text", C: "text", Q: "text", K: "key", M: "time" }),
   // 首调写法 `1=bB`：升降号在前（简谱习惯）
   measure: abcFamilyMeasure((f) => `1=${keyTonic(f).replace(/^([A-G])([#b])$/, "$2$1")}`),
+  graces: true,
   sustain: "token",
   sep: " ",
   barline: "|",

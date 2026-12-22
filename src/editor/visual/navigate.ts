@@ -7,7 +7,7 @@ import { sameRow } from "./overlay";
 import { t as tr } from "../../i18n";
 import { BeatNav, type BeatMark } from "./beatnav";
 import type { VisualEditController } from "./controller";
-import { NAVIGABLE, isPickup } from "./entries";
+import { NAVIGABLE, SELECTABLE, isPickup } from "./entries";
 
 export class Navigator {
   constructor(private readonly ctl: VisualEditController) {
@@ -43,9 +43,20 @@ export class Navigator {
     return this.ctl.host.sync.ordered().filter((e) => NAVIGABLE.has(e.kind));
   }
 
+  /** 选得中的条目：方向键能停的，加上写在 `{…}` 里的倚音（插入光标不停在那里面，所以不算进 `navigable`）。 */
+  selectable(): SyncEntry[] {
+    return this.ctl.host.sync.ordered().filter((e) => SELECTABLE.has(e.kind));
+  }
+
+  /** 选中的是倚音时，它挂的那个正音（歌词、和弦、文字都写在正音上） */
+  graceHost(es: readonly SyncEntry[]): SyncEntry | undefined {
+    const g = es.find((e) => e.kind === "grace");
+    return g && this.ctl.host.sync.ordered().find((e) => e.kind === "note" && e.from >= g.to);
+  }
+
   /** 全选：谱面上第一个到最后一个元素（不带页眉、文字）。 */
   selectAll(): boolean {
-    const nav = this.navigable().filter((e) => e.kind !== "break");
+    const nav = this.selectable().filter((e) => e.kind !== "break");
     if (nav.length === 0) return false;
     this.ctl.select(nav[0]!.from, this.ctl.groupEnd(nav[nav.length - 1]!));
     return true;
@@ -105,14 +116,15 @@ export class Navigator {
       return true;
     }
     const cur = this.ctl.selectedEntries();
+    const stops = this.selectable();
     if (extend) {
       // 以选区的另一端为锚，往 dir 那边多罩一个
       if (dir > 0) {
-        const next = nav.find((e) => e.from >= sel.to);
+        const next = stops.find((e) => e.from >= sel.to);
         if (!next) return false;
         this.ctl.select(sel.from, next.to);
       } else {
-        const prev = [...nav].reverse().find((e) => e.to <= sel.from);
+        const prev = [...stops].reverse().find((e) => e.to <= sel.from);
         if (!prev) return false;
         this.ctl.select(sel.to, prev.from);
       }
@@ -122,10 +134,10 @@ export class Navigator {
     let edge: number;
     if (dir > 0) {
       edge = cur.length ? cur[cur.length - 1]!.to : sel.to;
-      target = nav.find((e) => e.from >= edge);
+      target = stops.find((e) => e.from >= edge);
     } else {
       edge = cur.length ? cur[0]!.from : sel.from;
-      target = [...nav].reverse().find((e) => e.to <= edge);
+      target = [...stops].reverse().find((e) => e.to <= edge);
     }
     // 中间夹着虚拟换行：先停在换行上（选中的换行符本身不算夹着）
     const selNl = sel.to === sel.from + 1 ? sel.from : -1;

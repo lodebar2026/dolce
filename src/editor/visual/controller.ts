@@ -21,8 +21,8 @@ import type { MenuTarget } from "./menuplan";
 import { midiOf, NotePreview } from "./preview";
 import type { DecoKind, EditDialect, NoteDuration } from "./dialect";
 import {
-  addSustain, clearBeams, deleteEntries, double, dropInlineSustain, type EditCtx, type EditOutcome, groupEnd, halve,
-  insertNote, insertToken, insertLetter, isError, noteCtx, shiftSemitones, toggleTupletText, noteSpans, notesIn,
+  addSustain, clearBeams, deleteEntries, double, dropInlineSustain, type EditCtx, type EditOutcome, graceBraces, groupEnd, halve,
+  insertNote, insertToken, insertLetter, isError, noNote, noteCtx, shiftSemitones, toggleTupletText, noteSpans, notesIn,
   setAccidental, setDegree, setLetter, shiftOctave, stepDegree, stepSemitone, toggleDeco, toggleDot, toggleSlur, toggleTie, setDuration,
 } from "./ops";
 import { halvingsOfKey, keyHit, type KeySet, VISUAL_ACTIONS, type VisualAction, type VisualMode } from "./keys";
@@ -133,9 +133,9 @@ export interface VisualHost {
 const XML_ONLY = new Set(["meas.clef", "meas.clefReread", "wedge.cresc", "wedge.dim", "ottava.up", "ottava.down", "grace.toggle",
   "deco.staccato", "deco.tenuto", "deco.marcato", "deco.staccatissimo", "deco.fermataInv", "deco.trill", "deco.mordent", "deco.turn"]);
 const BRIDGED = new Set([...XML_ONLY, ...TAB_EDITS, "chord.add"].filter((id) => !id.startsWith("ottava.")));
-/** 简谱上印出来与别的记号一样、或根本不画的（`model/deconames.ts` 归到同一个短名）：短顿音就是顿音 ▼，强重音就是重音，倒延长号就是延长号，
- *  回音没有画法。列出来点了要么重复、要么看不到变化，所以简谱上不给；已经有的（从五线谱来的）属性栏里照样亮着、能去掉 */
-const NOT_ON_JIANPU = new Set(["deco.staccatissimo", "deco.marcato", "deco.fermataInv", "deco.turn",
+/** 简谱上印出来与别的记号一样的（`model/deconames.ts` 归到同一个短名）：短顿音就是顿音 ▼，强重音就是重音，倒延长号就是延长号，
+ *  列出来点了只是重复，所以简谱上不给；已经有的（从五线谱来的）属性栏里照样亮着、能去掉 */
+const NOT_ON_JIANPU = new Set(["deco.staccatissimo", "deco.marcato", "deco.fermataInv",
   // 简谱不印谱号，换了看不出来；「重读音高」还会把音整体挪走
   "meas.clef", "meas.clefReread"]);
 /** 123 / ABC 的大谱表（`V:2 part=1`，两条谱表各写一个 `V:`）：小节的增删、拆并、换调号拍号要两条谱表一起改，也借道
@@ -291,7 +291,7 @@ export class VisualEditController {
     const sel = c.state.selection.main;
     const e = sel.empty
       ? [...this.nav.navigable()].reverse().find((x) => x.kind === "note" && x.to <= sel.head)
-      : notesIn(c, sel.from, sel.to)[0];
+      : notesIn(c, sel.from, sel.to, true)[0];
     if (!e) return;
     const nc = noteCtx(c, e.from);
     const t = c.dialect.parseNote(c.state.doc.sliceString(e.from, e.to), nc);
@@ -356,7 +356,7 @@ export class VisualEditController {
     clearOverlay(pages, undefined, "vis-beat");
     this.overlay.breakEls.clear();
     const on = this.host.visualEnabled();
-    const picked = on && !this.host.view.state.selection.main.empty ? this.selectedEntries().find((e) => e.kind === "note") : undefined;
+    const picked = on && !this.host.view.state.selection.main.empty ? this.selectedEntries().find((e) => e.kind === "note" || e.kind === "grace") : undefined;
     batch(() => {
       this.selInfo.value = (picked && selectionInfo(this.host.syncDoc(), picked.id)) ?? "";
       this.modeInfo.value = on
@@ -738,13 +738,14 @@ export class VisualEditController {
 
   /** 选中一个条目时的区间：音符只罩音头（不带减时线、附点、括号），其余整个条目。 */
   noteSel(e: SyncEntry): { from: number; to: number } {
-    if (e.kind !== "note") return this.spanOfEntry(e);
+    if (e.kind !== "note" && e.kind !== "grace") return this.spanOfEntry(e);
     const c = this.editCtx(true);
     return c ? noteSpans(c, e).head : this.spanOfEntry(e);
   }
 
   /** 一个元素「连同它的增时线」的结尾：插入光标落在音符后面时，要落到它最后一条增时线后面。 */
   groupEnd(e: SyncEntry): number {
+    if (e.kind === "grace") return graceBraces(this.host.view.state, e).to;
     if (e.kind !== "note") return e.to;
     let end = e.to;
     for (const s of this.nav.navigable()) {
@@ -758,7 +759,7 @@ export class VisualEditController {
   /** 选区碰到的条目（编辑模式；选中音头时整个音符也算选中）。 */
   selectedEntries(): SyncEntry[] {
     const sel = this.host.view.state.selection.main;
-    return this.nav.navigable().filter((e) => e.from < sel.to && e.to > sel.from);
+    return this.nav.selectable().filter((e) => e.from < sel.to && e.to > sel.from);
   }
 
   private toInsert(): boolean {
@@ -794,7 +795,7 @@ export class VisualEditController {
     this.pitchRequest.value = {
       tab,
       fifths: song?.key?.fifths ?? song?.parts[0]?.measures[0]?.attrs?.key?.fifths ?? 0,
-      hasSelection: !this.host.view.state.selection.main.empty && this.selectedEntries().some((e) => e.kind === "note"),
+      hasSelection: !this.host.view.state.selection.main.empty && this.selectedEntries().some((e) => e.kind === "note" || e.kind === "grace"),
     };
     return true;
   }
@@ -996,11 +997,7 @@ export class VisualEditController {
     const sel = c.state.selection.main;
     if (!sel.empty) {
       const note = notesIn(c, sel.from, sel.to).pop();
-      if (!note) {
-        this.host.setStatus(tr("vis.selectNote"));
-        return true;
-      }
-      return this.apply(addSustain(c, note));
+      return this.apply(note ? addSustain(c, note) : noNote(c, sel.from, sel.to));
     }
     if (c.dialect.sustain === "inline") {
       // 增时线写在音符 token 里的格式：加到光标前那个音符上
@@ -1039,7 +1036,7 @@ export class VisualEditController {
     if (this.pointer.pickedInlineSustain()) return this.apply(dropInlineSustain(c, sel.from, sel.to));
     let targets: SyncEntry[];
     if (sel.empty) {
-      const nav = this.nav.navigable();
+      const nav = this.nav.selectable();
       const t = dir > 0 ? nav.find((e) => e.from >= sel.head) : [...nav].reverse().find((e) => e.to <= sel.head);
       if (!t) return true;
       // 退格退到增时线：只删这一条增时线（不连带音符）

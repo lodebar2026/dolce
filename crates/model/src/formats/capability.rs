@@ -51,7 +51,7 @@ features! {
     VerseLabel = "verseLabel", RhythmNote = "rhythmNote", InvisibleRest = "invisibleRest", NestedArc = "nestedArc",
     OddTuplet = "oddTuplet", SlurCrossTuplet = "slurCrossTuplet", LyricOnRest = "lyricOnRest", PageBreak = "pageBreak",
     Tremolo = "tremolo", Bowing = "bowing", Rehearsal = "rehearsal", MultiRest = "multiRest", Notehead = "notehead",
-    Arpeggio = "arpeggio", Staccatissimo = "staccatissimo", Layouts = "layouts", TremoloPair = "tremoloPair",
+    Arpeggio = "arpeggio", Turn = "turn", Staccatissimo = "staccatissimo", Layouts = "layouts", TremoloPair = "tremoloPair",
     Tablature = "tablature", GuitarTechnique = "guitarTechnique", ChordFrame = "chordFrame", TextBelow = "textBelow",
 }
 
@@ -103,7 +103,7 @@ const FANQIE_GONE: &[Feature] = &[
     F::HarmonyRows,
     F::Meta, F::Paper, F::NoteStack, F::ExtraStaff, F::RhythmStack, F::RhythmPosition, F::GraceArc, F::NestedArc, F::OddTuplet,
     // 文本谱的记号表里没有这几样（番茄脚本规范同；用户定 2026-10-21 不扩，要的走 123）
-    F::Tremolo, F::TremoloPair, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Notehead,
+    F::Tremolo, F::TremoloPair, F::Bowing, F::Rehearsal, F::MultiRest, F::Arpeggio, F::Turn, F::Notehead,
     // 顿音只有一个 `dy`：楔形与点状并成一个，读回来都是点状
     F::Staccatissimo,
 ];
@@ -130,7 +130,7 @@ const GP_GONE: &[Feature] = &[
     F::RhythmStack, F::RhythmPosition, F::RhythmNote, F::GraceArc, F::PlayOrder, F::SingOrder, F::SectionOrder,
     F::Style, F::LayoutDirectives, F::Layouts, F::TonicDegree, F::ShortOpenVolta, F::Slur, F::TextLine, F::MultiSong,
     F::PageText, F::Meta, F::Paper, F::VerseLabel, F::InvisibleRest, F::SlurCrossTuplet, F::LyricOnRest, F::PageBreak,
-    F::MultiRest, F::Notehead, F::Arpeggio, F::Staccatissimo, F::TremoloPair, F::NestedArc, F::TextBelow,
+    F::MultiRest, F::Notehead, F::Arpeggio, F::Turn, F::Staccatissimo, F::TremoloPair, F::NestedArc, F::TextBelow,
 ];
 
 /// 目标格式装不下的特性（能力表「除了这几样，其余都装得下」）。**装不下的写在这里，并在注释里写清依据。**
@@ -162,7 +162,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             &[
                 F::SectionOrder, F::SingOrder, F::BeamGroup, F::OctaveShift, F::TonicDegree, F::Harmony, F::HarmonyOffset, F::Slur, F::Dynamics,
                 F::MultiVoice, F::NoteStack, F::InnerVoice, F::ExtraStaff, F::RhythmStack, F::RhythmPosition, F::Style, F::LayoutDirectives,
-                F::MultiSong, F::Grace, F::Meta, F::Paper, F::NestedArc, F::OddTuplet, F::Layouts,
+                F::MultiSong, F::Grace, F::Meta, F::Paper, F::NestedArc, F::OddTuplet, F::Layouts, F::Turn,
             ],
             EXT_123,
             GUITAR,
@@ -185,7 +185,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             &[
                 F::BeamGroup, F::OctaveShift, F::RhythmStack, F::RhythmPosition, F::InnerVoice, F::ExtraStaff, F::MultiVoice, F::MultiSong, F::Meta,
                 F::Paper, F::Style, F::PageText, F::PlayOrder, F::SingOrder, F::SectionOrder, F::LayoutDirectives, F::Dynamics, F::VerseLabel,
-                F::TonicDegree, F::Layouts,
+                F::TonicDegree, F::Layouts, F::Turn,
                 // `chords=` 一行只有一套和弦，替代和弦（双排的上排、`G(Em)` 的括号里）写不出
                 F::HarmonyRows,
             ],
@@ -428,6 +428,9 @@ pub fn features_used(doc: &ScoreDoc, surface: Option<&Surface>) -> Vec<Feature> 
                     }
                     if n.is_some_and(|n| n.arpeggiate == Some(true)) || arts.iter().any(|a| deco_key(a) == Some("arp")) {
                         add(F::Arpeggio);
+                    }
+                    if arts.iter().chain(n.and_then(|n| n.ornaments.as_ref()).into_iter().flatten()).any(|a| deco_key(a) == Some("hy")) {
+                        add(F::Turn);
                     }
                     for t in c.notes.iter().filter_map(|x| x.tab.as_ref()) {
                         add(F::Tablature);

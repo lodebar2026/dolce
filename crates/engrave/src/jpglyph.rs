@@ -24,7 +24,7 @@ pub struct OrnamentGlyph {
 
 /// `&xx` 记号表（名称取符号中文名的拼音首字母）。
 pub const ORNAMENT_NAMES: &[&str] =
-    &["yc", "ycy", "bc", "zy", "dy", "hx", "shy", "xhy", "sby", "xby", "cy", "tr", "sg", "xg", "trem1", "trem2", "trem3", "trem4"];
+    &["yc", "ycy", "bc", "zy", "dy", "hx", "shy", "xhy", "sby", "xby", "hy", "cy", "tr", "sg", "xg", "trem1", "trem2", "trem3", "trem4"];
 
 /// `ORNAMENTS[name]`。
 pub fn ornament(name: &str) -> Option<OrnamentGlyph> {
@@ -38,6 +38,7 @@ pub fn ornament(name: &str) -> Option<OrnamentGlyph> {
         "xhy" => (cp(0xe5d3), 0.9, "下滑音"),
         "sby" => (cp(0xe56c), 0.9, "上波音"),
         "xby" => (cp(0xe56d), 0.9, "下波音"),
+        "hy" => (cp(0xe567), 0.9, "回音"),
         "cy" | "tr" => (cp(0xe566), 0.9, "颤音"),
         "sg" => (cp(0xe612), 0.9, "上弓"),
         "xg" => (cp(0xe610), 0.9, "下弓"),

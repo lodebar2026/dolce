@@ -145,6 +145,7 @@ export const DIALECT_ABC: EditDialect = {
   },
   headerFields: (text) => colonFields(text, { T: "text", C: "text", Q: "text", K: "key", M: "time" }),
   measure: abcFamilyMeasure(keyTonic),
+  graces: true,
   sustain: "inline",
   sep: " ",
   barline: "|",

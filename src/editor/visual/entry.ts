@@ -170,7 +170,7 @@ export class TextEntry {
     const sel = this.ctl.host.view.state.selection.main;
     const es = this.ctl.selectedEntries();
     const lyr = es.find((e) => e.kind === "lyric");
-    const id = es.find((e) => e.kind === "note")?.id ?? lyr?.id ?? [...this.ctl.nav.navigable()].reverse().find((e) => e.kind === "note" && e.to <= sel.head)?.id;
+    const id = es.find((e) => e.kind === "note")?.id ?? lyr?.id ?? this.ctl.nav.graceHost(es)?.id ?? [...this.ctl.nav.navigable()].reverse().find((e) => e.kind === "note" && e.to <= sel.head)?.id;
     const at = Math.max(0, notes.findIndex((e) => e.id === id));
     const verse = lyr ? lyr.verseNo ?? (lyr.verse ?? 0) + 1 : 1;
     this.openLyricBox(at, verse);
@@ -247,7 +247,7 @@ export class TextEntry {
     if (!notes.length) return false;
     const sel = this.ctl.host.view.state.selection.main;
     const es = this.ctl.selectedEntries();
-    const id = es.find((e) => e.kind === "note" || e.kind === "mark")?.id ?? [...this.ctl.nav.navigable()].reverse().find((e) => e.kind === "note" && e.to <= sel.head)?.id;
+    const id = es.find((e) => e.kind === "note" || e.kind === "mark")?.id ?? this.ctl.nav.graceHost(es)?.id ?? [...this.ctl.nav.navigable()].reverse().find((e) => e.kind === "note" && e.to <= sel.head)?.id;
     this.openChordBox(Math.max(0, notes.findIndex((e) => e.id === id)));
     return true;
   }
@@ -307,7 +307,8 @@ export class TextEntry {
     const notes = this.chordNotes();
     if (!notes.length) return -1;
     const sel = this.ctl.host.view.state.selection.main;
-    const id = this.ctl.selectedEntries().find((e) => e.kind === "note" || e.kind === "mark")?.id ??
+    const es = this.ctl.selectedEntries();
+    const id = es.find((e) => e.kind === "note" || e.kind === "mark")?.id ?? this.ctl.nav.graceHost(es)?.id ??
       [...this.ctl.nav.navigable()].reverse().find((e) => e.kind === "note" && e.to <= sel.head)?.id;
     return Math.max(0, notes.findIndex((e) => e.id === id));
   }

@@ -1137,7 +1137,7 @@ fn build_music_line(ctx: &mut Ctx, pb: &mut PartBuild, tokens: &[Token], marks: 
                             n
                         })
                         .collect();
-                    let mut ch = new_chord(ctx.ids.next(), pb.voice, Duration { divisions: 0.0, kind: grace_type(Some(g)), dots: 0.0, time_mod: None }, t.source);
+                    let mut ch = new_chord(ctx.ids.next(), pb.voice, Duration { divisions: 0.0, kind: grace_type(Some(g)), dots: 0.0, time_mod: None }, g.source);
                     ch.notes = notes;
                     ch.grace = Some(GraceInfo {
                         slash: (t.acciaccatura == Some(true)).then_some(true),

@@ -13,6 +13,8 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("xhy", &["falloff", "下滑音"]),
     ("sby", &["uppermordent", "pralltriller", "inverted-mordent", "上波音", "danboyin"]),
     ("xby", &["lowermordent", "mordent", "下波音"]),
+    // 回音（文本谱没有这个记号，转文本谱时进丢失清单）
+    ("hy", &["turn", "回音"]),
     ("cy", &[]),
     ("tr", &["trill", "trill-mark", "颤音"]),
     // 弓法
@@ -155,6 +157,7 @@ mod tests {
         assert_eq!(deco_key("Staccato"), Some("dy"));
         assert_eq!(deco_key("HOLD"), Some("yc"));
         assert_eq!(deco_key("dy"), Some("dy"));
+        assert_eq!(deco_key("turn"), Some("hy"));
         assert_eq!(deco_key("D.C."), Some("dc"));
         assert_eq!(deco_key("xx"), None);
         assert_eq!(tremolo_strokes("///"), Some(3));

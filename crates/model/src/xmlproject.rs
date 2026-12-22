@@ -57,7 +57,7 @@ const ARTICULATION: &[(&str, &str)] =
 /// 归一后的短名 → `<technical>` 元素（弓法）
 const TECHNICAL: &[(&str, &str)] = &[("sg", "up-bow"), ("xg", "down-bow")];
 pub const ORNAMENT_TAG: &[(&str, &str)] =
-    &[("sby", "inverted-mordent"), ("xby", "mordent"), ("cy", "trill-mark"), ("tr", "trill-mark")];
+    &[("sby", "inverted-mordent"), ("xby", "mordent"), ("hy", "turn"), ("cy", "trill-mark"), ("tr", "trill-mark")];
 /// 本来就是 MusicXML 元素名的，原样保留
 const XML_ARTICULATIONS: &[&str] = &[
     "accent", "strong-accent", "staccato", "tenuto", "detached-legato", "staccatissimo", "spiccato", "scoop", "plop", "doit",

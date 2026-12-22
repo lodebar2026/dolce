@@ -150,7 +150,7 @@ function reselect(ctx: ModelActionCtx, t: Target): void {
 
 /** 选区里的音符 id（编辑模式）。 */
 function selectedNotes(ctx: ModelActionCtx): ElementId[] {
-  return ctx.selectedEntries().filter((e) => e.kind === "note").map((e) => e.id);
+  return ctx.selectedEntries().filter((e) => e.kind === "note" || e.kind === "grace").map((e) => e.id);
 }
 
 /** 插入模式光标前面那个条目（没有为 null）。 */

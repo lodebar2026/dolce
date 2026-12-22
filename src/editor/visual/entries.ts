@@ -9,6 +9,8 @@ import { t as tr } from "../../i18n";
 
 /** 方向键能停的条目：音符、增时线、小节线、原文里有符号的换行 */
 export const NAVIGABLE = new Set<SyncEntry["kind"]>(["note", "sustain", "barline", "break"]);
+/** 选得中的条目：再加上倚音 */
+export const SELECTABLE = new Set<SyncEntry["kind"]>([...NAVIGABLE, "grace"]);
 
 /** 元素在它那条声线里的位置（第几首·声部·声线 + 第几个元素）：重切行前后靠它对回同一个元素。 */
 export function voiceOrdinal(doc: ScoreDoc, id: ElementId): { key: string; k: number } | null {

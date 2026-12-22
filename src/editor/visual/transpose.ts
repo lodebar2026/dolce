@@ -72,7 +72,7 @@ export function transposeText(ctx: EditCtx, n: number): EditOutcome {
   if (!keys) return { error: tr("tp.noKey") };
   const tonicMidi = ctx.dialect.tonicMidi;
   for (const e of ctx.sync.ordered()) {
-    if (e.kind !== "note") continue;
+    if (e.kind !== "note" && e.kind !== "grace") continue;
     const src = text.slice(e.from, e.to);
     const nc = noteCtx(ctx, e.from);
     const nf = transposeFifths(nc.fifths, n);

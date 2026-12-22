@@ -18,11 +18,14 @@ export function SymbolsPanel({ app }: { app: App }) {
   const kind = app.scoreKind.value;
   const first = KIND_CONFIG[kind].symbols;
   const order = [...first, ...(Object.keys(SYMBOL_GROUPS) as SymbolGroup[]).filter((g) => !first.includes(g))];
+  // 「时值」里工具行上已经摆着的不再列一遍（五线谱、吉他谱只剩短时值与加倍减半）；搜索仍按全部的搜
+  const onTools = new Set(kind === "jianpu" ? [] : KIND_CONFIG[kind].tools);
+  const listed = (g: SymbolGroup) => (x: { id: string; k?: string }): boolean => g !== "dur" || !onTools.has(x.k === undefined ? x.id : `${x.id}:${x.k}`);
   const groups = order.map((g) => ({ g, ids: SYMBOL_GROUPS[g].ids.filter((id) => canDo(app, id)) })).filter((x) => x.ids.length);
   const common = KIND_CONFIG[kind].common.map((x) => { const [id, k] = x.split(":") as [string, string?]; return { id, k }; }).filter((x) => canDo(app, x.id));
   const sections = [
     { g: "common", title: t("sym.common"), items: common, open: true },
-    ...groups.map(({ g, ids }) => ({ g, title: t(SYMBOL_GROUPS[g].title), items: ids.flatMap(each), open: first.includes(g) })),
+    ...groups.map(({ g, ids }) => ({ g, title: t(SYMBOL_GROUPS[g].title), items: ids.flatMap(each).filter(listed(g)), open: first.includes(g) })),
   ];
   const q = query.value.trim().toLowerCase();
   // 名称、键对得上的排前面，只在说明里提到的排后面

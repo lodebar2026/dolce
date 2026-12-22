@@ -189,7 +189,7 @@ export function staffChordSpans(
 
 /** 身份标签（`crates/engrave/src/scene` 的 `Identity`；字段同 `pagetree/identity.ts::ItemIdentity`）。 */
 export interface SceneIdentity {
-  kind: "note" | "sustain" | "barline" | "slur" | "syllable" | "system" | "harmony" | "deco" | "annotation" | "aug-dot" | "header";
+  kind: "note" | "sustain" | "barline" | "slur" | "syllable" | "system" | "harmony" | "deco" | "annotation" | "aug-dot" | "grace" | "header";
   id?: ElementId;
   pass?: number;
   verse?: number;

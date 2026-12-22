@@ -207,6 +207,8 @@ pub enum IdentityKind {
     Deco,
     Annotation,
     AugDot,
+    /// 简谱的一颗倚音（在主音那一格里，`id` 是倚音自己的）
+    Grace,
     Header,
 }
 

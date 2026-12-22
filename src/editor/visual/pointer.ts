@@ -104,7 +104,7 @@ export class PointerInput {
         return true;
       }
       // 点音符：只选中音头（升降号、唱名、八度点），不带减时线、附点
-      if (entry.kind === "note") {
+      if (entry.kind === "note" || entry.kind === "grace") {
         const span = this.ctl.noteSel(entry);
         this.ctl.select(span.from, span.to);
         // 双击的第二下不再响
@@ -137,7 +137,7 @@ export class PointerInput {
   private selectMeasureAt(cx: number, cy: number): boolean {
     const caret = this.caretAtPoint(cx, cy);
     if (caret === null) return false;
-    const nav = this.ctl.nav.navigable();
+    const nav = this.ctl.nav.selectable();
     const i = nav.findIndex((e) => e.from >= caret);
     const at = i < 0 ? nav.length - 1 : i;
     // 光标落在小节线前面：那是前一小节的尾巴，往回认
@@ -236,7 +236,7 @@ export class PointerInput {
       if (!dragged) return;
       this.swallowClick = true;
       setTimeout(() => (this.swallowClick = false), 0); // 松开在别处时不会补发 click，别让标志留到下一次
-      const inside = this.ctl.nav.navigable().filter((e) => {
+      const inside = this.ctl.nav.selectable().filter((e) => {
         if (e.kind === "break") return false;
         const el = this.ctl.overlay.geom.elOf(e);
         const b = clientBoxOf(el);
