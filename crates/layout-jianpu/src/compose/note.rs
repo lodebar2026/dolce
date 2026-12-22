@@ -22,7 +22,7 @@ use crate::place::spacing::MULTI_REST_WIDTH;
 use crate::place::vertical::{accidental_lead_of, grace_layout, note_beams, stacked_digits};
 use crate::util::acc_kind;
 
-const NOTE_TEXT: &[TextKind] = &[TextKind::Chord, TextKind::ChordUpper, TextKind::SectionWord, TextKind::KeyLabel];
+const NOTE_TEXT: &[TextKind] = &[TextKind::Chord, TextKind::ChordUpper, TextKind::SectionWord, TextKind::AnnotationBelow, TextKind::KeyLabel];
 const NOTE_MARKS: &[TextKind] = &[TextKind::Artic, TextKind::Direction];
 
 /// 音符/增时线上方的和弦（`harmony` 标签；挂在增时线上时带增时线自己的 id）

@@ -159,6 +159,8 @@ pub enum TextKind {
     /// 双排和弦的上排（替代和弦）
     ChordUpper,
     SectionWord,
+    /// 音下方的注记（`annotation_below`）
+    AnnotationBelow,
     KeyLabel,
     Direction,
     Artic,
@@ -170,6 +172,7 @@ impl TextKind {
             TextKind::Chord => "chord",
             TextKind::ChordUpper => "chord-upper",
             TextKind::SectionWord => "section-word",
+            TextKind::AnnotationBelow => "annotation-below",
             TextKind::KeyLabel => "key-label",
             TextKind::Direction => "direction",
             TextKind::Artic => "artic",

@@ -539,8 +539,10 @@ fn decorate_chord(ch: &mut JChord, el: &NoteElement) {
         // `chords=` 只有一套：同排括号里的替代和弦（`G(Em)`）不写（能力表 HarmonyRows）
         ch.harmony = Some(crate::harmony::split_alt_paren(c).map_or(c.as_str(), |(m, _)| m).to_owned());
     }
-    if let Some(a) = el.annotation.as_ref().filter(|a| !a.is_empty()) {
-        ch.section_word = Some(a.clone());
+    // jly 的注记不分上下：下方的接在上方的后面另起一行（能力表 TextBelow）
+    let words: Vec<&str> = [&el.annotation, &el.annotation_below].into_iter().flatten().map(String::as_str).filter(|a| !a.is_empty()).collect();
+    if !words.is_empty() {
+        ch.section_word = Some(words.join("\n"));
     }
     for orn in &el.ornaments {
         let name = orn.name.as_str();

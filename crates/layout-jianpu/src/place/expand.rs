@@ -549,12 +549,12 @@ fn logical_marks(rows: &[Rc<LRow>]) -> Vec<LogicalMark> {
     out
 }
 
-/// 投影档只要旋律与词（`bare`）：和弦、段落词、奏法（延长、滑音除外）、小节线上的记号去掉；和音只留最高音
+/// 投影档只要旋律与词（`bare`）：和弦、段落词与下方注记、奏法（延长、滑音除外）、小节线上的记号去掉；和音只留最高音
 fn bare(el: &MusicElement) -> MusicElement {
     match el {
         MusicElement::Note(n) => {
             let ornaments: Vec<_> = n.ornaments.iter().filter(|o| matches!(o.name.as_str(), "yc" | "ycy" | "shy" | "xhy")).cloned().collect();
-            if n.chord.is_none() && n.annotation.is_none() && n.stack.as_ref().is_none_or(|s| s.is_empty()) && ornaments.len() == n.ornaments.len() {
+            if n.chord.is_none() && n.annotation.is_none() && n.annotation_below.is_none() && n.stack.as_ref().is_none_or(|s| s.is_empty()) && ornaments.len() == n.ornaments.len() {
                 return el.clone();
             }
             let mut out = n.clone();
@@ -567,6 +567,7 @@ fn bare(el: &MusicElement) -> MusicElement {
             out.ornaments = ornaments;
             out.chord = None;
             out.annotation = None;
+            out.annotation_below = None;
             MusicElement::Note(out)
         }
         MusicElement::Sustain(s) => {

@@ -726,6 +726,9 @@ fn measures_of_rows(
                 let words: Vec<&str> = n.section_mark.iter().map(String::as_str).chain(dyn_words.iter().map(String::as_str)).filter(|s| !s.is_empty()).collect();
                 ch.section_word = Some(words.join(" "));
             }
+            if let Some(w) = n.below_mark.as_ref().filter(|w| !w.is_empty()) {
+                ch.section_word_below = Some(w.clone());
+            }
 
             // 歌词：按 verse 索引，逐字挂音符
             if !n.lyrics.is_empty() {

@@ -34,6 +34,8 @@ pub struct DirectionMarks {
     pub bar_end: Vec<SourceOrnament>,
     /// 不是术语的文字：挂在第几个元素上当段落词
     pub words: Vec<(usize, String)>,
+    /// 同上、`placement="below"` 的：进 `Chord.section_word_below`
+    pub words_below: Vec<(usize, String)>,
     /// 渐强渐弱的起止，按出现顺序
     pub wedges: Vec<WedgeEdge>,
 }
@@ -176,8 +178,9 @@ pub fn direction_marks(mea: &Measure) -> DirectionMarks {
                 // 同一拍上两段文字分行挂在同一个音上；括号两侧不加空格
                 if name.is_none() && !t.is_empty() {
                     let at = at_or_after(p);
-                    match out.words.iter_mut().find(|(j, _)| *j == at) {
-                        None => out.words.push((at, t.to_owned())),
+                    let words = if dir.placement == Some(Placement::Below) { &mut out.words_below } else { &mut out.words };
+                    match words.iter_mut().find(|(j, _)| *j == at) {
+                        None => words.push((at, t.to_owned())),
                         Some((_, had)) => {
                             if !had.split('\n').any(|l| l == t) {
                                 *had = if opens_bracket(had) || closes_bracket(t) { format!("{had}{t}") } else { format!("{had}\n{t}") };
@@ -447,6 +450,13 @@ pub fn directions_as_marks(src: &Song) -> std::borrow::Cow<'_, Song> {
                 if let Some(Element::Chord(el)) = mea.elements.get_mut(*i) {
                     if el.section_word.is_none() {
                         el.section_word = Some(text.clone());
+                    }
+                }
+            }
+            for (i, text) in &dm.words_below {
+                if let Some(Element::Chord(el)) = mea.elements.get_mut(*i) {
+                    if el.section_word_below.is_none() {
+                        el.section_word_below = Some(text.clone());
                     }
                 }
             }

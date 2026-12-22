@@ -20,6 +20,7 @@ fn rest_only(m: &Measure, head: bool) -> bool {
                         || (c.notations.is_none()
                             && c.ornaments.as_ref().is_none_or(|o| o.is_empty())
                             && c.section_word.as_deref().is_none_or(str::is_empty)
+                            && c.section_word_below.as_deref().is_none_or(str::is_empty)
                             && c.harmony.is_none()))
             }
             Element::Space(_) => false,

@@ -1497,11 +1497,11 @@ fn project_part(part: &mut Part, song_fifths: f64, factor: f64, tuplets: &Ratios
                     }
                     project_ornaments(ch, &mut dirs, pos);
                     // 分行的几条各成一条 `<words>`，先写的在上
-                    if let Some(sw) = &ch.section_word {
-                        for line in sw.split('\n') {
+                    for (sw, place) in [(&ch.section_word, Placement::Above), (&ch.section_word_below, Placement::Below)] {
+                        for line in sw.iter().flat_map(|sw| sw.split('\n')) {
                             if !line.is_empty() {
                                 let mut d = Direction::of("words");
-                                d.placement = Some(Placement::Above);
+                                d.placement = Some(place.clone());
                                 d.text = Some(line.to_owned());
                                 push_dir(&mut dirs, pos, d);
                             }

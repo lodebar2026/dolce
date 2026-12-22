@@ -635,6 +635,8 @@ struct Host<'a> {
     notations: Option<&'a Notations>,
     harmony: Option<&'a Harmony>,
     section_word: Option<&'a str>,
+    /// 下方注记：文本谱不分上下，与上方的并成一条（能力表 TextBelow）
+    section_word_below: Option<&'a str>,
 }
 
 /// 一个可跟弧/记号的符号收尾：跟词翻转、记号、注释、收弧、渐强渐弱。
@@ -653,8 +655,8 @@ fn write_tail(id: ElementId, host: &Host, line: &mut Line, st: &PartState, at: b
         }
     }
     // 文本谱一个符号只挂一条注释：分行的几条用空格连成一行
-    if let Some(sw) = host.section_word.filter(|s| !s.is_empty()) {
-        let parts: Vec<&str> = sw.split('\n').filter(|s| !s.is_empty()).collect();
+    let parts: Vec<&str> = [host.section_word, host.section_word_below].into_iter().flatten().flat_map(|sw| sw.split('\n')).filter(|s| !s.is_empty()).collect();
+    if !parts.is_empty() {
         line.glue(&quoted(&parts.join(" ")));
     }
     for q in quotes {
@@ -775,7 +777,7 @@ fn write_measure_body<'a>(mea: &'a Measure, from: usize, to: usize, line: &mut L
                 // 不可见休止 `x`：文本谱的隐藏休止 `8` 跟词
                 line.push(format!("{opens}8{}", duration_text(beams, s.duration.as_ref().map_or(0.0, |d| d.dots))));
                 slots.push(Slot { lyrics: s.lyrics.as_ref() });
-                let host = Host { ornaments: None, notations: s.notations.as_ref(), harmony: s.harmony.as_ref().or(pending_harmony), section_word: None };
+                let host = Host { ornaments: None, notations: s.notations.as_ref(), harmony: s.harmony.as_ref().or(pending_harmony), section_word: None, section_word_below: None };
                 write_tail(s.id, &host, line, st, false, extra, &[]);
                 pending_harmony = None;
                 continue;
@@ -809,6 +811,7 @@ fn write_measure_body<'a>(mea: &'a Measure, from: usize, to: usize, line: &mut L
             notations: ch.notations.as_ref(),
             harmony: ch.harmony.as_ref().or(pending_harmony),
             section_word: ch.section_word.as_deref(),
+            section_word_below: ch.section_word_below.as_deref(),
         };
         pending_harmony = None;
         write_tail(ch.id, &host, line, st, at, extra, &grace_quote);
@@ -841,7 +844,7 @@ fn write_sustain<'a>(su: &'a Sustain, line: &mut Line, st: &PartState, slots: &m
     if anchored {
         slots.push(Slot { lyrics: su.lyrics.as_ref() });
     }
-    let host = Host { ornaments: su.ornaments.as_ref(), notations: su.notations.as_ref(), harmony: su.harmony.as_ref(), section_word: su.section_word.as_deref() };
+    let host = Host { ornaments: su.ornaments.as_ref(), notations: su.notations.as_ref(), harmony: su.harmony.as_ref(), section_word: su.section_word.as_deref(), section_word_below: None };
     write_tail(su.id, &host, line, st, anchored, &[], &[]);
 }
 

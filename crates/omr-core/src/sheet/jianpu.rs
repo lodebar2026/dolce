@@ -173,6 +173,9 @@ pub struct JpNum {
     pub lyric_doubt: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_mark: Option<String>,
+    /// 印在音（多是休止）正下方、不唱的字（「(拍手)」）：进 `Chord.section_word_below`；几条按换行隔开、上面一段的在前
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below_mark: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dynamics: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

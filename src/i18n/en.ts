@@ -750,6 +750,7 @@ export const en: Record<MsgKey, string> = {
   "feat.grace": "Grace notes",
   "feat.slur": "Slurs",
   "feat.textLine": "Section words and annotations",
+  "feat.textBelow": "Annotations below notes (moved above)",
   "feat.multiSong": "Several songs in one file",
   "feat.pageText": "Headers and footers",
   "feat.meta": "Extended song info (English title, scripture, tags, etc.)",

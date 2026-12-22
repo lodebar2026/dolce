@@ -117,6 +117,8 @@ export interface NoteElement {
   multiRest?: number;
   /** 音符上方的双引号注释；`hx:` 开头的和弦另存 `chord` */
   annotation?: string;
+  /** 音符下方的注记（123 / ABC `"_…"`，模型 `Chord.sectionWordBelow`）；几条按换行隔开、先写的在上。文本谱不产生 */
+  annotationBelow?: string;
   chord?: string;
   /** 双排和弦的上排（替代和弦）；`chord` 为空串 = 只有上排 */
   chordUpper?: string;

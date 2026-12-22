@@ -103,6 +103,8 @@ pub struct NoteElement {
     #[serde(skip_serializing_if = "Option::is_none")] pub stack: Option<Vec<StackedNote>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub multi_rest: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub annotation: Option<String>,
+    /// 印在音下方的注记（模型 `Chord.section_word_below`）；几条按换行隔开、先写的在上
+    #[serde(skip_serializing_if = "Option::is_none")] pub annotation_below: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub chord: Option<String>,
     /// 双排和弦的上排（替代和弦）；`chord` 为空串 = 只有上排
     #[serde(skip_serializing_if = "Option::is_none")] pub chord_upper: Option<String>,

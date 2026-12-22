@@ -304,7 +304,7 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             // 印在休止符正下方的字不唱（跟我唱首歌「1̇ 1̇ 6 0 | 0 0 0 0」下面的「拍拍手 (拍手)」，括号里是休止处的拍手声）：
             // 不剔的话对位保序、只认音，这几个字顺到后面的音上，把后一小节的词挤成一团。判法：字心离最近的休止不过 0.4 字号、
             // 离最近的音比离那个休止远一倍以上且不近于 0.8 字号（相邻音之间的字、偏出半个字的字照常对位）。
-            // 剔出来的字不丢：连着的几个字并成一条，挂成头一个字底下那个休止的注记
+            // 剔出来的字不丢：连着的几个字并成一条，挂成头一个字底下那个休止的下方注记（`below_mark`）
             let rest_ix: Vec<usize> = (0..notes[i].nums.len()).filter(|&k| notes[i].nums[k].digit == 0).collect();
             let mut rest_words: Vec<(usize, String)> = Vec::new();
             if !rest_ix.is_empty() {
@@ -422,7 +422,7 @@ pub fn lyrics(ink: &Ink, rows: &[RowFrame], vruns: &VRuns, notes: &mut [RowNotes
             }
             // 休止下的字：同一个休止下几段各有一条的，分行印、上面一段的在前
             for (ni, t) in p.rest_words {
-                let m = &mut notes[i].nums[ni].section_mark;
+                let m = &mut notes[i].nums[ni].below_mark;
                 *m = Some(match m.take().filter(|w| !w.is_empty()) {
                     Some(w) => format!("{w}\n{t}"),
                     None => t,

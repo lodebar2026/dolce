@@ -13,6 +13,7 @@ use crate::ink::Ink;
 use crate::model::{InkTextRole, PlacedGroup, PlacedPage, PlacedScore, PlacedVoice};
 use crate::paginate::{paginate, PaginateSpec, SystemBlock};
 use crate::place::band::place_band;
+use crate::place::sectionword::place_words_below;
 use crate::place::layers::{below_layer_lines, place_layers};
 use crate::place::marks::{below_arcs_bottom, place_marks};
 use crate::place::tab::{chord_frames, frame_boxes, place_frames, place_tab_row, tab_extent, tab_gap};
@@ -196,12 +197,20 @@ pub fn layout_song(song: &LSong, m: &JianpuGrid, song_index: usize, header_botto
                 let mut marks = place_marks(&row.line, &items, m, ink);
                 let ink_bottom = max(line_ink_bottom(&items, m), below_arcs_bottom(&marks, m, ink));
                 let digit_bottom = m.ink.note_height / 2.0;
+                let frames = if expanded { HashMap::new() } else { chord_frames(&song.song, row, &items, m) };
+                let mut band = place_band(&items, &mut marks, &mut layers, m, ink, width, instrumental, &frame_boxes(&frames, m));
+                // 下方注记摆在本行墨迹（含器乐谱下方带）之下，它的底当进墨迹底，歌词随之下移
+                let (below_words, below_bottom) = place_words_below(&items, m, ink, width, max(ink_bottom, band.bottom.unwrap_or(f64::NEG_INFINITY)));
+                band.texts.extend(below_words);
+                if let Some(b) = below_bottom {
+                    band.bottom = Some(max(band.bottom.unwrap_or(f64::NEG_INFINITY), b));
+                }
+                // 歌词起点只按墨迹底留出约一个字身，字与字之间再空段落词字号的三成，免得注记末行贴着歌词顶
+                let ink_bottom = max(ink_bottom, below_bottom.map_or(f64::NEG_INFINITY, |b| b + m.style.size.section_word * 0.3));
                 let lyric_y0 = max(
                     m.style.vertical.lyric_baseline,
                     digit_bottom + m.style.size.note + max(m.style.size.note * 0.4, ink_bottom - digit_bottom),
                 );
-                let frames = if expanded { HashMap::new() } else { chord_frames(&song.song, row, &items, m) };
-                let band = place_band(&items, &mut marks, &mut layers, m, ink, width, instrumental, &frame_boxes(&frames, m));
                 let frames = place_frames(frames, &band.texts, m);
                 // 投影档不画六线谱（底色不是白的，品位白底会露出来；投影本是给唱的人看）
                 let tab = if expanded { None } else { place_tab_row(&song.song, row, &items, m, width) };

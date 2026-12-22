@@ -253,6 +253,7 @@ fn tab_copy(c: &Chord, id: ElementId) -> Chord {
         lyrics: None,
         notations: None,
         section_word: None,
+        section_word_below: None,
         rhythm: None,
         print_object: c.print_object,
         placeholder: None,

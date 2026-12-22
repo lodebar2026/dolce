@@ -749,6 +749,7 @@ export const zh = {
   "feat.grace": "倚音",
   "feat.slur": "圆滑线",
   "feat.textLine": "段落词与注记",
+  "feat.textBelow": "音下方的注记（会移到上方）",
   "feat.multiSong": "一个文件里的多首曲子",
   "feat.pageText": "页眉页脚",
   "feat.meta": "扩展曲目信息（英文标题、经文、标签等）",

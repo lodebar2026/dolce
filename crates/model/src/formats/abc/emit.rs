@@ -1156,11 +1156,20 @@ impl Emitter {
     }
 
     fn annotation_text(&self, word: &str) -> String {
+        self.placed_annotation_text(word, '^')
+    }
+
+    /// 下方注记（`Chord.section_word_below`）写成 `"_…"`；jcx 的注记不分上下，照上方写
+    fn annotation_below_text(&self, word: &str) -> String {
+        self.placed_annotation_text(word, '_')
+    }
+
+    fn placed_annotation_text(&self, word: &str, place: char) -> String {
         let lines = word.split('\n').filter(|l| !l.is_empty());
         if self.d == Dialect::Jcx {
             lines.map(|l| format!("\"{}\"", l.replace('"', "'"))).collect()
         } else {
-            lines.map(|l| format!("\"^{l}\"")).collect()
+            lines.map(|l| format!("\"{place}{l}\"")).collect()
         }
     }
 
@@ -1358,7 +1367,9 @@ impl Emitter {
                         && plain_notations(c)
                         && c.ornaments.as_ref().is_none_or(|o| o.is_empty())
                         && (j == i
-                            || (c.section_word.as_deref().is_none_or(|w| w.is_empty()) && !self.sections_before.contains_key(&c.id)))
+                            || (c.section_word.as_deref().is_none_or(|w| w.is_empty())
+                                && c.section_word_below.as_deref().is_none_or(|w| w.is_empty())
+                                && !self.sections_before.contains_key(&c.id)))
                         && c.harmony.is_none()
                         && c.lyrics.as_ref().is_none_or(|l| l.is_empty())
                 });
@@ -1394,6 +1405,9 @@ impl Emitter {
             }
             if let Some(w) = c.section_word.as_deref().filter(|w| !w.is_empty()) {
                 s.push_str(&self.annotation_text(w));
+            }
+            if let Some(w) = c.section_word_below.as_deref().filter(|w| !w.is_empty()) {
+                s.push_str(&self.annotation_below_text(w));
             }
             for a in c.notations.as_ref().and_then(|n| n.articulations.as_ref()).into_iter().flatten() {
                 if let Some(q) = tempo_of(a) {
@@ -1869,12 +1883,21 @@ impl Emitter {
                 c.section_word.as_deref().or_else(|| c.sustains.iter().flatten().find_map(|su| su.section_word.as_deref()))
             });
             let word = word.filter(|w| !w.is_empty());
-            if let Some(w) = word.filter(|_| self.annotation_before_chord()) {
-                s.push_str(&self.annotation_text(w));
+            let below = ch.and_then(|c| c.section_word_below.as_deref()).filter(|w| !w.is_empty());
+            let words = |s: &mut String| {
+                if let Some(w) = word {
+                    s.push_str(&self.annotation_text(w));
+                }
+                if let Some(w) = below {
+                    s.push_str(&self.annotation_below_text(w));
+                }
+            };
+            if self.annotation_before_chord() {
+                words(&mut s);
             }
             s.push_str(&chord_text);
-            if let Some(w) = word.filter(|_| !self.annotation_before_chord()) {
-                s.push_str(&self.annotation_text(w));
+            if !self.annotation_before_chord() {
+                words(&mut s);
             }
             if nt.and_then(|n| n.fermata) == Some(true) {
                 s.push_str("!fermata!");
@@ -2635,5 +2658,39 @@ mod tests {
         let txt = |h: &crate::Harmony| crate::jianpu::harmony_text(h);
         let got: Vec<(String, String)> = hs.iter().map(|h| (h.alt.as_deref().map(txt).unwrap_or_default(), txt(h))).collect();
         assert_eq!(got, [("D", "C"), ("A/C#", "G/B"), ("D", ""), ("Em", "G")].map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec());
+    }
+
+    fn words(doc: &ScoreDoc) -> Vec<(Option<String>, Option<String>)> {
+        let mut out = vec![];
+        for m in &doc.songs[0].parts[0].measures {
+            for el in &m.elements {
+                if let Some(c) = el.as_chord() {
+                    if c.section_word.is_some() || c.section_word_below.is_some() {
+                        out.push((c.section_word.clone(), c.section_word_below.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 下方注记 `"_…"` 另记 `section_word_below`，不混进上方：123 与 MusicXML（`placement="below"` 的 words）往返不变
+    #[test]
+    fn annotation_below_roundtrip() {
+        let doc = parse_123("X:1\nK:1=C\nM:4/4\n\"^上\"\"_甲\"\"_乙\"5 \"_(拍手)\"0 3 2 |\n");
+        let ws = words(&doc);
+        assert_eq!(
+            ws,
+            vec![(Some("上".to_owned()), Some("甲\n乙".to_owned())), (None, Some("(拍手)".to_owned()))]
+        );
+        let out = emit_123(&doc);
+        assert!(out.contains("\"_(拍手)\"0"), "{out}");
+        assert_eq!(words(&parse_123(&out)), ws);
+        let xml = crate::toxml::score_doc_to_music_xml(&doc, None, &Default::default()).unwrap();
+        assert!(xml.contains("placement=\"below\""), "{xml}");
+        // 读回时文字还在 `directions` 上，写出前由 `directions_as_marks` 挂到音上
+        let mut back = crate::fromxml::load_score_doc(&xml).unwrap().doc;
+        back.songs[0] = directions_as_marks(&back.songs[0]).into_owned();
+        assert_eq!(words(&back), ws);
     }
 }

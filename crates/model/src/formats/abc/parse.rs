@@ -119,6 +119,8 @@ struct Pending {
     /// 双排和弦的上排：同一个音前连写两个和弦时先写的那个（照 abc2svg / abcm2ps 叠印，先写的在上）
     chord_upper: Option<String>,
     annotations: Vec<String>,
+    /// `"_…"`：印在音下方的注记（进 `Chord.section_word_below`）
+    annotations_below: Vec<String>,
     decos: Vec<String>,
     srcs: Vec<AttachedSource>,
 }
@@ -575,6 +577,13 @@ fn attach(ctx: &mut Ctx, pb: &mut PartBuild, cur: &mut Cur, marks: &mut Vec<Mark
             c.section_word = Some(text);
         }
         pb.pending.annotations.clear();
+    }
+    if !pb.pending.annotations_below.is_empty() {
+        let text = pb.pending.annotations_below.join("\n");
+        if let Element::Chord(c) = &mut el {
+            c.section_word_below = Some(text);
+        }
+        pb.pending.annotations_below.clear();
     }
     if !pb.pending.decos.is_empty() {
         let fermata = pb.pending.decos.iter().any(|d| is_fermata(d));
@@ -1060,11 +1069,17 @@ fn build_music_line(ctx: &mut Ctx, pb: &mut PartBuild, tokens: &[Token], marks: 
 
             TokenKind::Annotation => {
                 let v = t.value.clone().unwrap_or_default();
+                // `_` 在下方另放（`section_word_below`）；`< > @` 模型里没有位置，与 `^` 同当上方注记
+                let below = v.starts_with('_');
                 let v = match v.chars().next() {
                     Some('^' | '_' | '<' | '>' | '@') => v[1..].to_string(),
                     _ => v,
                 };
-                pb.pending.annotations.push(v.clone());
+                if below {
+                    pb.pending.annotations_below.push(v.clone());
+                } else {
+                    pb.pending.annotations.push(v.clone());
+                }
                 pb.pending.srcs.push(AttachedSource { kind: AttachedKind::Annotation, name: v, source: t.source });
             }
 

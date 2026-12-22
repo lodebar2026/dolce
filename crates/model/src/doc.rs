@@ -737,6 +737,9 @@ pub struct Chord {
     #[serde(skip_serializing_if = "Option::is_none")] pub notations: Option<Notations>,
     /// 段落词（「（副歌）」这类）。同一个音上几条分行印的按换行隔开、先写的在上
     #[serde(skip_serializing_if = "Option::is_none")] pub section_word: Option<String>,
+    /// 印在音**下方**的注记（123 / ABC `"_…"`、MusicXML `<words placement="below">`；简谱识别里休止正下方的「(拍手)」）。
+    /// 与 `section_word` 分开放：段落词那一路（乐句排版按段落换行、诗歌本段落名）不看它。几条按换行隔开、先写的在上
+    #[serde(skip_serializing_if = "Option::is_none")] pub section_word_below: Option<String>,
     /// 节奏音符：**有声但无音高**（文本谱的 `X` / 番茄的 `9`）
     #[serde(skip_serializing_if = "Option::is_none")] pub rhythm: Option<bool>,
     /// `print-object="no"`：不可见

@@ -49,6 +49,8 @@ export interface JpNum {
   // 段落标记（Intro/Verse/Chorus/Coda…，谱面上多印成方框）：标在该段起始音符上。
   // → `Chord.sectionWord`（123 写成 `"^…"`），下游供乐句排版按段落硬换行（见 crates/model/src/play/phrase.rs）。
   sectionMark?: string;
+  // 印在音（多是休止）正下方、不唱的字（「(拍手)」）→ `Chord.sectionWordBelow`（123 `"_…"`）；几条按换行隔开、上面一段的在前
+  belowMark?: string;
   // 力度（`p`…`fff`）与渐强渐弱的文字（`cresc.` / `dim.`），印在音符上方的小号斜体字，标在它起作用的那个音上，按 x 排序。
   // 力度 → `notations.articulations`（123 `!mf!`，与 .jly 读入同一个落点）；`cresc.` / `dim.` 是谱上文字 → `sectionWord`（`"^cresc."`）。
   dynamics?: string[];

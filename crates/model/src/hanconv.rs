@@ -121,6 +121,7 @@ fn walk_measures(v: &mut dyn Visit, measures: &mut [Measure]) {
                 Element::Chord(c) => {
                     let annot = annotation(&c.attached_sources);
                     opt(v, &mut c.section_word, annot);
+                    opt(v, &mut c.section_word_below, annot);
                     for l in c.lyrics.iter_mut().flatten() {
                         lyric(v, l);
                     }

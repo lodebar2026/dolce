@@ -117,6 +117,11 @@ laterHarmonies?: Array<Harmony>, lyrics?: Array<Lyric>, notations?: Notations,
  */
 sectionWord?: string, 
 /**
+ * 印在音**下方**的注记（123 / ABC `"_…"`、MusicXML `<words placement="below">`；简谱识别里休止正下方的「(拍手)」）。
+ * 与 `section_word` 分开放：段落词那一路（乐句排版按段落换行、诗歌本段落名）不看它。几条按换行隔开、先写的在上
+ */
+sectionWordBelow?: string, 
+/**
  * 节奏音符：**有声但无音高**（文本谱的 `X` / 番茄的 `9`）
  */
 rhythm?: boolean, 

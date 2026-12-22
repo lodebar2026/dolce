@@ -85,3 +85,49 @@ pub fn section_word_slot(
     });
     (SectionWordSlot { x: slot.x - word.left, ..slot }, anchor_x)
 }
+
+/// 音下方的注记（`NoteElement.annotation_below`，如休止下方的「(拍手)」）：摆在本行墨迹底 `top` 之下、歌词之上。
+/// 横向以音的锚点居中；同一行里前一条的右缘挤着后一条时整条往右推，再顶不过版心右缘就往左收回。
+/// 几条按换行隔开的上下叠，先写的在上。返回各行文字与最低墨迹（没有为 `None`），
+/// 调用方把这个底当进行墨迹底，歌词据此下移——不另占横向（与上方段落词不同，横排撑开不看它）
+pub fn place_words_below(items: &[PlacedItem], m: &JianpuGrid, ink: &crate::ink::Ink, width: f64, top: f64) -> (Vec<crate::model::PlacedText>, Option<f64>) {
+    use crate::model::{Face, PlacedText, TextKind};
+    let size = m.style.size.section_word;
+    let mut out: Vec<PlacedText> = vec![];
+    if size <= 0.0 {
+        return (out, None);
+    }
+    // 与上方段落词离和弦的空一样，按段落词字号的两成
+    let gap = max(m.style.vertical.slur_gap, size * 0.2);
+    let line_gap = size * 0.2;
+    let right_edge = if width > 0.0 && width.is_finite() { width } else { f64::INFINITY };
+    let mut pen = f64::NEG_INFINITY;
+    let mut bottom: Option<f64> = None;
+    for (i, it) in items.iter().enumerate() {
+        let MusicElement::Note(n) = &it.element else { continue };
+        let Some(text) = n.annotation_below.as_deref() else { continue };
+        let lines = section_word_lines(text);
+        if lines.is_empty() {
+            continue;
+        }
+        let rs: Vec<_> = lines.iter().map(|l| ink.section_word(l)).collect();
+        let wide = rs.iter().map(|r| r.2.right - r.2.left).fold(0.0, f64::max);
+        let mut left = it.x - wide / 2.0;
+        left = max(left, pen + size * 0.5);
+        if left + wide > right_edge {
+            left = right_edge - wide;
+        }
+        let mut cur = top + gap;
+        for (l, r) in lines.iter().zip(&rs) {
+            let w = r.2.right - r.2.left;
+            let x = left + (wide - w) / 2.0 - r.2.left;
+            let base = cur - r.2.top;
+            let t = PlacedText { kind: TextKind::AnnotationBelow, at: i, text: l.clone(), face: Face::Lyric, size, x, y: base, ink: r.2.offset(x, base), xs: r.1.clone(), boxed: false, bold: false };
+            cur = t.ink.bottom + line_gap;
+            bottom = Some(bottom.map_or(t.ink.bottom, |b| max(b, t.ink.bottom)));
+            out.push(t);
+        }
+        pen = left + wide;
+    }
+    (out, bottom)
+}

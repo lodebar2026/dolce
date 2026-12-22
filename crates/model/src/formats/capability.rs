@@ -52,7 +52,7 @@ features! {
     OddTuplet = "oddTuplet", SlurCrossTuplet = "slurCrossTuplet", LyricOnRest = "lyricOnRest", PageBreak = "pageBreak",
     Tremolo = "tremolo", Bowing = "bowing", Rehearsal = "rehearsal", MultiRest = "multiRest", Notehead = "notehead",
     Arpeggio = "arpeggio", Staccatissimo = "staccatissimo", Layouts = "layouts", TremoloPair = "tremoloPair",
-    Tablature = "tablature", GuitarTechnique = "guitarTechnique", ChordFrame = "chordFrame",
+    Tablature = "tablature", GuitarTechnique = "guitarTechnique", ChordFrame = "chordFrame", TextBelow = "textBelow",
 }
 
 /// 目标格式（文本谱两种方言各算一种）
@@ -116,6 +116,10 @@ const EXT_123: &[Feature] = &[F::Tremolo, F::Bowing, F::Rehearsal, F::MultiRest,
 /// 123 照存原名不画（规范 §8.3），简谱各格式都没有写法
 const XML_ONLY: &[Feature] = &[F::TremoloPair];
 
+/// 印在音下方的注记（`Chord.section_word_below`）：123 / ABC 写 `"_…"`、MusicXML 写 `placement="below"`；
+/// 别的文本格式的注记不分上下（文本谱 `"…"`、jianpu-ly `^"…"`、Muse 的 `"…"`），写出时并到上方
+const NO_TEXT_BELOW: &[Feature] = &[F::TextBelow];
+
 /// 弦乐器（吉他谱）那几样：调弦与弦品、演奏技巧、和弦指法图。MusicXML 写得下（`tabxml.rs`），
 /// 123 / ABC 写 `V: tab=`、`!string=n!`、技巧装饰与 `%%chordframe`（规范 §7.1，`formats/abc/guitar.rs`）；
 /// 其余文本格式不扩（用户定 2026-12-10）
@@ -130,7 +134,7 @@ const GP_GONE: &[Feature] = &[
     F::RhythmStack, F::RhythmPosition, F::RhythmNote, F::GraceArc, F::PlayOrder, F::SingOrder, F::SectionOrder,
     F::Style, F::LayoutDirectives, F::Layouts, F::TonicDegree, F::ShortOpenVolta, F::Slur, F::TextLine, F::MultiSong,
     F::PageText, F::Meta, F::Paper, F::VerseLabel, F::InvisibleRest, F::SlurCrossTuplet, F::LyricOnRest, F::PageBreak,
-    F::MultiRest, F::Notehead, F::Arpeggio, F::Staccatissimo, F::TremoloPair, F::NestedArc,
+    F::MultiRest, F::Notehead, F::Arpeggio, F::Staccatissimo, F::TremoloPair, F::NestedArc, F::TextBelow,
 ];
 
 /// 目标格式装不下的特性（能力表「除了这几样，其余都装得下」）。**装不下的写在这里，并在注释里写清依据。**
@@ -167,14 +171,15 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             EXT_123,
             XML_ONLY,
             GUITAR,
+            NO_TEXT_BELOW,
         ],
         // 文本谱：投影档谱面不画和弦 / 力度 / 多声部，但文本谱**原文**装得下和弦、力度（`&f`、`<`…`!`）——
         // 这里算的是「另存为之后还在不在」，所以按解析器的能力写。
         // 番茄另外没有页眉页脚与版面指令字段（写了会被嗅探成诗歌本，见 [`crate::formats::fanqie::dialect::EmitStyle::page_fields`]）；
         // 番茄的调号字段 `D:` 只有音名、没有主音唱名（诗歌本的 `6=E4/4` 写得出）；
         // 只罩一小节的房 `]/` 不生效、照样封口（番茄官方，[`crate::formats::fanqie::dialect::DialectSpec::open_volta_needs_two_measures`]）
-        TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], XML_ONLY, GUITAR],
-        TargetFormat::Shige => &[FANQIE_GONE, XML_ONLY, GUITAR],
+        TargetFormat::Tomato => &[FANQIE_GONE, &[F::PageText, F::LayoutDirectives, F::TonicDegree, F::ShortOpenVolta], XML_ONLY, GUITAR, NO_TEXT_BELOW],
+        TargetFormat::Shige => &[FANQIE_GONE, XML_ONLY, GUITAR, NO_TEXT_BELOW],
         // jianpu-ly 装不下什么，依据 `docs/格式/jianpu-ly.md` 与写出端（[`crate::formats::jly::emit`]）的 `warnings`：
         //   · 多声部 / 多曲只写第一路（`NextScore` 本版不写）；扩展 meta、纸、样式表、页面文字没有字段；
         //   · 演唱顺序只认跳转裸词（`Fine`/`DC`/`Segno`/`ToCoda`），`playOrder` 的自定义跳转写不出；
@@ -192,6 +197,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             EXT_123,
             XML_ONLY,
             GUITAR,
+            NO_TEXT_BELOW,
         ],
         // Muse `.jcx`（`emit.rs`，说明书 §3.2）：一个文件一首；没有样式表、演唱顺序、扩展 meta（只留「来源」`S:`）、
         // 纸张字段（Muse 的 `%%` 排版参数与本项目的不是一套）；页面文字只有左上 `I:` 与右上 `C:`，页脚没有；
@@ -207,6 +213,7 @@ pub fn gone(target: TargetFormat) -> Vec<Feature> {
             EXT_123,
             XML_ONLY,
             GUITAR,
+            NO_TEXT_BELOW,
         ],
         // MusicXML 装不下的两样：`playOrder` 的 skip/limit（`<ending>` 只能整小节）与样式引用。
         // 见 `docs/模块/模型.md` 的关键判据。主音唱名（`6=E`）只有 `<fifths>`/`<mode>`，读回不记唱名。
@@ -467,6 +474,10 @@ pub fn features_used(doc: &ScoreDoc, surface: Option<&Surface>) -> Vec<Feature> 
                     }
                     if c.section_word.as_deref().is_some_and(|s| !s.is_empty()) {
                         add(F::TextLine);
+                    }
+                    if c.section_word_below.as_deref().is_some_and(|s| !s.is_empty()) {
+                        add(F::TextLine);
+                        add(F::TextBelow);
                     }
                     if c.print_object == Some(false) && c.rest.is_some() {
                         add(F::InvisibleRest);

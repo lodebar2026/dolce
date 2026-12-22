@@ -160,6 +160,7 @@ fn scan_note(ctx: &Ctx, src: &U16, start: usize, base_duration: u32) -> (NoteEle
         stack: None,
         multi_rest: None,
         annotation: None,
+        annotation_below: None,
         chord: None,
         chord_upper: None,
         key_label: None,

@@ -1176,6 +1176,7 @@ impl Reader {
                         lyrics: None,
                         notations: None,
                         section_word: None,
+                        section_word_below: None,
                         rhythm: (pitch_el.is_none() && child(t, c, "unpitched").is_some()).then_some(true),
                         print_object: (attr(t, c, "print-object") == Some("no")).then_some(false),
                         placeholder: None,

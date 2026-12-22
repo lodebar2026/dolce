@@ -40,6 +40,7 @@ export type Feature =
   | "grace"          // 倚音
   | "slur"           // 圆滑线
   | "textLine"       // 文字行（段落词、注记）
+  | "textBelow"      // 印在音下方的注记（123/ABC `"_…"`、MusicXML `placement="below"`）
   | "multiSong"      // 一个文件多首
   | "pageText"       // 页眉页脚
   | "meta"           // 扩展 meta（英文标题、经文、标签…，`Song.meta`）
@@ -95,6 +96,7 @@ export const FEATURE_NAMES: Readonly<Record<Feature, string>> = {
   grace: "倚音",
   slur: "圆滑线",
   textLine: "段落词与注记",
+  textBelow: "音下方的注记（会移到上方）",
   multiSong: "一个文件里的多首曲子",
   pageText: "页眉页脚",
   meta: "扩展曲目信息（英文标题、经文、标签等）",

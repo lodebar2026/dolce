@@ -270,6 +270,7 @@ fn note_of(ch: &Chord, grace_before: Vec<fq::NoteElement>) -> fq::NoteElement {
         stack: None,
         multi_rest: None,
         annotation: None,
+        annotation_below: None,
         chord: None,
         chord_upper: None,
         key_label: None,
@@ -302,6 +303,9 @@ fn note_of(ch: &Chord, grace_before: Vec<fq::NoteElement>) -> fq::NoteElement {
     }
     if let Some(w) = &ch.section_word {
         n.annotation = Some(w.clone());
+    }
+    if let Some(w) = ch.section_word_below.as_ref().filter(|w| !w.is_empty()) {
+        n.annotation_below = Some(w.clone());
     }
     n
 }
@@ -526,6 +530,7 @@ fn build_row<'a>(
                         stack: None,
                         multi_rest: None,
                         annotation: None,
+                        annotation_below: None,
                         chord: None,
                         chord_upper: None,
                         key_label: None,
