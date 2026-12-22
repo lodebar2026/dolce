@@ -66,31 +66,36 @@ const volta = (n: string): JSX.Element => board(4.6, 0, 3.4, 1, [], <>{line("M0.
 const words = (...x: ComponentChildren[]): JSX.Element => <Fragment>{x}</Fragment>;
 
 /** 小节线的尺寸，折成线高为 4：照排版器画出来的比例（`crates/engrave` 的 `JpStroke` 与 `LineWidths`，画法见 `barline.rs`）。
- *  简谱线高 37.3、细 2、粗 3.5，间隔等于粗线；五线谱线高 40、细 1.5、粗 5、间隔 5。`dot` 是反复点半径，`dotAt` 是点心到线边的距离，`dotY` 是点心离中线多远 */
+ *  简谱线高 37.3、细 2、粗 3.5，间隔等于粗线；五线谱线高 40、细 1.5、粗 5、间隔 5。`dot` 是反复点半径，`dotAt` 是点心到线边的距离（[左反复, 右反复]），`dotY` 是点心离中线多远 */
 const BARS = {
-  jianpu: { light: 0.214, heavy: 0.375, gap: 0.375, dot: 0.25, dotAt: 0.64, dotY: 0.67 },
-  staff: { light: 0.15, heavy: 0.5, gap: 0.5, dot: 0.2, dotAt: 0.52, dotY: 0.5 },
+  jianpu: { light: 0.214, heavy: 0.375, gap: 0.375, dot: 0.25, dotAt: [0.64, 0.64], dotY: 0.67 },
+  staff: { light: 0.15, heavy: 0.5, gap: 0.5, dot: 0.2, dotAt: [0.95, 0.62], dotY: 0.5 },
 };
 type BarKind = keyof typeof BARS;
 
+/** 小节线放大几倍，和放大后一格几像素 */
+const BAR_K = 1.1, BAR_U = SP * BAR_K;
+/** 宽度凑到半像素、最细 1 像素：不凑的话，同样的细线落在像素中间就发灰，几条线深浅不一 */
+const snap = (v: number): number => Math.max(2, Math.round(v * BAR_U * 2)) / 2 / BAR_U;
+
 /** 一条小节线：`l` 细线、`h` 粗线、`:` 反复点，从左到右写 */
 function bar(kind: BarKind, spec: string): JSX.Element {
-  const b = BARS[kind], own: JSX.Element[] = [];
+  const b = BARS[kind], light = snap(b.light), heavy = snap(b.heavy), gap = snap(b.gap), own: JSX.Element[] = [];
   let x = 0, prev = "";
   for (const c of spec) {
     if (c === ":") {
-      const cx = prev ? x + b.dotAt : b.dot;
+      const cx = prev ? x + b.dotAt[0]! : b.dot;
       own.push(<circle cx={cx} cy={-2 - b.dotY} r={b.dot} />, <circle cx={cx} cy={-2 + b.dotY} r={b.dot} />);
-      x = cx + (prev ? b.dot : b.dotAt);
+      x = prev ? cx + b.dot : snap(cx + b.dotAt[1]!);
     } else {
-      if (prev && prev !== ":") x += b.gap;
-      const w = c === "h" ? b.heavy : b.light;
+      if (prev && prev !== ":") x += gap;
+      const w = c === "h" ? heavy : light;
       own.push(<rect x={x} y={-4} width={w} height={4} />);
       x += w;
     }
     prev = c;
   }
-  return board(x, 0, 4, 1.1, [], <g fill="currentColor">{own}</g>);
+  return board(x, 0, 4, BAR_K, [], <g fill="currentColor">{own}</g>);
 }
 const barIcons = (kind: BarKind): Record<string, JSX.Element> => ({
   "bar.insert": bar(kind, "l"), "bar.single": bar(kind, "l"), "bar.double": bar(kind, "ll"), "bar.final": bar(kind, "lh"),
