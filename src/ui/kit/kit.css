@@ -49,7 +49,7 @@
 .k-switch input:disabled { opacity: 0.5; cursor: default; }
 
 .k-row { position: relative; padding: var(--sp-1) 0; }
-.k-row > label { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr); align-items: center; gap: var(--sp-2); min-height: var(--h-control); }
+.k-row > label { display: grid; grid-template-columns: minmax(72px, 42%) minmax(0, 1fr); align-items: center; gap: var(--sp-2); min-height: var(--h-control); }
 .k-row-label { color: var(--text-secondary); font-size: var(--fs-body); }
 .k-row.changed .k-row-label { color: var(--accent-text); font-weight: var(--fw-medium); }
 .k-row.changed > label { padding-right: 24px; }
@@ -60,7 +60,7 @@
 .k-reset { position: absolute; right: 0; top: var(--sp-2); width: 20px; height: 24px; display: grid; place-items: center; border: 0; padding: 0; background: none; color: var(--text-muted); cursor: pointer; }
 .k-reset:hover { color: var(--text); }
 .k-hint { margin: 2px 0 var(--sp-1); color: var(--text-muted); font-size: var(--fs-small); line-height: 1.5; }
-.k-error { margin: 2px 0 var(--sp-1); color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
+.k-error { margin: 2px 0 var(--sp-1); color: var(--danger-text); font-size: var(--fs-small); line-height: 1.5; }
 
 .k-input, .k-select {
   height: var(--h-small); min-width: 0; padding: 0 var(--sp-2);
@@ -69,6 +69,8 @@
 }
 .k-row-control > .k-input:not([type="number"]):not([type="color"]), .k-row-control > .k-select { width: 100%; }
 .k-input[type="number"] { width: 76px; }
+/* 带占位文字的（「默认 9.9」「跟随文件（7）」）占满，窄了会把数裁掉 */
+.k-row-control > .k-input[type="number"][placeholder] { width: 100%; }
 .k-input[type="color"] { width: 44px; padding: 2px; }
 textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize: vertical; }
 
@@ -133,7 +135,7 @@ textarea.k-input { height: auto; padding: var(--sp-2); line-height: 1.6; resize:
 .modal-footer .modal-button-danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 .modal-footer .modal-button-danger:hover:not(:disabled) { background: var(--danger-hover); }
 /* 主按钮在场时，会丢东西的那个退成描边红字，不抢主按钮 */
-.modal-footer:has(.modal-button-primary) .modal-button-danger { background: var(--surface); border-color: var(--border-strong); color: var(--danger); }
+.modal-footer:has(.modal-button-primary) .modal-button-danger { background: var(--surface); border-color: var(--border-strong); color: var(--danger-text); }
 .modal-footer:has(.modal-button-primary) .modal-button-danger:hover:not(:disabled) { background: var(--danger-soft); }
 .modal-footer .aside { margin-right: auto; }
 

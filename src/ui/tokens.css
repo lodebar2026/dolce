@@ -19,7 +19,7 @@
 
   --text: #1d2330;
   --text-secondary: #525c6e;
-  --text-muted: #6b7485;    /* 白底对比度约 4.8，再浅就不够 4.5 */
+  --text-muted: #626b7b;    /* 也用在 --bg、--surface-sunken 上：在这两种灰底上仍要够 4.5，只对着白底调会偏浅 */
   --text-disabled: #a9b0bc;
 
   --border: #dfe3e9;
@@ -37,6 +37,7 @@
   --warn-soft: #fdf0e1;
   --danger: #c42b2b;
   --danger-hover: #a32222;
+  --danger-text: #c42b2b;   /* 当红色作文字用；深色主题里要更亮，同 --accent-text */
   --danger-soft: #fdecec;
   --on-danger: #ffffff;
   --ok: #17743f;
@@ -79,16 +80,19 @@
   --border: #383e48;
   --border-strong: #545d6b;
 
-  --accent: #3b7fe6;
-  --accent-hover: #5592ee;
+  /* 上面压白字要够 4.5，在 --surface 上作轮廓、进度条要够 3：两头夹着，只有这一小段可取。
+     悬停往暗走，往亮走白字就看不清 */
+  --accent: #2f6fd8;
+  --accent-hover: #2a64c6;
   --accent-text: #86b4fb;
   --accent-soft: #263a58;
   --on-accent: #ffffff;
 
   --warn: #f0a24e;
   --warn-soft: #42311d;
-  --danger: #d64545;
-  --danger-hover: #e25c5c;
+  --danger: #cf3f3f;
+  --danger-hover: #bd3636;
+  --danger-text: #ff8f8f;
   --danger-soft: #472629;
   --on-danger: #ffffff;
   --ok: #63c98d;

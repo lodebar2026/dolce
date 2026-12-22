@@ -209,7 +209,7 @@ button:focus-visible, select:focus-visible {
 .visual-menu-item { display: flex; justify-content: space-between; align-items: center; gap: 24px; min-height: var(--h-small); text-align: left; padding: 0 10px; font-size: var(--fs-body); background: transparent; border: 0; border-radius: 4px; color: var(--text); cursor: pointer; white-space: nowrap; flex: 0 0 auto; }
 .visual-menu-item:hover:not(:disabled), .visual-menu-item.active, .visual-menu-item[aria-expanded="true"] { background: var(--accent-soft); }
 .visual-menu-item:disabled { color: var(--text-disabled); cursor: default; }
-.visual-menu-item.danger { color: var(--danger); }
+.visual-menu-item.danger { color: var(--danger-text); }
 .visual-menu-item[aria-checked="true"] { color: var(--accent-text); font-weight: var(--fw-bold); }
 .visual-menu-item kbd { color: var(--text-muted); font-family: var(--font-ui); font-size: var(--fs-small); }
 .visual-menu-bar { display: flex; gap: 2px; flex: 0 0 auto; }
@@ -242,7 +242,7 @@ button:focus-visible, select:focus-visible {
 .lrcspec { color: var(--code-barline); }
 .metakey { color: var(--code-key); }
 .metaval { color: var(--code-value); }
-.unknown { color: var(--danger); }
+.unknown { color: var(--danger-text); }
 .section { font-weight: bold; color: var(--code-section); }
 .space { }
 
