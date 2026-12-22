@@ -8,16 +8,12 @@ import { t } from "../../i18n";
 import { popMenu, type PopItem } from "../popmenu";
 import { inMode, menuPlan, type MenuTarget } from "./menuplan";
 
-/** 时值按钮画的音符：64 分到全音符 */
-const DUR_FACE: Record<string, string> = {
-  "1": "\u{1D163}", "2": "\u{1D162}", "3": "\u{1D161}", "4": "\u{1D160}", "5": "\u{1D15F}", "6": "\u{1D15E}", "7": "\u{1D15D}",
-};
 /** 唱名那个动作展开成一排：1–7、0；音名 C–B；加和弦音 1–7；声部 1–4 */
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "0"];
 export const ROWS: Record<string, { keys: string[]; label: (d: string) => string; title: (d: string) => string }> = {
   "note.digit": { keys: DIGITS, label: (d) => d, title: (d) => (d === "0" ? t("vis.rest") : t("vis.degree", { d })) },
   "note.letter": { keys: ["c", "d", "e", "f", "g", "a", "b"], label: (d) => d.toUpperCase(), title: (d) => t("vis.letter", { d: d.toUpperCase() }) },
-  "dur.set": { keys: [...DUR_KEYS].reverse(), label: (d) => DUR_FACE[d]!, title: (d) => t(`vis.durName.${d as "1"}`) },
+  "dur.set": { keys: [...DUR_KEYS].reverse(), label: (d) => t(`vis.durName.${d as "1"}`), title: (d) => t(`vis.durName.${d as "1"}`) },
   "chord.add": { keys: DIGITS.slice(0, 7), label: (d) => `+${d}`, title: (d) => t("vis.chordAdd", { d }) },
   "voice.set": { keys: ["1", "2", "3", "4"], label: (d) => t("vis.voiceShort", { d }), title: (d) => t("vis.voiceTitle", { d }) },
 };
@@ -38,7 +34,7 @@ const usable = (a: VisualAction, mode: VisualMode): boolean => inMode(a.modes, m
 
 // ───────────────────────── 按钮上的短名 ─────────────────────────
 
-/** 面板上每个按钮显示什么：尽量用谱面上看得到的那个符号（缺省用动作名）。完整名称与快捷键在按钮的提示里。
+/** 按钮上写的字（缺省用动作名）；乐谱符号不在这里，画成图标（`ui/shell/actionicons.tsx`，Bravura）。完整名称与快捷键在按钮的提示里。
  *  八度点、减时线、附点用组合字符叠在「1」上，与谱面上的样子一致。 */
 export const SHORT: Record<string, string> = {
   "mode.insert": "\u258F", // ▏ 竖线光标
@@ -47,34 +43,21 @@ export const SHORT: Record<string, string> = {
   "semi.up": "+\u00BD", "semi.down": "\u2212\u00BD", // ±½ 半音
   "oct.up": "1\u0307", // 1̇
   "oct.down": "1\u0323", // 1̣
-  "acc.sharp": "\u266F", "acc.flat": "\u266D", "acc.natural": "\u266E",
   "dur.halve": "1\u0332", // 1̲ 加减时线
   "dur.double": "\u00D72", // ×2
   "dur.dot": "1\u00B7", // 1·
   "sus.add": "1 \u2013", // 1 –
-  // 圆滑线、延音线、连音、房子的样子拼不出来，界面上画图标（`ui/shell/actionicons.tsx`）
-  "deco.fermata": "\u{1D110}", // 𝄐
-  "deco.accent": ">",
-  "bar.insert": "|",
   "brk.line": "\u21B5", // ↵
   "brk.page": "\u2913", // ⤓
   "del.forward": "\u2326", // ⌦
   "del.back": "\u232B", // ⌫
-  "meas.append": "+\u2502", "meas.insert": "\u2502+", "meas.delete": "\u2212\u2502",
-  "meas.key": "1=", "meas.time": "\u00BE", "meas.tempo": "\u2669=",
-  "bar.single": "\u2502", "bar.double": "\u2016", "bar.final": "\u2502\u258C", "bar.repeatStart": "\u2016:", "bar.repeatEnd": ":\u2016",
-  "jump.segno": "\u{1D10B}", "jump.coda": "\u{1D10C}", "jump.dc": "D.C.", "jump.ds": "D.S.", "jump.fine": "Fine",
+  "meas.key": "1=",
+  "jump.dc": "D.C.", "jump.ds": "D.S.", "jump.fine": "Fine",
   "move.prev": "\u21E0", "move.next": "\u21E2", // ⇠ ⇢
   "move.measPrev": "\u21C7", "move.measNext": "\u21C9", // ⇇ ⇉
   "span.endPrev": "\u2322\u2190", "span.endNext": "\u2322\u2192", // ⌢← ⌢→
-  "sel.beamGroup": "\u266B", // ♫
   "issue.prev": "\u2190!", "issue.next": "!\u2192",
-  "deco.staccato": "\u2022", "deco.tenuto": "\u2012", "deco.marcato": "^", "deco.staccatissimo": "\u25BE",
-  "deco.fermataInv": "\u{1D111}", "deco.trill": "tr", "deco.mordent": "\u223F", "deco.turn": "\u223D",
-  "wedge.cresc": "\u{1D192}", "wedge.dim": "\u{1D193}", // 𝆒 𝆓
-  "ottava.up": "8va", "ottava.down": "8vb",
-  "grace.toggle": "\u266A\u0338", // ♪̸
-  "meas.keyReread": "1=\u21BB", "meas.clef": "\u{1D11E}", "meas.clefReread": "\u{1D11E}\u21BB",
+  "meas.keyReread": "1=\u21BB",
   "view.formatMarks": "\u00B6", // ¶
   "nav.gotoMeasure": "\u2192\u2116", // →№
   "edit.transpose": "\u21C5", // ⇅
@@ -84,16 +67,13 @@ export const SHORT: Record<string, string> = {
   "tab.focus": "TAB",
   "tab.stringUp": "\u2191\u2550", "tab.stringDown": "\u2193\u2550", // ↑═ ↓═ 换弦
   "tech.legato": "H/P", "tech.hammer-on": "H", "tech.pull-off": "P", "tech.slide": "sl.", "tech.bend": "\u2934", // ⤴
-  "tech.vibrato": "\u223F\u223F", "tech.palm-mute": "P.M.", "tech.let-ring": "l.r.", "tech.harmonic": "\u25C7", // ◇
-  "tech.dead": "\u00D7", "tech.ghost": "( )", "tech.tap": "T",
+  "tech.palm-mute": "P.M.", "tech.let-ring": "l.r.",
+  "tech.tap": "T",
 };
 
-/** 五线谱 / 混排档换成音符的那几个（简谱那套「1̲」「1·」在五线谱上对不上号）。 */
+/** 五线谱 / 混排档另写的字（简谱那套「1̲」「1̇」在五线谱上对不上号；附点、延长画成音符，见 `actionicons.tsx`）。 */
 export const STAFF_SHORT: Record<string, string> = {
-  "dur.halve": "\u266A", // ♪ 减半
-  "dur.double": "\u{1D15E}", // 𝅗𝅥 加倍
-  "dur.dot": "\u2669.", // ♩.
-  "sus.add": "\u2669+", // ♩+ 多一拍
+  "dur.halve": "\u00F72", // ÷2（加倍用上面那张的 ×2）
   "oct.up": "8\u2191", "oct.down": "8\u2193",
 };
 
