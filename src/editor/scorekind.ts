@@ -18,7 +18,9 @@ export interface KindConfig {
   readonly views: readonly ViewMode[];
   /** 工具行：动作 id（`visual/keys.ts`），`id:键` 是带键的那种（唱名 5、音名 C），`|` 隔开一组。做不了的不显示 */
   readonly tools: readonly string[];
-  /** 符号库里排在最前、先展开的几组；其余的跟在后面、收着 */
+  /** 符号库最前面的「常用」：写法同 `tools`，工具行上有的不重复放 */
+  readonly common: readonly string[];
+  /** 符号库里排在「常用」后面、先展开的几组；其余的跟在后面、收着 */
   readonly symbols: readonly SymbolGroup[];
   /** 导出页各组的次序 */
   readonly exports: readonly ExportUse[];
@@ -27,16 +29,20 @@ export interface KindConfig {
 const words = (s: string): readonly string[] => s.trim().split(/\s+/);
 const DURATIONS = "dur.set:7 dur.set:6 dur.set:5 dur.set:4 dur.set:3 dur.dot sus.add";
 const LINES = "| slur.toggle tie.toggle tuplet.toggle";
+const REPEATS = "bar.repeatStart bar.repeatEnd volta.1 volta.2";
 const TEXT = "| lyric.entry chord.entry";
 
 export const KIND_CONFIG: Readonly<Record<ScoreKind, KindConfig>> = {
   jianpu: { defaultView: "original", views: ["original", "expanded", "staff", "mixed"], symbols: ["bars", "marks", "text"], exports: ["print", "slides", "listen", "apps", "save"],
+    common: words(`${REPEATS} bar.final deco.fermata grace.toggle jump.dc jump.fine brk.line brk.page text.entry`),
     tools: words(`note.digit:1 note.digit:2 note.digit:3 note.digit:4 note.digit:5 note.digit:6 note.digit:7 note.digit:0
       | oct.up oct.down | dur.halve dur.double dur.dot sus.add | acc.sharp acc.flat acc.natural ${LINES} ${TEXT}`) },
   staff: { defaultView: "staff", views: ["staff", "mixed", "original", "expanded"], symbols: ["text", "marks", "meas"], exports: ["print", "apps", "listen", "slides", "save"],
+    common: words(`dyn.set:p dyn.set:mf dyn.set:f wedge.cresc wedge.dim deco.fermata deco.staccato deco.accent grace.toggle ${REPEATS} text.entry`),
     tools: words(`${DURATIONS} | note.letter:c note.letter:d note.letter:e note.letter:f note.letter:g note.letter:a note.letter:b note.digit:0
       | acc.sharp acc.flat acc.natural ${LINES} | voice.set:1 voice.set:2 voice.set:3 voice.set:4 ${TEXT}`) },
   guitar: { defaultView: "staff", views: ["staff", "original", "mixed", "expanded"], symbols: ["tab", "text", "bars"], exports: ["print", "apps", "listen", "slides", "save"],
+    common: words(`tech.hammer-on tech.pull-off tech.let-ring tech.harmonic deco.fermata ${REPEATS} text.entry`),
     tools: words(`tab.focus tab.stringUp tab.stringDown | ${DURATIONS} ${LINES}
       | tech.legato tech.slide tech.bend tech.vibrato tech.palm-mute tech.dead ${TEXT}`) },
 };

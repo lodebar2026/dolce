@@ -19,6 +19,8 @@ const G = {
   segno: [0xe047, 0, -0.11, 2.2, 3.04], coda: [0xe048, 0, -0.63, 3.82, 3.59], clef: [0xe050, 0, -2.63, 2.68, 4.39],
   time3: [0xe083, 0.08, -1, 1.6, 1], time4: [0xe084, 0.08, -1, 1.8, 1],
   cresc: [0xe53e, 0, 0.37, 2.94, 1.42], dim: [0xe53f, 0, 0.37, 2.94, 1.42], va: [0xe511, 0, -0.04, 3.54, 1.85], vb: [0xe51c, 0, -0.04, 3.18, 1.85],
+  dynPP: [0xe52b, -0.33, -0.57, 2.91, 1.1], dynP: [0xe520, -0.36, -0.57, 1.46, 1.1], dynMP: [0xe52c, -0.08, -0.57, 3.3, 1.1], dynMF: [0xe52d, -0.08, -0.66, 3.27, 1.72],
+  dynF: [0xe522, -0.56, -0.61, 1.46, 1.78], dynFF: [0xe52f, -0.54, -0.61, 2.44, 1.78], dynSFZ: [0xe539, 0, -0.61, 2.93, 1.78],
   tuplet3: [0xe883, 0.04, -0.03, 1.22, 1.5],
   xHead: [0xe0a9, 0, -0.5, 1.16, 0.5], diamond: [0xe0dd, 0, -0.5, 1, 0.5], parenL: [0xe0f5, 0, -0.72, 0.44, 0.72], parenR: [0xe0f6, -0.14, -0.72, 0.29, 0.72],
   vibrato: [0xeab0, -0.06, 0, 0.67, 0.48],
@@ -59,6 +61,8 @@ function row(k: number, names: readonly Name[], gap = 0.4): JSX.Element {
 
 /** 时值：符头都落在同一高度上，成排时才齐 */
 const note = (n: Name): JSX.Element => board(G[n][3], -0.6, Math.max(3.5, G[n][4]), 1, [[n, 0, 0]]);
+/** 力度：基线对齐，p 与 f 并排才不一高一低 */
+const dyn = (n: Name): JSX.Element => board(G[n][3] - G[n][1], -0.66, 1.78, 1.3, [[n, -G[n][1], 0]]);
 const line = (d: string): JSX.Element => <path d={d} fill="none" stroke="currentColor" stroke-width="0.24" />;
 /** 弧：中间厚两头尖 */
 const arc = (d: string): JSX.Element => <path d={d} fill="currentColor" />;
@@ -116,6 +120,7 @@ export const ACTION_ICONS: Record<string, JSX.Element> = {
   "deco.accent": row(1.8, ["accent"]), "deco.staccato": row(3, ["staccato"]), "deco.tenuto": row(1.8, ["tenuto"]), "deco.marcato": row(1.8, ["marcato"]),
   "deco.staccatissimo": board(0.54, -0.77, 0, 2.2, [], <path d="M0 0H0.54L0.27 0.77Z" fill="currentColor" />),
   "deco.trill": row(1.4, ["trill"]), "deco.mordent": row(1.3, ["mordent"]), "deco.turn": row(1.5, ["turn"]),
+  "dyn.set:pp": dyn("dynPP"), "dyn.set:p": dyn("dynP"), "dyn.set:mp": dyn("dynMP"), "dyn.set:mf": dyn("dynMF"), "dyn.set:f": dyn("dynF"), "dyn.set:ff": dyn("dynFF"), "dyn.set:sfz": dyn("dynSFZ"),
   "wedge.cresc": row(1.4, ["cresc"]), "wedge.dim": row(1.4, ["dim"]),
   "ottava.up": row(1.4, ["va"]), "ottava.down": row(1.4, ["vb"]),
   ...barIcons("jianpu"),

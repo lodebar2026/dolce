@@ -197,6 +197,7 @@ const RAW_ACTIONS: readonly Omit<VisualAction, "label" | "help">[] = [
   { id: "deco.turn", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "wedge.cresc", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "wedge.dim", group: "mark", keys: [], keyText: "", modes: ["edit"] },
+  { id: "dyn.set", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "ottava.up", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "ottava.down", group: "mark", keys: [], keyText: "", modes: ["edit"] },
   { id: "grace.toggle", group: "note", keys: [], keyText: "", modes: ["edit"] },

@@ -4,6 +4,7 @@ import { halvingsOfKey, keyTextFor, keyTextOf, VISUAL_ACTIONS } from "../../edit
 import { ROWS, SHORT, STAFF_SHORT } from "../../editor/visual/menu";
 import { inMode } from "../../editor/visual/menuplan";
 import { t } from "../lang";
+import { watchScore } from "../watch";
 import { ACTION_ICONS, STAFF_ICONS } from "./actionicons";
 
 export const ACTIONS = new Map(VISUAL_ACTIONS.map((a) => [a.id, a]));
@@ -30,6 +31,7 @@ export function actionText(app: App, id: string, key?: string): { face: string; 
 
 /** 现在的模式用不上的变灰；做不了的由调用方先滤掉（`canDo`）。`wide`：字后面写全名（搜索结果）；`on`：选中的音已经有它（属性栏） */
 export function ActionButton({ app, id, k, class: cls, wide, on }: { app: App; id: string; k?: string; class: string; wide?: boolean; on?: boolean }) {
+  watchScore(app);
   const a = ACTIONS.get(id)!, r = app.visual.runner;
   const { face: words, name, keyText } = actionText(app, id, k);
   const slot = k === undefined ? id : `${id}:${k}`;

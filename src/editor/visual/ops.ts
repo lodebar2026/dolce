@@ -678,9 +678,9 @@ export function toggleSlur(ctx: EditCtx, from: number, to: number): EditOutcome 
   return toggleArc(ctx, notes[0]!, notes[notes.length - 1]!, { from, to });
 }
 
-/** 延音线：选中的（最后一个）音与后面那个同音高的音之间加上或去掉。 */
+/** 延音线：选中的（第一个）音与它后面那个同音高的音之间加上或去掉——选中两个同音的，连的就是这两个；与模型那一路一致。 */
 export function toggleTie(ctx: EditCtx, from: number, to: number): EditOutcome {
-  const note = notesIn(ctx, from, to).pop();
+  const note = notesIn(ctx, from, to)[0];
   if (!note) return { error: tr("vis.selectNote") };
   const after = groupEnd(ctx, note);
   const next = ctx.sync.ordered().find((e) => e.kind === "note" && e.from >= after);

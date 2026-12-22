@@ -12,6 +12,7 @@ import type { Key } from "../../model/doc";
 import type { ComponentChildren } from "preact";
 import { useSignal } from "@preact/signals";
 import { t } from "../lang";
+import { watchScore } from "../watch";
 import { Panel, Row } from "../kit/controls";
 import { ACTIONS, ActionButton, canDo } from "../shell/ActionButton";
 
@@ -31,8 +32,7 @@ function pickedEntries(app: App): SyncEntry[] {
 
 /** 选中的是什么、它的属性 */
 function current(app: App): { title: string; body: ComponentChildren } {
-  void app.visual.tick.value;
-  void app.revision.value;
+  watchScore(app);
   const picked = pickedEntries(app);
   const notes = picked.filter((e) => e.kind === "note");
   if (notes.length) return { title: t(notes.length > 1 ? "props.notes" : "props.note", { n: notes.length }), body: <NoteProps app={app} notes={notes} /> };
@@ -128,6 +128,7 @@ function keyLabel(fifths: number, kind: ScoreKind, mode: string | undefined): st
 }
 
 function SongForm({ app }: { app: App }) {
+  watchScore(app);
   const p = app.visual.songProps();
   const kind = app.scoreKind.value;
   const bad = useSignal<"time" | "tempo" | null>(null);

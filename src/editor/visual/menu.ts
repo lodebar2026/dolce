@@ -14,6 +14,7 @@ export const ROWS: Record<string, { keys: string[]; label: (d: string) => string
   "note.digit": { keys: DIGITS, label: (d) => d, title: (d) => (d === "0" ? t("vis.rest") : t("vis.degree", { d })) },
   "note.letter": { keys: ["c", "d", "e", "f", "g", "a", "b"], label: (d) => d.toUpperCase(), title: (d) => t("vis.letter", { d: d.toUpperCase() }) },
   "dur.set": { keys: [...DUR_KEYS].reverse(), label: (d) => t(`vis.durName.${d as "1"}`), title: (d) => t(`vis.durName.${d as "1"}`) },
+  "dyn.set": { keys: ["pp", "p", "mp", "mf", "f", "ff", "sfz"], label: (d) => d, title: (d) => t("vis.dynTitle", { d }) },
   "chord.add": { keys: DIGITS.slice(0, 7), label: (d) => `+${d}`, title: (d) => t("vis.chordAdd", { d }) },
   "voice.set": { keys: ["1", "2", "3", "4"], label: (d) => t("vis.voiceShort", { d }), title: (d) => t("vis.voiceTitle", { d }) },
 };

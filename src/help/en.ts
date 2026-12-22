@@ -153,7 +153,7 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
     steps: [
       "Select a note and click **Chords** in the toolbar, or press `Ctrl/⌘+K` (`Alt+K` in the browser).",
       "Type a name such as `C`, `Am7` or `G/B`. Space goes to the next note, `Enter` finishes.",
-      "Press `Ctrl/⌘+T` for text and `Ctrl/⌘+E` for dynamics (`Alt` instead in the browser).",
+      "Press `Ctrl/⌘+T` for text and `Ctrl/⌘+E` for dynamics (`Alt` instead in the browser). You can also click p, mf, f and so on under **Symbols** on the left.",
       "To remove one, select it and press `Delete`, or clear the box and press `Enter`.",
     ],
     more: ["In text jianpu and JP-Word files, edit chord names in the source.", "Whether accidentals go before or after the chord letter is set in **Layout** under “Sizes and style”."],
@@ -165,7 +165,7 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
     steps: [
       "Select a note, or a range.",
       "Press `S` for a slur, `T` for a tie, `Shift+F` for a fermata, `>` for an accent.",
-      "For anything else open **Symbols** on the left and click it. Use the search box if you can’t see it.",
+      "For anything else open **Symbols** on the left (the common ones are at the top) and click it. Use the search box if you can’t see it.",
       "Click it again to remove it, or select the mark and press `Delete`.",
     ],
     more: [

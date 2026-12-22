@@ -302,13 +302,46 @@ export class TextEntry {
 
   // ---------------- 文字 / 力度 ----------------
 
-  startAttached(kind: "annotation" | "dynamic"): boolean {
+  /** 文字、力度加在哪个音上：选中的头一个，没选就是光标前那个。`chordNotes()` 里的下标，没有音是 -1 */
+  private attachIndex(): number {
     const notes = this.chordNotes();
-    if (!notes.length) return false;
+    if (!notes.length) return -1;
     const sel = this.ctl.host.view.state.selection.main;
     const id = this.ctl.selectedEntries().find((e) => e.kind === "note" || e.kind === "mark")?.id ??
       [...this.ctl.nav.navigable()].reverse().find((e) => e.kind === "note" && e.to <= sel.head)?.id;
-    this.openAttachedBox(kind, Math.max(0, notes.findIndex((e) => e.id === id)));
+    return Math.max(0, notes.findIndex((e) => e.id === id));
+  }
+
+  startAttached(kind: "annotation" | "dynamic"): boolean {
+    const idx = this.attachIndex();
+    if (idx < 0) return false;
+    this.openAttachedBox(kind, idx);
+    return true;
+  }
+
+  private attachedText(note: SyncEntry, kind: "annotation" | "dynamic"): string {
+    const c = this.ctl.host.modelEditing() ? null : this.ctl.editCtx(true);
+    if (c) return attachedTextOf(c, note, kind);
+    const doc = this.ctl.host.syncDoc();
+    return doc ? directionTextOf(doc, note.id, kind === "annotation" ? "words" : "dynamics") : "";
+  }
+
+  private writeAttached(idx: number, kind: "annotation" | "dynamic", value: string): void {
+    if (!this.ctl.host.syncFresh()) void this.ctl.host.reloadNow();
+    const note = this.chordNotes()[idx];
+    if (note && this.ctl.host.modelEditing()) directionModel(this.ctl.modelCtx, note.id, kind === "annotation" ? "words" : "dynamics", value);
+    else if (note) {
+      const c = this.ctl.editCtx();
+      if (c) this.ctl.apply(setAttachedText(c, note, kind, value));
+    }
+  }
+
+  /** 符号库上的 p、mf、f……：没有就加，已是别的就换，已是它就去掉 */
+  toggleDynamic(name: string): boolean {
+    const idx = this.attachIndex();
+    const note = this.chordNotes()[idx];
+    if (!note) return false;
+    this.writeAttached(idx, "dynamic", this.attachedText(note, "dynamic") === name ? "" : name);
     return true;
   }
 
@@ -320,10 +353,7 @@ export class TextEntry {
     }
     const span = this.ctl.noteSel(note);
     this.ctl.select(span.from, span.to);
-    const type = kind === "annotation" ? "words" : "dynamics";
-    const doc = this.ctl.host.syncDoc();
-    const c = this.ctl.host.modelEditing() ? null : this.ctl.editCtx(true);
-    const cur = c ? attachedTextOf(c, note, kind) : doc ? directionTextOf(doc, note.id, type) : "";
+    const cur = this.attachedText(note, kind);
     const anchor = this.ctl.host.noteEl(note.id) ?? this.ctl.overlay.elOfEntry(note) ?? this.ctl.host.scorePane;
     const keys: Record<string, string> = kind === "dynamic" ? { " ": "next", "Shift+ ": "prev", Enter: "stop" } : { Enter: "stop" };
     openInlineEditor(anchor, cur, (d) => {
@@ -337,15 +367,7 @@ export class TextEntry {
         this.ctl.host.scorePane.focus({ preventScroll: true });
         return;
       }
-      if (value !== cur) {
-        if (!this.ctl.host.syncFresh()) void this.ctl.host.reloadNow();
-        const n = this.chordNotes()[idx];
-        if (n && this.ctl.host.modelEditing()) directionModel(this.ctl.modelCtx, n.id, type, value);
-        else if (n) {
-          const cc = this.ctl.editCtx();
-          if (cc) this.ctl.apply(setAttachedText(cc, n, kind, value));
-        }
-      }
+      if (value !== cur) this.writeAttached(idx, kind, value);
       const tag = d.tag ?? (d.nav === 0 ? "stop" : d.nav < 0 ? "prev" : "next");
       if (tag === "stop" || kind === "annotation") {
         this.ctl.host.scorePane.focus({ preventScroll: true });

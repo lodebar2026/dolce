@@ -4,6 +4,7 @@ import { Check, Sparkles } from "lucide-preact";
 import type { App } from "../../editor/app";
 import type { ReviewBox, ReviewItem } from "../../editor/omrreview";
 import { t } from "../lang";
+import { watchScore } from "../watch";
 import { Button } from "../kit/Button";
 
 /** 原图上那一块的放大图；没有底图就不占地方 */
@@ -21,6 +22,7 @@ function Crop({ app, box }: { app: App; box: ReviewBox }) {
 }
 
 function Look({ app, item }: { app: App; item: ReviewItem | null }) {
+  watchScore(app);
   const { review, ai, staff } = app.omr;
   const picked = review.selectedId();
   // 谱面上选的音没有要检查的：只看它在原图上的样子

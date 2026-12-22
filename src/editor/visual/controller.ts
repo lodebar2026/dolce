@@ -655,6 +655,7 @@ export class VisualEditController {
       case "lyric.entry": return this.entry.startLyrics();
       case "chord.entry": return this.entry.startChords();
       case "text.entry": return this.entry.startAttached("annotation");
+      case "dyn.set": return this.entry.toggleDynamic(key);
       case "dyn.entry": return this.entry.startAttached("dynamic");
       case "nav.home": return this.nav.rowEdge(-1);
       case "nav.end": return this.nav.rowEdge(1);

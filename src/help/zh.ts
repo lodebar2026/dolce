@@ -153,7 +153,7 @@ export const ARTICLES_ZH: Readonly<Record<HelpId, ArticleText>> = {
     steps: [
       "选中一个音，点工具栏的 **和弦**，或按 `Ctrl/⌘+K`（网页版 `Alt+K`）。",
       "填 `C`、`Am7`、`G/B` 这样的名字，按空格跳到下一个音，按 `Enter` 结束。",
-      "加文字按 `Ctrl/⌘+T`，加力度按 `Ctrl/⌘+E`（网页版用 `Alt`）。",
+      "加文字按 `Ctrl/⌘+T`，加力度按 `Ctrl/⌘+E`（网页版用 `Alt`）；p、mf、f 这些也可以在左栏 **符号** 里直接点。",
       "要去掉，选中后按 `Delete`，或把框清空再按 `Enter`。",
     ],
     more: ["文本谱和 JP-Word 的和弦名请在源码里改。", "和弦升降号写在字母前还是后，在 **版面** 的「大小与写法」里选。"],
@@ -165,7 +165,7 @@ export const ARTICLES_ZH: Readonly<Record<HelpId, ArticleText>> = {
     steps: [
       "选中一个音，或选中一段。",
       "圆滑线按 `S`，延音线按 `T`，延长号按 `Shift+F`，重音按 `>`。",
-      "其余的打开左栏 **符号**，点一下就加上；不知道在哪就在上面搜。",
+      "其余的打开左栏 **符号**，最上面是常用的，点一下就加上；不知道在哪就在上面搜。",
       "再点一次去掉；也可以点中记号按 `Delete`。",
     ],
     more: [
