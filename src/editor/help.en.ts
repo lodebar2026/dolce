@@ -117,8 +117,8 @@ export const FEATURE_TOPICS_EN: { title: string; body: string[] }[] = [
   {
     title: "Settings",
     body: [
-      "**Settings** (in the header) has three tabs and only shows options that take effect in the current view: **Layout** (paper, orientation, margins, aspect ratio, lines per page, font size, colors; staff size, lyric size and hidden measure numbers in Staff / Mixed), **Header & style** (songbook style sheet `.ss`; fonts and sizes for title, subtitle, scripture and credits), and **Other** (interface language, what to do when opening MusicXML, sound when editing notes). Per-part playback volume is in the **Parts** panel on the toolbar.",
-      "“Reset this view” at the bottom only clears the settings of the current view.",
+      "Paper, margins, sizes, header fonts and colors are in the right column of **Layout**. Changes apply at once and only to the current layout (header fonts are shared by all layouts). The name of a changed option turns blue; click the reset button after it to go back to the default. **⋯ → Settings** holds what doesn't depend on the layout: interface language, appearance, what the number keys do, sound when editing notes, and what to do when opening MusicXML.",
+      "**Reset this layout** at the bottom of the column only clears what you changed in the current layout, and can be undone.",
     ],
   },
   {

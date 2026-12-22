@@ -44,3 +44,15 @@
 .p-text i { color: var(--text-muted); font-style: normal; }
 .p-text:hover { background: var(--surface-hover); }
 .p-props-tip { margin-top: var(--sp-4); }
+
+/* 版面右栏 */
+.lay-switches { display: grid; gap: var(--sp-1); padding: var(--sp-1) 0; }
+.lay-break { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) 0; }
+.lay-font { display: flex; gap: var(--sp-1); width: 100%; min-width: 0; }
+.lay-font .k-select { flex: 1 1 auto; min-width: 0; }
+.lay-font .k-input[type="number"] { flex: 0 0 56px; width: 56px; }
+.lay-margins > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-1); margin-top: var(--sp-1); }
+.lay-margins label { display: grid; gap: 2px; min-height: 0; }
+.lay-margins label > span { color: var(--text-muted); font-size: var(--fs-small); }
+.lay-margins .k-input[type="number"] { width: 100%; }
+.k-color { width: 44px; height: var(--h-small); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); cursor: pointer; }

@@ -21,7 +21,8 @@ import { diffRegion } from "../common/lines";
 import { formatOf, musicXmlFormat, type DocFormatId, type FormatAdapter, type FormatHost, type ScoreDocAdapter } from "./formats";
 import type { SyncIndex, SyncEntry } from "./sync";
 import { SyncView } from "./syncview";
-import { StyleState, type RenderSettings } from "./stylestate";
+import { StyleState, type RenderSettings, type StyleItem } from "./stylestate";
+import type { HeaderRole } from "../style/header";
 import { VisualEditController, type VisualHost } from "./visual/controller";
 import { visualCursorExtension } from "./visual/cursor";
 import { hitThroughOverlay } from "./visual/overlay";
@@ -250,6 +251,11 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   /** 面板那几项设置落进**样式层的用户层**（`StyleState.apply`）并重排；排好落定。签名沿用（回归脚本也走它）。 */
   applyRenderSettings(opts: RenderSettings): Promise<void> {
     this.style.apply(opts);
+    return this._styleChanged();
+  }
+
+  /** 样式的用户层改过了：刷纸底、存盘、重排 */
+  private _styleChanged(): Promise<void> {
     this._applyPageBg();
     this.saveSettings();
     void this.reload(this.getText());
@@ -258,14 +264,28 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     return this.whenIdle();
   }
 
-  /** 恢复当前档的主题默认（清掉那一档的用户层）。 */
-  resetRenderSettings(): void {
-    this.style.resetMode(this.layoutMode);
-    this._applyPageBg();
-    this.saveSettings();
-    void this.reload(this.getText());
-    // `.musicxml` 的五线谱/混排不经 reload 重排；谱里没写纸的要跟设置里的纸走
-    if (this.mode === "mixed" && this.docFormat === "musicxml") void this._renderMixedPages();
+  /** 版面右栏：单项恢复 */
+  resetStyleItem(item: StyleItem): void {
+    this.style.clearItem(item);
+    void this._styleChanged();
+  }
+
+  /** 版面右栏：页眉一项的字体字号 */
+  setHeaderFont(role: HeaderRole, f: { family: string | null; size: number | null }): void {
+    this.style.setHeaderFont(role, f);
+    void this._styleChanged();
+  }
+
+  /** 恢复当前版面的默认（清掉它的用户层）。返回「放回去」：给提示条的撤销用。 */
+  resetRenderSettings(): () => void {
+    const before = this.style.layers;
+    this.style.layers = { ...before };
+    this.style.resetCurrent();
+    void this._styleChanged();
+    return () => {
+      this.style.layers = before;
+      void this._styleChanged();
+    };
   }
 
   /** Restore persisted render settings; call before mountEditor() so first render uses them.

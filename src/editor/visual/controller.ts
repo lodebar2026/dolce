@@ -370,6 +370,11 @@ export class VisualEditController {
   available(a: VisualAction): boolean {
     const model = this.host.modelEditing();
     if (a.id === "chord.add" || a.id === "voice.set" || XML_ONLY.has(a.id)) return model || (BRIDGED.has(a.id) && !!this.host.bridgeModel);
+    // Muse 简谱没有换页的写法（别的文本格式要么有符号，要么能整行重切）
+    if (a.id === "brk.page" || a.id === "brk.pageAll") {
+      const d = this.host.editDialect();
+      return model || !d || d.pageBreak !== null || !!d.relayoutBreaks;
+    }
     if (a.group === "meas") return model || !!this.host.editDialect()?.measure;
     if (a.group === "tab") return (model || !!this.host.bridgeModel) && this.tab.selectionStringed();
     return true;

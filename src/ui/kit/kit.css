@@ -53,8 +53,11 @@
 .k-row-label { color: var(--text-secondary); font-size: var(--fs-body); }
 .k-row.changed .k-row-label { color: var(--accent-text); font-weight: var(--fw-medium); }
 .k-row.changed > label { padding-right: 24px; }
+/* 能单项恢复的一组：恢复钮的位置一直留着，改过之后控件不挪 */
+.k-resettable { display: contents; }
+.k-resettable .k-row > label { padding-right: 24px; }
 .k-row-control { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.k-reset { position: absolute; right: 0; top: var(--sp-2); width: 20px; height: 24px; border: 0; padding: 0; background: none; color: var(--text-muted); cursor: pointer; }
+.k-reset { position: absolute; right: 0; top: var(--sp-2); width: 20px; height: 24px; display: grid; place-items: center; border: 0; padding: 0; background: none; color: var(--text-muted); cursor: pointer; }
 .k-reset:hover { color: var(--text); }
 .k-hint { margin: 2px 0 var(--sp-1); color: var(--text-muted); font-size: var(--fs-small); line-height: 1.5; }
 .k-error { margin: 2px 0 var(--sp-1); color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }

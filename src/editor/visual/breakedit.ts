@@ -1,7 +1,7 @@
 // 谱面上的换行、换页：插入、删除、点中自动换行处固定下来，按乐句 / 版面档时改走版面的断点。
 import type { ElementId } from "../../model/doc";
 import type { BreakMark, SyncEntry } from "../sync";
-import { deleteBreak, insertBreak } from "./breaks";
+import { deleteBreak, insertBreak, pageBreakBlocked } from "./breaks";
 import { type EditCtx } from "./ops";
 import { t as tr } from "../../i18n";
 import { diffRegion } from "../../common/lines";
@@ -116,6 +116,52 @@ export class BreakEditor {
   layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean): boolean {
     const ids = this.ctl.selectedEntries().filter((e) => e.kind === "note").map((e) => e.id);
     return this.ctl.host.layoutBreak?.(op, all, ids) ?? false;
+  }
+
+  /** 选中的最后一个音（休止）后面那处写在谱里的换行 / 换页 */
+  breakAfterSelection(): BreakMark | null {
+    const last = this.ctl.selectedEntries().filter((e) => e.kind === "note").pop();
+    return last ? this.ctl.host.sync.breaks().find((b) => b.after === last.id) ?? null : null;
+  }
+
+  /** 版面右栏「自动 / 换行 / 换页」：改成别的就先去掉原来那处。加不了换页的先说明，原来的换行留着 */
+  setAfterSelection(kind: "auto" | "line" | "page"): void {
+    const now = this.breakAfterSelection();
+    if (kind === "page") {
+      const c = this.ctl.editCtx();
+      const blocked = now && c ? pageBreakBlocked(c) : null;
+      if (blocked) return this.ctl.host.setStatus(blocked);
+    }
+    if (kind === "auto" || now) this.clearAfterSelection();
+    if (kind !== "auto") void this.ctl.runById(kind === "line" ? "brk.line" : "brk.page");
+  }
+
+  /** 取消选中的音后面的手动换行 / 换页，选区留在原来的音上。没有可取消的说一声，不动音符 */
+  private clearAfterSelection(): void {
+    if (this.layoutBreak("forward", false)) return;
+    const b = this.breakAfterSelection();
+    if (!b) return this.ctl.host.setStatus(tr("status.layoutBreakAuto"));
+    // 整行重切的格式（文本谱）改完元素 id 与前面的位置都会变，按「同一声线里的第几个元素」找回来
+    const doc = this.ctl.host.syncDoc();
+    const ord = doc ? voiceOrdinal(doc, b.after) : null;
+    const sel = this.ctl.host.view.state.selection.main;
+    const c = this.ctl.editCtx();
+    // 文本谱的换页符 `[fenye]` 有位置，但只删它还剩分组空行，仍是一处换行：与换行一样整行重切
+    if (c?.dialect.relayoutBreaks) this.relayoutBreak(c, b.after, false, false);
+    else {
+      if (b.span) this.ctl.select(b.span.from, b.span.to);
+      else {
+        const nl = this.newlineOf(b);
+        if (nl === null) return;
+        this.pickVirtualBreak({ b, nl });
+      }
+      void this.ctl.runById("del.forward");
+    }
+    const after = this.ctl.host.syncDoc();
+    const id = ord && after ? elementAtOrdinal(after, ord.key, ord.k) : null;
+    const span = id !== null ? this.ctl.host.sync.spanOfNote(id) : null;
+    if (span) this.ctl.select(span.from, span.to);
+    else this.ctl.select(sel.from, sel.to);
   }
 
   /** 换行 / 换页：换行是符号的格式插符号（`breaks.ts`），不是符号的（文本谱）重切行。`at` 缺省取光标处 / 选中段之后。 */

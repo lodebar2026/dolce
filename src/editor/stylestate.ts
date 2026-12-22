@@ -1,6 +1,6 @@
 // 渲染设置（应用级，不属于文档）：一律经样式层（`src/style/`）。
 //
-// 级联：内置主题 → 诗集样式表（歌本 `.ss`）→ 曲内层（谱里自带的纸与页眉字体）→ 用户层（设置面板）。
+// 级联：内置主题 → 诗集样式表（歌本 `.ss`）→ 曲内层（谱里自带的纸与页眉字体）→ 用户层（版面右栏）。
 // 用户层每个主题一层规则，投影 / 简谱 / 五线谱各记一套，页眉四项各档共用一层。
 // 版面（123 `%%layout`）：写明的纸与音符字号是一层（`style/paper.ts::layoutSpecLayer`），排在用户层不限定版面的那半之后；
 // 在自定义版面里改纸、字号、配色记成限定这个版面的规则（`when layout=名`），切回基础档不受影响。
@@ -16,10 +16,9 @@ import { headerFontsOf, headerLayerOfSong, type HeaderFonts, type HeaderRole } f
 import type { DeepPartial, PageDecl, StyleSheet } from "../style/sheet";
 import { jianpuSizes } from "../style/jianpu";
 import { LONG_IMAGE_WIDTH, PAGE_RATIOS, STAFF_LONG_IMAGE_WIDTH, THEMES, computeStyleForPaper, isPaper, themeOfMode } from "../style/themes";
-import { replaceStyleRef } from "./metaedit";
 import type { JianpuLayoutMode } from "../jianpu/profile";
 import { t } from "../i18n";
-import { dirOf, editorRules, findBookSheet, registerFontFaces, relativePath, type BookSheet, type BookSheetMap } from "./booksheet";
+import { editorRules, findBookSheet, registerFontFaces, type BookSheet } from "./booksheet";
 import { isTauriRuntime } from "./fileio";
 import type { DocFormatId, FormatAdapter } from "./formats";
 
@@ -65,6 +64,59 @@ export type LayoutKind = "expanded" | "original" | "staff";
 function splitByLayout(layer: readonly StyleRule[], name: string): [StyleRule[], StyleRule[]] {
   return [layer.filter((r) => r.when?.layout === undefined), layer.filter((r) => r.when?.layout === name)];
 }
+
+/** 版面右栏里能单独改、单独恢复的项 */
+export type StyleItem =
+  | "paper" | "ratio" | "fontSize" | "color" | "bgColor" | "noteFont" | "chordAccidental" | "pairPages" | "noIntro" | "staffSize" | "lyricSize";
+
+/** 每一项写在样式表的哪几个键 */
+const ITEM_PATHS: Record<StyleItem, readonly (readonly string[])[]> = {
+  paper: [["page", "paper"], ["page", "orientation"], ["page", "margin"]],
+  ratio: [["page", "size"]],
+  fontSize: [["roles", "note", "size"]],
+  color: [["page", "ink"]],
+  bgColor: [["page", "background"]],
+  noteFont: [["roles", "note", "family"], ["jianpu", "overrides", "note-bold"]],
+  chordAccidental: [["jianpu", "overrides", "accidental-side"]],
+  pairPages: [["jianpu", "overrides", "pair-pages"]],
+  noIntro: [["jianpu", "overrides", "no-intro"]],
+  staffSize: [["staff", "size"]],
+  lyricSize: [["staff", "lyricSize"]],
+};
+/** 写的时候不分版面的几项（`_setNoteFont`、`_setPrintOverride`、`setStaffSize`） */
+const UNSCOPED: readonly StyleItem[] = ["noteFont", "chordAccidental", "staffSize", "lyricSize"];
+/** 哪几项在哪种版面里有 */
+const ITEM_ON: Record<StyleItem, (k: LayoutKind) => boolean> = {
+  paper: (k) => k !== "expanded",
+  ratio: (k) => k === "expanded",
+  fontSize: (k) => k !== "staff",
+  color: (k) => k !== "staff",
+  bgColor: () => true,
+  noteFont: (k) => k === "original",
+  chordAccidental: (k) => k === "original",
+  pairPages: (k) => k === "expanded",
+  noIntro: (k) => k === "expanded",
+  staffSize: (k) => k === "staff",
+  lyricSize: (k) => k === "staff",
+};
+
+function getPath(o: unknown, path: readonly string[]): unknown {
+  return path.reduce<unknown>((x, k) => (typeof x === "object" && x !== null ? (x as Record<string, unknown>)[k] : undefined), o);
+}
+
+/** 去掉一个键（不改原对象），去空了的上级一起去掉：恢复过的项不在存下来的设置里留空壳 */
+function dropPath<T>(o: T, path: readonly string[]): T {
+  const [k, ...rest] = path;
+  if (typeof o !== "object" || o === null || k === undefined || !(k in o)) return o;
+  const { [k]: v, ...others } = o as Record<string, unknown>;
+  const left = rest.length ? dropPath(v, rest) : undefined;
+  const keep = typeof left === "object" && left !== null && Object.keys(left).length > 0;
+  return (keep ? { ...others, [k]: left } : others) as T;
+}
+
+/** 从命中的规则里去掉一项，去空了的规则一起去掉 */
+const dropItem = (layer: StyleRule[], item: StyleItem, hit: (r: StyleRule) => boolean): StyleRule[] =>
+  layer.map((r) => (hit(r) ? { ...r, set: ITEM_PATHS[item].reduce<StyleRule["set"]>(dropPath, r.set) } : r)).filter((r) => Object.keys(r.set).length > 0);
 
 export class StyleState {
   constructor(private readonly host: StyleStateHost) {}
@@ -133,26 +185,17 @@ export class StyleState {
   /** 当前生效的诗集样式表（null = 没有）。 */
   bookSheet: BookSheet | null = null;
   private _bookLayer: StyleRule[] = [];
-  /** 手动指定：目录 → 样式表路径（空串 = 这个目录不用）。持久化。 */
-  bookSheets: BookSheetMap = {};
-  /** 浏览器版手动选的样式表（拿不到目录，存原文）。持久化。 */
-  browserBookSheet: { name: string; text: string } | null = null;
 
-  /** 按当前文件找诗集样式表并装上（见 `booksheet.ts` 的查找顺序），装完重排。 */
+  /** 按当前文件找诗集样式表并装上（见 `booksheet.ts` 的查找顺序），装完重排。网页版读不了目录，没有。 */
   async loadBookSheet(): Promise<void> {
-    let found: BookSheet | null = null;
-    if (isTauriRuntime()) {
-      const ref = this.host.docFormat === "123" || this.host.docFormat === "abc" ? this.host.currentScoreDoc()?.songs[0]?.style?.sheetRef : undefined;
-      found = this.host.filePath ? await findBookSheet(this.host.filePath, ref, this.bookSheets) : null;
-    } else if (this.browserBookSheet) {
-      found = { path: this.browserBookSheet.name, source: "manual", text: this.browserBookSheet.text, others: 0 };
-    }
+    const ref = this.host.docFormat === "123" || this.host.docFormat === "abc" ? this.host.currentScoreDoc()?.songs[0]?.style?.sheetRef : undefined;
+    const found = isTauriRuntime() && this.host.filePath ? await findBookSheet(this.host.filePath, ref) : null;
     const before = this.bookSheet?.path ?? null;
     this._useBookSheet(found);
     if (!found && !before) return; // 本来就没有，现在也没有：不必重排
     if (this.bookSheet) await registerFontFaces(this._bookLayer, this.bookSheet.path);
     if (found && this.bookSheet && found.path !== before) {
-      const where = t(found.source === "ref" ? "status.bookSheet.ref" : found.source === "manual" ? "status.bookSheet.manual" : "status.bookSheet.auto");
+      const where = t(found.source === "ref" ? "status.bookSheet.ref" : "status.bookSheet.auto");
       this.host.setStatus(t("status.bookSheet.using", { where, name: found.path.split(/[\\/]/).pop() ?? "" }) + (found.others ? t("status.bookSheet.others", { n: found.others }) : ""));
     }
     this.host.rerender();
@@ -168,57 +211,6 @@ export class StyleState {
     } catch (e) {
       this.host.setStatus(t("status.bookSheet.bad", { name: found.path.split(/[\\/]/).pop() ?? "", error: e instanceof Error ? e.message : String(e) }));
     }
-  }
-
-  /** 设置面板「诗集样式 → 选择…」：记到当前谱所在目录（浏览器版存原文）。 */
-  async chooseBookSheet(): Promise<void> {
-    if (isTauriRuntime()) {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const sel = await open({ multiple: false, filters: [{ name: t("filter.bookSheet"), extensions: ["ss"] }] });
-      if (typeof sel !== "string") return;
-      const dir = this.host.filePath ? dirOf(this.host.filePath) : dirOf(sel);
-      this.bookSheets = { ...this.bookSheets, [dir]: sel };
-    } else {
-      const file = await new Promise<File | null>((resolve) => {
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = ".ss";
-        input.onchange = () => resolve(input.files?.[0] ?? null);
-        input.click();
-      });
-      if (!file) return;
-      this.browserBookSheet = { name: file.name, text: await file.text() };
-    }
-    this.host.saveSettings();
-    await this.loadBookSheet();
-  }
-
-  /** 「不用样式表」：当前谱所在目录记一个空值（屏蔽自动发现）。 */
-  async disableBookSheet(): Promise<void> {
-    if (isTauriRuntime() && this.host.filePath) this.bookSheets = { ...this.bookSheets, [dirOf(this.host.filePath)]: "" };
-    this.browserBookSheet = null;
-    this.host.saveSettings();
-    await this.loadBookSheet();
-  }
-
-  /** 「恢复自动查找」：清掉当前目录的手动指定。 */
-  async resetBookSheet(): Promise<void> {
-    if (this.host.filePath) {
-      const dir = dirOf(this.host.filePath);
-      const next = { ...this.bookSheets };
-      delete next[dir];
-      this.bookSheets = next;
-      this.host.saveSettings();
-    }
-    await this.loadBookSheet();
-  }
-
-  /** 123 / ABC：把当前样式表写成 `I:style 相对路径`（查找顺序的第 1 条就成立了）。 */
-  writeBookSheetRef(): boolean {
-    if (!this.bookSheet || !this.host.filePath || (this.host.docFormat !== "123" && this.host.docFormat !== "abc")) return false;
-    const next = replaceStyleRef(this.host.getText(), relativePath(dirOf(this.host.filePath), this.bookSheet.path));
-    if (next !== this.host.getText()) this.host.setText(next);
-    return true;
   }
 
   /** 曲内层的页眉字体：MusicXML `<credit-words>` 自带的、123/ABC 的 `I:meta font-*`（打开自动跟随）。 */
@@ -325,11 +317,7 @@ export class StyleState {
     const key = engine === "staff" ? "staff" : "print";
     const scope = this._scope(engine === "staff" ? "staff" : "original");
     if (choice === "follow") {
-      this.layers[key] = this.layers[key].map((r) => {
-        if (!r.set.page || !StyleState._sameScope(r, scope)) return r;
-        const { paper: _p, orientation: _o, margin: _m, ...rest } = r.set.page;
-        return { ...r, set: { ...r.set, page: rest } };
-      });
+      this.layers[key] = dropItem(this.layers[key], "paper", (r) => StyleState._sameScope(r, scope));
       return;
     }
     if (!isPaper(choice.paper)) return;
@@ -480,22 +468,41 @@ export class StyleState {
     this._applySizes(mode, opts);
   }
 
-  /** 清掉某一档的用户层（回到主题默认）。自定义版面里只清限定这个版面的那几条；基础档清不限定版面的，别的版面的留着 */
-  resetMode(mode: JianpuLayoutMode): void {
-    const theme = themeOfMode(mode);
-    const lay = this.host.layoutFor(mode);
-    this.layers[theme] = this.layers[theme].filter((r) => (lay.custom ? r.when?.layout !== lay.name : r.when?.layout !== undefined));
+  // ---- 版面右栏：哪几项改过、单项恢复 ----
+  /** 这一项记在哪一层、限定哪个版面（`all`：写的时候就不分版面，哪条规则里有都算改过） */
+  private _itemRules(item: StyleItem): { key: "projection" | "print" | "staff"; hit: (r: StyleRule) => boolean } {
+    const staff = this.host.mode === "mixed";
+    const { all, staffPaper } = { all: (UNSCOPED as readonly string[]).includes(item), staffPaper: item === "paper" && staff };
+    const key = item === "staffSize" || item === "lyricSize" || staffPaper ? "staff" : themeOfMode(this.host.layoutMode);
+    const scope = this._scope(staffPaper ? "staff" : this.host.layoutMode);
+    return { key, hit: (r) => all || StyleState._sameScope(r, scope) };
   }
 
-  /** 从持久化设置读回：用户层、诗集样式表的手动指定（旧版散存的字号/纸/配色字段不读——不做存量迁移）。 */
-  load(s: { styleLayers?: unknown; bookSheets?: unknown; browserBookSheet?: unknown }): void {
-    if (s.bookSheets && typeof s.bookSheets === "object") {
-      this.bookSheets = Object.fromEntries(
-        Object.entries(s.bookSheets as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"),
-      );
-    }
-    const bb = s.browserBookSheet as { name?: unknown; text?: unknown } | null | undefined;
-    if (bb && typeof bb.name === "string" && typeof bb.text === "string") this.browserBookSheet = { name: bb.name, text: bb.text };
+  /** 用户在当前版面里改过这一项 */
+  changed(item: StyleItem): boolean {
+    const { key, hit } = this._itemRules(item);
+    return this.layers[key].some((r) => hit(r) && ITEM_PATHS[item].some((p) => getPath(r.set, p) !== undefined));
+  }
+
+  /** 单项恢复：从用户层里去掉，回到谱里写的或出厂的 */
+  clearItem(item: StyleItem): void {
+    const { key, hit } = this._itemRules(item);
+    this.layers[key] = dropItem(this.layers[key], item, hit);
+  }
+
+  /** 当前版面有没有改过的项（页眉各版面共用，不算） */
+  anyChanged(): boolean {
+    return (Object.keys(ITEM_PATHS) as StyleItem[]).some((i) => ITEM_ON[i](this.host.mode === "mixed" ? "staff" : this.host.layoutMode) && this.changed(i));
+  }
+
+  /** 清掉当前版面改过的各项。自定义版面里只清限定这个版面的那几条；内置版面清不限定版面的，别的版面的留着 */
+  resetCurrent(): void {
+    const staff = this.host.mode === "mixed";
+    for (const i of Object.keys(ITEM_PATHS) as StyleItem[]) if (ITEM_ON[i](staff ? "staff" : this.host.layoutMode)) this.clearItem(i);
+  }
+
+  /** 从持久化设置读回用户层（旧版散存的字号/纸/配色字段不读——不做存量迁移）。 */
+  load(s: { styleLayers?: unknown }): void {
     const layers = (s.styleLayers ?? {}) as Record<string, unknown>;
     this.layers = {
       projection: sanitizeLayer(layers.projection),
@@ -506,7 +513,7 @@ export class StyleState {
   }
 
   /** 要持久化的那几项（`App.saveSettings` 合进总设置）。 */
-  persisted(): { styleLayers: StyleState["layers"]; bookSheets: BookSheetMap; browserBookSheet: StyleState["browserBookSheet"] } {
-    return { styleLayers: this.layers, bookSheets: this.bookSheets, browserBookSheet: this.browserBookSheet };
+  persisted(): { styleLayers: StyleState["layers"] } {
+    return { styleLayers: this.layers };
   }
 }

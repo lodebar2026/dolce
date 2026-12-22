@@ -29,7 +29,6 @@
 | `formats/jcxcodec.rs` | `.jcx` 字节 ↔ 文本。码表大，绑定单独打包成 `crates/jcx-wasm`，网页开机后空闲时预取，打开或保存 .jcx 前由 `common/jcx.ts::ensureJcx` 兜底等待 |
 | `src/abcfamily/parse.ts` / `emit.ts` | TS 门面：`parse123` / `parseAbc` / `parseJcx`、`emit*`，以及编辑器要用的 `lyricStarts`、`lyricSlotsBetween`、`isBareChord`、`duration123`、`normalizeSpelling` |
 | `src/abcfamily/highlight.ts` | 语法高亮（独立的轻量扫描，留在 TS） |
-| `src/editor/metaedit.ts` | 头字段改写 |
 
 ## 方言差在哪（**只有这张表里的**）
 

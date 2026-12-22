@@ -96,10 +96,22 @@ export function lyricLinesAfter(state: EditorState, n: number): Line[] | string 
   return out;
 }
 
+/** 这份谱加不了换页的理由（加得了回 null）。
+ *  ABC 的 `%%newpage` 对每个声部都改「最近一处换行」：多声部各占代码行，夹在第一声部后面时别的声部改到的是上一行，所以不加 */
+export function pageBreakBlocked(ctx: EditCtx): string | null {
+  if (ctx.dialect.relayoutBreaks) return null;
+  if (ctx.dialect.pageBreak === null) return t("vis.noPageBreak");
+  if (!ctx.dialect.lyricBlockByCodeLine) return null;
+  const voices = new Set([...ctx.state.doc.toString().matchAll(/^\s*V\s*:\s*([^\s%]+)|\[V\s*:\s*([^\s\]]+)/gm)].map((m) => m[1] ?? m[2]));
+  return voices.size > 1 ? t("vis.pageBreakVoices") : null;
+}
+
 /** 在 `pos`（两个 token 之间）插入换行 / 换页。 */
 export function insertBreak(ctx: EditCtx, pos: number, page: boolean): EditOutcome {
   const tok = page ? ctx.dialect.pageBreak : ctx.dialect.lineBreak;
-  if (tok === null) return { error: t(page ? "vis.noPageBreak" : "vis.breakNotSymbol") };
+  const blocked = page ? pageBreakBlocked(ctx) : null;
+  if (blocked) return { error: blocked };
+  if (tok === null) return { error: t("vis.breakNotSymbol") };
   const byLine = !!ctx.dialect.lyricBlockByCodeLine;
   const { state } = ctx;
   const skip = "/";

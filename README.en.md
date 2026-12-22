@@ -134,8 +134,9 @@ The interface is available in **English and Chinese**: it follows your browser l
 - **Phrase-aware re-layout.** Lines are re-broken using lyric punctuation and musical cues (fermatas, final
   barlines, long notes, rests, slurs), or with a fixed number of bars per line (pickup bar not counted, existing
   page breaks kept). The original line breaks can be restored with one click.
-- **Paper and styling.** Paper size, orientation, margins and header fonts are all adjustable. `.ss` style sheets
-  keep fonts, colors and layout consistent across a whole songbook.
+- **Paper and styling.** Each layout keeps its own paper, orientation, margins, sizes and colors; changes apply at once
+  and can be reset one by one. A `.ss` style sheet placed in a songbook's folder is picked up automatically by the
+  desktop app and keeps fonts, colors and layout consistent across the whole book.
 
 **Playback**
 - The score plays at its marked tempo, with a cursor that follows along. You can pause, drag the progress bar,

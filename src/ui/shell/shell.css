@@ -70,6 +70,10 @@
 #body.resizing :is(#code-pane, #score-pane, .omr-side) { pointer-events: none; }
 #body.drag-active :is(#start-screen, #score-pane-shell, #export-page) { box-shadow: inset 0 0 0 2px var(--accent); }
 
+#view-bar { position: relative; }
+/* 贴着触发钮的小层 */
+.sh-pop { position: absolute; top: calc(100% + 4px); z-index: 40; box-sizing: border-box; width: 280px; padding: var(--sp-3); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-2); }
+.sh-pop-foot { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
 /* 版面切换器：当前那个用下划线标，比板块切换轻一级 */
 .sh-views { display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 var(--sp-3); overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); background: var(--bg); }
 .sh-views button:not(.k-btn) { flex: 0 0 auto; height: 36px; padding: 0 var(--sp-3); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font-size: var(--fs-body); white-space: nowrap; cursor: pointer; }

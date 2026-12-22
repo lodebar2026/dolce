@@ -1,15 +1,18 @@
 // 谱面上方的版面切换器：四档内置版面（次序随谱种类）与本曲的自定义版面平级排开，「＋」新建。
 import { Plus, X } from "lucide-preact";
+import { useSignal } from "@preact/signals";
 import type { App, ViewMode } from "../../editor/app";
 import { notify } from "../../editor/ask";
-import { canHoldLayouts, listLayouts, newLayoutDialog, removeLayout } from "../../editor/layoutpick";
+import { canHoldLayouts, listLayouts, removeLayout } from "../../editor/layoutpick";
 import { KIND_CONFIG, rememberView } from "../../editor/scorekind";
 import { t } from "../lang";
 import { Button } from "../kit/Button";
+import { NewLayout } from "./NewLayout";
 import { showSource } from "./source";
 
 export function ViewBar({ app }: { app: App }) {
   void app.revision.value;
+  const adding = useSignal<number | null>(null);
   const kind = app.scoreKind.value;
   const overlay = app.mode === "recognize";
   const custom = app.customLayout;
@@ -28,11 +31,17 @@ export function ViewBar({ app }: { app: App }) {
     await leaveOverlay();
     await app.setCustomLayout(name);
   };
-  const add = (): void => {
-    if (canHoldLayouts(app)) return newLayoutDialog(app);
+  const add = (button: HTMLElement): void => {
+    if (canHoldLayouts(app)) {
+      const bar = button.closest("#view-bar")!.getBoundingClientRect();
+      // 窄屏上别伸出右边
+      adding.value = Math.max(8, Math.min(button.getBoundingClientRect().left - bar.left, bar.width - 288));
+      return;
+    }
     notify({ id: "layout", message: t("ui.layout.cantHold", { format: app.formatLabel() }), actions: [{ label: t("ui.layout.openSource"), run: () => void showSource(app) }] });
   };
   return (
+    <>
     <div class="sh-views" role="group" aria-label={t("ui.layouts")}>
       {KIND_CONFIG[kind].views.map((v) => (
         <button key={v} id={`btn-view-${v}`} type="button" class={v === now ? "active" : ""} aria-pressed={v === now} title={t(`view.${v}.title`)}
@@ -47,7 +56,9 @@ export function ViewBar({ app }: { app: App }) {
           </span>
         );
       })}
-      <Button id="btn-layout-add" kind="quiet" size="small" icon={Plus} title={t("ui.layout.add")} onClick={add} />
+      <Button id="btn-layout-add" kind="quiet" size="small" icon={Plus} title={t("ui.layout.add")} onClick={(e) => add(e.currentTarget)} />
     </div>
+    {adding.value !== null && <NewLayout app={app} left={adding.value} onClose={() => { adding.value = null; }} />}
+    </>
   );
 }

@@ -1,6 +1,6 @@
 // 分段切换、开关、一行一项的设置行、面板标题。
 import type { ComponentChildren } from "preact";
-import { CircleHelp, X } from "lucide-preact";
+import { CircleHelp, RotateCcw, X } from "lucide-preact";
 import { t } from "../lang";
 import { Button } from "./Button";
 
@@ -41,7 +41,7 @@ export function Row({ label, hint, changed, onReset, error, children }: {
         <span class="k-row-label">{label}</span>
         <span class="k-row-control">{children}</span>
       </label>
-      {changed && onReset && <button type="button" class="k-reset" title={t("kit.reset")} aria-label={t("kit.reset")} onClick={onReset}>↺</button>}
+      {changed && onReset && <button type="button" class="k-reset" title={t("kit.reset")} aria-label={t("kit.reset")} onClick={onReset}><RotateCcw size={14} aria-hidden="true" /></button>}
       {hint && <p class="k-hint">{hint}</p>}
       {error && <p class="k-error" role="alert">{error}</p>}
     </div>
