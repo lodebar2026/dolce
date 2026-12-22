@@ -1804,6 +1804,7 @@ fn project_ornaments(ch: &mut Chord, dirs: &mut Vec<Direction>, pos: f64) {
     let mut n = Notations::default();
     if old.fermata == Some(true) {
         n.fermata = Some(true);
+        n.fermata_inverted = old.fermata_inverted;
     }
     if old.arpeggiate == Some(true) {
         n.arpeggiate = Some(true);

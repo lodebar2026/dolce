@@ -38,10 +38,18 @@ pub fn fifths_of_spelling(spelling: &str, tonic_degree: Option<&str>) -> Option<
     Some(wrap(base - degree_fifths(n)))
 }
 
-/// 调号的 fifths。只记了拼写的按拼写与主音唱名补算
+/// 主音唱名：写了的照写的，没写的由调式推（ABC、MusicXML 只记调式）；大调与没记调式的回 `None`
+pub fn tonic_degree_of(k: &Key) -> Option<String> {
+    let written = k.tonic_degree.clone().filter(|t| !t.is_empty());
+    written.or_else(|| k.mode.as_deref().and_then(mode_degree).filter(|&n| n != 1.0).map(js::num_to_string))
+}
+
+/// 调号的 fifths。只记了拼写的按拼写与主音唱名补算；没写主音唱名的看调式（`K:Am` 拼写 A、小调，主音是 6，没有升降号）
 pub fn key_fifths(k: &Key) -> f64 {
     match &k.spelling {
-        Some(s) if k.fifths == 0.0 && !s.is_empty() && s != "none" => fifths_of_spelling(s, k.tonic_degree.as_deref()).unwrap_or(0.0),
+        Some(s) if k.fifths == 0.0 && !s.is_empty() && s != "none" => {
+            fifths_of_spelling(s, tonic_degree_of(k).as_deref()).unwrap_or(0.0)
+        }
         _ => k.fifths,
     }
 }
@@ -158,5 +166,15 @@ mod tests {
         assert_eq!((nk.fifths, nk.spelling.as_deref()), (1.0, Some("G")));
         assert_eq!(key_of_degree(f64::INFINITY, "1").unwrap().spelling.as_deref(), Some("C"));
         assert!(wrap(1e12 + 1.0).abs() <= 7.0);
+    }
+
+    /// 没有升降号的各调式：拼写是调式主音，不能当大调算
+    #[test]
+    fn natural_modes_have_no_accidentals() {
+        for (tonic, mode) in [("A", "minor"), ("A", "aeolian"), ("D", "dorian"), ("E", "phrygian"), ("F", "lydian"), ("G", "mixolydian"), ("B", "locrian"), ("C", "major")] {
+            let k = Key { spelling: Some(tonic.into()), mode: Some(mode.into()), ..Default::default() };
+            assert_eq!(key_fifths(&k), 0.0, "{tonic} {mode}");
+        }
+        assert_eq!(key_fifths(&Key { spelling: Some("D".into()), ..Default::default() }), 2.0);
     }
 }

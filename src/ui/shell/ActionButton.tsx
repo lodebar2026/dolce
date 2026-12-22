@@ -24,12 +24,12 @@ export function actionText(app: App, id: string, key?: string): { face: string; 
   return { face: staff ?? SHORT[id] ?? (FACE[id] ? t(FACE[id]) : a.label), name: a.label, keyText: keyTextOf(a, r.keySet) };
 }
 
-/** 现在的模式用不上的变灰；做不了的由调用方先滤掉（`canDo`）。`wide`：字后面写全名（搜索结果） */
-export function ActionButton({ app, id, k, class: cls, wide }: { app: App; id: string; k?: string; class: string; wide?: boolean }) {
+/** 现在的模式用不上的变灰；做不了的由调用方先滤掉（`canDo`）。`wide`：字后面写全名（搜索结果）；`on`：选中的音已经有它（属性栏） */
+export function ActionButton({ app, id, k, class: cls, wide, on }: { app: App; id: string; k?: string; class: string; wide?: boolean; on?: boolean }) {
   const a = ACTIONS.get(id)!, r = app.visual.runner;
   const { face, name, keyText } = actionText(app, id, k);
   // 输入模式下当前时值是哪个，亮着
-  const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(k!) : undefined;
+  const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(k!) : on;
   return (
     <button type="button" class={cls} data-act={k === undefined ? id : `${id}:${k}`} title={`${name}${keyText ? `（${keyText}）` : ""}：${a.help}`} aria-label={name}
       aria-pressed={pressed} disabled={!inMode(a.modes, r.mode)} onMouseDown={(e) => e.preventDefault()}

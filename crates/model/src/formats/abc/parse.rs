@@ -495,6 +495,10 @@ fn is_fermata(d: &str) -> bool {
     d.eq_ignore_ascii_case("fermata")
 }
 
+fn is_inverted_fermata(d: &str) -> bool {
+    d.eq_ignore_ascii_case("invertedfermata")
+}
+
 // ───────────────────────── 一行音乐 ─────────────────────────
 
 struct ArcEnd {
@@ -587,9 +591,12 @@ fn attach(ctx: &mut Ctx, pb: &mut PartBuild, cur: &mut Cur, marks: &mut Vec<Mark
     }
     if !pb.pending.decos.is_empty() {
         let fermata = pb.pending.decos.iter().any(|d| is_fermata(d));
-        let arts: Vec<String> = pb.pending.decos.iter().filter(|d| !is_fermata(d)).cloned().collect();
+        // 倒置的（ABC `!invertedfermata!`）也是延长记号，方向另记
+        let inverted = pb.pending.decos.iter().any(|d| is_inverted_fermata(d));
+        let arts: Vec<String> = pb.pending.decos.iter().filter(|d| !is_fermata(d) && !is_inverted_fermata(d)).cloned().collect();
         let nt = Some(Notations {
-            fermata: fermata.then_some(true),
+            fermata: (fermata || inverted).then_some(true),
+            fermata_inverted: inverted.then_some(true),
             articulations: (!arts.is_empty()).then_some(arts),
             ..Default::default()
         });

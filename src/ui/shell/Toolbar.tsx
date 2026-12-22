@@ -4,6 +4,8 @@ import type { App } from "../../editor/app";
 import { toolsFor } from "../../editor/scorekind";
 import type { CompareStyle } from "../../editor/omrcompare";
 import { t } from "../lang";
+import { SlidersHorizontal } from "lucide-preact";
+import { Button } from "../kit/Button";
 import { Segmented, Switch } from "../kit/controls";
 import { ACTIONS, ActionButton, canDo } from "./ActionButton";
 
@@ -36,7 +38,7 @@ export function Toolbar({ app }: { app: App }) {
           </div>
         ))}
       </div>
-      {side.available && side.on && (
+      {side.showing && (
         <div class="sh-compare">
           <Segmented<CompareStyle> label={t("ui.compare")} class="small" value={side.style} onChange={(s) => void side.setStyle(s)} items={[
             { value: "side", label: t("ui.compare.side"), id: "compare-side", title: t("ui.compare.side.title") },
@@ -44,6 +46,10 @@ export function Toolbar({ app }: { app: App }) {
           ]} />
           {side.style === "overlay" && <Switch id="chk-source" checked={side.source.value} title={t("ui.compare.source.title")} onChange={(v) => side.setSource(v)}>{t("ui.compare.source")}</Switch>}
         </div>
+      )}
+      {!app.omr.sideView.showing && (
+        <Button id="btn-props" kind="quiet" size="small" icon={SlidersHorizontal} pressed={app.task.props.value} title={t("ui.props.title")}
+          onClick={() => app.task.setProps(!app.task.props.value)} />
       )}
     </>
   );

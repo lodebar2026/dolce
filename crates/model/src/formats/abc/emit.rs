@@ -1901,7 +1901,7 @@ impl Emitter {
                 words(&mut s);
             }
             if nt.and_then(|n| n.fermata) == Some(true) {
-                s.push_str("!fermata!");
+                s.push_str(if nt.and_then(|n| n.fermata_inverted) == Some(true) { "!invertedfermata!" } else { "!fermata!" });
             }
             for a in nt.and_then(|n| n.articulations.as_ref()).into_iter().flatten() {
                 if tempo_of(a).is_some() {
@@ -2605,6 +2605,15 @@ mod tests {
         let out = emit_123(&doc);
         let body = out.lines().find(|l| l.contains('&')).unwrap();
         assert!(body.contains("& x 5 |"), "{body}");
+    }
+
+    /// 倒置的延长记号读进来是延长记号、写回不丢方向
+    #[test]
+    fn inverted_fermata_round_trips() {
+        let doc = parse_123("X:1\nK:1=C\nM:2/4\n!invertedfermata!1 !fermata!2 |\n");
+        let kinds: Vec<_> = doc.songs[0].parts[0].measures[0].elements.iter().filter_map(|e| e.as_chord()?.notations.as_ref()).map(|n| (n.fermata, n.fermata_inverted)).collect();
+        assert_eq!(kinds, [(Some(true), Some(true)), (Some(true), None)]);
+        assert!(emit_123(&doc).contains("!invertedfermata!1 !fermata!2"));
     }
 
     fn harmonies(doc: &ScoreDoc) -> Vec<crate::Harmony> {

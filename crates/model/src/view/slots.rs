@@ -22,7 +22,7 @@ use crate::directionmarks::{direction_marks, lead_tempo, WedgeEdge};
 use crate::innervoice::{has_inner_voice, inner_layer_measures, lanes_of, Lane};
 use crate::jianpu::{key_spelling, note_height, quarter_tempos, top_note};
 use crate::jianpuproject::project_for_jianpu;
-use crate::keyshift::{song_fifths, tonic_spelling};
+use crate::keyshift::{song_fifths, tonic_degree_of, tonic_spelling};
 use crate::metakeys::get_meta;
 use crate::multirest::compress_multi_rests;
 use crate::{Barline, Chord, ElementId, Measure, Song};
@@ -1173,8 +1173,9 @@ fn to_metadata(song: &Song, print_tempo: bool) -> fq::Metadata {
         } else if key.spelling.as_deref() != Some("none") {
             meta.mode = Some(tonic_spelling(key));
         }
-        if let Some(t) = key.tonic_degree.as_ref().filter(|t| !t.is_empty() && *t != "1") {
-            meta.tonic = Some(t.clone());
+        // 小调等只记了调式的（ABC `K:Am`、MusicXML）按调式补：音名是主音的，不补就印成 `1=A`、试听也按 A 大调
+        if meta.mode.is_some() {
+            meta.tonic = tonic_degree_of(key).filter(|t| t != "1");
         }
     }
     for t in song.time.iter().chain(song.extra_times.iter().flatten()) {

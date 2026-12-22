@@ -9,6 +9,7 @@ export type Board = "edit" | "layout" | "export";
 export type SidePanel = "none" | "symbols" | "parts" | "code" | "pages" | "sing";
 
 const PANEL_KEY = "dolce-side-panel";
+const PROPS_KEY = "dolce-props";
 /** 开过就记住的那几项；声部、原图页、演唱顺序是临时打开的，不记 */
 const KEPT: readonly SidePanel[] = ["symbols", "code"];
 
@@ -21,6 +22,16 @@ function loadPanel(): SidePanel {
   }
 }
 
+/** 右栏「属性」缺省开着；手机上从底部盖上来，缺省不开 */
+function loadProps(): boolean {
+  try {
+    if (matchMedia("(max-width: 680px)").matches) return false;
+    return localStorage.getItem(PROPS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 export class TaskState {
   /** 开始页开着 */
   readonly atStart = signal(true);
@@ -30,6 +41,8 @@ export class TaskState {
   readonly startMessage = signal<{ text: string; retry: boolean } | null>(null);
   readonly board = signal<Board>("edit");
   readonly panel = signal<SidePanel>(loadPanel());
+  /** 编辑板块的右栏「属性」开着 */
+  readonly props = signal(loadProps());
   /** 进过工作台：开始页给「回到正在编辑的谱」 */
   readonly visited = signal(false);
 
@@ -50,6 +63,13 @@ export class TaskState {
     if (p !== "none" && !KEPT.includes(p)) return;
     try {
       localStorage.setItem(PANEL_KEY, p);
+    } catch { /* 记不住就算了 */ }
+  }
+
+  setProps(on: boolean): void {
+    this.props.value = on;
+    try {
+      localStorage.setItem(PROPS_KEY, on ? "1" : "0");
     } catch { /* 记不住就算了 */ }
   }
 

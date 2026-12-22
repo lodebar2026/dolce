@@ -65,7 +65,8 @@ function measureAt(c: EditCtx, last = false): MeasureSpan | null {
     const hit = list.map((e, i) => ({ e, i })).filter(({ e }) => e.from < sel.to && e.to > sel.from && !isEdge(e));
     const pick = last ? hit[hit.length - 1] : hit[0];
     pivot = pick ? pick.i : list.findIndex((e) => e.from >= sel.from);
-    if (isEdge(list[pivot])) pivot = last ? pivot - 1 : pivot + 1;
+    // 选的是小节线本身：`last` 取它收尾的那一小节，否则取它开头的那一小节（连着的几条线、房号一起跨过）
+    if (isEdge(list[pivot])) while (list[pivot] && isEdge(list[pivot])) pivot += last ? -1 : 1;
   }
   if (pivot < 0 || pivot >= list.length || isEdge(list[pivot])) return null;
   let a = pivot;
@@ -127,7 +128,7 @@ function timeAt(c: EditCtx, pos: number): { beats: number; beatType: number } | 
 const ok = (changes: { from: number; to: number; insert: string }[], at: number): EditOutcome => ({ changes, anchor: at, head: at });
 
 /** 头部字段 `K:` / `M:` / `Q:` 的值区间（第一处；之后的是曲中转调）。 */
-function headerValue(text: string, field: string): { from: number; to: number } | null {
+export function headerValue(text: string, field: string): { from: number; to: number } | null {
   const m = new RegExp(`^${field}:[ \\t]*([^\\n\\r]*)`, "m").exec(text);
   if (!m) return null;
   const from = m.index + m[0].length - m[1]!.length;
@@ -153,7 +154,7 @@ export function measureEdit(c: EditCtx, id: string, value: string | null = null)
     const rests = restsFor(c, tail.to);
     return ok([{ from: tail.to, to: tail.to, insert: `${sep}${syn.bars.single}${sep}${rests}${sep}${syn.bars.single}` }], tail.to + 1);
   }
-  const m = measureAt(c, id === "meas.delete" || id === "volta.1" || id === "volta.2");
+  const m = measureAt(c, ["meas.delete", "volta.1", "volta.2", "bar.single", "bar.double", "bar.final", "bar.repeatEnd"].includes(id));
   if (!m) return { error: tr("ve.selectInMeasure") };
   switch (id) {
     case "meas.insert": {

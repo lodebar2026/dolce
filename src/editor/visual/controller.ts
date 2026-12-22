@@ -29,6 +29,7 @@ import { showConfirmDialog } from "../dialogs";
 import { moveAttachedText, moveSlurText, shiftLyricText } from "./moves";
 import { transposeText } from "./transpose";
 import { selectionInfo } from "./selinfo";
+import { readSongProps, songFieldModel, songFieldsOf, songFieldText, xmlTitleText, type SongField, type SongProps } from "./songprops";
 import { inlineEditing, openInlineEditor } from "./inline";
 import { measureEdit } from "./measureops";
 import { runModelAction, transposeModel, type ModelActionCtx } from "./modelops";
@@ -769,6 +770,38 @@ export class VisualEditController {
     this.transcriptionPresets = s.transcriptionPresets;
     this.transcriptionPreset = s.transcriptionPreset;
     this.host.saveSettings();
+  }
+
+  /** 全曲属性现在是什么、这种格式改得了哪几样（右栏「属性」） */
+  songProps(): { now: SongProps; can: ReadonlySet<SongField> } | null {
+    const now = readSongProps(this.host.syncDoc());
+    if (!now) return null;
+    if (this.host.modelEditing()) return { now, can: new Set<SongField>(["title", "key", "time", "tempo"]) };
+    const c = this.editCtx(true);
+    return { now, can: c ? songFieldsOf(c) : new Set() };
+  }
+
+  /** 改全曲属性：光标、选区不动 */
+  setSongProp(field: SongField, value: string | number): void {
+    if (!this.host.syncFresh()) void this.host.reloadNow();
+    const now = readSongProps(this.host.syncDoc());
+    if (!now) return;
+    const text = this.host.view.state.doc.toString();
+    let changes: ChangeSpec[] | null;
+    if (!this.host.modelEditing()) {
+      const c = this.editCtx();
+      changes = c && songFieldText(c, field, value, now);
+    } else if (field === "title") {
+      changes = xmlTitleText(text, now.title, String(value));
+    } else {
+      const doc = this.host.freshModel();
+      if (doc) songFieldModel(doc, field, value);
+      const next = doc ? this.host.writeModel(doc) : text;
+      changes = next === text ? null : [diffRegion(text, next)];
+    }
+    if (!changes?.length) return;
+    this.host.view.dispatch({ changes, userEvent: "input.visual" });
+    void this.host.reloadNow();
   }
 
   /** 撤销/重做之后马上重排（谱面与索引跟上）。 */

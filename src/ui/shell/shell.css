@@ -52,7 +52,8 @@
 
 
 #code-pane-shell { display: flex; flex-direction: column; flex: 0 0 var(--code-w, 36%); min-width: 0; min-height: 0; background: var(--surface); }
-#code-heading { display: flex; align-items: center; gap: var(--sp-2); flex: 0 0 var(--h-large); min-width: 0; padding: 0 var(--sp-3); border-bottom: 1px solid var(--border); }
+#code-heading { display: flex; align-items: center; gap: var(--sp-2); flex: 0 0 var(--h-large); min-width: 0; padding: 0 var(--sp-1) 0 var(--sp-3); border-bottom: 1px solid var(--border); }
+.sh-code-close { margin-left: auto; }
 #code-heading h2 { flex: 0 0 auto; margin: 0; font-size: var(--fs-body); font-weight: var(--fw-bold); }
 #code-pane-meta, #doc-format-note { color: var(--text-muted); font-size: var(--fs-small); }
 #doc-format-note { display: flex; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
@@ -176,11 +177,12 @@ button.sh-list-row:hover { background: var(--surface-hover); }
   .sh-tools { flex: 0 0 auto; flex-wrap: nowrap; }
   .sh-tool { min-width: 36px; height: 36px; }
   #body { flex-direction: column-reverse; }
-  #rail { flex: 0 0 auto; flex-direction: row; justify-content: space-around; border: 0; border-top: 1px solid var(--border); }
+  /* 倒排：图标列在最底下，右栏在它上面 */
+  #rail { order: -2; flex: 0 0 auto; flex-direction: row; justify-content: space-around; border: 0; border-top: 1px solid var(--border); }
   .sh-rail-item { flex: 1 1 0; }
   #side-panel, #code-pane-shell { position: absolute; inset: 0 0 57px; z-index: 30; border: 0; }
   #side-panel { top: 45%; border-top: 1px solid var(--border); box-shadow: var(--shadow-2); }
-  #inspector { position: static; flex: 0 0 45%; border: 0; border-top: 1px solid var(--border); }
+  #inspector { order: -1; position: static; flex: 0 0 45%; border: 0; border-top: 1px solid var(--border); }
   .pane-splitter { display: none; }
   #visual-mode, #btn-zoom-out, #btn-zoom-in { display: none; }
   .sh-start { width: calc(100% - 32px); padding-top: var(--sp-6); }

@@ -1,6 +1,7 @@
 // 左栏：一列图标，点开一项、再点收起；一次只开一项。
-import { CodeXml, Images, Shapes, UsersRound, type LucideIcon } from "lucide-preact";
+import { CodeXml, Images, Shapes, UsersRound, X, type LucideIcon } from "lucide-preact";
 import type { App } from "../../editor/app";
+import { Button } from "../kit/Button";
 import { t } from "../lang";
 import { PartsPanel } from "../panels/PartsPanel";
 import { SingPanel } from "../panels/SingPanel";
@@ -64,6 +65,7 @@ export function CodeHeading({ app }: { app: App }) {
           {view.note.action && <button type="button" class="k-link" onClick={view.note.action.run}>{view.note.action.label}</button>}
         </span>
       )}
+      <Button kind="quiet" size="small" icon={X} title={t("help.close")} onClick={() => app.task.setPanel("none")} class="sh-code-close" />
     </>
   );
 }

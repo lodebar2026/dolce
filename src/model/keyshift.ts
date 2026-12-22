@@ -29,16 +29,17 @@ export function fifthsOfSpelling(spelling: string, tonicDegree?: string): number
   return f;
 }
 
-/** 调号的 fifths。只记了拼写的（文本谱读进来 `fifths` 留 0；123 认不出的拼写）按拼写与主音唱名补算 */
-export function keyFifths(k: Key): number {
-  if (k.fifths !== 0 || !k.spelling || k.spelling === "none") return k.fifths;
-  return fifthsOfSpelling(k.spelling, k.tonicDegree) ?? 0;
-}
-
 /** 调式 → 主音唱名（MusicXML `<mode>` 全名） */
 const MODE_DEGREE: Readonly<Record<string, number>> = {
   major: 1, ionian: 1, dorian: 2, phrygian: 3, lydian: 4, mixolydian: 5, minor: 6, aeolian: 6, locrian: 7,
 };
+
+/** 调号的 fifths。只记了拼写的（文本谱读进来 `fifths` 留 0；123 认不出的拼写）按拼写与主音唱名补算；
+ *  没写主音唱名的看调式（`K:Am` 没有升降号），同 Rust `keyshift::key_fifths` */
+export function keyFifths(k: Key): number {
+  if (k.fifths !== 0 || !k.spelling || k.spelling === "none") return k.fifths;
+  return fifthsOfSpelling(k.spelling, k.tonicDegree || MODE_DEGREE[k.mode ?? ""]?.toString()) ?? 0;
+}
 
 /** 主音的音名（前置升降号形，`bB`）：有拼写用拼写；否则按主音唱名（或调式推出的唱名）在调号里取 */
 export function tonicSpelling(k: Key): string {

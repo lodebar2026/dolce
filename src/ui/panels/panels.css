@@ -1,4 +1,4 @@
-/* 左栏各面板（声部、演唱顺序、移调）。通用控件在 kit.css。 */
+/* 左右栏各面板（声部、演唱顺序、移调、属性）。通用控件在 kit.css。 */
 .p-parts { margin: 0 0 var(--sp-2); padding: 0; list-style: none; }
 .p-part { border-bottom: 1px solid var(--border); }
 .p-part-head { display: flex; align-items: center; gap: 2px; min-height: var(--h-large); }
@@ -35,3 +35,12 @@
 .p-sing-notes small { display: block; color: var(--text-muted); font-size: var(--fs-small); }
 .p-sing-actions { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-3) 0; }
 #pitch-dialog .k-seg { margin-bottom: var(--sp-3); }
+
+/* 属性 */
+.p-read { display: flex; flex-wrap: wrap; gap: 2px var(--sp-3); margin: 0 0 var(--sp-2); color: var(--text-secondary); line-height: 1.6; }
+.p-read b { color: var(--text); font-size: var(--fs-title); font-weight: var(--fw-medium); }
+.p-text { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; width: 100%; min-height: var(--h-control); padding: 0 var(--sp-2); border: 0; border-radius: var(--radius); background: none; color: var(--text-secondary); font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.p-text b { overflow: hidden; color: var(--text); font-weight: var(--fw-medium); text-overflow: ellipsis; white-space: nowrap; }
+.p-text i { color: var(--text-muted); font-style: normal; }
+.p-text:hover { background: var(--surface-hover); }
+.p-props-tip { margin-top: var(--sp-4); }

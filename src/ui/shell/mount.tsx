@@ -8,7 +8,7 @@ import { t } from "../lang";
 import { mountPitchDialog } from "../panels/PitchDialog";
 import { ExportPage } from "./ExportPage";
 import { Header } from "./Header";
-import { LayoutPanel } from "./LayoutPanel";
+import { Inspector, inspectorOpen } from "./Inspector";
 import { CodeHeading, Rail, SidePanelHost } from "./Rail";
 import { Progress, StartScreen } from "./StartScreen";
 import { StatusBar } from "./StatusBar";
@@ -30,7 +30,7 @@ export function mountShell(app: App, flow: OpenFlow): void {
   put("side-panel", <SidePanelHost app={app} />);
   put("code-heading", <CodeHeading app={app} />);
   put("view-bar", <ViewBar app={app} />);
-  put("inspector", <LayoutPanel app={app} />);
+  put("inspector", <Inspector app={app} />);
   put("export-page", <ExportPage app={app} />);
   put("start-screen", <StartScreen app={app} flow={flow} />);
   put("recognition-progress", <Progress app={app} />);
@@ -49,7 +49,7 @@ export function mountShell(app: App, flow: OpenFlow): void {
     byId("rail").hidden = board !== "edit";
     byId("side-panel").hidden = board !== "edit" || task.panel.value === "none" || task.panel.value === "code";
     byId("side-panel").dataset.panel = task.panel.value;
-    byId("inspector").hidden = board !== "layout";
+    byId("inspector").hidden = !inspectorOpen(app);
     byId("export-page").hidden = board !== "export";
   });
   // 识别途中只看原图与进度：工具照旧占着位置但不给用，出结果时画面不跳

@@ -37,6 +37,11 @@ export class OmrSide {
     return this.omr.sessionKind !== null || this.omr.run.pending !== null;
   }
 
+  /** 正对照着原图 */
+  get showing(): boolean {
+    return this.available && this.on;
+  }
+
   /** 有没有识别位图可叠（矢量 PDF 没有底图） */
   get canOverlay(): boolean {
     const k = this.omr.sessionKind;

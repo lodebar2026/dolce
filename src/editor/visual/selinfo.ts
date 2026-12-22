@@ -37,6 +37,11 @@ function durText(c: Chord): string {
  * 落在拍中间的写小数（`2.5`）。简谱形状的模型一拍 48 divisions（`SIMPLE_DIVISIONS`），MusicXML 按各小节 `divisions`。
  */
 export function selectionInfo(doc: ScoreDoc | null, id: ElementId): string | null {
+  return selectionParts(doc, id)?.join(" · ") ?? null;
+}
+
+/** 同上，分项：声部（多声部才有）、位置、音高、时值 */
+export function selectionParts(doc: ScoreDoc | null, id: ElementId): string[] | null {
   if (!doc) return null;
   for (const song of doc.songs) {
     const multi = song.parts.length > 1;
@@ -73,7 +78,7 @@ export function selectionInfo(doc: ScoreDoc | null, id: ElementId): string | nul
           }
           const d = durText(el);
           if (d) parts.push(d);
-          return parts.join(" · ");
+          return parts;
         }
       }
     }
