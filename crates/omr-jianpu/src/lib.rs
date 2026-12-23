@@ -154,7 +154,10 @@ pub fn recognize_ink_hooked(ink: &Ink, num_h: f64, ocr: &CachedOcr, hook: &Hook)
         text::chords_above(ink, &rows[i], &vruns, &mut notes[i], ocr, y_min, &mut score.chord_regions, &mut keys);
     }
     text::place_key_changes(&rows, &sys, &mut notes, &keys, beats::QUARTER * 4 * score.beats as i64 / score.beat_type.max(1) as i64);
-    spans::pair_halves(&mut notes, &halves);
+    let chains = arc_chains(&sys);
+    for chain in &chains {
+        spans::pair_chain(&mut notes, &halves, chain);
+    }
     text::split_spanning_words(&mut notes);
     // 全局合理性：真配了和弦的谱子基本上每小节至少一个（最稀的一首 0.56 个/小节）；稀稀拉拉几个多半是弧、点、页眉读成的，整批作废
     {
@@ -184,7 +187,9 @@ pub fn recognize_ink_hooked(ink: &Ink, num_h: f64, ocr: &CachedOcr, hook: &Hook)
     hook.step(5, STEPS, "beats")?;
     text::slash_meters(ink, &rows, &mut notes, ocr);
     let tally = beats::settle(&mut notes, &sys, &mut score);
-    implied_ties(&mut notes);
+    for chain in &chains {
+        implied_ties(&mut notes, chain);
+    }
     if std::env::var("OMR_JP_DEBUG").is_ok() {
         eprintln!("字号 {num_h:.1}，页 {}x{}；拍号 {}/{}，小节 {}：满拍 {}（其中裁决改的 {}），不满 / 超拍 {}", ink.w(), ink.h(), score.beats, score.beat_type, tally.bars, tally.full, tally.fixed, tally.bad);
         for (i, r) in rows.iter().enumerate() {
@@ -249,13 +254,33 @@ fn promote_glued_up(notes: &mut [notes::RowNotes]) {
     }
 }
 
+#[cfg(test)]
+mod arc_tests;
+
+/// 弧和隐含延音都沿同一声部走。与拼小节不同，不能跨过中间缺席的系统，
+/// 也不猜分声部、合声部时哪一行接哪一行。同声部在相邻等编制系统里的行距恰好是声部数。
+fn arc_chains(sys: &[Option<(u32, u32)>]) -> Vec<Vec<usize>> {
+    let mut sizes = Vec::with_capacity(sys.len());
+    for group in sys.chunk_by(|a, b| a.is_some() && a.map(|s| s.0) == b.map(|s| s.0)) {
+        sizes.resize(sizes.len() + group.len(), group.len());
+    }
+    let mut out = Vec::new();
+    for chain in beats::chains(sys) {
+        for run in chain.chunk_by(|&i, &j| sizes[i] == sizes[j] && j - i == sizes[i]) {
+            out.push(run.to_vec());
+        }
+    }
+    out
+}
+
 /// 隐含延音线：没词的音与前一个音同音高，就是延音——简谱里同音延续本该有连音线，但跨谱行的弧画不出来
 /// （原图上就没有），行内的淡弧也可能漏检。有词的音是新音节、不算延音；有词率不到四成的行（前奏、间奏、只印几个「啦」的衬词行）
 /// 没有这条线索，跳过。圆滑线里面不补：一字多音的弧罩着的同音重复是重新发音（1782 `2⌒3 3⌒2` 外面再套一条大弧）。
-fn implied_ties(notes: &mut [notes::RowNotes]) {
+fn implied_ties(notes: &mut [notes::RowNotes], chain: &[usize]) {
     let has_word = |n: &result::JpNum| n.lyrics.iter().any(|t| !t.trim().is_empty());
     let mut flat: Vec<(usize, usize, bool)> = Vec::new();
-    for (ri, rn) in notes.iter().enumerate() {
+    for &ri in chain {
+        let rn = &notes[ri];
         let with = rn.nums.iter().filter(|n| has_word(n)).count();
         let has = !rn.nums.is_empty() && with as f64 / rn.nums.len() as f64 >= 0.4;
         flat.extend((0..rn.nums.len()).map(|ni| (ri, ni, has)));
@@ -265,6 +290,10 @@ fn implied_ties(notes: &mut [notes::RowNotes]) {
         let ((pr, pn, _), (cr, cn, has)) = (flat[i - 1], flat[i]);
         let (prev, cur) = (&notes[pr].nums[pn], &notes[cr].nums[cn]);
         depth = (depth + prev.slur_start as i64 - prev.slur_stop as i64).max(0);
+        // 合唱换行常共用一行词，下一组首音没对到字不足以推断延音。隔着别的声部只认上面已配成对的弧。
+        if cr > pr + 1 {
+            continue;
+        }
         if depth > 0 || prev.slur_stop > 0 || cur.slur_start > 0 || !has || has_word(cur) {
             continue;
         }
