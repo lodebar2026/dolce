@@ -76,7 +76,7 @@ fn segments(rn: &RowNotes) -> Vec<(usize, usize, bool)> {
 }
 
 /// 各声部的行链：连谱号括着的按声部各成一条（系统从上到下），没括着的行合成一条。
-fn chains(sys: &[Option<(u32, u32)>]) -> Vec<Vec<usize>> {
+pub(crate) fn chains(sys: &[Option<(u32, u32)>]) -> Vec<Vec<usize>> {
     let mut out: Vec<(Option<u32>, Vec<usize>)> = Vec::new();
     for (i, s) in sys.iter().enumerate() {
         let key = s.map(|s| s.1);

@@ -26,12 +26,28 @@ pub struct Halves {
     pub weak_head: Option<usize>,
 }
 
-/// 相邻两行一头开口、一头收口的配成一条跨行圆滑线。单有一头的不记。
+/// 单声部按行序配对。合唱谱按声部传入行号，见 `pair_chain`。
 pub fn pair_halves(notes: &mut [RowNotes], halves: &[Halves]) {
-    for i in 0..halves.len().saturating_sub(1) {
-        if let (Some(a), Some(b)) = (halves[i].open, halves[i + 1].head.or(halves[i + 1].weak_head)) {
+    pair_chain(notes, halves, &(0..halves.len()).collect::<Vec<_>>());
+}
+
+/// 行尾有开口、同声部下一行有收口才接。只有末音接首音才是时间相邻。
+pub(crate) fn pair_chain(notes: &mut [RowNotes], halves: &[Halves], chain: &[usize]) {
+    for rows in chain.windows(2) {
+        let (i, j) = (rows[0], rows[1]);
+        let (Some(a), Some(b)) = (halves[i].open, halves[j].head.or(halves[j].weak_head)) else { continue };
+        let (from, to) = (&notes[i].nums[a], &notes[j].nums[b]);
+        if from.digit == 0 || to.digit == 0 {
+            continue;
+        }
+        if a + 1 == notes[i].nums.len() && b == 0 && from.digit != crate::result::RHYTHM_DIGIT
+            && from.digit == to.digit && from.octave == to.octave && from.accidental == to.accidental
+        {
+            notes[i].nums[a].tie_start = true;
+            notes[j].nums[b].tie_stop = true;
+        } else {
             notes[i].nums[a].slur_start += 1;
-            notes[i + 1].nums[b].slur_stop += 1;
+            notes[j].nums[b].slur_stop += 1;
         }
     }
 }
