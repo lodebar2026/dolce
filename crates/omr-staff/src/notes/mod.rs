@@ -218,37 +218,66 @@ struct SeedStage {
     cands: Vec<(Head, Stem)>,
     samples: Vec<(f64, f64, f64)>,
     tpl: Template,
-    /// 各行的符头比本页的正文小多少（正文 1，小号行 [`CUE_K`]，见 [`row_scale`]）。
+    /// 各行的符头比本页的正文小多少（正文 1，小号行 [`CUE_K`]，见 [`row_scales`]）。
     row_k: Vec<f64>,
 }
 
 /// 小号行（合唱谱顶上印的长笛、小提琴助奏）：谱线照常，符头、干都缩小。缩小的倍数取排版软件小音符的常见值上下。
 const CUE_K: f64 = 0.7;
-/// 认小号行：缩小的种子在谱表内至少挂上这么多个干，正文大小的不到它的这么多。
+/// 认小号行：缩小的种子至少挂上这么多个干，正文大小的不到它的这么多。
 const CUE_MIN: usize = 6;
 const CUE_NORMAL: f64 = 0.2;
 /// 这些种子与缩小的椭圆模板的吻合度中位数下限（还要比正文大小的椭圆更像）：全是二分音符的行，空心头的壁也撑得满缩小的框，不像椭圆。
 const CUE_LIKE: f64 = 0.88;
 
-/// 一行谱的符头是不是小号的：两种大小的种子各找一遍，数谱表内挂得上干、不争同一处墨的有几个。
+/// 一行谱的小号证据：缩小的种子挂得上干的有几个、正文大小的有几个，缩小的那些与缩小 / 正文大小椭圆的吻合度。
+struct CueSigns {
+    small: usize,
+    normal: usize,
+    like: f64,
+    like_normal: f64,
+}
+
+/// 两种大小的种子各找一遍，数挂得上干、不争同一处墨的有几个（谱表外的要加线作证：长笛、小提琴助奏多半写在高音加线上）。
 /// 正文大小的行里缩小的框也撑得满，但正文大小的照样数得出来；小号行里正文大小的框几乎一个也撑不满。
-fn row_scale(f: &PageFrame, solid: &crate::frame::ink::InkLayers, sum: &InkSum, claims: &Claims, si: usize, from: f64) -> f64 {
+fn cue_signs(f: &PageFrame, solid: &crate::frame::ink::InkLayers, sum: &InkSum, claims: &Claims, si: usize, from: f64) -> CueSigns {
     let count = |k: f64| {
         let sp = f.staves[si].space() * k;
-        let v = heads::seeds_scaled(f, solid, sum, si, from, k).into_iter().filter(|h| (-2..=10).contains(&h.pos)).filter(|h| stems::find_stem(&f.stem_ink(), h, sp, f.unit.thick, None, &|x| claims.bar_col(si, x)).is_some()).collect();
+        let v = heads::seeds_scaled(f, solid, sum, si, from, k)
+            .into_iter()
+            .filter(|h| ledgers::ledger_ok(f, h, FILLED_HALF_W * sp))
+            .filter(|h| stems::find_stem(&f.stem_ink(), h, sp, f.unit.thick, None, &|x| claims.bar_col(si, x)).is_some())
+            .collect();
         heads::fullest(v, sp)
     };
     let small = count(CUE_K);
-    if small.len() < CUE_MIN || (count(1.0).len() as f64) >= CUE_NORMAL * small.len() as f64 {
-        return 1.0;
-    }
     let tpl = Template::synthetic();
     let like = |k: f64, r: i64| dolce_omr_core::geom::median(&small.iter().map(|h| tpl.best_score(solid, h.x, h.y, f.staves[si].space() * k, r).0).collect::<Vec<_>>(), 0.0);
-    if std::env::var_os("OMR_CUE_DEBUG").is_some() {
-        eprintln!("小号? 行 {si} 小 {} 像 {:.2} / 正文 {:.2}", small.len(), like(CUE_K, 1), like(1.0, 3));
-    }
-    let k = like(CUE_K, 1);
-    if k >= CUE_LIKE && k > like(1.0, 3) { CUE_K } else { 1.0 }
+    CueSigns { small: small.len(), normal: count(1.0).len(), like: like(CUE_K, 1), like_normal: like(1.0, 3) }
+}
+
+/// 各行谱的符头缩小多少（正文 1，小号行 [`CUE_K`]）。先按本行自己的证据判；音少的行（休止多、只剩两三个长音）凑不满数，
+/// 本页别的系统里同一行位（自上而下第几行）已判成小号的，跟着它：助奏在每个系统里印在同一行位。
+fn row_scales(f: &PageFrame, solid: &crate::frame::ink::InkLayers, sum: &InkSum, claims: &Claims, from: &dyn Fn(usize) -> f64) -> Vec<f64> {
+    let signs: Vec<CueSigns> = (0..f.staves.len()).map(|si| cue_signs(f, solid, sum, claims, si, from(si))).collect();
+    let few_normal = |c: &CueSigns| (c.normal as f64) < CUE_NORMAL * c.small as f64;
+    let shaped = |c: &CueSigns| c.like >= CUE_LIKE && c.like > c.like_normal;
+    let own: Vec<bool> = signs.iter().map(|c| c.small >= CUE_MIN && few_normal(c) && shaped(c)).collect();
+    // 跟随的行形状门取本页两类行的中点：缩小的椭圆在小号行上套得准，在正文行上只盖住头的一块，两类分得很开
+    let mid_of = |cue: bool| dolce_omr_core::geom::median(&signs.iter().zip(&own).filter(|(c, &o)| o == cue && c.small > 0).map(|(c, _)| c.like).collect::<Vec<_>>(), 0.0);
+    let gate = (mid_of(true) + mid_of(false)) / 2.0;
+    let place = |si: usize| f.systems.iter().find_map(|s| s.staves.iter().position(|&x| x == si).map(|i| (i, s.staves.len())));
+    let follows = |si: usize| place(si).is_some_and(|(i, n)| n > 1 && f.systems.iter().any(|s| s.staves.len() > 1 && s.staves.get(i).is_some_and(|&x| own[x])));
+    (0..signs.len())
+        .map(|si| {
+            let c = &signs[si];
+            let cue = own[si] || (c.normal * 2 < c.small && c.like > gate && follows(si));
+            if c.small > 0 && std::env::var_os("OMR_CUE_DEBUG").is_some() {
+                eprintln!("小号? 行 {si} 小 {} 正文 {} 像 {:.2} / {:.2} → {cue}", c.small, c.normal, c.like, c.like_normal);
+            }
+            if cue { CUE_K } else { 1.0 }
+        })
+        .collect()
 }
 
 fn x_from(f: &PageFrame, attrs: &[RowAttrs], si: usize) -> f64 {
@@ -263,7 +292,7 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     let mut cands: Vec<(Head, Stem)> = Vec::new();
     // 自举模板的样本：争同一处墨的种子里最满的那个
     let mut samples: Vec<(f64, f64, f64)> = Vec::new();
-    let row_k: Vec<f64> = (0..f.staves.len()).map(|si| row_scale(f, &solid, &sum, claims, si, x_from(f, attrs, si))).collect();
+    let row_k = row_scales(f, &solid, &sum, claims, &|si| x_from(f, attrs, si));
     for si in 0..f.staves.len() {
         let sp = f.staves[si].space() * row_k[si];
         let bar = |x: i64| claims.bar_col(si, x);
@@ -450,7 +479,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     }
     // 挂着空心头的干上，孔、开口内腔两路都没认出的空心头
     if std::env::var("OMR_NO_ALONG").is_err() {
-        let more = hollow::along_stem_heads(f, &holes, scale_of(&tpl), &all);
+        let more = hollow::along_stem_heads(f, &holes, &|si| scale_of(&tpl) * row_k[si], &all);
         all.extend(more);
     }
     // 按干重定头心救回的实心头，别的头（多半是空心头）没占那团墨、也不在别的头的干梢上的才收。干梢接符杠那一团墨挪正了也像头（新编 190）；
@@ -505,7 +534,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         .collect();
     all.extend(twins);
     let mut rows = build_rows(&f.layout, &f.ink, all, false);
-    for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of)) {
+    for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of, &row_k)) {
         row.rests = rs;
     }
     beams::tails(&f.ink, &mut rows, &f.staves, f.unit.thick);

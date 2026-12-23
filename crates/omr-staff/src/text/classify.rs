@@ -270,7 +270,7 @@ fn part_in(text: &str) -> Option<(usize, String)> {
 
 /// 整行都是音乐术语 / 力度 / 跳转记号（不是歌词）。
 fn is_term_line(text: &str) -> bool {
-    if part_in(text).is_some() {
+    if part_in(text).is_some() || han_count(text) == 0 && words::sing_direction(text) {
         return true;
     }
     if han_count(text) > 0 || text.chars().count() > 32 || !words::has_staff_term(text) && words::dynamic(text).is_none() && words::jump(text).is_none() {
@@ -531,8 +531,8 @@ fn marks_in(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
             return hs;
         }
     }
-    if (words::has_staff_term(t) && latin_count(t) >= 3 && t.chars().count() <= 48 && han_count(t) == 0) || (above && exact && han_hint(t)) {
-        return vec![Mark { x, rect: r, dir: Dir::Words { text: t.to_string(), above, jump: None } }];
+    if ((words::has_staff_term(t) || words::sing_direction(t)) && latin_count(t) >= 3 && t.chars().count() <= 48 && han_count(t) == 0) || (above && exact && han_hint(t)) {
+        return vec![Mark { x, rect: r, dir: Dir::Words { text: words::fix_ordinal(t), above, jump: None } }];
     }
     // 开头一个方括号里的汉字段落名、后面接中文表情（「【引子】欢快 热烈地」，同接着节拍器时等号前那截一样整条记一条），末尾可带排练号「[A]」
     if above && exact {

@@ -253,7 +253,7 @@ fn main() {
                             };
                             // 沿干那一路比出来多像
                             let mut along: Option<String> = None;
-                            along_stem_heads_traced(f, &holes, scale, &taken, &mut |c, w| {
+                            along_stem_heads_traced(f, &holes, &|_| scale, &taken, &mut |c, w| {
                                 if along.is_none() && inside(c.0 as f64 + c.2 as f64 / 2.0, c.1 as f64 + c.3 as f64 / 2.0) {
                                     along = Some(w);
                                 }

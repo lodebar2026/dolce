@@ -101,6 +101,14 @@ fn verse_label(cs: &[Ch]) -> Option<(String, usize)> {
     }
 }
 
+/// 行首括号里的语言标签（几种文字的词上下排着，各行行首印「(中)」「(台)」「(國)」）：标的是这一行，自己不占音，
+/// 同段号一样并在首字前、位置按首字。只认语言名——括号里的别的单字（「(啊)」）是和声唱的词，占一个音。回 (标签, 吃掉几个字)。
+fn tongue_label(cs: &[Ch]) -> Option<(String, usize)> {
+    let solid: Vec<(usize, char)> = cs.iter().enumerate().filter(|(_, c)| c.ch != ' ').take(4).map(|(i, c)| (i, c.ch)).collect();
+    let [(_, '(' | '（'), (_, t), (_, ')' | '）'), (n, next)] = solid[..] else { return None };
+    ("中國国台臺粵粤英".contains(t) && (is_han(next) || is_latin(next) || is_open(next))).then(|| (format!("({t})"), n))
+}
+
 /// 一行字（空格用 `' '` 标出）切成音节。汉字一字一个音节；拉丁字母按空格断词、按连字符断音节；
 /// 句读与闭引号贴前一个音节，开引号领起后一个；其余的字（数字、符号）不要。
 pub fn syllables(chars: &[Ch]) -> LyricRow {
@@ -115,6 +123,10 @@ pub fn syllables(chars: &[Ch]) -> LyricRow {
         } else {
             row.label = Some(l);
         }
+        cs = &cs[n..];
+    }
+    if let Some((l, n)) = tongue_label(cs) {
+        lead = l;
         cs = &cs[n..];
     }
     // 正在攒的拉丁音节：(字, 左缘, 右缘)；`cont` = 前一个音节以连字符收尾
@@ -322,6 +334,15 @@ mod tests {
 
     fn line(s: &str) -> Vec<Ch> {
         s.chars().enumerate().map(|(i, ch)| Ch { ch, x0: i as f64 * 10.0, x1: i as f64 * 10.0 + 8.0 }).collect()
+    }
+
+    #[test]
+    fn tongue_label_joins_first_word() {
+        let r = syllables(&line("(中)等候(啊)"));
+        assert_eq!(r.syls.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["(中)等", "候", "(啊)"]);
+        assert_eq!(r.syls[0].x, 34.0);
+        // 别的单字照旧是词
+        assert_eq!(syllables(&line("(啊)主")).syls.len(), 2);
     }
 
     #[test]

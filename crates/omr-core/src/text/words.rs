@@ -17,6 +17,14 @@ static EXPR: LazyLock<Regex> = LazyLock::new(|| {
 static PART: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:(?:a few |all |solo )?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?(?: ?[&+,/] ?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?)*|intere?lude)$").unwrap()
 });
+/// 演唱提示的开头：第几遍、第几节谁来唱（「1st verse - SA unison」「2nd time only」「Verse 2: CHOIR Parts」「3-part Round」），
+/// 或声部、全体后面紧跟着齐唱 / 分部（「ALL unison」「TB-unison」「CHOIR parts」）。斜体的「1st」OCR 常读成「Ist」「lst」。
+/// 光看「all」「only」「verse」分不出歌词，要与遍次的序数、齐唱分部这些词连着才算。
+static SING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[\s*(]*(?:(?:[1il]st|2nd|3rd|both) ?(?:times?|verses?)\b|verse ?\d\s*[:\-–]|\d[ -]?parts?\b|part ?(?:\d|i{1,3})\b|(?:(?:all|choir|ladies|women|men|sopranos?|altos?|tenors?|bass(?:es)?|s\.? ?a\.?(?: ?t\.? ?b\.?)?|t\.? ?b\.?)[\s:–-]*)+(?:unison|unis|parts)\b)").unwrap()
+});
+/// 序数「1st」读成字母开头的「Ist」「lst」。
+static FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[Il]st( ?(?:times?|verses?)\b)").unwrap());
 static DYNAMIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(ppp|pp|p|mp|mf|fff|ff|f|sfz|sf|fz|fp)$").unwrap());
 static JUMP_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:D\.?\s*[SC]\b.*|fine\.?|to\s*coda.*|coda)$").unwrap());
 
@@ -48,6 +56,16 @@ pub fn has_staff_term(text: &str) -> bool {
     TERM.is_match(text) || EXPR.is_match(text)
 }
 
+/// 以演唱提示开头（`SING`）：哪一遍、哪一节、哪些声部怎么唱。
+pub fn sing_direction(text: &str) -> bool {
+    SING.is_match(text)
+}
+
+/// 演唱提示里读错的序数改回来（「Ist verse」→「1st verse」）。
+pub fn fix_ordinal(text: &str) -> String {
+    FIRST.replace_all(text, "1st$1").into_owned()
+}
+
 /// 整串是合唱声部的缩写标签（`S.A.`、`TB`、`S. A. T. B.`）：两个以上不重复的声部字母，或一个带点的字母。
 /// 单独一个不带点的 `A`、`B` 与和弦分不开，不算。
 pub fn voice_label(text: &str) -> bool {
@@ -66,7 +84,7 @@ pub fn voice_label_ocr(text: &str) -> bool {
 pub fn leads_direction(text: &str) -> bool {
     static TWO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:a ?tempo|(?:1st|2nd|3rd|both) times?)\b").unwrap());
     let head: String = text.chars().take_while(|c| !c.is_whitespace() && !",;()".contains(*c)).collect();
-    TWO.is_match(text) || has_staff_term(&head) || voice_label_ocr(&head)
+    TWO.is_match(text) || sing_direction(text) || has_staff_term(&head) || voice_label_ocr(&head)
 }
 
 /// 整串是声部名或间奏提示：交出写法（`&` 两边补上空格——词间的窄空白 OCR 常读丢）。英文歌词里也有「men」，只认首字母大写的。
@@ -133,6 +151,13 @@ mod tests {
         assert_eq!(metronome_to("♩=80"), None);
         assert!(voice_label_ocr("S.A.") && voice_label_ocr("TB") && !voice_label_ocr("AT") && !voice_label_ocr("A B") && !voice_label_ocr("S."));
         assert!(leads_direction("a tempo") && leads_direction("unis.") && leads_direction("S.A. unison") && !leads_direction("a child"));
+        for t in ["Ist verse-SA-unison", "2nd time only", "Verse 2: CHOIR Parts", "3-part Round", "Part 2 mf", "(part 3", "TB-unison", "All Men-unison", "T.B.Unison p"] {
+            assert!(sing_direction(t), "{t}");
+        }
+        for t in ["all the earth", "Men of God", "is thy verse", "Sabbath", "All part of me", "first time"] {
+            assert!(!sing_direction(t), "{t}");
+        }
+        assert_eq!(fix_ordinal("Ist time-SOLO"), "1st time-SOLO");
         assert_eq!(dynamic("mf"), Some("mf"));
         assert_eq!(dynamic("me"), None);
         assert_eq!(jump("D.S. al Fine"), Some(Jump::DalSegno));

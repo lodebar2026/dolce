@@ -44,7 +44,7 @@ const WHOLE_VS_BLACK: f64 = 0.95;
 
 /// 全音符外圈宽下限（相对线距）：不窄于 [`WHOLE_W`]，也不窄于本页实心头宽（`scale` 倍常见头宽）的 [`WHOLE_VS_BLACK`] 倍。
 fn whole_min(scale: f64) -> f64 {
-    WHOLE_W.max(WHOLE_VS_BLACK * super::HEAD_W * scale)
+    (WHOLE_W * scale.min(1.0)).max(WHOLE_VS_BLACK * super::HEAD_W * scale)
 }
 
 /// 和弦里二度错开的两个全音符（[`isolated_ring`]）：两孔心横距、纵距范围（相对线距）。左右错开一个全音符宽（约一格半），上下差一级（半格）。
@@ -378,6 +378,8 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
     let sp = s.space();
     let (lo, hi) = band(f, si);
     let wall_max = (WALL_MAX * scale * sp) as i64;
+    // 尺寸下限只跟着缩、不跟着放：小号行（倍数小于 1）的头整个小一圈
+    let small_k = scale.min(1.0);
     let mut out = Vec::new();
     for &((hx, hy, hw, hh), area, which) in &holes.list {
         let img = &holes.imgs[which];
@@ -387,7 +389,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         }
         let (w, h) = (hw as f64 / sp, hh as f64 / sp);
         let hole = (hx, hy, hw, hh);
-        if w < HOLE_W.0 || w > HOLE_W.1 * scale || h < HOLE_H.0 || h > HOLE_H.1 * scale {
+        if w < HOLE_W.0 * small_k || w > HOLE_W.1 * scale || h < HOLE_H.0 * small_k || h > HOLE_H.1 * scale {
             trace(hole, format!("孔的大小 {w:.2} × {h:.2} 格不像"));
             continue;
         }
@@ -403,7 +405,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 楔形白本身小（包围盒不过 [`WEDGE_AREA`] 格²），真头的内腔约 0.8×0.7 格：旁边的大孔若是干、谱线与头围出的格子，这个是真头
         let small = w * h <= WEDGE_AREA;
         if let Some(&((ox, oy, ow, oh), _, _)) = holes.list.iter().find(|&&((ox, oy, ow, oh), oa, _)| {
-            let head_like = (ow as f64 / sp) >= HOLE_W.0 && (ow as f64 / sp) <= HOLE_W.1 * scale && (oh as f64 / sp) >= HOLE_H.0 && (oh as f64 / sp) <= HOLE_H.1 * scale;
+            let head_like = (ow as f64 / sp) >= HOLE_W.0 * small_k && (ow as f64 / sp) <= HOLE_W.1 * scale && (oh as f64 / sp) >= HOLE_H.0 * small_k && (oh as f64 / sp) <= HOLE_H.1 * scale;
             let (ocx, ocy) = (ox as f64 + ow as f64 / 2.0, oy as f64 + oh as f64 / 2.0);
             small && head_like && oa as f64 >= NEIGHBOR_AREA * area as f64 && (ocx - cx).abs() < NEIGHBOR_DX * sp && (ocy - cy).abs() < NEIGHBOR_DY * sp
         }) {
@@ -569,7 +571,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 .list
                 .iter()
                 .filter(|&&((ox, oy, ow, oh), _, _)| {
-                    let head_like = (ow as f64 / sp) <= HOLE_W.1 * scale && (oh as f64 / sp) <= HOLE_H.1 * scale && (ow as f64 / sp) >= HOLE_W.0;
+                    let head_like = (ow as f64 / sp) <= HOLE_W.1 * scale && (oh as f64 / sp) <= HOLE_H.1 * scale && (ow as f64 / sp) >= HOLE_W.0 * small_k;
                     head_like && (ox, oy, ow, oh) != hole && ox.max(hx) < (ox + ow).min(hx + hw) && ((ox + ow).min(hx + hw) - ox.max(hx)) * 2 >= ow.min(hw)
                 })
                 .map(|&((_, oy, _, oh), _, _)| if below { oy - (hy + hh) } else { hy - (oy + oh) })
@@ -592,7 +594,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             continue;
         }
         let outer_w = (xr - xl + 1) as f64 / sp;
-        if outer_h < OUTER_H.0 || outer_h > OUTER_H.1 * scale || outer_w < OUTER_W.0 || outer_w > OUTER_W.1 * scale {
+        if outer_h < OUTER_H.0 * small_k || outer_h > OUTER_H.1 * scale || outer_w < OUTER_W.0 * small_k || outer_w > OUTER_W.1 * scale {
             trace(hole, format!("外圈 {outer_w:.2} × {outer_h:.2} 格不像（壁 上{} 下{} 左{} 右{}）", up.1, down.1, left.1, right.1));
             continue;
         }
@@ -655,7 +657,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 // 孔不扁（高不小于宽）的照 [`WHOLE_W`] 认、不比本页实心头：全音符的孔竖着或斜竖，二分头的孔是扁的斜椭圆
                 // （新编 045 一类：全音符外圈 1.29 格，比本页实心头窄一成）
                 let upright = hh >= hw;
-                if alone && (outer_w >= whole_min(scale) || (upright && outer_w >= WHOLE_W)) {
+                if alone && (outer_w >= whole_min(scale) || (upright && outer_w >= WHOLE_W * small_k)) {
                     trace(hole, format!("全音符，位 {pos}"));
                     head.kind = HeadKind::Whole;
                     out.push((head, None));
@@ -742,7 +744,7 @@ fn isolated_ring(f: &PageFrame, si: usize, holes: &Holes, hole: (i64, i64, i64, 
             (ox, oy, ow, oh) != hole
                 && (ow as f64) <= HOLE_W.1 * scale * sp
                 && (oh as f64) <= HOLE_H.1 * scale * sp
-                && (ow as f64) >= HOLE_W.0 * sp
+                && (ow as f64) >= HOLE_W.0 * scale.min(1.0) * sp
                 && ox.max(hx) < (ox + ow).min(hx + hw)
                 && (ox as f64) >= u.0
                 && ((ox + ow) as f64) <= u.2
@@ -760,7 +762,7 @@ fn isolated_ring(f: &PageFrame, si: usize, holes: &Holes, hole: (i64, i64, i64, 
             (ox, oy, ow, oh) != hole
                 && (ow as f64) <= HOLE_W.1 * scale * sp
                 && (oh as f64) <= HOLE_H.1 * scale * sp
-                && (ow as f64) >= HOLE_W.0 * sp
+                && (ow as f64) >= HOLE_W.0 * scale.min(1.0) * sp
                 && (ox >= hx + hw || ox + ow <= hx)
                 && (WHOLE_SECOND_DX.0..=WHOLE_SECOND_DX.1).contains(&((ocx - hcx).abs() / sp))
                 && (WHOLE_SECOND_DY.0..=WHOLE_SECOND_DY.1).contains(&dy)
@@ -915,7 +917,9 @@ pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, s
             }
         }
     }
-    let min_area = (sp * sp * 0.06).max(4.0) as usize;
+    // 下限只跟着小号行缩
+    let small_k = scale.min(1.0);
+    let min_area = (sp * sp * 0.06 * small_k * small_k).max(4.0) as usize;
     // 本页没认出封闭的空心头就不找：头盒照本页二分头定
     if !taken.iter().any(|(h, _)| h.kind == HeadKind::Half) {
         return Vec::new();
@@ -948,7 +952,7 @@ pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, s
         }
         let (cw, ch) = ((bx - ax + 1) as f64 / sp, (by - ay + 1) as f64 / sp);
         let cav = (x0 + ax as i64, y0 + ay as i64, (bx - ax + 1) as i64, (by - ay + 1) as i64);
-        if n < min_area || cw < OPEN_HOLE.0 || cw > HOLE_W.1 * scale || ch < OPEN_HOLE.1 || ch > HOLE_H.1 * scale {
+        if n < min_area || cw < OPEN_HOLE.0 * small_k || cw > HOLE_W.1 * scale || ch < OPEN_HOLE.1 * small_k || ch > HOLE_H.1 * scale {
             if n >= min_area {
                 trace(cav, format!("大小 {cw:.2} × {ch:.2} 格"));
             }
@@ -1033,12 +1037,12 @@ pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, s
 /// **沿干找空心头**：一根干上挂着认出的空心头，这根干上别的头也只能是空心（一根干不会一半空一半实）。
 /// 孔、开口内腔两路都认不出的（环缺一段、内腔被加线劈开、两个圈连成「8」字），在干的上下范围里、参照头那一侧，
 /// 逐个音级拿参照头的墨（抹掉细横线的那张图，干那几列不算）比交并比，像的收。
-pub fn along_stem_heads(f: &PageFrame, holes: &Holes, scale: f64, taken: &[(Head, Option<Stem>)]) -> Vec<(Head, Option<Stem>)> {
-    along_stem_heads_traced(f, holes, scale, taken, &mut |_, _| {})
+pub fn along_stem_heads(f: &PageFrame, holes: &Holes, scale_of: &dyn Fn(usize) -> f64, taken: &[(Head, Option<Stem>)]) -> Vec<(Head, Option<Stem>)> {
+    along_stem_heads_traced(f, holes, scale_of, taken, &mut |_, _| {})
 }
 
 /// 同 [`along_stem_heads`]，每个比过的位置报给 `trace(头盒, 说明)`：排查用。
-pub fn along_stem_heads_traced(f: &PageFrame, holes: &Holes, scale: f64, taken: &[(Head, Option<Stem>)], trace: &mut dyn FnMut((i64, i64, i64, i64), String)) -> Vec<(Head, Option<Stem>)> {
+pub fn along_stem_heads_traced(f: &PageFrame, holes: &Holes, scale_of: &dyn Fn(usize) -> f64, taken: &[(Head, Option<Stem>)], trace: &mut dyn FnMut((i64, i64, i64, i64), String)) -> Vec<(Head, Option<Stem>)> {
     let img = &holes.imgs[0];
     let mut out: Vec<(Head, Option<Stem>)> = Vec::new();
     for (h, st) in taken {
@@ -1053,7 +1057,8 @@ pub fn along_stem_heads_traced(f: &PageFrame, holes: &Holes, scale: f64, taken: 
         if (st.top as f64) < lo || (st.bottom as f64) > hi {
             continue;
         }
-        let (hw, hh) = ((OPEN_HEAD.0 * scale * sp).round() as i64, (0.9 * sp).round() as i64);
+        let scale = scale_of(h.staff);
+        let (hw, hh) = ((OPEN_HEAD.0 * scale * sp).round() as i64, (0.9 * scale.min(1.0) * sp).round() as i64);
         let skip = (f.unit.thick.ceil() as i64) + 1;
         let jit = ((0.15 * sp).round() as i64).max(1);
         // 参照头的墨（干那几列不算）

@@ -264,11 +264,27 @@ impl Mask {
 }
 
 /// 整页各行的休止候选（`x_from(行号)` 之右），各行按 x 排。
+/// `row_k`：各行的符号比正文小多少（见 `notes` 的小号行）。
 /// 偏窄的块状休止（[`BLOCK_W_LOOSE`]）要本页有照常认出、宽高都相近的块状休止作证才收。
-pub fn page_rests(f: &PageFrame, x_from: impl Fn(usize) -> f64) -> Vec<Vec<Rest>> {
-    let (mut rows, pending): (Vec<Vec<Rest>>, Vec<Vec<Rest>>) = (0..f.staves.len()).map(|si| rests(f, si, x_from(si))).unzip();
+pub fn page_rests(f: &PageFrame, x_from: impl Fn(usize) -> f64, row_k: &[f64]) -> Vec<Vec<Rest>> {
+    let (mut rows, pending): (Vec<Vec<Rest>>, Vec<Vec<Rest>>) = (0..f.staves.len())
+        .map(|si| {
+            let (k, from) = (row_k[si], x_from(si));
+            let (mut out, mut narrow) = rests(f, si, from, k);
+            // 小号行里也有印成正文大小的休止（整小节休止常见）：照正文的尺子再找一遍，与已认出的不重叠的才收
+            if k != 1.0 {
+                let apart = |r: &Rest, own: &[Rest]| !own.iter().any(|o| r.rect.0 < o.rect.0 + o.rect.2 && o.rect.0 < r.rect.0 + r.rect.2 && r.rect.1 < o.rect.1 + o.rect.3 && o.rect.1 < r.rect.1 + r.rect.3);
+                let (full, _) = rests(f, si, from, 1.0);
+                let full: Vec<Rest> = full.into_iter().filter(|r| apart(r, &out)).collect();
+                narrow.retain(|r| apart(r, &full));
+                out.extend(full);
+                out.sort_by(|a, b| a.x.total_cmp(&b.x));
+            }
+            (out, narrow)
+        })
+        .unzip();
     let size = |r: &Rest| {
-        let sp = f.staves[r.staff].space();
+        let sp = f.staves[r.staff].space() * row_k[r.staff];
         (r.rect.2 / sp, r.rect.3 / sp)
     };
     let peers: Vec<(f64, f64)> = rows.iter().flatten().filter(|r| matches!(r.ntype, NoteType::Whole | NoteType::Half)).map(size).collect();
@@ -285,13 +301,13 @@ pub fn page_rests(f: &PageFrame, x_from: impl Fn(usize) -> f64) -> Vec<Vec<Rest>
     rows
 }
 
-/// 一行谱的休止候选（`x_from` 之右），按 x 排；另返回偏窄待定的块状休止（见 [`page_rests`]）。
-fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
+/// 一行谱的休止候选（`x_from` 之右），按 x 排（`k`：这一行的符号比正文小多少，尺寸照它缩，音级照实际线距）；另返回偏窄待定的块状休止（见 [`page_rests`]）。
+fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>) {
     let s = &f.staves[si];
     if s.one_line {
         return (vec![], vec![]);
     }
-    let sp = s.space();
+    let sp = s.space() * k;
     let (lo, hi) = band(f, si);
     let (mut out, mut narrow) = (Vec::new(), Vec::new());
     let slit = ((sp * SLIT).round() as usize).max(2);
