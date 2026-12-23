@@ -15,6 +15,7 @@ use crate::notes::RowNotes;
 use crate::page::{Layout, PageFrame};
 use dolce_omr_core::sheet::element::Probe;
 use crate::text::PageText;
+use crate::text::classify::RowText;
 use dolce_omr_core::sheet::curves::{join_all, trace, JoinTol, Shape, Stroke};
 
 /// 细墨：纵向墨段不厚过这么多（相对线距）。弧最厚处两三成格，符杠半格起。
@@ -234,6 +235,49 @@ fn join_sunken(f: &PageFrame, mut v: Vec<Stroke>, sp: f64) -> Vec<Stroke> {
     v
 }
 
+/// 首尾相接的两条弧（[`split_cusps`]）之间的尖：比两边的弧顶低这么多、两侧走向（各取 [`CUSP_SPAN`] 宽）差这么多（相对线距）。
+/// 弧肚子搭在符杠上走一小段也有个浅尖（两成格）。
+const CUSP_DEPTH: f64 = 0.35;
+const CUSP_KINK: f64 = 0.35;
+const CUSP_SPAN: f64 = 0.6;
+/// 切开后的两半各要有这么宽（相对线距）：弧尾粘着的碎墨不当第二条弧。
+const CUSP_HALF: f64 = 1.4;
+
+/// 一个音头上前一条弧收、后一条弧起（圆滑线接延音线、一串延音线），两条弧的尖碰在一起，追成一条。
+/// 一条弧从头到尾朝一侧拱；中间有个尖朝另一侧、两边又各自朝同一侧拱的，是两条，从尖上切开。
+fn split_cusps(v: Vec<Stroke>, sp: f64) -> Vec<Stroke> {
+    let (half, span) = ((CUSP_HALF * sp) as usize, (CUSP_SPAN * sp).max(3.0) as usize);
+    let part = |s: &Stroke, a: usize, b: usize| Stroke { x0: s.x0 + a as i64, cols: s.cols[a..b].to_vec() };
+    let low = |r: &[f64]| r.iter().fold(f64::MAX, |m, &v| m.min(v));
+    let depth = |z: &[f64], i: usize| z[i] - low(&z[..i]).max(low(&z[i..]));
+    let cusp = |s: &Stroke| -> Option<usize> {
+        let n = s.cols.len();
+        if n < 2 * half + 1 {
+            return None;
+        }
+        // 朝上拱的弧之间，尖朝下（y 最大）；朝下拱的翻过来看
+        [1.0, -1.0].into_iter().find_map(|dir| {
+            let z: Vec<f64> = s.cols.iter().map(|c| dir * (c.0 + c.1) as f64 / 2.0).collect();
+            let i = (half..n - half).max_by(|&i, &j| depth(&z, i).total_cmp(&depth(&z, j)))?;
+            let depth = depth(&z, i);
+            let (l, r) = (part(s, 0, i + 1), part(s, i, n));
+            let kink = dir * (l.end_slope(false, span) - r.end_slope(true, span));
+            let arched = [&l, &r].iter().all(|h| h.shape().arch().1 == (dir > 0.0));
+            (arched && depth >= CUSP_DEPTH * sp && kink >= CUSP_KINK).then_some(i)
+        })
+    };
+    // 次序照旧（后面同两端的弧先到先留）
+    let mut todo: Vec<Stroke> = v.into_iter().rev().collect();
+    let mut out = Vec::new();
+    while let Some(s) = todo.pop() {
+        match cusp(&s) {
+            Some(i) => todo.extend([part(&s, i, s.cols.len()), part(&s, 0, i + 1)]),
+            None => out.push(s),
+        }
+    }
+    out
+}
+
 /// 整页的细笔画（跨谱线接好的）。落在字行里的不要。
 pub fn pieces(f: &PageFrame, text: &PageText) -> Vec<Piece> {
     let sp = f.unit.space;
@@ -265,19 +309,38 @@ pub fn pieces(f: &PageFrame, text: &PageText) -> Vec<Piece> {
     let mut out = join_sunken(f, join_all(raw, tol, &passable), sp);
     out.iter_mut().for_each(|s| extend_tails(f, s, sp));
     drop_covered(&mut out, sp);
+    let out = split_cusps(out, sp);
     out.into_iter().map(|stroke| Piece { shape: stroke.shape(), stroke, curve: false }).collect()
 }
 
 /// 一页的线性符号。
 pub fn page_spans(f: &PageFrame, attrs: &[RowAttrs], notes: &[RowNotes], text: &PageText) -> PageSpans {
     let ps = pieces(f, text);
-    judge(&f.layout, &f.ink, attrs, notes, ps)
+    judge(&f.layout, &f.ink, attrs, notes, &text.rows, ps)
 }
 
 /// 细笔画 → 弧、松叶、房子（像素页、矢量页同一份判据；`ink` 是回看墨迹的探针）。
-pub fn judge(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], notes: &[RowNotes], ps: Vec<Piece>) -> PageSpans {
-    let wedges = wedges::wedges(f, attrs, &ps);
+pub fn judge(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], notes: &[RowNotes], text: &[RowText], ps: Vec<Piece>) -> PageSpans {
+    let wedges = wedges::wedges(f, attrs, text, &ps);
     let voltas = voltas::voltas(f, ink, attrs, &ps);
     let arcs = arcs::arcs(f, attrs, notes, &ps);
     PageSpans { arcs, wedges, voltas }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 两个朝上拱的半周期首尾相接切成两条；单条弧、弧肚子上的浅坑不切。
+    #[test]
+    fn cusps_split_touching_arcs() {
+        let sp = 16.0;
+        let arch = |w: usize, h: f64| (0..=w).map(move |i| (100.0 - h * (std::f64::consts::PI * i as f64 / w as f64).sin()).round() as i32);
+        let stroke = |ys: Vec<i32>| Stroke { x0: 10, cols: ys.into_iter().map(|y| (y, y + 2)).collect() };
+        let two = split_cusps(vec![stroke(arch(60, 14.0).chain(arch(90, 16.0).skip(1)).collect())], sp);
+        assert_eq!(two.iter().map(|s| (s.x0, s.x1())).collect::<Vec<_>>(), vec![(10, 70), (70, 160)]);
+        assert_eq!(split_cusps(vec![stroke(arch(150, 20.0).collect())], sp).len(), 1);
+        let dent = arch(150, 20.0).enumerate().map(|(i, y)| y + if (70..80).contains(&i) { 3 } else { 0 }).collect();
+        assert_eq!(split_cusps(vec![stroke(dent)], sp).len(), 1);
+    }
 }

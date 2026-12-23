@@ -582,11 +582,8 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
                         }
                         lyric_chars.extend(s.chars.iter().cloned());
                     }
-                    if !exact {
-                        for m in take_dynamics(&mut lyric_chars, l.y0, l.y1) {
-                            rows[a].marks.push(m);
-                        }
-                    }
+                    // 收成歌词行了才记：整行只有力度（「mp mf」）的取完就没有词了，下面还要按记号逐段收
+                    let taken = if exact { Vec::new() } else { take_dynamics(&mut lyric_chars, l.y0, l.y1) };
                     let head = lyric_chars.iter().take_while(|c| c.ch == ' ' || c.ch == '.').count();
                     let row = syllables(&lyric_chars[head..]);
                     // 一栏的头一行要有三个以上音节：碎墨读出来的一两个字（「二 一」）不开头
@@ -604,6 +601,7 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
                         chain_at.push((rows[a].lyrics.len(), row.syls.len()));
                         rows[a].lyrics.push(LyricLine { number, latin, row, y0: l.y0, y1: l.y1 });
                         chain.push((x0, x1, l.y1, l.h(), latin));
+                        rows[a].marks.extend(taken);
                         continue;
                     }
                 } else if !prev.is_empty() {

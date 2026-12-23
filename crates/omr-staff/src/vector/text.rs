@@ -391,7 +391,7 @@ pub fn dynamics(f: &Layout, syms: &[VSym], rows: &mut [RowText]) {
 /// 字形框归哪行谱：同松叶（[`owner_row`]），上下离谱表 `DYN_REACH` 格内。
 fn row_of(f: &Layout, r: &Rect) -> Option<usize> {
     let (cx, cy) = (r.cx(), r.y + r.h / 2.0);
-    let i = owner_row(f, cx, cy, DYN_REACH)?;
+    let i = owner_row(f, cx, cy, DYN_REACH, &|_| None)?;
     let st = &f.staves[i];
     let x = cx.clamp(st.left, st.right);
     ((st.top(x) - cy).max(cy - st.bottom(x)) <= DYN_REACH * st.space()).then_some(i)

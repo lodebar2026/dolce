@@ -2,6 +2,7 @@
 use super::Piece;
 use crate::attrs::RowAttrs;
 use crate::page::Layout;
+use crate::text::classify::{LyricLine, RowText};
 
 /// 一条边：宽度下限（相对线距）、离两端连线最远不过这么多（弧拱得高）、斜率上限、墨厚上限。
 const ARM_MIN_W: f64 = 2.0;
@@ -39,8 +40,10 @@ fn y0_near(s: &dolce_omr_core::sheet::staff::Staff, y: f64) -> bool {
 /// 印在两行谱之间的力度、松叶归哪一行：归上面那行（`far` 格以内；印在所属谱表的下方、歌词那一层），
 /// 贴着下面那行谱（离它不到离上面那行的 [`BELOW_NEAR`]，声乐谱印在谱表上方的）归下面，上面没有谱表的也归下面。
 /// 大谱表的两行之间不看贴着谁：左手自己的力度印在下面那行的下方，两行之间的都是整个声部的，记在上面那行。
+/// 离上面那行多远从 `floor`（那行谱自己的歌词在这一处的下沿，没有词的是谱表底线）量起：印在声乐行下方的松叶被歌词挤下来，
+/// 按谱表量常离下面那行更近。记号印在本行谱上方的排法里，松叶也常夹在上一行的词与本行谱的正中，两种排法的距离重叠，光看距离分不开——这样的仍归上面。
 /// 试过取最近的一行：大谱表两行正中的力度、与歌词并排的力度一多半归错。
-pub fn owner_row(f: &Layout, x: f64, y: f64, far: f64) -> Option<usize> {
+pub fn owner_row(f: &Layout, x: f64, y: f64, far: f64, floor: &dyn Fn(usize) -> Option<f64>) -> Option<usize> {
     let over = |k: &usize| x >= f.staves[*k].left - f.staves[*k].space() && x <= f.staves[*k].right + f.staves[*k].space();
     let at = |k: usize| x.clamp(f.staves[k].left, f.staves[k].right);
     let (top, bottom) = (|k: usize| f.staves[k].top(at(k)), |k: usize| f.staves[k].bottom(at(k)));
@@ -49,13 +52,14 @@ pub fn owner_row(f: &Layout, x: f64, y: f64, far: f64) -> Option<usize> {
     let grand = |a: usize, b: usize| f.systems.iter().any(|s| s.braces.iter().any(|&k| s.staves.get(k) == Some(&a) && s.staves.get(k + 1) == Some(&b)));
     match (above, below) {
         (Some(a), Some(b)) if grand(a, b) => Some(a),
-        (Some(a), Some(b)) if top(b) - y < BELOW_NEAR * (y - bottom(a)) => Some(b),
+        (Some(a), Some(b)) if top(b) - y < BELOW_NEAR * (y - floor(a).map_or(bottom(a), |v| v.max(bottom(a)))) => Some(b),
         (Some(a), _) => Some(a),
         (None, b) => b,
     }
 }
 
-pub fn wedges(f: &Layout, attrs: &[RowAttrs], pieces: &[Piece]) -> Vec<Wedge> {
+/// `text`：各行谱的歌词（与 `staves` 同序）。
+pub fn wedges(f: &Layout, attrs: &[RowAttrs], text: &[RowText], pieces: &[Piece]) -> Vec<Wedge> {
     let sp = f.unit.space;
     // 谱表里的直笔画（没标成存疑的谱线残段、加粗的线）不当边：两端都在谱表里才算——贴着谱表印的松叶，张开的那头会伸进谱表
     let in_staff = |p: &Piece| {
@@ -99,7 +103,12 @@ pub fn wedges(f: &Layout, attrs: &[RowAttrs], pieces: &[Piece]) -> Vec<Wedge> {
             let y = (u.mid(xa) + l.mid(xa) + u.mid(xb) + l.mid(xb)) / 4.0;
             let mx = (x0 + x1) / 2.0;
             // 归它上面那行谱（松叶印在所属谱表的下方、歌词之上）；上面没有谱表的归下面最近的
-            let Some(staff) = owner_row(f, mx, y, ABOVE_FAR) else { continue };
+            // 松叶头顶上那行谱的歌词（横向有音节与它交叠、整行在它上面）的下沿
+            let floor = |k: usize| {
+                let over = |l: &&LyricLine| l.y1 <= y && l.row.syls.iter().any(|s| s.x + s.w / 2.0 >= x0 && s.x - s.w / 2.0 <= x1);
+                text.get(k)?.lyrics.iter().filter(over).map(|l| l.y1).max_by(f64::total_cmp)
+            };
+            let Some(staff) = owner_row(f, mx, y, ABOVE_FAR, &floor) else { continue };
             used[i] = true;
             used[j] = true;
             out.push(Wedge { staff, x0, x1, y, cresc: ga < gb });

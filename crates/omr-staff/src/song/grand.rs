@@ -61,6 +61,30 @@ pub(super) fn grand_pairs(pages: &[Page], slots_all: &[Vec<usize>], profiles: &[
     out
 }
 
+/// 两手接力的琶音：一小节里左手弹完右手接着弹（谱面不印休止），各行自己从小节头数起拍，后接的那只手起早了。
+/// 两行都不满拍、合起来正好满拍，且一行的音整个在另一行的右边：靠右的那行整体顺移到另一行弹完之后。
+fn relay(up: &mut Measure, low: &mut Measure, full: u32) {
+    let len = |m: &Measure| m.events.iter().map(|e| e.onset + e.divisions()).max().unwrap_or(0);
+    let xs = |m: &Measure| {
+        let v: Vec<f64> = m.events.iter().flat_map(|e| &e.src).filter_map(|h| h.src.at).map(|a| a.rect.cx()).collect();
+        v.iter().copied().reduce(f64::min).zip(v.iter().copied().reduce(f64::max))
+    };
+    let (a, b) = (len(up), len(low));
+    let (Some((u0, u1)), Some((l0, l1))) = (xs(up), xs(low)) else { return };
+    if a == 0 || b == 0 || a + b != full {
+        return;
+    }
+    let (late, by) = if u0 > l1 {
+        (up, b)
+    } else if l0 > u1 {
+        (low, a)
+    } else {
+        return;
+    };
+    late.events.iter_mut().for_each(|e| e.onset += by);
+    late.mid.iter_mut().filter_map(|m| m.onset.as_mut()).for_each(|o| *o += by);
+}
+
 /// MusicXML 圆滑线号（`number-level`）的上限。
 const SLUR_NUMBER_MAX: u8 = 16;
 
@@ -78,7 +102,12 @@ pub(super) fn merge(parts: Vec<Part>, pairs: &[usize], cross: &[super::spans::Cr
                 at[l] = (out.len(), 2);
                 upper.staves = 2;
                 let mut upper_lens: Vec<usize> = Vec::with_capacity(upper.measures.len());
-                for (m, low) in upper.measures.iter_mut().zip(lower.measures) {
+                let mut time = None;
+                for (m, mut low) in upper.measures.iter_mut().zip(lower.measures) {
+                    time = m.attrs.time.or(low.attrs.time).or(time);
+                    if let Some(t) = time {
+                        relay(m, &mut low, measure_divisions(t));
+                    }
                     upper_lens.push(m.events.len());
                     // 上面那行这一系统没印（拼接补的空小节，分谱合订里低音谱号的分谱落在下谱表槽位）：小节线、反复、房子取下面那行的
                     if m.events.is_empty() {
@@ -149,5 +178,24 @@ mod tests {
         let low = &out[1].measures[0].events[1];
         assert_eq!((low.staff, low.voice), (2, 6));
         assert_eq!(out[1].measures[0].staff_attrs[0].clef, Some(Clef::BASS));
+    }
+
+    /// 左手三个八分、右手接着一个八分一个二分：合起来满拍，右手顺移一个半拍；左手也在右边响着的（不是接力）不动。
+    #[test]
+    fn relay_shifts_the_later_hand() {
+        let ev = |ty: NoteType, onset: u32, x: f64| {
+            let at = SrcBox { page: 1, rect: Rect::new(x, 0.0, 10.0, 8.0) };
+            Event { onset, src: vec![HeadSrc { pitch: None, src: Src { rid: None, at: Some(at) } }], ..Event::new(vec![], ty, 0, None) }
+        };
+        let bar = |v: Vec<Event>| Measure { events: v, ..Measure::default() };
+        let left = |x: f64| bar(vec![ev(NoteType::Eighth, 0, x), ev(NoteType::Eighth, 12, x + 20.0), ev(NoteType::Eighth, 24, x + 40.0)]);
+        let right = bar(vec![ev(NoteType::Eighth, 0, 100.0), ev(NoteType::Half, 12, 120.0)]);
+        let onsets = |m: &Measure| m.events.iter().map(|e| e.onset).collect::<Vec<_>>();
+        let (mut u, mut l) = (right.clone(), left(20.0));
+        relay(&mut u, &mut l, 96);
+        assert_eq!((onsets(&u), onsets(&l)), (vec![36, 48], vec![0, 12, 24]));
+        let (mut u, mut l) = (right, left(90.0));
+        relay(&mut u, &mut l, 96);
+        assert_eq!(onsets(&u), vec![0, 12]);
     }
 }

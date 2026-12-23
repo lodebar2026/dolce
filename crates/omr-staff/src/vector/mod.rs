@@ -440,7 +440,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
     }
     let mut notes = notes;
     crate::spans::arcs::grace_slurs(&f.layout, &mut notes, &ps);
-    let mut spans = crate::spans::judge(&f.layout, &ink, &attrs, &notes, ps);
+    let mut spans = crate::spans::judge(&f.layout, &ink, &attrs, &notes, &text.rows, ps);
     // 两个紧挨着的符头之间挤窄画的延音线（窄而深的 U / ∩）过不了普通弧判据，按对象形状另认；两端与已有的弧重了不再记
     for (r, above) in spans::squeezed(&vp.objs, f.layout.unit.space) {
         let y = if above { r.bottom() } else { r.y };
