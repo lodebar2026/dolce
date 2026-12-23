@@ -181,11 +181,14 @@ pub struct Placed {
     pub dir: Dir,
     #[serde(default)]
     pub src: Src,
+    /// 落在所挂的这个音起拍之后这么多 divisions（大谱表的松叶起在另一行谱的拍点上、本行那时没有音）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub late: u32,
 }
 
 impl From<Dir> for Placed {
     fn from(dir: Dir) -> Self {
-        Placed { dir, src: Src::default() }
+        Placed { dir, src: Src::default(), late: 0 }
     }
 }
 

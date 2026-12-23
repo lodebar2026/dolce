@@ -459,14 +459,17 @@ impl Asm {
         let mut used = vec![false; plan.nparts];
         let mut layout = Vec::new();
         let mut sys_anchors: Vec<Vec<Anchor>> = vec![Vec::new(); rows.len()];
+        let mut sys_beats = sys_anchors.clone();
         for k in 0..rows.len() {
             used[sc.slots[k]] = true;
-            let (anchors, rl) = self.row(plan, &sc, k, &sys_notes[k]);
+            let (anchors, beats, rl) = self.row(plan, &sc, k, &sys_notes[k]);
             sys_anchors[k] = anchors;
+            sys_beats[k] = beats;
             layout.push(rl);
         }
         self.unprinted_parts(plan, &sc, &used);
         self.cross_arcs(&sc, &sys_anchors);
+        self.cross_wedges(&sc, &sys_beats);
         // 沿用到下一系统的是本系统末的现行拍号：行首够格的读数，加上行中（小节线后）的切换（裴克经文诗歌 036 第三行 `|:` 后换 3/4，之后各行都是 3/4）
         if now.is_some() {
             self.time = now;
@@ -495,8 +498,8 @@ impl Asm {
         sys_notes
     }
 
-    /// 系统里第 k 行谱拼进它的声部。交回这一行的文字拍点（跨谱表的弧要用）与版面摘要。
-    fn row(&mut self, plan: &Plan, sc: &Sys, k: usize, notes: &RowNotes) -> (Vec<Anchor>, RowLayout) {
+    /// 系统里第 k 行谱拼进它的声部。交回这一行的文字拍点（跨谱表的弧要用）、松叶拍点与版面摘要。
+    fn row(&mut self, plan: &Plan, sc: &Sys, k: usize, notes: &RowNotes) -> (Vec<Anchor>, Vec<Anchor>, RowLayout) {
         let (f, page, pn, i, p) = (sc.f, sc.page, sc.pn, sc.rows[k], sc.slots[k]);
         let a = sc.ra[k];
         let count = sc.count;
@@ -562,7 +565,7 @@ impl Asm {
         self.parts[p].measures.extend(ms);
         let rl = RowLayout { row: self.row_no, part: p, from: sc.from, to: sc.from + count + sc.added - 1, space: f.staves[i].space(), seq_len };
         self.row_no += 1;
-        (sys_anchors, rl)
+        (sys_anchors, beats, rl)
     }
 
     /// 第 k 行第一小节的属性（谱号、调号、拍号有变才记），顺带更新现行谱号调号。交回属性与这一行行首的谱号、调号。
@@ -806,6 +809,24 @@ impl Asm {
                 above: arc.above,
                 src: ids.src(ids.arc(ak), RidKind::Slur, rect),
             });
+        }
+    }
+
+    /// 花括号括着的两行谱：松叶的起端借另一行的拍点（[`lend_beats`]）。
+    fn cross_wedges(&mut self, sc: &Sys, beats: &[Vec<Anchor>]) {
+        for &u in &sc.f.systems[sc.si].braces {
+            for (k, o) in [(u, u + 1), (u + 1, u)] {
+                let (Some(&i), Some(&po)) = (sc.rows.get(k), sc.slots.get(o)) else { continue };
+                let p = sc.slots[k];
+                let wedges: Vec<&Wedge> = sc.page.spans.wedges.iter().filter(|w| w.staff == i).collect();
+                if wedges.is_empty() || p == po {
+                    continue;
+                }
+                let at = |bar: usize| sc.from + sc.shifted(bar);
+                let onsets: Vec<(usize, usize, u32)> = beats[o].iter().filter_map(|a| Some((a.bar, a.event, self.parts[po].measures.get(at(a.bar))?.events.get(a.event)?.onset))).collect();
+                let onset = |a: &Anchor| onsets.iter().find(|t| (t.0, t.1) == (a.bar, a.event)).map(|t| t.2);
+                lend_beats(&wedges, &beats[k], &beats[o], &mut self.parts[p].measures, &at, &onset, &|x| sc.bar_of(x), sc.f.staves[i].space(), &self.ids);
+            }
         }
     }
 

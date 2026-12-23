@@ -354,6 +354,7 @@ impl Builder {
         } else if let Some(mut x) = direction_of(&d.dir, at.staff) {
             x.after_elements = (at.len > 0).then_some(at.len as f64);
             x.onset = (at.cursor != at.end).then_some(at.cursor);
+            x.offset = (d.late > 0).then_some(d.late as f64);
             x.oid = self.oid();
             self.rid(x.oid, Slot::Default, &d.src);
             directions.push(x);
@@ -879,7 +880,7 @@ mod tests {
         low.lyrics.push(OLyric { number: 2, text: "1.道".into(), syllabic: OSyllabic::Single, src: src(RidKind::Lyric, 4) });
         low.src.push(HeadSrc { pitch: Some(OPitch { step: 0, octave: 3, alter: 0 }), src: src(RidKind::Note, 7) });
         low.pre.push(Dir::Harmony("F#m7/C#".into()).into());
-        low.pre.push(Placed { dir: Dir::Dynamics("mf".into()), src: src(RidKind::Dynamics, 1) });
+        low.pre.push(Placed { dir: Dir::Dynamics("mf".into()), src: src(RidKind::Dynamics, 1), late: 0 });
         let mut tri = Event::new(vec![], ONoteType::Eighth, 0, None);
         tri.onset = 36;
         tri.tuplet = Some(Tuplet { actual: 3, normal: 2, start: true, stop: false });

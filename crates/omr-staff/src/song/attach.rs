@@ -167,7 +167,7 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
                 // 声部名管它后面唱的音：从整小节休止的上方起印、越过小节线，管的是右边那小节进来的音，不是休止
                 let singer = matches!(&m.dir, Dir::Words { text, .. } if dolce_omr_core::text::words::voice_label(text) || dolce_omr_core::text::words::part_name(text).is_some());
                 if let Some(p) = note.filter(|p| singer && p.bar == bar_of(m.rect.right()) && p.bar > bar_of(m.x + same_dx)) {
-                    ms[p.bar].events[p.event].pre.push(Placed { dir: m.dir.clone(), src: ids.src(ids.mark(staff, mi), RidKind::Words, m.rect) });
+                    ms[p.bar].events[p.event].pre.push(Placed { dir: m.dir.clone(), src: ids.src(ids.mark(staff, mi), RidKind::Words, m.rect), late: 0 });
                     continue;
                 }
                 let rest = rests.iter().filter(|r| r.x >= m.x && note.map_or(head(r) && (!inside || r.bar == bar_of(m.x)), |n| (r.bar == n.bar || head(r)) && r.x < n.x)).min_by(|a, b| a.x.total_cmp(&b.x)).copied();
@@ -203,7 +203,7 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
             _ => Src { rid: None, at: Some(ids.at(m.rect)) },
         };
         let e = &mut ms[at.bar].events[at.event];
-        if post { &mut e.post } else { &mut e.pre }.push(Placed { dir: m.dir.clone(), src });
+        if post { &mut e.post } else { &mut e.pre }.push(Placed { dir: m.dir.clone(), src, late: 0 });
     }
 }
 
@@ -246,15 +246,43 @@ pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measur
         let kind = if w.cresc { score::Wedge::Crescendo } else { score::Wedge::Diminuendo };
         let cont = k == 0 && w.x0 <= lead + WEDGE_EDGE * sp && carried.is_some_and(|(s, c)| s + 1 == sys && c == w.cresc) && unstop(prev);
         // 两端都带这一条画的横向范围（判分端看端点在图上是不是两可，见 [`Song::layout_json`]）
-        let src = Src { rid: None, at: Some(ids.at(Rect::new(w.x0, w.y, w.x1 - w.x0, 0.0))) };
+        let src = wedge_src(w, ids);
         if !cont {
-            ms[anchors[i].bar].events[anchors[i].event].pre.push(Placed { dir: Dir::Wedge(kind), src });
+            ms[anchors[i].bar].events[anchors[i].event].pre.push(Placed { dir: Dir::Wedge(kind), src, late: 0 });
         }
         let e = &mut ms[anchors[j].bar].events[anchors[j].event];
-        if after { &mut e.post } else { &mut e.pre }.push(Placed { dir: Dir::Wedge(score::Wedge::Stop), src });
+        if after { &mut e.post } else { &mut e.pre }.push(Placed { dir: Dir::Wedge(score::Wedge::Stop), src, late: 0 });
         if w.x1 >= right - WEDGE_EDGE * sp {
             *open = Some((sys, w.cresc));
         }
+    }
+}
+
+/// 一条松叶的出处：两端横向范围，没有识别 id。
+fn wedge_src(w: &Wedge, ids: &Ids) -> Src {
+    Src { rid: None, at: Some(ids.at(Rect::new(w.x0, w.y, w.x1 - w.x0, 0.0))) }
+}
+
+/// 松叶左端离另一行谱的拍点比离本行最近的拍点近过这么多（相对线距），才算起在那个拍点上：近不到一格的两边都说得通，照本行的。
+const WEDGE_LEND: f64 = 1.0;
+
+/// 大谱表两行之间的松叶两只手共用：左端正对着另一行谱的音、本行那时没有音（长音还响着）的，起在那一刻——
+/// 仍记在本行，挂在那时响着的音上、带落后多少（[`Placed::late`]）。`own`、`other`：两行谱的拍点；`ms`：本行这个系统的各小节（`at`：第几小节 → 下标），
+/// `onset`：另一行谱的拍点的起拍。只动起端：止端早收晚收，画出来都在下一个音之前。
+pub(super) fn lend_beats(wedges: &[&Wedge], own: &[Anchor], other: &[Anchor], ms: &mut [Measure], at: &dyn Fn(usize) -> usize, onset: &dyn Fn(&Anchor) -> Option<u32>, bar_of: &dyn Fn(f64) -> usize, sp: f64, ids: &Ids) {
+    for w in wedges {
+        let nearest = |v: &[Anchor]| v.iter().min_by(|a, b| (a.x - w.x0).abs().total_cmp(&(b.x - w.x0).abs())).copied();
+        let (Some(a), Some(b)) = (nearest(own), nearest(other)) else { continue };
+        if b.bar != bar_of(w.x0) || b.x >= w.x1 || (b.x - w.x0).abs() + WEDGE_LEND * sp > (a.x - w.x0).abs() {
+            continue;
+        }
+        let Some(t) = onset(&b) else { continue };
+        let Some(host) = ms[at(b.bar)].events.iter().enumerate().filter(|(_, e)| e.onset <= t).max_by_key(|(_, e)| e.onset).map(|(i, e)| (i, t - e.onset)) else { continue };
+        let src = wedge_src(w, ids);
+        let list = &mut ms[at(a.bar)].events[a.event].pre;
+        let Some(n) = list.iter().position(|d| d.src.at == src.at && matches!(d.dir, Dir::Wedge(k) if k != score::Wedge::Stop)) else { continue };
+        let d = list.remove(n);
+        ms[at(b.bar)].events[host.0].pre.push(Placed { late: host.1, ..d });
     }
 }
 
