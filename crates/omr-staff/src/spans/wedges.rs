@@ -114,6 +114,21 @@ pub fn wedges(f: &Layout, attrs: &[RowAttrs], text: &[RowText], pieces: &[Piece]
             out.push(Wedge { staff, x0, x1, y, cresc: ga < gb });
         }
     }
+    // 声乐谱把记号印在本行谱上方的排法里，两行谱之间的那条按距离会归到上面那行；上面那行自己头顶上已有一条左右差不多的，
+    // 它就不会再有一条，这条是下面那行的（大谱表两行之间的除外，见 [`owner_row`]）
+    let same = |p: &Wedge, q: &Wedge| p.x1.min(q.x1) - p.x0.max(q.x0) >= OVERLAP * (p.x1 - p.x0).max(q.x1 - q.x0);
+    let over = |w: &Wedge| w.y < f.staves[w.staff].ys[0];
+    let below: Vec<usize> = (0..out.len()).filter(|&i| !over(&out[i]) && out.iter().any(|o| o.staff == out[i].staff && over(o) && same(o, &out[i]))).collect();
+    for i in below {
+        let k = out[i].staff;
+        let next = f.systems.iter().find_map(|s| {
+            let at = s.staves.iter().position(|&v| v == k)?;
+            s.staves.get(at + 1).copied().filter(|_| !s.braces.contains(&at))
+        });
+        if let Some(n) = next {
+            out[i].staff = n;
+        }
+    }
     out.sort_by(|a, b| a.staff.cmp(&b.staff).then(a.x0.total_cmp(&b.x0)));
     out
 }

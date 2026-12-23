@@ -133,6 +133,7 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
         let until = e.onset + e.divisions();
         exact && !e.pitches.is_empty() && (a.bar == b.bar && until == g.onset || a.bar + 1 == b.bar && g.onset == 0 && until == len(a.bar))
     };
+    let mut incoming: Vec<(usize, &Arc, usize)> = Vec::new();
     for &(ak, arc) in arcs {
         let rect = arc_rect(arc, sp);
         match (arc.start.and_then(find), arc.end.and_then(find)) {
@@ -141,15 +142,26 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
                 recs.push(SpanRec { a: end_at(i, arc.start), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
             }
             (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end_at(i, arc.start), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
-            (None, Some(j)) if arc.start.is_none() => {
-                // 上一行画到行尾的有几条时：同侧的优先，再是「末音 → 首音」（跨行延音线）与罩着几个音的各配各的
-                let to_first = !voiced(0..j, j);
-                let rank = |p: &Pending| (p.above != arc.above, p.last != to_first);
-                let Some(n) = (0..pending.len()).filter(|&n| pending[n].sys + 1 == sys).min_by_key(|&n| rank(&pending[n])) else { continue };
-                let p = pending.remove(n);
-                recs.push(SpanRec { a: p.end, b: end_at(j, arc.end), above: arc.above, adjacent: p.last && to_first, exact, src: p.src });
-            }
+            (None, Some(j)) if arc.start.is_none() => incoming.push((ak, arc, j)),
             _ => {}
+        }
+    }
+    // 从行首来的半条接上一行画到行尾的：同侧的优先，再是「末音 → 首音」（跨行延音线）与罩着几个音的各配各的；
+    // 几条一起挑，配得最合的先接——逐条接的话，行首那条延音线会抢走上一行仅有的一条圆滑线
+    while !incoming.is_empty() {
+        let to_first = |j: usize| !voiced(0..j, j);
+        let rank = |p: &Pending, arc: &Arc, j: usize| (p.above != arc.above, p.last != to_first(j));
+        let pick = (0..incoming.len()).flat_map(|k| (0..pending.len()).map(move |n| (k, n))).filter(|&(_, n)| pending[n].sys + 1 == sys).min_by_key(|&(k, n)| rank(&pending[n], incoming[k].1, incoming[k].2));
+        let Some((k, n)) = pick else { break };
+        let (_, arc, j) = incoming.remove(k);
+        let p = pending.remove(n);
+        recs.push(SpanRec { a: p.end, b: end_at(j, arc.end), above: arc.above, adjacent: p.last && to_first(j), exact, src: p.src });
+    }
+    // 上一行没有可接的：弧尖早于头一个音一两格的写法也有，罩着几个音的从本行头一个音起（位图；矢量页的续段不会漏认）
+    for (ak, arc, j) in incoming.into_iter().filter(|_| !exact) {
+        if let Some(i) = (0..j).find(|&i| anchors[i].x > arc.a.0 && !same(i, j)) {
+            let adjacent = !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
+            recs.push(SpanRec { a: end(i), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, arc_rect(arc, sp)) });
         }
     }
 }

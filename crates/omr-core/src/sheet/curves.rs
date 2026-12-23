@@ -59,9 +59,9 @@ impl Stroke {
         self.cols.iter().map(|c| c.1).max().unwrap_or(0)
     }
 
-    /// 一端最外一小截（宽的三十分之一，至少一列）中线的中位——弧的两头是尖的，往里多取会被拉向弧背。
-    fn end_y(&self, left: bool) -> f64 {
-        let n = (self.cols.len() / 30).max(1);
+    /// 一端最外一小截（宽的三十分之一，至少一列、至多 `most` 列）中线的中位——弧的两头是尖的，往里多取会被拉向弧背。
+    fn end_y(&self, left: bool, most: usize) -> f64 {
+        let n = (self.cols.len() / 30).clamp(1, most);
         let mut v: Vec<f64> = (0..n).map(|i| if left { i } else { self.cols.len() - 1 - i }).map(|i| (self.cols[i].0 + self.cols[i].1) as f64 / 2.0).collect();
         v.sort_by(f64::total_cmp);
         v[v.len() / 2]
@@ -80,8 +80,14 @@ impl Stroke {
     }
 
     pub fn shape(&self) -> Shape {
-        let a = (self.x0 as f64, self.end_y(true));
-        let b = (self.x1() as f64, self.end_y(false));
+        self.shape_ends(usize::MAX)
+    }
+
+    /// 同 [`Stroke::shape`]，量两端至多各取 `most` 列（五线谱上罩着几小节的长弧起笔是陡钩，按宽取一大截的话端点高出弧尖好几格，
+    /// 弧尖反成了背面的鼓包；简谱的弧平顶、首尾相接的两条常连成一笔，端点取得短了会把那一笔认成一条大弧，照旧按宽取）。
+    pub fn shape_ends(&self, most: usize) -> Shape {
+        let a = (self.x0 as f64, self.end_y(true, most));
+        let b = (self.x1() as f64, self.end_y(false, most));
         let n = self.cols.len();
         let t_of = |i: usize| if n > 1 { i as f64 / (n - 1) as f64 } else { 0.0 };
         let dev: Vec<f64> = self.cols.iter().enumerate().map(|(i, c)| a.1 + (b.1 - a.1) * t_of(i) - (c.0 + c.1) as f64 / 2.0).collect();

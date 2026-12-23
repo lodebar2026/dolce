@@ -11,6 +11,10 @@ use dolce_omr_core::sheet::staff::Staff;
 pub(crate) const MIN_W: f64 = 1.1;
 pub(crate) const MIN_ARCH: f64 = 0.15;
 const ARCH_PER_W: f64 = 0.03;
+/// 拱高到了这么多（相对线距）就不再与宽比：微斜的直线、松叶的臂鼓不出这么多，罩着几小节的长弧却常不到宽的 3%。
+const ARCH_SURE: f64 = 1.5;
+/// 从上一行接来的半条弧挤在行首区与第一个音之间，横向压窄、拱高照旧，拱高与宽之比放宽到这么多。
+const STUB_ARCH_PER_W: f64 = 1.0;
 const ARCH_MAX_PER_W: f64 = 0.45;
 /// 倚音连主音的小弧拱高与宽之比的上限：两头挨得近，画得比半圆（0.5）还深一点。
 const GRACE_ARCH_PER_W: f64 = 0.65;
@@ -31,6 +35,8 @@ const END_BIAS: f64 = 0.6;
 const HEAD_HALF: f64 = 0.6;
 /// 单个符尾的宽（相对线距）：起在朝上的符尾音上方的弧从符尾右边起笔。
 const FLAG_W: f64 = 1.0;
+/// 弧起笔在朝上的干左边这么远（相对线距）、又低过干端，就不是从这个音起的。
+const STEM_LEFT: f64 = 0.4;
 /// 描空心头的外圈时两端离头心的横向上限（相对线距；全音符头宽一点八格上下）。
 const HEAD_W: f64 = 1.1;
 /// 弧端离和弦（各头、干端）纵向不过这么多（相对线距）；宽弧躲中间高/低音时端头离得更远。
@@ -132,10 +138,14 @@ fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, ou
     let over = |hx: f64, dy: f64, hy: f64| toward(hy) && (hx - x).abs() <= HEAD_HALF * sp && dy <= if exact { END_DY_WIDE } else { OVER_DY } * sp;
     // 位图的起端画在干端那一侧时对着干端，不对着头（朝上的干在头右边大半个头宽，对着头量会让给下一个密排的音）；单个的符尾还要让过去
     let at_tip = |c: &Chord| {
+        // 只管起端：止端照样对着朝下的干端量过，密排的八分音符里弧都让给了下一个音，新编净亏，撤了
         let s = c.stem.filter(|s| start && !exact && above == s.up)?;
         Some(s.x as f64 + if s.up && c.tails > 0 && !c.beamed { FLAG_W * sp } else { 0.0 })
     };
-    let mains = chords.iter().enumerate().map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: at_tip(c).filter(|t| (t - x).abs() < (c.x - x).abs()).unwrap_or(c.x), dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)), over: c.heads.iter().any(|h| over(c.x, dy_to(c, y), h.y)) });
+    // 朝上拱的弧起在干朝上的音上，起笔在干端之上；起笔落在干的左边、又低过干端的，是从前一个音（多半带着符尾，起笔让到符尾右边）来的；
+    // 贴着这个音自己的头起笔的（和弦上方的延音线）不算
+    let blocked = |c: &Chord| start && !exact && above && c.stem.is_some_and(|s| s.up && x < s.x as f64 - STEM_LEFT * sp && y > s.top as f64 && y < s.bottom as f64) && !c.heads.iter().any(|h| (h.x - x).abs() <= HEAD_HALF * sp && (h.y - y).abs() <= HEAD_NEAR * sp);
+    let mains = chords.iter().enumerate().filter(|(_, c)| !blocked(c)).map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: at_tip(c).filter(|t| (t - x).abs() < (c.x - x).abs()).unwrap_or(c.x), dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)), over: c.heads.iter().any(|h| over(c.x, dy_to(c, y), h.y)) });
     let graces = chords.iter().enumerate().filter(|_| exact).flat_map(|(i, c)| c.grace_x.iter().zip(&c.graces).enumerate().map(move |(k, (&gx, g))| (At { chord: i, grace: Some(k) }, gx, g))).filter_map(|(at, gx, g)| {
         let near = g.iter().map(|&(pos, _)| st.y_of(gx, pos as f64)).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))?;
         Some(Spot { at, x: gx, dy: (near - y).abs(), facing: facing(near), over: over(gx, (near - y).abs(), near) })
@@ -221,6 +231,33 @@ pub fn squeezed_tie(f: &Layout, notes: &[RowNotes], (x0, x1): (f64, f64), y: f64
     best.map(|(arc, _)| arc)
 }
 
+/// 位图上挤窄的延音线宽的下限、拱高下限、拱高与宽之比上限（相对线距）。
+const TIGHT_W: f64 = 0.7;
+const TIGHT_ARCH: f64 = 0.2;
+const TIGHT_ARCH_PER_W: f64 = 0.6;
+
+/// 位图上两个紧挨着的同音之间那条窄得不到 [`MIN_W`] 的延音线：形状左右对称、两端差不多高，两端挂的是紧邻的两个和弦、
+/// 有一个头同音级。窄笔画里符尾的钩、字的一笔多得很，不同音的不收。
+fn tight_tie(f: &Layout, notes: &[RowNotes], p: &Piece) -> Option<Arc> {
+    let (sp, w) = (f.unit.space, p.width());
+    let (arch, above) = p.shape.arch();
+    let ok = !p.curve
+        && (TIGHT_W * sp..MIN_W * sp).contains(&w)
+        && arch >= TIGHT_ARCH * sp
+        && arch <= TIGHT_ARCH_PER_W * w
+        && p.shape.back() <= BACK_MAX * sp
+        && p.shape.thick <= THICK_MAX * sp
+        && (p.shape.a.1 - p.shape.b.1).abs() <= BACK_MAX * sp
+        && (0.3..=0.7).contains(&p.shape.peak);
+    if !ok {
+        return None;
+    }
+    let arc = squeezed_tie(f, notes, (p.shape.a.0, p.shape.b.0), (p.shape.a.1 + p.shape.b.1) / 2.0, above)?;
+    let of = |r: Option<ChordRef>| notes[arc.staff].chords.iter().find(|c| r.is_some_and(|r| ChordRef::of(c) == r));
+    let (a, b) = (of(arc.start)?, of(arc.end)?);
+    a.heads.iter().any(|h| b.heads.iter().any(|g| g.pos == h.pos)).then_some(arc)
+}
+
 /// 像不像弧。
 fn arch_like(p: &Piece, sp: f64, slope_max: f64, perp: bool) -> bool {
     arch_like_deep(p, sp, slope_max, perp, ARCH_MAX_PER_W)
@@ -233,7 +270,7 @@ fn arch_like_deep(p: &Piece, sp: f64, slope_max: f64, perp: bool, arch_max: f64)
     let slope = p.shape.slope();
     let thick = if perp { p.shape.thick / (1.0 + slope * slope).sqrt() } else { p.shape.thick };
     w >= MIN_W * sp
-        && arch >= (MIN_ARCH * sp).max(if p.curve { 0.0 } else { ARCH_PER_W * w })
+        && arch >= (MIN_ARCH * sp).max(if p.curve { 0.0 } else { (ARCH_PER_W * w).min(ARCH_SURE * sp) })
         // 拱高是竖着量的，斜着的弧要折成垂直于两端连线的拱高、比两端连线的长（各差 √(1+斜率²)）；
         // 只对矢量曲线对象与跨谱表弧折（位图同谱表的细笔画斜率、拱高都带噪声，照旧偏严）
         && (if p.curve || perp { arch / (1.0 + slope * slope) } else { arch }) <= arch_max * w
@@ -254,7 +291,21 @@ const SAME_ARC: f64 = 0.25;
 pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]) -> Vec<Arc> {
     let mut out: Vec<(Arc, f64)> = Vec::new();
     for p in pieces {
-        if !arch_like(p, f.unit.space, SLOPE_MAX_CROSS, true) {
+        if let Some(arc) = tight_tie(f, notes, p) {
+            out.push((arc, p.width()));
+            continue;
+        }
+        // 行首的半条：左端在第一个音之前、离行首区不远，右端就收在第一个音上
+        let stub = |si: usize| {
+            let (st, sp) = (&f.staves[si], f.staves[si].space());
+            let lead = attrs.get(si).map_or(st.left, |r| r.lead_end.max(st.left));
+            let (a, b) = (p.shape.a, p.shape.b);
+            !p.curve
+                && a.0 <= lead + OPEN_EDGE * sp
+                && notes[si].chords.first().is_some_and(|c| a.0 < c.x - OPEN_PAST * sp && (b.0 - c.x).abs() <= HEAD_HALF * sp && dy_to(c, b.1) <= END_DY * sp)
+                && arch_like_deep(p, sp, SLOPE_MAX, false, STUB_ARCH_PER_W)
+        };
+        if !arch_like(p, f.unit.space, SLOPE_MAX_CROSS, true) && !(0..f.staves.len()).any(stub) {
             continue;
         }
         let (a, b) = (p.shape.a, p.shape.b);
@@ -275,7 +326,7 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
             let sp = st.space();
             let my = (a.1 + b.1) / 2.0;
             let mx = (a.0 + b.0) / 2.0;
-            if my < st.top(mx) - 7.0 * sp || my > st.bottom(mx) + 7.0 * sp || !arch_like(p, sp, SLOPE_MAX, false) {
+            if my < st.top(mx) - 7.0 * sp || my > st.bottom(mx) + 7.0 * sp || !arch_like(p, sp, SLOPE_MAX, false) && !stub(si) {
                 continue;
             }
             let wide = p.width() >= WIDE_W * sp;
@@ -324,6 +375,21 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
                 let best = if inner { &mut open } else { &mut best };
                 if best.as_ref().is_none_or(|b| cost < b.1) {
                     *best = Some((Arc { staff: si, end_staff: si, a, b, above, start, end }, cost));
+                }
+            }
+        }
+        // 陡着爬上去的短弧（左手低音 → 高音）按竖直量的拱高过不了上面那道门，折成垂直于两端连线的才像弧：
+        // 两端都挂得上同一行谱的先收，不先送去跨谱表那条——送去的话止端会挂到另一行谱同一拍的音上
+        if best.is_none() && !p.curve {
+            for (si, st) in f.staves.iter().enumerate() {
+                let sp = st.space();
+                if p.width() < 2.0 * sp || !arch_like(p, sp, SLOPE_MAX_CROSS, true) {
+                    continue;
+                }
+                let chords = &notes[si].chords;
+                let (Some((i, ci)), Some((j, cj))) = (anchor(st, chords, a, true, false, above, false), anchor(st, chords, b, false, false, above, false)) else { continue };
+                if chords[i.chord].x < chords[j.chord].x && best.as_ref().is_none_or(|o| ci + cj < o.1) {
+                    best = Some((Arc { staff: si, end_staff: si, a, b, above, start: Some(ChordRef::at(chords, i)), end: Some(ChordRef::at(chords, j)) }, ci + cj));
                 }
             }
         }
