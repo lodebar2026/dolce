@@ -41,7 +41,7 @@ export function ActionButton({ app, id, k, class: cls, wide, on }: { app: App; i
   const a = ACTIONS.get(id)!, r = app.visual.runner;
   const { face: words, name, keyText, help } = actionText(app, id, k);
   const slot = k === undefined ? id : `${id}:${k}`;
-  const face = (onStaff(app) ? STAFF_ICONS[slot] : undefined) ?? ACTION_ICONS[slot] ?? words;
+  const face = (onStaff(app) ? STAFF_ICONS[slot] ?? STAFF_SHORT[id] : undefined) ?? ACTION_ICONS[slot] ?? words;
   // 输入模式下当前时值是哪个，亮着
   const pressed = id === "dur.set" && r.mode === "insert" ? app.visual.curDur.halvings === halvingsOfKey(k!) : on;
   return (
