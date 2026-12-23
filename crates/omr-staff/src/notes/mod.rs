@@ -505,13 +505,20 @@ fn displaced_seconds(f: &PageFrame, solid: &crate::frame::ink::InkLayers, tpl: &
         let sp = f.staves[h.staff].space();
         let tol = (sp / 4.0).round() as i64;
         let on_stem = |o: &Head, os: &Option<Stem>| o.staff == h.staff && os.is_some_and(|os| os.up == st.up && (os.x - st.x).abs() <= tol);
-        let second = kept.iter().any(|(o, os)| on_stem(o, os) && (o.pos - h.pos).abs() == 1 && !heads::same_ink(o, &h, sp));
-        if !second || kept.iter().chain(out.iter()).any(|(o, _)| heads::same_ink(o, &h, sp)) {
-            continue;
+        let clash = |x: f64, out: &[(Head, Option<Stem>)]| kept.iter().chain(out).any(|(o, _)| heads::same_ink(o, &Head { x, ..h.clone() }, sp));
+        // 种子按连成一团的墨取中心，两个头碰着时偏到干上：邻头在干的哪一侧是定的，这个头在另一侧、头心离干半个头宽，照那里再量一次
+        let half = tpl.head_width() / 2.0 * sp;
+        let mut spots: Vec<(f64, i64)> = Vec::new();
+        for (o, _) in kept.iter().filter(|(o, os)| on_stem(o, os) && (o.pos - h.pos).abs() == 1) {
+            if !heads::same_ink(o, &h, sp) {
+                spots.push((h.x, 1));
+            }
+            spots.push((st.x as f64 + if o.x < st.x as f64 { half } else { -half }, 2));
         }
+        spots.retain(|&(x, _)| !clash(x, &out));
         let near: Vec<(f64, f64)> = kept.iter().filter(|(o, _)| o.staff == h.staff && (o.x - h.x).abs() < 2.0 * sp && (o.y - h.y).abs() < 1.5 * sp).map(|(o, _)| (o.x, o.y)).collect();
-        let (s, x, y) = tpl.best_score_masked(solid, h.x, h.y, sp, 1, &near);
-        if s >= floor {
+        let best = spots.into_iter().map(|(x, r)| tpl.best_score_masked(solid, x, h.y, sp, r, &near)).max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((s, x, y)) = best.filter(|b| b.0 >= floor) {
             (h.score, h.x, h.y) = (s, x, y);
             out.push((h, Some(st)));
         }

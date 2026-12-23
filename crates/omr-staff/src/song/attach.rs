@@ -190,7 +190,8 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
                     (None, None) => pts[nearest()],
                 }
             }
-            // 和弦从印着的那一拍起管：印在休止上方的（右手空半拍才进来）落在休止上，不挪到后面的音上；力度同此
+            // 和弦从印着的那一拍起管：印在休止上方的（右手空半拍才进来）落在休止上，不挪到后面的音上；力度同此。
+            // 试过力度左缘对着首拍音头的归首拍（宽字形的中心常离第二个音更近）：同样的摆法两种记法都有，合唱、独唱、新编净得失为零，没留
             Dir::Harmony(_) | Dir::Dynamics(_) => {
                 let p = pts[nearest()];
                 rests.iter().filter(|r| r.bar == p.bar || bar_of(m.x) == r.bar).min_by(|a, b| (a.x - m.x).abs().total_cmp(&(b.x - m.x).abs())).filter(|r| (r.x - m.x).abs() < (p.x - m.x).abs()).copied().unwrap_or(p)

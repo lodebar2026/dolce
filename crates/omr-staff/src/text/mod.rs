@@ -96,9 +96,43 @@ pub fn staff_labels(f: &crate::page::Layout, lines: &[lines::GeoLine]) -> Vec<Op
         .collect()
 }
 
+/// 拖腔的连字符：宽、高（相对线距），相邻两个的间隔与中位差不过这么多（比例），至少几个间隔是匀的。
+const LEADER_W: (f64, f64) = (0.3, 1.0);
+const LEADER_H: f64 = 0.3;
+const LEADER_EVEN: f64 = 0.15;
+const LEADER_MIN: usize = 4;
+
+/// 花腔拖了一整行，行里只印着词中间的一个音节（「- - - - ri -」）：OCR 没有上下文，`i` 读成 `1`。
+/// 有一串等距的连字符与它同高作证的，照拉丁音节读，补上后面的连字符——分类时才认得出它是词的一截（[`classify`] 的 `syllable_bit`）。
+fn held_syllable(f: &PageFrame, l: &mut lines::GeoLine) {
+    let [seg] = l.segs.as_mut_slice() else { return };
+    let text = seg.text();
+    let core = text.trim().trim_end_matches('-');
+    if !(2..=4).contains(&core.len()) || !core.starts_with(|c: char| c.is_ascii_alphabetic()) || !core.chars().skip(1).all(|c| c.is_ascii_lowercase() || c == '1') {
+        return;
+    }
+    let (y0, y1) = (l.y0, l.y1);
+    let Some(st) = f.staves.iter().min_by(|a, b| (a.bottom(a.left) - y0).abs().total_cmp(&(b.bottom(b.left) - y0).abs())) else { return };
+    let sp = st.space();
+    let mut xs: Vec<f64> = f.blobs.iter().filter(|b| b.rect.w >= LEADER_W.0 * sp && b.rect.w <= LEADER_W.1 * sp && b.rect.h <= LEADER_H * sp && b.cy > y0 && b.cy < y1 && b.cx > st.left && b.cx < st.right).map(|b| b.cx).collect();
+    xs.sort_by(f64::total_cmp);
+    let gaps: Vec<f64> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+    let med = dolce_omr_core::geom::median(&gaps, 0.0);
+    if gaps.iter().filter(|g| (*g - med).abs() <= LEADER_EVEN * med).count() < LEADER_MIN {
+        return;
+    }
+    for c in seg.chars.iter_mut().skip(1).filter(|c| c.ch == '1') {
+        c.ch = 'i';
+    }
+    if let Some(end) = seg.chars.last().filter(|c| c.ch != '-').map(|c| c.x1) {
+        seg.chars.push(dolce_omr_core::text::Ch { ch: '-', x0: end, x1: end });
+    }
+}
+
 pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Option<&dyn DigitReader>) -> PageText {
     let Some(ocr) = ocr else { return PageText { rows: (0..f.staves.len()).map(|_| RowText::default()).collect(), ..Default::default() } };
-    let (bands, false_heads) = lines::page_bands(f, src, notes, ocr);
+    let (mut bands, false_heads) = lines::page_bands(f, src, notes, ocr);
+    bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
     let mut rows = classify::classify(f, &bands, false);
     let (credits, tempo) = header::page_credits(f, src, ocr);
     // 页眉里的速度记号归首行谱（那行谱上方的带里已认出节拍器的不重复记）

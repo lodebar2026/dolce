@@ -521,7 +521,8 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
             // 和弦行优先：贴着下面那行谱、整行是和弦记号
             let chord_zone = d_below.is_some_and(|d| d <= CHORD_REACH && d_above.is_none_or(|a| d < a));
             let chord_line = chord_zone && chords::is_annotation_line(&unspaced(&text));
-            let tall = b.above.is_some_and(|a| l.h() >= LYRIC_MIN_H * f.staves[a].space());
+            // 单独一个音节常只有小写矮字母，不够一行歌词的高
+            let tall = b.above.is_some_and(|a| l.h() >= LYRIC_MIN_H * f.staves[a].space()) || !exact && syllable_bit(&text);
             if std::env::var("OMR_TEXT_DEBUG").is_ok() {
                 eprintln!("分类 y{:.0} {text:?}：距上 {d_above:?} 距下 {d_below:?} 高够 {tall} 像歌词 {} 和弦行 {chord_line} 链 {}", l.y0, lyric_like(&text), chain.len());
             }
