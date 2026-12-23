@@ -1,11 +1,9 @@
 name: Test
 
-# 推到 main、开 PR 时跑的轻量检查：Rust 工作区缺省成员的 `cargo test`（模型、排版、识别的单元测试与坏输入回归用例）+ TS 类型检查。
+# 开 PR 时跑的轻量检查（推到 main 不自动跑，要跑就手动：Actions 页面 Run workflow，或 gh workflow run test.yml）：Rust 工作区缺省成员的 `cargo test`（模型、排版、识别的单元测试与坏输入回归用例）+ TS 类型检查。
 # 要私有语料（testdata/、开发目录的 OCR 缓存）的测试在这里读不到文件，自己跳过（见各测试开头的 `let Some(..) = .. else { return }`）；
 # 识别回归、排版对拍不在这里跑（语料不入库）。发布构建见 build.yml。
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
