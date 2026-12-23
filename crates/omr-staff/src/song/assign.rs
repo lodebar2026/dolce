@@ -232,6 +232,27 @@ fn propagate(rows: &mut [Vec<StaffProfile>]) {
     }
 }
 
+/// 同一种排法（行数、各行谱号与花括号都一样）的系统，绝大多数配法相同、只有个别凭音域另配的，跟多数：行数少的系统里哪一行歇着
+/// 是全曲的排法，个别系统唱得高些不等于换了人（哈利路亚主复活：二十来个四行系统都是女声、男声加钢琴，三处女声偏高的整行配到了会众行）。
+/// 除去音域还分得出高下的（谱号、有没有词、标签）不动；多数不到 [`PEERS`] 倍的（独唱与合唱轮着来）也不动。
+fn follow_peers(rows: &[Vec<StaffProfile>], slots: &[Slot], labels: bool, out: &mut [Vec<usize>]) {
+    let same = |a: &[StaffProfile], b: &[StaffProfile]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.clef == y.clef && x.brace == y.brace);
+    // 不算音域的分
+    let score = |r: &[StaffProfile], a: &[usize]| r.iter().zip(a).map(|(t, &s)| fit(&StaffProfile { pitch: None, ..t.clone() }, &slots[s], labels)).sum::<f64>();
+    let was = out.to_vec();
+    for (i, r) in rows.iter().enumerate().filter(|(_, r)| !r.is_empty() && r.len() < slots.len()) {
+        let peers: Vec<&Vec<usize>> = rows.iter().zip(&was).filter(|(o, _)| same(o, r)).map(|(_, a)| a).collect();
+        let count = |a: &Vec<usize>| peers.iter().filter(|p| **p == a).count();
+        let Some(most) = peers.iter().copied().max_by_key(|a| count(a)) else { continue };
+        if *most != was[i] && count(most) >= PEERS * (peers.len() - count(most)) && score(r, most) >= score(r, &was[i]) {
+            out[i].clone_from(most);
+        }
+    }
+}
+
+/// 见 [`follow_peers`]：多数的配法是其余的几倍。
+const PEERS: usize = 4;
+
 /// **全局指派**：各系统各行落进哪个槽位（声部）。槽位数 = 行数最多的那一档系统，槽位特征由那一档的同位行定；
 /// 逐系统保序 DP。三遍：不看标签 → 给槽位定名（先认最满那一档同位行读出的，没有才按头一遍投票；一个名字只归一个槽位）后带标签再排 →
 /// 按第二遍的结果重估各槽位的音域再排（最满那一档往往是高潮段、整体偏高）。
@@ -295,7 +316,14 @@ pub(super) fn auto_slots(profiles: &[Vec<StaffProfile>]) -> (Vec<Vec<usize>>, Ve
         }
     }
     twin_pitch(&mut slots);
-    let out = run(&slots, labels);
+    let mut out = run(&slots, labels);
+    follow_peers(&rows, &slots, labels, &mut out);
+    if std::env::var_os("OMR_SYS_DEBUG").is_some() {
+        eprintln!("归声部 槽位 {:?}", slots.iter().map(|s| (s.clef.map(|c| c.sign), s.brace, s.bracket, s.lyric, s.pitch, &s.label)).collect::<Vec<_>>());
+        for (r, a) in rows.iter().zip(&out) {
+            eprintln!("归声部 {a:?} ← {:?}", r.iter().map(|t| (t.brace, t.bracket, t.lyric, t.pitch, &t.label)).collect::<Vec<_>>());
+        }
+    }
     let mut guesses: Vec<(usize, usize)> = Vec::new();
     for (n, r) in rows.iter().enumerate() {
         if let Some(i) = unsure(r, &slots, labels).filter(|_| !guesses.iter().any(|g| out[g.0] == out[n])) {
@@ -416,6 +444,25 @@ mod tests {
         let two = vec![lb(pf(g, true, 31), "S1"), pf(g, true, 30)];
         let got = auto_slots(&[full.clone(), full, two]).0;
         assert_eq!(got[2], vec![0, 2]);
+    }
+
+    /// 同一种排法里只有一个系统因为唱得高另配的跟多数；两种配法轮着来的不动。
+    #[test]
+    fn lone_high_system_follows_its_peers() {
+        let (g, f) = (Clef::TREBLE, Clef::BASS);
+        // 满档：会众 女声 男声 钢右 钢左；四行的会众歇着
+        let full = vec![pf(g, true, 36), pf(g, true, 30), pf(f, true, 24), pf(g, false, 31), pf(f, false, 21)];
+        let four = |p: i32| vec![pf(g, true, p), pf(f, true, 24), pf(g, false, 31), pf(f, false, 21)];
+        let mut rows = vec![full.clone(), full.clone()];
+        rows.extend((0..8).map(|_| four(30)));
+        rows.push(four(37));
+        let got = auto_slots(&rows).0;
+        assert_eq!(got[2], vec![1, 2, 3, 4]);
+        assert_eq!(got[10], vec![1, 2, 3, 4]);
+        let mut rows = vec![full.clone(), full];
+        rows.extend((0..8).map(|i| four(if i % 2 == 0 { 30 } else { 37 })));
+        let got = auto_slots(&rows).0;
+        assert_eq!((got[2][0], got[3][0]), (1, 0));
     }
 }
 

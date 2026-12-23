@@ -25,6 +25,10 @@ const HEAD_WIN: f64 = 1.2;
 const HEAD_FILL: f64 = 0.35;
 /// 竖笔在谱表里横向连着的墨（平方线距）过这个数就不是小节线（见 `attached`）。
 const ATTACH: f64 = 0.4;
+/// 粘着拍号的小节线（见 `glued_to_time`）：数字列宽（相对线距），左边连着的墨至多、上下两个数字各自的墨至少（平方线距）。
+const TIME_COL: f64 = 1.6;
+const GLUE_CLEAN: f64 = 0.1;
+const GLUE_DIGIT: f64 = 0.45;
 /// 端点旁挂着的空心头的孔（相对线距）：宽、高的范围，孔离竖笔至多多远，孔面积占外接盒至多多少（见 `ring_at_end`）。
 const RING_W: (f64, f64) = (0.3, 1.1);
 const RING_H: (f64, f64) = (0.3, 0.9);
@@ -77,13 +81,11 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
             if x < s.left + sp * START_ZONE || x > s.right + sp || v.cols as f64 > sp * MAX_WIDTH {
                 return false;
             }
-            let (top, bot) = (s.top(x), s.bottom(x));
-            let (y0, y1) = (v.y0 as f64, v.y1 as f64);
-            if y0 > top + sp * REACH_TOL || y1 < bot - sp * REACH_TOL {
+            if !spans_staff(v, s, sp, above, below) {
                 return false;
             }
-            let up_ok = y0 >= top - sp * END_TOL || above.is_some_and(|a| y0 <= a.bottom(x) + sp * END_TOL);
-            let down_ok = y1 <= bot + sp * END_TOL || below.is_some_and(|b| y1 >= b.top(x) - sp * END_TOL);
+            let (top, bot) = (s.top(x), s.bottom(x));
+            let (y0, y1) = (v.y0 as f64, v.y1 as f64);
             // 几何精确时，两端正落在首末线（或伸进邻行的首末线）上的就是小节线：端点旁贴着的头是别的音（延音的和弦紧挨着小节线），不是挂在它上面的
             let tol = (s.thick[0] * 1.5).max(sp * 0.08);
             let on_line = |y: f64, a: f64, b: Option<f64>| (y - a).abs() <= tol || b.is_some_and(|b| (y - b).abs() <= tol);
@@ -97,7 +99,7 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
             };
             // 精确时只认挂在一侧的头：两侧同时有墨的是横穿过去的延音线、弧（跨小节线的延音线正从小节线下端穿过）
             let one_side = || head_sides(ink, v, sp, (s.thick[0].ceil() as i64).max(2)).iter().any(|&(l, r)| l != r);
-            up_ok && down_ok && if snapped { !(off_line && one_side()) } else { !head_at_end(ink, v, s, sp) || (loose && digits_after(ink, v, sp)) }
+            if snapped { !(off_line && one_side()) } else { !head_at_end(ink, v, s, sp) || (loose && digits_after(ink, v, sp)) }
         })
         .collect();
     cands.sort_by_key(|a| a.x0);
@@ -146,6 +148,37 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
     out
 }
 
+/// 竖笔从首线走到末线、两端不伸出谱表（或伸进同系统的邻行）。
+fn spans_staff(v: &VSeg, s: &Staff, sp: f64, above: Option<&Staff>, below: Option<&Staff>) -> bool {
+    let x = v.cx();
+    let (top, bot) = (s.top(x), s.bottom(x));
+    let (y0, y1) = (v.y0 as f64, v.y1 as f64);
+    y0 <= top + sp * REACH_TOL
+        && y1 >= bot - sp * REACH_TOL
+        && (y0 >= top - sp * END_TOL || above.is_some_and(|a| y0 <= a.bottom(x) + sp * END_TOL))
+        && (y1 <= bot + sp * END_TOL || below.is_some_and(|b| y1 >= b.top(x) - sp * END_TOL))
+}
+
+/// 右边**粘着**一列拍号数字的竖笔（换拍处数字印得贴着小节线，扫描后墨连成一片）的 x：连着的墨只在右边、左边干净，
+/// 右边一个数字宽的窗里上下两半各有一个数字那么多墨。单行看不够作准（朝下的干右上挂头、右下挂旗也是这个样子），由调用方拿别的行作证。
+fn glued_to_time<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, above: Option<&Staff>, below: Option<&Staff>) -> Vec<f64> {
+    let sp = s.space();
+    let half = |x0: i64, a: f64, b: f64| {
+        let n = (a.round() as i64..=b.round() as i64).map(|y| (x0..=x0 + (sp * TIME_COL).round() as i64).filter(|&x| ink.at(x, y) == crate::frame::ink::INK).count()).sum::<usize>();
+        n as f64 / (sp * sp)
+    };
+    segs.iter()
+        .map(|v| own_part(ink, v, s, sp, above, below).unwrap_or(*v))
+        .filter(|v| v.cx() >= s.left + sp * START_ZONE && v.cx() <= s.right - sp && v.cols as f64 <= sp * MAX_WIDTH && spans_staff(v, s, sp, above, below))
+        .filter(|v| {
+            let (l, r) = attached_sides(ink, v, s, sp);
+            let (x, x0) = (v.cx(), v.x1 as i64 + 2);
+            l <= GLUE_CLEAN && r >= ATTACH && half(x0, s.top(x), s.y_of(x, 3.8)) >= GLUE_DIGIT && half(x0, s.y_of(x, 4.2), s.bottom(x)) >= GLUE_DIGIT
+        })
+        .map(|v| v.cx())
+        .collect()
+}
+
 /// 反复点：[xa, xb] 这一条里，第二间与第三间（音级位置 3、5）各有一个孤立的小圆点——各自的墨不大不小、
 /// 上下左右都不过大半格，点与点之间的中线一带没有符号墨。
 fn repeat_dots<P: Probe + ?Sized>(ink: &P, s: &Staff, xa: f64, xb: f64) -> bool {
@@ -184,8 +217,14 @@ fn attach_max() -> f64 {
 /// 小节线是孤立的一笔；挂着空心头的干、共用一根竖笔的降号肚子、升号的横杠都连着一团。
 /// 几何精确时（矢量页）竖段是单独的线对象，压在它上面的头、杠是别的对象，连着的墨按定义为 0。
 fn attached<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> f64 {
+    let (l, r) = attached_sides(ink, v, s, sp);
+    l + r
+}
+
+/// 同 [`attached`]，左右两边分开量。
+fn attached_sides<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> (f64, f64) {
     if ink.exact() {
-        return 0.0;
+        return (0.0, 0.0);
     }
     let x = v.cx();
     let (ya, yb) = ((s.top(x) - sp * 0.5).floor() as i64, (s.bottom(x) + sp * 0.5).ceil() as i64);
@@ -202,11 +241,10 @@ fn attached<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> f64 {
             }
         }
     }
-    let mut out = 0usize;
+    let (mut l, mut r) = (0usize, 0usize);
     while let Some((x, y)) = stack.pop() {
-        if x < v.x0 as i64 - 1 || x > v.x1 as i64 + 1 {
-            out += 1;
-        }
+        l += (x < v.x0 as i64 - 1) as usize;
+        r += (x > v.x1 as i64 + 1) as usize;
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let (nx, ny) = (x + dx, y + dy);
@@ -221,7 +259,7 @@ fn attached<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64) -> f64 {
             }
         }
     }
-    out as f64 / (sp * sp)
+    (l as f64 / (sp * sp), r as f64 / (sp * sp))
 }
 
 /// 竖段的上端或下端旁边（左右一个半线距、上下约一格的框里）紧贴着竖笔有一个封闭的孔、大小像空心头的孔、形状是椭圆不是方的：
@@ -616,6 +654,24 @@ pub fn page_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], staves: &[Staff]
                 let hit: Vec<f64> = wide.iter().filter_map(|w| w.iter().copied().find(|y| (y - x).abs() <= xtol)).collect();
                 if hit.len() == n {
                     add.extend(hit.iter().enumerate().map(|(k, y)| (k, y + shift[k], BarSrc::Ink)));
+                }
+            }
+        }
+        // 数字粘着小节线的（见 `glued_to_time`）：各行同一处都连着墨、全存疑，上面整簇摘掉了。过半的行都是这副样子就认，其余行照补
+        if n >= 3 && !ink.exact() {
+            let glued: Vec<Vec<f64>> = (0..n)
+                .map(|k| glued_to_time(ink, segs, &staves[g[k]], (k > 0).then(|| &staves[g[k - 1]]), g.get(k + 1).map(|&j| &staves[j])).iter().map(|x| x - shift[k]).collect())
+                .collect();
+            let mut xs: Vec<f64> = glued.iter().flatten().copied().collect();
+            xs.sort_by(f64::total_cmp);
+            for x in xs {
+                let known = |k: usize| out[g[k]].iter().any(|b| (b.x - shift[k] - x).abs() <= sp * NEAR_BAR) || add.iter().any(|a| a.0 == k && (a.1 - shift[k] - x).abs() <= sp * NEAR_BAR);
+                if (0..n).any(known) {
+                    continue;
+                }
+                let hit: Vec<Option<f64>> = glued.iter().map(|w| w.iter().copied().find(|y| (y - x).abs() <= xtol)).collect();
+                if hit.iter().flatten().count() * 2 > n {
+                    add.extend(hit.iter().enumerate().map(|(k, y)| (k, y.unwrap_or(x) + shift[k], if y.is_some() { BarSrc::Ink } else { BarSrc::Vote })));
                 }
             }
         }

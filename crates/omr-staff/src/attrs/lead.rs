@@ -4,7 +4,7 @@
 //!   中音谱号正好撑满谱表且左边两根竖笔），不比模板。
 //! - 调号按**位置自证**：谱号定了，第 i 个升号 / 降号该在哪条线、哪个间是定的；单元挨个往右接，位置对得上、形状不矛盾的才算。
 //! - 拍号：上下两个数字正好各占半个谱表，数字交给 OCR；C / ¢ 骑在中线上。
-use super::units::{carve_after_line, crop_top, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
+use super::units::{carve_after_line, clip_rows, crop_top, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
 use super::{DigitReader, RowAttrs, TimeCol};
 use crate::page::PageFrame;
 use dolce_omr_core::image::Rect;
@@ -787,8 +787,38 @@ pub fn read_time_between(f: &PageFrame, row: usize, start: f64, end: f64, ocr: O
 pub fn read_time_hit_between(f: &PageFrame, row: usize, start: f64, end: f64, ocr: Option<&dyn DigitReader>) -> Option<(Time, f64)> {
     let s = &f.staves[row];
     let sp = s.space();
-    let us = units_in(f, s, start - sp * 0.5, end + sp, -6.0, 16.0);
-    read_time(f, s, &us, start, end, ocr).and_then(|t| Some((t.time?, t.right)))
+    let mut us = units_in(f, s, start - sp * 0.5, end + sp, -6.0, 16.0);
+    let hit = |us: &[Unit], from: f64| read_time(f, s, us, from, end, ocr).and_then(|t| Some((t.time?, t.right)));
+    // 先照原样读，读不出才切：小节线立错在数字中间的（6/8 左缘连成一竖），先切就把数字劈了（榮耀之主 p7）
+    if let Some(t) = hit(&us, start) {
+        return Some(t);
+    }
+    // 小节线自成一个单元的直接去掉：紧挨着数字，并列时会并进数字列
+    us.retain(|u| !(u.w(sp) < 0.6 && u.h(sp) >= 3.7 && (u.rect.x - start).abs() <= sp * 0.6));
+    let mut from = start;
+    for u in &mut us {
+        if let Some(r) = past_bar(f, s, u, start) {
+            from = from.min(r.rect.x);
+            *u = r;
+        }
+    }
+    hit(&us, from)
+}
+
+/// 数字粘着小节线的单元（左缘在小节线上、右边还有一个数字宽）切掉小节线那一笔：连着小节线一起送去读，上下都读成「1」加真数字，
+/// 读不成一个数；那一笔又会被当成 ¢ 的竖笔。`start`：小节线附近。
+fn past_bar(f: &PageFrame, s: &Staff, u: &Unit, start: f64) -> Option<Unit> {
+    let sp = s.space();
+    // 数字的竖笔（「4」）与小节线并成一根时，`start` 偏到数字右缘去，左边放宽到一个数字宽
+    if !(start - sp * 1.6..=start + sp * 0.6).contains(&u.rect.x) || !(1.0..=3.2).contains(&u.w(sp)) || u.h(sp) < 3.7 {
+        return None;
+    }
+    // 竖段是跟着歪斜走的；按列量不行，歪一点每列都只剩半截
+    let bar = f.segs.iter().filter(|v| (v.x0 as f64 - u.rect.x).abs() <= sp * 0.4 && v.len() as f64 >= sp * 3.5 && v.y0 as f64 <= s.y_of(u.rect.x, 1.0) && v.y1 as f64 >= s.y_of(u.rect.x, 7.0)).min_by_key(|v| v.x0)?;
+    // 多让一列：量字格时左右各多取一列
+    let (_, r) = split_at(f, s, u, (bar.x1 + 2) as f64)?;
+    // 大谱表的小节线贯通两行，两行的数字都挂在它上头：只留本行谱上那一截
+    clip_rows(f, s, &r, s.y_of(r.rect.cx(), 4.0), sp as i64)
 }
 
 /// 调号按单元读、按竖笔读，取数出来多的那份（墨连成片时单元读不全，竖笔照样数得清）。回 (升降数, 串收得干净, 右缘)。

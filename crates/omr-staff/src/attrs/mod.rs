@@ -107,7 +107,7 @@ const MID_SAME_X: f64 = 1.5;
 const MID_CLEF_GAP: f64 = 1.5;
 
 /// 行中换拍号常见的那些：分子 2、3、4、6、9、12，以二分音符为一拍的只配 2~4 拍。行中的读数噪声多（小节线后的休止、和弦列
-/// 也能被 OCR 读出两个「数」），读出 5、7 拍、7/2 这类少见的拍号多半是误读；语料里行中换拍没有这些。
+/// 也能被 OCR 读出两个「数」），读出 5、7 拍、7/2 这类少见的拍号多半是误读，要三行以上且过半的行都读到才收（當預備耶和華的路 5/4 与 3/4 交替）。
 fn common_time(t: &Time) -> bool {
     matches!(t.beats, 2 | 3 | 4 | 6 | 9 | 12) && (t.beat_type != 2 || t.beats <= 4)
 }
@@ -122,6 +122,8 @@ struct MidCand {
     naturals: usize,
     /// 拍号与拍号列的 [左, 右]
     time: Option<(Time, f64, f64)>,
+    /// 行末的预告拍号（数字列后面再没有音与小节线）：下一行行首自己读，这里不记切换，只把数字从音里认领走
+    ahead: bool,
 }
 
 /// **行中切换**（位图）：认完音符后补一趟，小节线后紧跟的还原号串 + 调号串、拍号。判据同矢量路 `vector::notes::page_attrs`：
@@ -178,17 +180,56 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
             let key_ok = (k.fifths != 0 || k.naturals > 0) && k.left - start <= sp * MID_KEY_GAP && first.min(next_bar) - k.right >= sp * MID_KEY_CLEAR;
             let from = if key_ok { k.right } else { start };
             let end = (from + sp * MID_TIME_GAP).min(next_bar);
-            // 行中的拍号只收常见的（`common_time`）：小节线后撑着谱表的四分休止，OCR 读得出两个「数」（我愿更忠心 p3 读成 7/2）。
+            // 行中的拍号只有常见的（`common_time`）两行读到就收，少见的要过半的行都读到（见下）：小节线后撑着谱表的四分休止，OCR 读得出两个「数」（我愿更忠心 p3 读成 7/2）。
             // 按休止排除不行：真拍号整列也常被认成一个四分休止（宽高都差不多），只是宽些
-            let time = if end > from { lead::read_time_hit_between(f, si, from - sp * 0.2, end, ocr) } else { None }.filter(|(t, _)| common_time(t)).map(|(t, r)| (t, from, r));
+            let time = if end > from { lead::read_time_hit_between(f, si, from - sp * 0.2, end, ocr) } else { None }
+                .map(|(t, r)| (t, from, r));
             if key_ok || time.is_some() {
-                cands[si].push(MidCand { bar: b.x, key: key_ok.then_some(Key { fifths: k.fifths }), naturals: k.naturals, time });
+                // 数字常被认成假头，光看「小节线后面有音」分不出预告，要看数字列后面
+                let ahead = time.is_some_and(|(_, _, r)| !music.iter().copied().chain(bars.iter().map(|b| b.x0)).any(|x| x > r));
+                cands[si].push(MidCand { bar: b.x, key: key_ok.then_some(Key { fifths: k.fifths }), naturals: k.naturals, time, ahead });
             }
         }
     }
     for sys in &f.systems {
         let live: Vec<usize> = sys.staves.iter().copied().filter(|&i| rows[i].clef.is_some_and(|c| c != Clef::PERCUSSION)).collect();
         let alone = live.len() < 2;
+        // 读到同一个拍号的行（连自己）至少三行、且过半
+        let agreed = |cands: &[Vec<MidCand>], si: usize, bar: f64, t: &Time| {
+            let near = f.staves[si].space() * MID_SAME_X;
+            let n = live.iter().filter(|&&j| cands[j].iter().any(|o| (o.bar - bar).abs() <= near && o.time.is_some_and(|o| o.0 == *t))).count();
+            n >= 3 && n * 2 > live.len()
+        };
+        // 拍号管整个系统：过半的行（至少两行）读到同一个，没读出的行在自己那条小节线上补一个，列宽照读到的行。
+        // 读到别的拍号的行也照补：两边都收只会让同一小节在各行长短不一
+        let mut fill: Vec<(usize, MidCand)> = Vec::new();
+        for (n, &i) in live.iter().enumerate() {
+            for c in &cands[i] {
+                let Some((t, _, r)) = c.time else { continue };
+                let near = f.staves[i].space() * MID_SAME_X;
+                let same = |j: usize| cands[j].iter().any(|o| (o.bar - c.bar).abs() <= near && o.time.is_some_and(|o| o.0 == t));
+                let got = live.iter().filter(|&&j| same(j)).count();
+                // 每处只由头一个读到的行来补
+                if got < 2 || got * 2 < live.len() || live[..n].iter().any(|&j| same(j)) || !(common_time(&t) || agreed(&cands, i, c.bar, &t)) {
+                    continue;
+                }
+                for &j in live.iter().filter(|&&j| !same(j)) {
+                    if let Some(b) = f.bars[j].iter().filter(|b| (b.x - c.bar).abs() <= near).min_by(|a, b| (a.x - c.bar).abs().total_cmp(&(b.x - c.bar).abs())) {
+                        fill.push((j, MidCand { bar: b.x, key: None, naturals: 0, time: Some((t, b.x1, b.x + r - c.bar)), ahead: c.ahead }));
+                    }
+                }
+            }
+        }
+        for (j, c) in fill {
+            let near = f.staves[j].space() * MID_SAME_X;
+            match cands[j].iter_mut().find(|o| (o.bar - c.bar).abs() <= near) {
+                Some(o) => {
+                    o.time = c.time;
+                    o.ahead = c.ahead;
+                }
+                None => cands[j].push(c),
+            }
+        }
         for &si in &sys.staves {
             let sp = f.staves[si].space();
             let mut changes: Vec<Change> = Vec::new();
@@ -201,8 +242,10 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                     }
                 }
                 if let Some((t, l, r)) = c.time {
-                    if !alone && others().any(|o| o.time.is_some_and(|o| o.0 == t)) {
-                        changes.push(Change { x: c.bar + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0, onset: None } });
+                    if !alone && others().any(|o| o.time.is_some_and(|o| o.0 == t)) && (common_time(&t) || agreed(&cands, si, c.bar, &t)) {
+                        if !c.ahead {
+                            changes.push(Change { x: c.bar + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0, onset: None } });
+                        }
                         // 拍号列里的头、休止是数字（整列常被认成一个四分休止）认出来的
                         let n = &mut notes[si];
                         for ch in n.chords.iter_mut() {

@@ -176,7 +176,7 @@ pub fn find_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, edge
 }
 
 /// 头的左右缘：在中心上下各 [`EDGE_ROW`] 格的两行上数连着的墨。
-fn head_edges<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64) -> (i64, i64) {
+pub(crate) fn head_edges<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64) -> (i64, i64) {
     let (cx, cy) = (h.x.round() as i64, h.y.round() as i64);
     let off = ((EDGE_ROW * sp).round() as i64).max(1);
     let rows = [cy - off, cy + off];

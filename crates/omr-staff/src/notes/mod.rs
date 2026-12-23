@@ -300,7 +300,13 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
             .into_iter()
             .filter(|h| ledgers::ledger_ok(f, h, FILLED_HALF_W * sp))
             .map(|h| {
-                let st = stems::find_stem(&f.stem_ink(), &h, sp, f.unit.thick, None, &bar);
+                let ink = f.stem_ink();
+                // 头印花了、中间漏着白点的：从头心往外量缘走到白点就停，贴着头缘的干落在窗外。种子本来就是在封好小孔的墨层上找的，
+                // 挂不上干时按那一层再量一次缘（哈利路亚主复活第 7 小节整行的头都这样丢）
+                let st = stems::find_stem(&ink, &h, sp, f.unit.thick, None, &bar).or_else(|| {
+                    let edges = stems::head_edges(&solid, &h, sp);
+                    (edges != stems::head_edges(&ink, &h, sp)).then(|| stems::find_stem(&ink, &h, sp, f.unit.thick, Some(edges), &bar))?
+                });
                 (h, st)
             })
             .collect();
