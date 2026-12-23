@@ -613,6 +613,11 @@ pub fn read_time_at(f: &PageFrame, s: &Staff, us: &[&Unit], ocr: Option<&dyn Dig
     }
     // ¢：中线一带有一根竖笔穿过、且整体是一块（数字之间隔着中线，中线上只有存疑的线）
     let mid_ink = ink_in(f, x0 as i64, x1 as i64, (ym - sp * 0.12) as i64, (ym + sp * 0.12) as i64);
+    // 中线上左右两缘各有一道壁、中间是白：一个空心头骑在中线上，这一列是和弦（三个全音符摞着，上下沿正好撑满谱表），
+    // 不是拍号（OCR 也能把环读成「8」）——当成拍号，行首区就把第一个和弦吃了进去。上下两个数字以中线为界，墨不会在那里围成环
+    if straddled(f, x0, x1, ym, sp) {
+        return None;
+    }
     let Some(ocr) = ocr else { return Some(TimeHit { time: None, right: x1 }) };
     let a = ocr.read_digit(&cell(f, x0 as i64 - 1, x1 as i64 + 1, ya, ym.round() as i64 - 1));
     let b = ocr.read_digit(&cell(f, x0 as i64 - 1, x1 as i64 + 1, ym.round() as i64 + 1, yb));
@@ -637,6 +642,23 @@ pub fn read_time_at(f: &PageFrame, s: &Staff, us: &[&Unit], ocr: Option<&dyn Dig
         }
     }
     Some(TimeHit { time: t, right: x1 })
+}
+
+/// 中线 `ym` 那一行（上下各容小半格都得如此，线本身是存疑墨不算）是不是「墨—白—墨」、两道墨各贴着列的一缘：空心头的左右壁。
+fn straddled(f: &PageFrame, x0: f64, x1: f64, ym: f64, sp: f64) -> bool {
+    let (a, b) = (x0.round() as i64, x1.round() as i64 - 1);
+    let w = b - a + 1;
+    let ring = |y: i64| {
+        let ink = |x: i64| f.ink.at(x, y) == crate::frame::ink::INK;
+        let left = (a..=b).find(|&x| ink(x));
+        let right = (a..=b).rev().find(|&x| ink(x));
+        let (Some(l), Some(r)) = (left, right) else { return false };
+        let white = (l..=r).filter(|&x| !ink(x)).count() as i64;
+        (l - a) * 8 <= w && (b - r) * 8 <= w && white * 5 >= w && ink(l) && ink(r)
+    };
+    let d = (sp * 0.2).round() as i64;
+    let y = ym.round() as i64;
+    (y - d..=y + d).all(ring)
 }
 
 /// 行首拍号：`start`（谱号 / 调号右缘）之后、`end`（第一条小节线）之前，自左而右逐列试，第一列读得出拍号的算。
@@ -714,7 +736,10 @@ pub struct MidKey {
 pub fn read_mid_key(f: &PageFrame, row: usize, clef: Clef, start: f64, stop: f64) -> MidKey {
     let s = &f.staves[row];
     let sp = s.space();
-    let us = units_in(f, s, start - sp * 0.3, start + sp * 10.0, -6.0, 16.0);
+    let mut us = units_in(f, s, start - sp * 0.3, start + sp * 10.0, -6.0, 16.0);
+    // 窗口左边伸进小节线一点，双纵线的右一笔、从前一小节探过来的杠也被取进来，排在还原号前头，串就从它们上断了；
+    // 不沾谱表的（上一行谱的歌词、力度）夹在串中间的同理（同 [`read_key`]）
+    us.retain(|u| !(u.w(sp) < 0.3 && u.h(sp) > 6.0) && u.rect.x >= start - sp * 0.5 && u.bottom >= -3.0 && u.top <= 9.5);
     // 像素里还原号的墨比给的起点宽一点，开头的还原号单元先跳过
     let from = us.iter().take_while(|u| acc_kind(f, u, sp) == Some(Acc::Natural)).count();
     let left = us.iter().find(|u| acc_sized(u, sp)).map_or(f64::MAX, |u| u.rect.x);

@@ -136,6 +136,8 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
         let mut music: Vec<f64> = n.chords.iter().flat_map(|c| c.heads.iter().map(|h| h.x - sp * HEAD_HALF)).chain(n.rests.iter().map(|r| r.rect.0)).collect();
         music.sort_by(f64::total_cmp);
         let bars = &f.bars[si];
+        // 调号的位置跟着谱号走：行中换过谱号的，后面的调号串按新谱号读
+        let mut clef = clef;
         for b in bars.iter().filter(|b| b.x > row.lead_end + sp) {
             // 换谱号：贴着小节线左边（管下一小节起），或紧跟在小节线后
             // 两边分开取单元，横跨小节线的墨块（连着小节线的弧、杠）不要：小节线这一笔会把两边的东西并成一大块
@@ -145,8 +147,10 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                     let Some((c, r)) = lead::mid_clef(f, st, &us, i) else { continue };
                     if r.right() <= b.x0 + sp * 0.2 && r.right() >= b.x0 - sp * MID_CLEF_GAP {
                         clefs[si].push((b.x + 0.4, c, r));
+                        clef = c;
                     } else if r.x >= b.x1 - sp * 0.2 && r.x <= b.x1 + sp * MID_CLEF_GAP {
                         clefs[si].push((r.x, c, r));
+                        clef = c;
                     }
                 }
             }

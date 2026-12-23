@@ -290,6 +290,8 @@ fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
     let (lo, hi) = band(f, si);
     let (mut out, mut narrow) = (Vec::new(), Vec::new());
     let slit = ((sp * SLIT).round() as usize).max(2);
+    // 从并起来的墨里单独认出的那些块（见下）
+    let mut split: Vec<Rect> = Vec::new();
     for b in &f.blobs {
         if b.cx < x_from || b.cx > s.right || b.cy < lo || b.cy >= hi || b.rect.w > BLOCK_W.1 * sp || b.rect.h > H_32ND * sp {
             continue;
@@ -312,6 +314,17 @@ fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
             continue;
         }
         let m = Mask::of(f, &ids, r, slit);
+        // 并起来不是带圆点的休止、单看这一块却是：斜笔的尾巴落在下声部全音符的环口上，隔着细缝把半个环并了进来，
+        // 整块高得像四分休止。本来就是断成两截的十六分休止，并起来仍带圆点，不走这里
+        if ids.len() > 1 && bh > BLOCK_H.1 && !flagged(&m, sp) {
+            let (br, own) = (b.rect, Mask::of(f, &ids[..1], b.rect, slit));
+            let kind = curvy(&own, sp, br.w / sp, br.h / sp);
+            if kind.is_some_and(|t| t != NoteType::Quarter) && br.w / sp >= CURVY_W.0 {
+                split.push(br);
+                out.push(Rest { staff: si, x: b.cx, y: b.cy, ntype: kind.unwrap(), rect: (br.x, br.y, br.w, br.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
+                continue;
+            }
+        }
         let ntype = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx) } else { curvy(&m, sp, bw, bh) };
         if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd)) {
             let dst = if bh <= BLOCK_H.1 && bw < BLOCK_W.0 {
@@ -325,6 +338,9 @@ fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
             dst.push(Rest { staff: si, x: cx, y: cy, ntype, rect: (r.x, r.y, r.w, r.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
         }
     }
+    // 单独认出的那块，从半个环那头并过来又认成一个高的：去掉
+    let holds = |o: &(f64, f64, f64, f64), i: &Rect| o.0 <= i.x && o.1 <= i.y && o.0 + o.2 >= i.right() && o.1 + o.3 >= i.bottom() && (o.2 > i.w || o.3 > i.h);
+    out.retain(|r| !split.iter().any(|i| holds(&r.rect, i)));
     // 两块并成的，从两头各认出一次
     for v in [&mut out, &mut narrow] {
         v.sort_by(|a, b| a.x.total_cmp(&b.x));

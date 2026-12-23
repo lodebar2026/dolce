@@ -678,6 +678,7 @@ fn same_column(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
 /// 两声部同音一实一空、各挂一根干并排（干朝向不拘，如都朝下：实心头的干在左、空心头的干立在两头之间）：
 /// 两个和弦音级全同、一个全是实心四分（不带尾不带杠，认完尾杠再看）一个全是空心头、头心横距在 [`UNISON_DX`] 内——
 /// 一个和弦不会同音两个头，先后两拍的四分后面也不会只留这么点地方（新编 064）。是同一拍点，x 都取两者中点。
+/// 下声部是全音符、挨在上声部同音实心头右边的（[`hollow::WHOLE_BESIDE_DX`]，上声部带不带尾杠都行）也是同一拍点：全音符的 x 取实心头的。
 fn unison_pairs(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
     let kind = |c: &Chord| {
         let k = c.heads[0].kind;
@@ -686,6 +687,14 @@ fn unison_pairs(chords: &mut [Chord], sp_of: impl Fn(usize) -> f64) {
     for i in 0..chords.len() {
         for j in 0..chords.len() {
             let (a, b) = (&chords[i], &chords[j]);
+            if i != j && a.stem.is_some_and(|s| s.up) && b.stem.is_none() && a.heads[0].staff == b.heads[0].staff && kind(a) == Some(HeadKind::Filled) && kind(b) == Some(HeadKind::Whole) {
+                let sp = sp_of(a.heads[0].staff);
+                let (lo, hi) = hollow::WHOLE_BESIDE_DX;
+                if a.heads.iter().any(|p| b.heads.iter().any(|q| p.pos == q.pos && (lo * sp..=hi * sp).contains(&(q.x - p.x)))) {
+                    chords[j].x = chords[i].x;
+                }
+                continue;
+            }
             if i == j || a.stem.is_none() || b.stem.is_none() || a.heads[0].staff != b.heads[0].staff || a.heads.len() != b.heads.len() {
                 continue;
             }

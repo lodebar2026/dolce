@@ -18,7 +18,7 @@ const FLAG_PROBE: f64 = 0.26;
 /// 根部纵向只有 0.2 格出头，仍比谱线厚得多。
 const THICK: (f64, f64) = (0.18, 1.0);
 const OVER_LINE: f64 = 1.25;
-/// 自由端外多探这么多、往头的方向最多探这么多（相对线距）；离最近的头留这么多。
+/// 自由端外多探这么多（另加最陡的杠在探测列上比干那一列高出的那截 `SLOPE_MAX`×`PROBE`：陡短杠把墨段顶出窗口，整段不收）、往头的方向最多探这么多（相对线距）；离最近的头留这么多。
 const BEYOND: f64 = 0.3;
 const REACH: f64 = 3.2;
 /// 杠层从干端起一层挨一层：第一段的中心离干端不过这么多、后面每段离前一段不过这么多（相对线距）。断了就不再往下数
@@ -111,7 +111,7 @@ fn connected<P: Probe + ?Sized>(ink: &P, (xa, ya): (i64, f64), (xb, yb): (i64, f
 fn probe_at<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, d: i64) -> (i64, Vec<f64>) {
     let st = c.stem.unwrap();
     let x = st.x + d;
-    let (beyond, reach, clear) = ((BEYOND * sp) as i64, (REACH * sp) as i64, (HEAD_CLEAR * sp) as i64);
+    let (beyond, reach, clear) = (((BEYOND + SLOPE_MAX * PROBE) * sp) as i64, (REACH * sp) as i64, (HEAD_CLEAR * sp) as i64);
     // 实心与空心混着时（干端符杠/尾围出的假空心头），看实心头的位置，免得假头把探杠区截断
     let mixed = c.heads.iter().any(|h| h.kind == super::heads::HeadKind::Filled) && c.heads.iter().any(|h| h.kind != super::heads::HeadKind::Filled);
     let ys = || c.heads.iter().filter(|h| !mixed || h.kind == super::heads::HeadKind::Filled).map(|h| h.y);
@@ -269,6 +269,10 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         let r_open = right_used[k].iter().map(|u| !u && has_right);
         let l_open = left_used[k].iter().map(|u| !u && has_left);
         let stubs = right[k].1.iter().zip(r_open.clone()).chain(left[k].1.iter().zip(l_open.clone())).filter(|(_, u)| *u).map(|(y, _)| *y);
+        // 断杠是副杠，总在连上的那条主杠朝头的一侧；比主杠还靠外、又在干端以外的是擦着杠过去的弧
+        let st = c.stem.unwrap();
+        let outer = full[k].iter().copied().fold(if st.up { f64::MAX } else { f64::MIN }, |m, y| if st.up { m.min(y) } else { m.max(y) });
+        let stubs = stubs.filter(|&y| if st.up { y >= outer || y >= st.top as f64 } else { y <= outer || y <= st.bottom as f64 });
         stub_side[k] = (r_open.clone().any(|u| u), l_open.clone().any(|u| u));
         layers.extend(stubs);
         layers.sort_by(f64::total_cmp);

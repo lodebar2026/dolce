@@ -164,6 +164,12 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
                 let inside = bar_of(m.x + same_dx) == bar_of(m.rect.right()) && bar_of(m.x) == bar_of(m.rect.right());
                 let note = k.map(|k| pts[k]).filter(|p| !inside || p.bar == bar_of(m.x));
                 let head = |r: &Anchor| ms[r.bar].events[r.event].onset == 0;
+                // 声部名管它后面唱的音：从整小节休止的上方起印、越过小节线，管的是右边那小节进来的音，不是休止
+                let singer = matches!(&m.dir, Dir::Words { text, .. } if dolce_omr_core::text::words::voice_label(text) || dolce_omr_core::text::words::part_name(text).is_some());
+                if let Some(p) = note.filter(|p| singer && p.bar == bar_of(m.rect.right()) && p.bar > bar_of(m.x + same_dx)) {
+                    ms[p.bar].events[p.event].pre.push(Placed { dir: m.dir.clone(), src: ids.src(ids.mark(staff, mi), RidKind::Words, m.rect) });
+                    continue;
+                }
                 let rest = rests.iter().filter(|r| r.x >= m.x && note.map_or(head(r) && (!inside || r.bar == bar_of(m.x)), |n| (r.bar == n.bar || head(r)) && r.x < n.x)).min_by(|a, b| a.x.total_cmp(&b.x)).copied();
                 // 右边什么都没有的（靠右印的「D.S. al Coda」）记在它那一小节最后一个拍点上，这小节可以整个是休止
                 let last = || pts.iter().chain(rests).filter(|a| bar_of(a.x) == bar_of(m.x)).max_by(|a, b| a.x.total_cmp(&b.x)).copied();

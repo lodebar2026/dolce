@@ -61,6 +61,12 @@ const BESIDE_DX: (f64, f64) = (0.6, 1.6);
 /// 同一根干上二度错开的两个空心头：干立在两头之间，离（厚的一侧）孔缘不过这么多格——中间只隔一道环壁与半根干
 const CHORD_STEM_GAP: f64 = 0.5;
 
+/// 全音符紧挨在同音实心头右边时两头中心横距（相对线距）：全音符比实心头宽，两个半宽合起来近一格半，再容一点空隙。
+pub(super) const WHOLE_BESIDE_DX: (f64, f64) = (1.0, 1.8);
+
+/// 与实心头并排的全音符，外侧的边在孔顶、孔底比孔心处至少缩进几格（相对线距）：椭圆环的边是鼓的。
+const BULGE: f64 = 0.15;
+
 /// 空心头那段反向的干至少多长（相对线距，自头心量）。
 const BESIDE_STEM: f64 = 2.0;
 /// 二度错开时让出实心头的干再找到的干，头这一端最多越过头心几格（头半高约半格，干端贴着头边起笔）。
@@ -79,6 +85,9 @@ const WEDGE_AREA: f64 = 0.45;
 
 /// 楔形白对侧的壁至少多厚（相对线距）：邻头斜着的整片墨。
 const WEDGE_FAR: f64 = 0.4;
+
+/// 「8」字高孔的腰（[`split_waist`]）至多是上下两半最宽处的几成：两环只断开一个小口，腰不到半个内腔宽。
+const WAIST: f64 = 0.5;
 
 /// 加线那样的细横线：纵向不比谱线厚多少、横向连着至少这么长（相对线距）。找孔前先抹掉（只在找孔用的副本里），
 /// 不然压在加线上的空心头，孔被加线劈成上下两半。头的环壁与它交叉处纵向墨段长，抹不到，环不断。
@@ -123,7 +132,7 @@ pub fn page_holes(f: &PageFrame) -> Holes {
     let (w, h) = (ink.w, ink.h);
     let min_area = (f.unit.space * f.unit.space * 0.06).max(4.0) as u32;
     let rects = |img: &Binary| -> Vec<((i64, i64, i64, i64), i64)> { find_holes_area(&img.data, w, h, min_area).as_chunks::<5>().0.iter().map(|c| ((c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64), c[4] as i64)).collect() };
-    let mut first = join_split(rects(&ink), f);
+    let mut first = split_waist(join_split(rects(&ink), f), &ink, f.unit.space);
     // 压在谱线上、墨重的空心头：线的上下边毛在孔里，落在线宽以外，被上面还了墨，孔被劈成上下两截、各自外圈都不像。
     // 不还墨的那张图上同一处是完整一个孔：它吞下第一张图两个以上的孔、本身又不比头的内腔大（宽高不过外圈下限）时换成它
     // （间里的头在那张图上环漏了口，不成孔，不受影响）
@@ -133,7 +142,7 @@ pub fn page_holes(f: &PageFrame) -> Holes {
     let whole: Vec<_> = rects(&bare).into_iter().filter(|r| small(&r.0) && first.iter().filter(|a| inside(&a.0, &r.0)).count() >= 2).collect();
     first.retain(|a| !whole.iter().any(|r| inside(&a.0, &r.0)));
     let cross = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
-    let second: Vec<_> = join_split(rects(&f.bin), f).into_iter().filter(|r| !first.iter().chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
+    let second: Vec<_> = split_waist(join_split(rects(&f.bin), f), &f.bin, f.unit.space).into_iter().filter(|r| !first.iter().chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
     // 原图逐行补上窄白缝（横向一维闭运算）：扫描件环的下沿（上沿）印断一小截，内腔从缺口漏进谱间的空白，
     // 前两张图都找不到孔；叠成「8」字的和弦全音符，一个环开口，另一个也因找不到叠着的同伴被当成不孤立。
     // 只收与前两张图的孔都不交叠的
@@ -197,6 +206,53 @@ fn join_split(mut rs: Vec<((i64, i64, i64, i64), i64)>, f: &PageFrame) -> Vec<((
         add.push((r, aa + ba + over.max(1) * (by - bottom)));
     }
     rs.into_iter().zip(gone).filter(|(_, g)| !g).map(|(r, _)| r).chain(add).collect()
+}
+
+/// 三度叠着的两个空心头（「8」字），环在相接处断开，两个内腔从那里连通，成了束着腰的一个高孔：从腰上切回两个。
+/// 高过一个孔的上限、不过两倍，正中三分之一里最窄的一行不到上下两半各自最宽处的 [`WAIST`]，两半各自像头的孔才切；
+/// 竖长的空当（干与干、波线与和弦之间）上下一样宽，没有腰。
+fn split_waist(rs: Vec<((i64, i64, i64, i64), i64)>, img: &Binary, sp: f64) -> Vec<((i64, i64, i64, i64), i64)> {
+    // 一行里框内最宽的一段白 (左, 宽)
+    let run = |x: i64, w: i64, y: i64| {
+        let (mut best, mut from) = ((x, 0), x);
+        for xx in x..=x + w {
+            if xx == x + w || img.ink(xx, y) {
+                if xx - from > best.1 {
+                    best = (from, xx - from);
+                }
+                from = xx + 1;
+            }
+        }
+        best
+    };
+    let fits = |w: i64, h: i64| (HOLE_W.0 * sp..=HOLE_W.1 * sp).contains(&(w as f64)) && (HOLE_H.0 * sp..=HOLE_H.1 * sp).contains(&(h as f64));
+    let mut out = Vec::with_capacity(rs.len());
+    for (r, area) in rs {
+        let (x, y, w, h) = r;
+        if h as f64 <= HOLE_H.1 * sp || h as f64 > 2.0 * HOLE_H.1 * sp || w as f64 > HOLE_W.1 * sp {
+            out.push((r, area));
+            continue;
+        }
+        let rows: Vec<(i64, i64)> = (y..y + h).map(|yy| run(x, w, yy)).collect();
+        let (a, b) = ((h / 3) as usize, (h - h / 3) as usize);
+        let narrow = rows[a..b].iter().map(|v| v.1).min().unwrap_or(0);
+        // 最窄的几行取中间一行
+        let at: Vec<usize> = (a..b).filter(|&i| rows[i].1 == narrow).collect();
+        let cut = at[at.len() / 2];
+        let part = |i0: usize, i1: usize| {
+            let (l, r) = rows[i0..i1].iter().filter(|v| v.1 > 0).fold((i64::MAX, i64::MIN), |m, v| (m.0.min(v.0), m.1.max(v.0 + v.1)));
+            let widest = rows[i0..i1].iter().map(|v| v.1).max().unwrap_or(0);
+            ((l, y + i0 as i64, r - l, (i1 - i0) as i64), rows[i0..i1].iter().map(|v| v.1).sum::<i64>(), widest)
+        };
+        let (up, down) = (part(0, cut), part(cut + 1, rows.len()));
+        if [&up, &down].iter().all(|p| p.2 > 0 && fits(p.0 .2, p.0 .3) && narrow as f64 <= WAIST * p.2 as f64) {
+            out.push((up.0, up.1));
+            out.push((down.0, down.1));
+        } else {
+            out.push((r, area));
+        }
+    }
+    out
 }
 
 /// `(x, y)` 正落在离它最近那行谱表外的加线位置上（偶数音级、离格点不过 [`GRID_TOL`]）：[`join_split`] 里劈开孔的那条线是加线，
@@ -455,6 +511,20 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 }
             }
         }
+        // 两声部同音并排：左边是实心头（干朝上），右边紧挨着一个全音符。实心头的墨、干、符尾挨着环的左壁，左壁量不准，
+        // 旁边那根干或符尾也会被当成它的干。按外侧那道壁对称着量，环有全音符那么宽、孔是竖的（二分头的孔是扁的斜椭圆）、
+        // 外侧的边是鼓的（孔顶、孔底两行都比孔心那行缩进 [`BULGE`] 格以上；实心头与竖笔、断线夹出的空当，外侧是直的或斜的）就是全音符
+        let edge = |y: i64| (hx + hw..=hx + hw + wall_max).take_while(|&x| x < hx + hw + 2 || img.ink(x, y)).last().unwrap_or(hx + hw);
+        let bulge = (BULGE * sp).round().max(1.0) as i64;
+        let whole_beside = hh >= hw
+            && right.0 < wall_max
+            && edge(y) - edge(hy) >= bulge
+            && edge(y) - edge(hy + hh - 1) >= bulge
+            && (hw + 2 * right.1) as f64 / sp >= whole_min(scale)
+            && beside.iter().any(|(b, st)| b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && st.is_some_and(|st| st.up) && (WHOLE_BESIDE_DX.0 * sp..=WHOLE_BESIDE_DX.1 * sp).contains(&(cx - b.x)));
+        if whole_beside {
+            left = right;
+        }
         if left.0 >= wall_max || right.0 >= wall_max {
             let on_left = left.0 >= wall_max;
             let partner = (on_left != (right.0 >= wall_max)).then(|| beside_partner(beside, si, pos, cx, on_left, sp)).flatten();
@@ -518,6 +588,12 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         let mut head = Head { staff: si, x: (xl + xr) as f64 / 2.0, y: cy, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
         if !ledger_ok(f, &head, half_w) {
             trace(hole, format!("位 {pos} 在谱表外、没有加线"));
+            continue;
+        }
+        if whole_beside {
+            trace(hole, format!("全音符，位 {pos}，与同音实心头并排"));
+            head.kind = HeadKind::Whole;
+            out.push((head, None));
             continue;
         }
         if let Some(st) = paired {
@@ -1028,3 +1104,28 @@ pub fn along_stem_heads_traced(f: &PageFrame, holes: &Holes, scale: f64, taken: 
 
 /// 沿干找空心头的交并比门槛：与参照头比，环缺一段、被细横线劈开的真头多在门槛以上，空着的干段只有干旁零星的墨。
 const ALONG_IOU: f64 = 0.5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waist_splits_stacked_holes() {
+        // 上下两个 14×16 的内腔，中间 5 宽的口连通；另一张是上下一样宽的竖长空当
+        let make = |neck: usize| {
+            let mut b = Binary { w: 40, h: 50, data: vec![1; 40 * 50] };
+            for y in 5..40 {
+                let w = if (21..24).contains(&y) { neck } else { 14 };
+                for x in 0..w {
+                    b.data[y * 40 + 10 + (14 - w) / 2 + x] = 0;
+                }
+            }
+            b
+        };
+        let hole = vec![((10, 5, 14, 35), 460)];
+        let got = split_waist(hole.clone(), &make(5), 18.0);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].0 .1 + got[0].0 .3 <= got[1].0 .1);
+        assert_eq!(split_waist(hole.clone(), &make(14), 18.0), hole);
+    }
+}
