@@ -6,7 +6,7 @@
 
 use crate::base::js::num_to_string;
 use crate::edit::key_alter;
-use crate::jianpu::{acc_by_offset, assign_degrees, c_major, continues_measure, offset_by_acc, AccidentalCarry};
+use crate::jianpu::{acc_by_offset, assign_degrees, c_major, continues_measure, offset_by_acc, AccidentalCarry, TieCarry};
 use crate::keyshift::key_fifths;
 use crate::{Accidental, Element, Key, Measure, Pitch, Song};
 use std::collections::HashMap;
@@ -48,17 +48,17 @@ impl AbcCarry {
     }
 }
 
-/// 逐小节走一首歌，每小节（拆开的后半接着前半）给一份新的延续状态
-pub fn each_measure(song: &mut Song, mut f: impl FnMut(&mut Measure, &Key, bool)) {
+/// 逐小节走一首歌，回调收（第几个声部、小节、调号、要不要新起一份延续状态：拆开的后半接着前半）
+pub fn each_measure(song: &mut Song, mut f: impl FnMut(usize, &mut Measure, &Key, bool)) {
     let song_key = song.key.clone().unwrap_or_else(c_major);
-    for part in song.parts.iter_mut() {
+    for (pi, part) in song.parts.iter_mut().enumerate() {
         let mut key = song_key.clone();
         for mi in 0..part.measures.len() {
             if let Some(k) = part.measures[mi].attrs.as_ref().and_then(|a| a.key.clone()) {
                 key = k;
             }
             let fresh = !continues_measure(if mi > 0 { Some(&part.measures[mi - 1]) } else { None }, &part.measures[mi]);
-            f(&mut part.measures[mi], &key, fresh);
+            f(pi, &mut part.measures[mi], &key, fresh);
         }
     }
 }
@@ -66,7 +66,7 @@ pub fn each_measure(song: &mut Song, mut f: impl FnMut(&mut Measure, &Key, bool)
 /// ABC 读入：把音名 + 面上记号换成实际音高，再按简谱规则推度数
 pub fn resolve_abc_pitches(song: &mut Song) {
     let mut carry = AbcCarry::new(0.0);
-    each_measure(song, |m, key, fresh| {
+    each_measure(song, |_, m, key, fresh| {
         if fresh {
             carry = AbcCarry::new(key_fifths(key));
         }
@@ -105,7 +105,8 @@ pub fn with_abc_pitches(src: &Song) -> std::borrow::Cow<'_, Song> {
     let mut song = src.clone();
     let mut jp = AccidentalCarry::default();
     let mut abc = AbcCarry::new(0.0);
-    each_measure(&mut song, |m, key, fresh| {
+    let mut ties: Vec<TieCarry> = vec![TieCarry::default(); song.parts.len()];
+    each_measure(&mut song, |pi, m, key, fresh| {
         let k = Key { fifths: key_fifths(key), ..key.clone() };
         if fresh {
             jp = AccidentalCarry::default();
@@ -114,7 +115,11 @@ pub fn with_abc_pitches(src: &Song) -> std::borrow::Cow<'_, Song> {
         for el in m.elements.iter_mut() {
             let Element::Chord(c) = el else { continue };
             for n in c.notes.iter_mut() {
-                let from_degree = n.degree.as_ref().filter(|d| d.number > 0.0).map(|d| jp.pitch(d, &k));
+                let from_degree = n.degree.as_ref().filter(|d| d.number > 0.0).map(|d| {
+                    let mut p = jp.pitch(d, &k);
+                    ties[pi].apply(c.voice, d, n.tie.as_ref(), &mut p);
+                    p
+                });
                 if n.pitch.is_none() {
                     n.pitch = from_degree;
                 }
@@ -143,7 +148,7 @@ pub fn voice_grouped(m: &Measure) -> Vec<usize> {
 pub fn with_abc_accidentals(src: &Song) -> Song {
     let mut song = src.clone();
     let mut carry = AbcCarry::new(0.0);
-    each_measure(&mut song, |m, key, fresh| {
+    each_measure(&mut song, |_, m, key, fresh| {
         if fresh {
             carry = AbcCarry::new(key_fifths(key));
         }

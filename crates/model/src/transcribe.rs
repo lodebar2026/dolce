@@ -2,9 +2,10 @@
 
 use crate::doc::*;
 use crate::edit::{key_alter, midi_of_pitch, respell_measure, EditHooks};
-use crate::jianpu::{assign_degrees, continues_measure, key_spelling, AccidentalCarry};
+use crate::jianpu::{assign_degrees, continues_measure, key_spelling, AccidentalCarry, TieCarry};
 use crate::keyshift::{key_fifths, song_fifths};
 use crate::base::js::NumKey;
+use crate::xmlproject::slurs_as_ties;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -33,11 +34,14 @@ pub struct TranscriptionOptions {
 pub fn fill_pitches(song: &mut Song) -> Vec<Vec<f64>> {
     let initial = Key { fifths: song_fifths(song), ..song.key.clone().unwrap_or_default() };
     let mut keys = vec![];
-    for part in &mut song.parts {
+    // 简谱来源的延音线写成弧，要先归成延音线才看得出哪个音沿用前一个的变音；原曲的弧不动
+    let tied = slurs_as_ties(song).into_owned();
+    for (pi, part) in song.parts.iter_mut().enumerate() {
         let mut per = vec![];
         let mut key = initial.clone();
         let mut clef_oct: HashMap<NumKey, f64> = HashMap::new();
         let mut carries: HashMap<NumKey, AccidentalCarry> = HashMap::new();
+        let mut ties = TieCarry::default();
         for mi in 0..part.measures.len() {
             if let Some(k) = part.measures[mi].attrs.as_ref().and_then(|a| a.key.as_ref()) {
                 key = Key { fifths: key_fifths(k), ..k.clone() };
@@ -50,12 +54,14 @@ pub fn fill_pitches(song: &mut Song) -> Vec<Vec<f64>> {
             if !continues_measure(prev, &part.measures[mi]) {
                 carries.clear();
             }
-            for el in &mut part.measures[mi].elements {
+            for (ei, el) in part.measures[mi].elements.iter_mut().enumerate() {
                 let Element::Chord(c) = el else { continue };
+                let tied = tied.parts[pi].measures[mi].elements[ei].as_chord();
                 let carry = carries.entry(NumKey::new(c.staff)).or_default();
-                for note in &mut c.notes {
+                for (ni, note) in c.notes.iter_mut().enumerate() {
                     let Some(d) = note.degree.as_ref().filter(|d| d.number != 0.0) else { continue };
                     let mut pitch = carry.pitch(d, &key);
+                    ties.apply(c.voice, d, tied.and_then(|t| t.notes[ni].tie.as_ref()), &mut pitch);
                     pitch.octave += clef_oct.get(&NumKey::new(c.staff)).copied().unwrap_or(0.0);
                     if note.pitch.is_none() {
                         note.pitch = Some(pitch);

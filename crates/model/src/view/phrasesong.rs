@@ -477,12 +477,14 @@ pub fn build_measures(song: &Song, lines: &[&RowView], renumber_verses: bool, mu
                 tuplet: false,
                 id,
             };
+            let mut key_changed = false;
             if let Some(p) = pitch.as_mut() {
                 let k = p.key_of.as_ref().and_then(|m| id.and_then(|i| m.get(&i).copied()));
                 if let Some(k) = k {
                     if k.fifths != p.key.fifths {
                         p.key = JpKeyState::of_fifths(k.fifths).or_else(fail)?;
                         measures[mea].key_change = true;
+                        key_changed = true;
                     }
                     if cur_key.is_none_or(|c| k.fifths != c.fifths || k.minor != c.minor) {
                         cur_key = Some(k);
@@ -502,10 +504,14 @@ pub fn build_measures(song: &Song, lines: &[&RowView], renumber_verses: bool, mu
             if se {
                 ch.slur_ends += 1.0;
             }
-            // 相邻两个同音被一条弧括住 = 延音线（简谱里两者同形）：试听只延长、不再起音
+            // 相邻两个同音被一条弧括住 = 延音线（简谱里两者同形）：试听只延长、不再起音。
+            // 延音过了小节线，后一个音的记号常省去不印（`(#4 | 4)`）：没印的沿用前一个的变音（同 `jianpu::TieCarry`）
             if let (Some(p), Some((lm, le))) = (pitch.as_ref(), last_chord) {
                 let last = &measures[lm].entries[le];
-                if p.slur_ties && !ch.rest && !last.rest && last.notes[0].pitch == ch.notes[0].pitch {
+                let (x, y) = (&last.notes[0], &ch.notes[0]);
+                let carried = !key_changed && n.accidental.is_none() && x.number == y.number && x.jp_octave == y.jp_octave;
+                let from = x.pitch;
+                if p.slur_ties && !ch.rest && !last.rest && (from == y.pitch || carried) {
                     let tied = marks_at(&line.marks, ix, MarkType::Slur).any(|m| {
                         if m.end != ix || m.continuation_to_next == Some(true) {
                             return false;
@@ -516,6 +522,7 @@ pub fn build_measures(song: &Song, lines: &[&RowView], renumber_verses: bool, mu
                         last_chord_at.is_some_and(|(pl, pi)| pl == li && m.start == pi)
                     });
                     if tied {
+                        ch.notes[0].pitch = from;
                         ch.notes[0].tie_stop = true;
                     }
                 }

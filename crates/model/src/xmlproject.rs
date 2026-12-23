@@ -40,7 +40,7 @@ use crate::tempo::{parse_tempo, parse_tempo_beat, TempoPart};
 use crate::doc::*;
 use crate::helpers::{clear_oids, distinct_numbers, inline_break_of};
 use crate::innervoice::layers_to_voices;
-use crate::jianpu::{c_major, AccidentalCarry, StaffAccidentalCarry};
+use crate::jianpu::{c_major, AccidentalCarry, StaffAccidentalCarry, TieCarry};
 use crate::keyshift::{key_fifths, song_fifths};
 use crate::marknames::{is_dynamic_name, term_text};
 use crate::pagemeta::apply_page_meta_to_defaults;
@@ -1371,6 +1371,7 @@ fn project_part(part: &mut Part, song_fifths: f64, factor: f64, tuplets: &Ratios
     let mut ends: HashMap<Oid, f64> = HashMap::new();
     let mut carries: HashMap<Oid, AccidentalCarry> = HashMap::new();
     let mut staff_carries: HashMap<Oid, StaffAccidentalCarry> = HashMap::new();
+    let mut ties = TieCarry::default();
     let second_cont = part.measures.get(1).and_then(|m| id.continuation.get(&m.oid).copied());
     for mi in 0..part.measures.len() {
         let m = &mut part.measures[mi];
@@ -1449,6 +1450,7 @@ fn project_part(part: &mut Part, song_fifths: f64, factor: f64, tuplets: &Ratios
                         if n.pitch.is_none() {
                             if let Some(dg) = n.degree.as_ref().filter(|d| d.number > 0.0) {
                                 let mut p = carry.pitch(dg, &key);
+                                ties.apply(voice, dg, n.tie.as_ref(), &mut p);
                                 p.octave += octave;
                                 n.pitch = Some(p);
                                 staff_marks.push((pos, ei, ni));

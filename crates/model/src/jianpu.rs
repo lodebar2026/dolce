@@ -138,6 +138,33 @@ impl AccidentalCarry {
     }
 }
 
+/// 延音线带过来的变音：后一个音的记号常省去不印（`(#4 | 4)`），[`AccidentalCarry`] 又只管到小节末，单看它会读成还原。
+/// 一个声部从头到尾用一份、跨小节不清。只管这一个音，不进小节内的延续状态：`(#4 | 4) 4` 的第三个是还原。
+///
+/// 按音名、八度认前一个音（不按唱名）：弧中间换了调，同一个唱名已不是同一个音，不沿用。
+#[derive(Clone, Debug, Default)]
+pub struct TieCarry {
+    /// (声部线, 音名 + 八度) → 开着的延音线起点的变音
+    open: HashMap<(NumKey, String), f64>,
+}
+
+impl TieCarry {
+    /// `pitch` 是 `AccidentalCarry::pitch` 刚算出的音高；`tie` 是这个音的延音起止（弧要先归成延音线）
+    pub fn apply(&mut self, voice: f64, degree: &Degree, tie: Option<&Tie>, pitch: &mut Pitch) {
+        let Some(t) = tie else { return };
+        let k = (NumKey::new(voice), format!("{}{}", pitch.step.as_str(), js::num_to_string(pitch.octave)));
+        if t.stop == Some(true) {
+            let from = self.open.remove(&k);
+            if let (Some(alter), None) = (from, &degree.accidental) {
+                pitch.alter = alter;
+            }
+        }
+        if t.start == Some(true) {
+            self.open.insert(k, pitch.alter);
+        }
+    }
+}
+
 /// 一小节里一条谱表上**按线/间延续**的临时记号（五线谱口径）。
 ///
 /// 简谱来源的谱表记号（`Note.accidental`）在投影到 MusicXML 形状时用它另算（`xmlproject`）：同字母同八度在一小节内延续、
@@ -632,5 +659,47 @@ mod tests {
         assert_eq!(key_spelling(&k(-2.4), false), "bB");
         assert_eq!(key_spelling(&k(0.6), false), "G");
         assert_eq!(key_spelling(&k(f64::NAN), false), "C");
+    }
+
+    /// `(#4 | 4)`：延音过小节线、后一个音没印升号。MusicXML、ABC、转记三条路都读成升；再往后的同唱名回到还原，后一个音印了记号的照印的读
+    #[test]
+    fn tie_carries_accidental_over_barline() {
+        use crate::formats::abc::{emit::emit_abc, parse::parse_123};
+        use crate::xmlproject::{project_for_music_xml, ProjectOptions};
+        let doc = |body: &str| parse_123(&format!("%123-1.0\n\nX:1\nT:t\nK:1=C\nM:4/4\n{body} |]\n"));
+        let alters = |s: &Song| -> Vec<f64> { crate::helpers::each_measure(s).flat_map(|(_, m, _)| m.elements.iter()).filter_map(|e| e.as_chord()).flat_map(|c| &c.notes).filter_map(|n| n.pitch.as_ref()).map(|p| p.alter).collect() };
+        let xml = |body: &str| alters(&project_for_music_xml(&doc(body).songs[0], &ProjectOptions::default()).unwrap());
+        let filled = |body: &str| {
+            let mut d = doc(body);
+            crate::transcribe::fill_pitches(&mut d.songs[0]);
+            alters(&d.songs[0])
+        };
+        for (body, want) in [
+            ("1 2 3 (#4 | 4) 3 2 4", vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]),
+            // 连着跨两条小节线
+            ("1 2 3 (#4 | (4---) | 4) 3 2 4", vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]),
+            // 不同八度、不是延音线的弧、后一个音印了还原号：都不沿用
+            ("1 2 3 (#4 | 4') 3 2 4", vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+            ("1 2 3 #4 | 4 3 2 4", vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+            ("1 2 3 (#4 | n4) 3 2 4", vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+        ] {
+            assert_eq!(xml(body), want, "MusicXML {body}");
+            assert_eq!(filled(body), want, "补音高 {body}");
+        }
+        let abc = emit_abc(&doc("1 2 3 (#4 | 4) 3 2 4"));
+        assert!(abc.contains("^F2- | ^F2 E2 D2 =F2"), "{abc}");
+    }
+
+    /// 试听同一口径：`(#4 | 4)` 的后一个音同高、只延长不再起音；印了还原号的另起
+    #[test]
+    fn playback_ties_over_omitted_accidental() {
+        use crate::view::playsong::{play_source_of, PlaySongOptions};
+        let play = |body: &str| -> Vec<(f64, bool)> {
+            let d = crate::formats::abc::parse::parse_123(&format!("%123-1.0\n\nX:1\nT:t\nK:1=C\nM:4/4\n{body} |]\n"));
+            let (src, _) = play_source_of(&d, 0, PlaySongOptions::default()).ok().flatten().unwrap();
+            src.parts[0].measures.iter().flatten().flat_map(|m| &m.chords).map(|c| (c.notes[0].pitch, c.notes[0].tie_stop)).collect()
+        };
+        assert_eq!(play("1 2 3 (#4 | 4) 3 2 4")[3..], [(66.0, false), (66.0, true), (64.0, false), (62.0, false), (65.0, false)]);
+        assert_eq!(play("1 2 3 (#4 | n4) 3 2 4")[3..5], [(66.0, false), (65.0, false)]);
     }
 }
