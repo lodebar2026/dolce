@@ -165,7 +165,7 @@ pub enum Dir {
     /// 力度（`mf`）。
     Dynamics(String),
     /// 节拍器：每分钟多少个 `unit`（拍单位）；`circa` 即印着 `c.`。
-    Metronome { per_minute: u32, circa: bool, unit: NoteType, paren: bool },
+    Metronome { per_minute: u32, upto: Option<u32>, circa: bool, unit: NoteType, paren: bool },
     /// 排练号（照谱面连括号记，如 `【A】`）。
     Rehearsal(String),
     /// 𝄋 / ⊕ 字形（跳转的落点）。

@@ -27,6 +27,8 @@ pub(super) struct Plan<'a> {
     /// 全曲汉字词最多几行（拉丁词的行号接在它后面）。
     han_lines: u8,
     total_sys: usize,
+    /// 框号是各系统开头自动印的小节号，不是排练号。
+    bar_nos: bool,
 }
 
 fn lead_of(page: &Page, i: usize) -> f64 {
@@ -117,7 +119,7 @@ impl<'a> Plan<'a> {
         let calib = calibrate(pages, &slots_all, &clefs, &keys);
         let han_lines = pages.iter().flat_map(|p| p.text.rows.iter()).flat_map(|r| r.lyrics.iter()).filter(|l| !l.latin).map(|l| l.number).max().unwrap_or(0);
         let total_sys: usize = pages.iter().map(|p| p.layout.systems.len()).sum();
-        Plan { pages, c, mixed, profs, slots_all, guesses, nparts, sys_keys, keys, clef_reads, clefs, calib, han_lines, total_sys }
+        Plan { pages, c, mixed, profs, slots_all, guesses, nparts, sys_keys, keys, clef_reads, clefs, calib, han_lines, total_sys, bar_nos: system_numbers(pages) }
     }
 }
 
@@ -539,7 +541,7 @@ impl Asm {
         row_wedges(&wedges, &beats, &mut ms, &bar_of, sp_row, (lead_of(page, i), f.staves[i].right), sc.sys_i, &mut self.open_wedge[p], &mut self.parts[p].measures, &self.ids);
         let dx = SAME_ONSET * f.staves[i].space();
         let closed = close_word(&self.parts[p].measures, &anchors, &page.text.rows[i], f.staves[i].space());
-        attach_text(&mut ms, anchors, &rests, (i, closed.as_ref().unwrap_or(&page.text.rows[i])), dx, plan.han_lines, &bar_of, &mut self.ids);
+        attach_text(&mut ms, anchors, &rests, (i, closed.as_ref().unwrap_or(&page.text.rows[i])), dx, plan.han_lines, plan.bar_nos, &bar_of, &mut self.ids);
         // 行中切换：落在哪个小节；最后一条小节线之后的（行末预告）不属于这一行
         for ch in &a.changes {
             let j = sc.bs.iter().filter(|b| b.x < ch.x).count();

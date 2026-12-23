@@ -31,6 +31,8 @@ const FLAT_W: f64 = 1.2;
 const FLAT_FILL: f64 = 0.45;
 /// 贴着谱表（首末线外这么多格以内）的墨块不当文字。
 const STAFF_PAD: f64 = 0.25;
+/// 谱表上方紧挨着的单个字母至少这么高（格）。
+const LETTER_H: f64 = 1.6;
 /// 首行上方、末行下方的带伸出去这么多格。
 const TOP_REACH: f64 = 9.0;
 const BOTTOM_REACH: f64 = 24.0;
@@ -168,6 +170,8 @@ fn excluded(f: &PageFrame, notes: &[RowNotes]) -> (HashSet<i32>, std::collection
     let mut out: HashSet<i32> = HashSet::new();
     let (w, h) = (f.ink.w as i64, f.ink.h as i64);
     let label = |x: i64, y: i64| if x >= 0 && y >= 0 && x < w && y < h { f.labels[(y * w + x) as usize] } else { 0 };
+    // 认出符头的墨块（取符头中心那一点）：贴在谱表上方的带干符头也是一个字母大小，不能照字母放过去
+    let headed: HashSet<i32> = notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).map(|h| label(h.x as i64, h.y as i64)).collect();
     for b in &f.blobs {
         let sp = f.unit.space;
         // 太大的：横向很长的（弧、松叶、横线）、纵向很长的（花括号、竖线）、又宽又稀的（短弧）。
@@ -175,7 +179,9 @@ fn excluded(f: &PageFrame, notes: &[RowNotes]) -> (HashSet<i32>, std::collection
         let big = b.rect.w > WIDE * sp || b.rect.h > HIGH * sp || (b.rect.w > ARC_W * sp && (b.area as f64) < ARC_FILL * b.rect.w * b.rect.h);
         let on_staff = f.staves.iter().any(|s| {
             let x = b.cx.clamp(s.left, s.right);
-            b.rect.bottom() > s.top(x) - STAFF_PAD * s.space() && b.rect.y < s.bottom(x) + STAFF_PAD * s.space() && b.rect.right() > s.left - 2.0 * s.space() && b.rect.x < s.right + 2.0 * s.space()
+            // 贴着谱表上方、没碰到首线的力度字（mf 的 f 下伸一截）：高、宽是一个字母的样子，不算贴着谱表
+            let letter = !headed.contains(&(b.id as i32)) && b.rect.bottom() <= s.top(x) && b.rect.h >= LETTER_H * s.space() && (1.0..=3.0).contains(&(b.rect.w / s.space()));
+            !letter && b.rect.bottom() > s.top(x) - STAFF_PAD * s.space() && b.rect.y < s.bottom(x) + STAFF_PAD * s.space() && b.rect.right() > s.left - 2.0 * s.space() && b.rect.x < s.right + 2.0 * s.space()
         });
         if big || on_staff {
             out.insert(b.id as i32);
@@ -281,7 +287,7 @@ fn in_box(f: &PageFrame, r: &Rect) -> bool {
 }
 
 /// 读一段：送 OCR、字位折回页内坐标、补词间空格（与简谱同一份 `place_line`）。读不出字回 None。
-fn read_seg(f: &PageFrame, src: &SourceImage, rect: Rect, drop: &HashSet<i32>, ocr: &dyn DigitReader) -> Option<Seg> {
+pub(super) fn read_seg(f: &PageFrame, src: &SourceImage, rect: Rect, drop: &HashSet<i32>, ocr: &dyn DigitReader) -> Option<Seg> {
     let (g, sx0, _) = strip(f, src, &rect, drop);
     g.dump_strip(rect.x, rect.y);
     let got = ocr.read_line(&g)?;
@@ -533,11 +539,13 @@ struct Ctx {
     false_heads: Vec<FalseHead>,
 }
 
-/// 一页各条带的文字行，与落在字行里的假符头。
-pub fn page_bands(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn DigitReader) -> (Vec<Band>, Vec<FalseHead>) {
+/// 一页各条带的文字行，与落在字行里的假符头。`taken`：已按形状认成记号的墨块（[`super::signs`]），不当文字。
+pub fn page_bands(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], taken: &HashSet<i32>, ocr: &dyn DigitReader) -> (Vec<Band>, Vec<FalseHead>) {
     let peeled = peel_arcs(f);
     let f = peeled.as_ref().unwrap_or(f);
-    let (drop, maybe) = excluded(f, notes);
+    let (mut drop, mut maybe) = excluded(f, notes);
+    maybe.retain(|b, _| !taken.contains(b));
+    drop.extend(taken);
     if let Some(q) = std::env::var("OMR_TEXT_PROBE").ok().map(|v| v.split(',').filter_map(|t| t.parse::<usize>().ok()).collect::<Vec<_>>()).filter(|q| q.len() == 2) {
         let l = f.labels[q[1] * f.ink.w + q[0]];
         let b = f.blobs.iter().find(|b| b.id as i32 == l);

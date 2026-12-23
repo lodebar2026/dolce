@@ -56,8 +56,9 @@ pub fn page_credits(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> 
         if std::env::var("OMR_HEADER_DEBUG").is_ok() {
             eprintln!("页眉行 {t:?} 距谱表{:.1}格 框{:.0},{:.0} {:.0}x{:.0}", (top - (b.y + b.h) * up) / sp, b.x, b.y, b.w, b.h);
         }
-        if let Some(m) = tempo_mark(t) {
-            tempo.push(Mark { x: b.x * up, rect: Rect::new(b.x * up, b.y * up, b.w * up, b.h * up), dir: m });
+        let marks = tempo_mark(t);
+        if !marks.is_empty() {
+            tempo.extend(marks.into_iter().map(|dir| Mark { x: b.x * up, rect: Rect::new(b.x * up, b.y * up, b.w * up, b.h * up), dir }));
             continue;
         }
         if !header_line_ok(t, (top - (b.y + b.h) * up) / sp) {
@@ -73,18 +74,23 @@ pub fn page_credits(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> 
     (out, tempo)
 }
 
-/// 一行是不是速度记号：等号前（去掉开括号与空格）至多一个字，等号后是速度（后面可以接速度术语）。
-fn tempo_mark(t: &str) -> Option<Dir> {
-    let eq = t.find(['=', '＝'])?;
+/// 一行是不是速度记号：等号前（去掉开括号与空格）至多一个字，或就是一个速度术语（「Moderato♩=80」的音符常读丢），
+/// 等号后是速度（后面可以接速度术语）。有术语的先交术语一条。
+fn tempo_mark(t: &str) -> Vec<Dir> {
+    let Some(eq) = t.find(['=', '＝']) else { return Vec::new() };
     let pre = t[..eq].trim().trim_start_matches(['(', '（']).trim();
-    if pre.chars().count() > 1 {
-        return None;
+    // 音符字形读成的那一个字隔着空白跟在术语后面
+    let term = pre.rsplit_once([' ', '(']).filter(|(_, note)| note.chars().count() <= 1).map_or(pre, |(a, _)| a).trim();
+    let term = Some(term).filter(|w| pre.chars().count() > 1 && w.chars().all(|c| c.is_ascii_alphabetic()) && words::has_staff_term(w));
+    if pre.chars().count() > 1 && term.is_none() {
+        return Vec::new();
     }
     // 后面紧跟的速度术语（「=88中速」）不算
     let tail = &t[eq..];
     let tail = &tail[..tail.find(dolce_omr_core::text::chars::is_han).unwrap_or(tail.len())];
-    let (per_minute, circa) = words::metronome(tail)?;
-    Some(Dir::Metronome { per_minute, circa, unit: dolce_omr_core::sheet::score::NoteType::Quarter, paren: false })
+    let Some((per_minute, circa)) = words::metronome(tail) else { return Vec::new() };
+    let metro = Dir::Metronome { per_minute, upto: words::metronome_to(tail), circa, unit: dolce_omr_core::sheet::score::NoteType::Quarter, paren: false };
+    term.map(|w| Dir::Words { text: w.to_string(), above: true, jump: None }).into_iter().chain([metro]).collect()
 }
 
 /// 页眉候选行要不要：没有汉字、拉丁字母不到三个、也没有数字的不要；离谱表 `NEAR` 格以内（`gap`，格）像和弦 / 节拍器 / 力度 / 速度术语的不要。

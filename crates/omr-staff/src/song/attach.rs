@@ -75,17 +75,48 @@ pub(super) fn close_word(prev: &[Measure], anchors: &[Anchor], text: &RowText, s
     Some(out)
 }
 
+/// 全曲的框号是不是排版自动印在各系统开头的小节号，而不是排练号：框号全是数字、全在行首（谱号调号那一截的上方）、
+/// 逐个增大，而且第一个系统（不印号）之外的系统多半都有。排练号按乐句走，总有落在行中的、也总有没有号的系统。
+/// 只看一页分不开（一页里三个乐句都从行首起的常有），所以按全曲。
+pub(super) fn system_numbers(pages: &[Page]) -> bool {
+    let (mut with, mut last) = (0, 0u32);
+    let total: usize = pages.iter().map(|p| p.layout.systems.len()).sum();
+    for page in pages {
+        for sys in &page.layout.systems {
+            let mut here = None;
+            for &i in &sys.staves {
+                let head = page.attrs[i].lead_end.max(page.layout.staves[i].left) + page.layout.staves[i].space();
+                for m in &page.text.rows[i].marks {
+                    let Dir::Rehearsal(t) = &m.dir else { continue };
+                    let Ok(n) = t.parse::<u32>() else { return false };
+                    if m.rect.right() > head {
+                        return false;
+                    }
+                    here = Some(n);
+                }
+            }
+            if let Some(n) = here {
+                if n <= last {
+                    return false;
+                }
+                (with, last) = (with + 1, n);
+            }
+        }
+    }
+    with >= 2 && with * 4 >= (total - 1) * 3
+}
+
 /// 一行谱的歌词与记号按 x 挂到音上。横向挨着（同一拍点）的几个和弦只留声部 1 的那个。
 /// `rests`：这一行谱的休止拍点——整行没有音（只有休止，如器乐声部开头空着）时记号挂到它们上，歌词不挂。
-/// `bar_of`：页内 x 落在这一系统的第几小节。
+/// `bar_of`：页内 x 落在这一系统的第几小节。`bar_nos`：框号是排版自动印的小节号（[`system_numbers`]），不写。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &[Anchor], (staff, text): (usize, &RowText), same_dx: f64, han_lines: u8, bar_of: &dyn Fn(f64) -> usize, ids: &mut Ids) {
+pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &[Anchor], (staff, text): (usize, &RowText), same_dx: f64, han_lines: u8, bar_nos: bool, bar_of: &dyn Fn(f64) -> usize, ids: &mut Ids) {
     if anchors.is_empty() {
         let marks_only = RowText { marks: text.marks.clone(), ..Default::default() };
         if rests.is_empty() || marks_only.marks.is_empty() {
             return;
         }
-        return attach_text(ms, rests.to_vec(), &[], (staff, &marks_only), same_dx, han_lines, bar_of, ids);
+        return attach_text(ms, rests.to_vec(), &[], (staff, &marks_only), same_dx, han_lines, bar_nos, bar_of, ids);
     }
     anchors.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.voice.cmp(&b.voice)));
     let mut pts: Vec<Anchor> = Vec::new();
@@ -157,15 +188,18 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
         }
     }
     for (mi, m) in text.marks.iter().enumerate() {
+        if bar_nos && matches!(m.dir, Dir::Rehearsal(_)) {
+            continue;
+        }
         let joined = tempo_head(&text.marks, m, bar_of).map(|x| Mark { x, ..m.clone() });
         let m = joined.as_ref().unwrap_or(m);
         let nearest = || (0..xs.len()).min_by(|&a, &b| (xs[a] - m.x).abs().total_cmp(&(xs[b] - m.x).abs())).unwrap();
         let mut post = false;
         let at = match m.dir {
             // 排练号管小节起点：取左端右边一个拍点宽处那一小节的第一个拍点（音或休止）。
-            // 它印在小节线上（左端越过小节线一点，或方框骑在小节线上——看中心）或紧挨着小节线、比第一个音略靠右，都落在这一小节
-            Dir::Rehearsal(_) if pts.iter().chain(rests).any(|a| bar_of(a.x) == bar_of((m.x + same_dx).max(m.rect.cx()))) => {
-                let j = bar_of((m.x + same_dx).max(m.rect.cx()));
+            // 它印在小节线上（左端越过小节线一点，或方框骑在小节线上——看右端）或紧挨着小节线、比第一个音略靠右，都落在这一小节
+            Dir::Rehearsal(_) if pts.iter().chain(rests).any(|a| bar_of(a.x) == bar_of((m.x + same_dx).max(m.rect.right()))) => {
+                let j = bar_of((m.x + same_dx).max(m.rect.right()));
                 *pts.iter().chain(rests).filter(|a| bar_of(a.x) == j).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
             }
             // 文字指示、节拍器从它的左端起管：取左端右边（容一个拍点宽）第一个音；容差不越过小节线
@@ -362,7 +396,7 @@ mod tests {
     #[test]
     fn metronome_joins_tempo_words() {
         let words = |x: f64, w: f64| Mark { x, rect: Rect::new(x, 100.0, w, 40.0), dir: Dir::Words { text: "欢快".into(), above: true, jump: None } };
-        let beat = |x: f64, y: f64| Mark { x, rect: Rect::new(x, y, 60.0, 30.0), dir: Dir::Metronome { per_minute: 144, circa: false, unit: NoteType::Quarter, paren: false } };
+        let beat = |x: f64, y: f64| Mark { x, rect: Rect::new(x, y, 60.0, 30.0), dir: Dir::Metronome { per_minute: 144, upto: None, circa: false, unit: NoteType::Quarter, paren: false } };
         // 每小节宽 100
         let bar = |x: f64| (x / 100.0) as usize;
         let at = |ms: &[Mark]| tempo_head(ms, ms.last().unwrap(), &bar);

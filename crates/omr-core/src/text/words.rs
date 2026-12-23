@@ -11,7 +11,7 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| {
 /// 五线谱谱面上另有的表情词：缩写（`espr.`、`Ped.`）、弦乐指明弦的 `sul G`，与英文副词（诗歌本、合唱谱的「Gently」「Freely」）。
 /// 英文副词也是常见的歌词词，只在五线谱路线（文字带分得出谱表上下的记号行）连同 [`TERM`] 一起用（[`has_staff_term`]）。
 static EXPR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully)\b").unwrap()
+    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
 });
 /// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」），与间奏（谱上也有印作「Interelude」的）。
 static PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -30,6 +30,14 @@ pub fn metronome(text: &str) -> Option<(u32, bool)> {
     (30..=260).contains(&n).then_some((n, c.get(1).is_some()))
 }
 
+/// 节拍器写成一段区间的（`♩ = 120-126`），后一个数。
+pub fn metronome_to(text: &str) -> Option<u32> {
+    static RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[=＝]\s*(?:c(?:a|irca)?\s*\.?\s*)?(\d{2,3})\s*[-–—~]\s*(\d{2,3})\b").unwrap());
+    let c = RANGE.captures(text)?;
+    let (a, z): (u32, u32) = (c[1].parse().ok()?, c[2].parse().ok()?);
+    (a < z && z <= 260).then_some(z)
+}
+
 /// 含表情 / 速度术语。
 pub fn has_term(text: &str) -> bool {
     TERM.is_match(text)
@@ -45,6 +53,20 @@ pub fn has_staff_term(text: &str) -> bool {
 pub fn voice_label(text: &str) -> bool {
     let letters: Vec<char> = text.chars().filter(char::is_ascii_alphabetic).collect();
     text.chars().all(|c| matches!(c, 'S' | 'A' | 'T' | 'B' | '.' | ' ')) && (letters.len() >= 2 || letters.len() == 1 && text.trim().ends_with('.')) && letters.iter().enumerate().all(|(i, c)| !letters[..i].contains(c))
+}
+
+/// OCR 读的字里的声部缩写标签（`S.A.`、`TB`）：比 [`voice_label`] 严——两个以上字母、照高到低的次序、女高或男高起头，
+/// 和弦（`A B`）与大写的 `AT`、`AS` 都不成立。
+pub fn voice_label_ocr(text: &str) -> bool {
+    let at: Vec<usize> = text.chars().filter_map(|c| "SATB".find(c)).collect();
+    voice_label(text) && at.len() >= 2 && at.windows(2).all(|w| w[0] < w[1]) && (at[0] == 0 || at[0] == 2)
+}
+
+/// 一段文字指示是不是从开头就写着：头一个词是术语、声部标签，或是 `a tempo`、`1st time`。
+pub fn leads_direction(text: &str) -> bool {
+    static TWO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:a ?tempo|(?:1st|2nd|3rd|both) times?)\b").unwrap());
+    let head: String = text.chars().take_while(|c| !c.is_whitespace() && !",;()".contains(*c)).collect();
+    TWO.is_match(text) || has_staff_term(&head) || voice_label_ocr(&head)
 }
 
 /// 整串是声部名或间奏提示：交出写法（`&` 两边补上空格——词间的窄空白 OCR 常读丢）。英文歌词里也有「men」，只认首字母大写的。
@@ -107,6 +129,10 @@ mod tests {
         assert_eq!(metronome("J=c.78"), Some((78, true)));
         assert_eq!(metronome("♩ = 110"), Some((110, false)));
         assert_eq!(metronome("1=C"), None);
+        assert_eq!(metronome_to("(♩=ca. 120-126)"), Some(126));
+        assert_eq!(metronome_to("♩=80"), None);
+        assert!(voice_label_ocr("S.A.") && voice_label_ocr("TB") && !voice_label_ocr("AT") && !voice_label_ocr("A B") && !voice_label_ocr("S."));
+        assert!(leads_direction("a tempo") && leads_direction("unis.") && leads_direction("S.A. unison") && !leads_direction("a child"));
         assert_eq!(dynamic("mf"), Some("mf"));
         assert_eq!(dynamic("me"), None);
         assert_eq!(jump("D.S. al Fine"), Some(Jump::DalSegno));

@@ -187,12 +187,12 @@ fn direction_of(d: &Dir, staff: Option<u8>) -> Option<Direction> {
             x.shift = shift.map(|_| OctaveShift { dir: if n > 0 { ShiftDir::Down } else { ShiftDir::Up }, size: n.abs() as f64 * 7.0 + 1.0 });
             x.placement = shift.map(|_| if n > 0 { Placement::Above } else { Placement::Below });
         }
-        Dir::Metronome { per_minute, circa, unit, paren } => {
+        Dir::Metronome { per_minute, upto, circa, unit, paren } => {
             x.kind = "metronome".into();
             x.placement = Some(Placement::Above);
             let mut m = Metronome { beat_unit: Some(NoteType::parse(unit.xml())), parentheses: paren.then_some(true), ..Metronome::default() };
-            if *circa {
-                m.per_minute_text = Some(format!("c. {per_minute}"));
+            if *circa || upto.is_some() {
+                m.per_minute_text = Some(format!("{}{per_minute}{}", if *circa { "c. " } else { "" }, upto.map_or(String::new(), |z| format!("-{z}"))));
             } else {
                 m.per_minute = Some(*per_minute as f64);
             }

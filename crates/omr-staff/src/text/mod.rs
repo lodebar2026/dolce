@@ -1,9 +1,10 @@
-//! 文本及符号：文字行（[`lines`]）→ 分类与归属（[`classify`]）；页眉另走文字检测（[`header`]）。
+//! 文本及符号：先按形状摘出自成一块的记号（[`signs`]），其余切成文字行（[`lines`]）→ 分类与归属（[`classify`]）；页眉另走文字检测（[`header`]）。
 //! 这里只定「是什么、归哪一行谱、在哪个 x」；挂到哪个音在整曲拼接时按 x 定（[`crate::song`]）。
 pub mod classify;
 pub mod header;
 pub mod lines;
 pub mod octaves;
+pub mod signs;
 
 use crate::attrs::DigitReader;
 use crate::notes::RowNotes;
@@ -132,17 +133,49 @@ fn held_syllable(f: &PageFrame, l: &mut lines::GeoLine) {
     }
 }
 
+/// 与 𝄋、⊕、排练号并排印着的文字（「2nd time to ⊕」「D.S. al 𝄋」「[F] Broadly」）是同一处的指示，归同一行谱：
+/// 两个系统之间的字按远近归，常归到上面那个系统去。
+fn follow_signs(f: &PageFrame, signs: &signs::Signs, rows: &mut [RowText]) {
+    use dolce_omr_core::sheet::score::Dir;
+    for (staff, s) in signs.marks.iter().filter(|(_, m)| !matches!(m.dir, Dir::Harmony(_))) {
+        let near = SIGN_NEAR * f.staves[*staff].space();
+        for i in (0..rows.len()).filter(|i| i != staff) {
+            let (go, stay) = std::mem::take(&mut rows[i].marks).into_iter().partition(|m| {
+                let (r, q) = (&m.rect, &s.rect);
+                matches!(m.dir, Dir::Words { .. }) && r.cy() > q.y && r.cy() < q.bottom() && r.x < q.right() + near && r.right() > q.x - near
+            });
+            rows[i].marks = stay;
+            rows[*staff].marks.extend(<Vec<classify::Mark>>::into_iter(go).map(|mut m| {
+                if let Dir::Words { above, .. } = &mut m.dir {
+                    *above = true;
+                }
+                m
+            }));
+        }
+    }
+}
+
+/// 文字离记号不过这么多格算并排。
+const SIGN_NEAR: f64 = 2.5;
+
 pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Option<&dyn DigitReader>) -> PageText {
     let Some(ocr) = ocr else { return PageText { rows: (0..f.staves.len()).map(|_| RowText::default()).collect(), ..Default::default() } };
-    let (mut bands, false_heads) = lines::page_bands(f, src, notes, ocr);
+    let signs = signs::find(f, src, ocr);
+    let (mut bands, false_heads) = lines::page_bands(f, src, notes, &signs.used, ocr);
     bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
     let octaves = octaves::take(&f.staves, &f.ink, &mut bands);
     let mut rows = classify::classify(f, &bands, false);
+    follow_signs(f, &signs, &mut rows);
+    for (staff, m) in signs.marks {
+        rows[staff].marks.push(m);
+    }
     let (credits, tempo) = header::page_credits(f, src, ocr);
     // 页眉里的速度记号归首行谱（那行谱上方的带里已认出节拍器的不重复记）
     if let Some(si) = (0..f.staves.len()).min_by(|&a, &b| f.staves[a].ys[0].total_cmp(&f.staves[b].ys[0])) {
         if !rows[si].marks.iter().any(|m| matches!(m.dir, dolce_omr_core::sheet::score::Dir::Metronome { .. })) {
-            rows[si].marks.extend(tempo.into_iter().take(1));
+            // 只要头一个节拍器，连同它的术语
+            let n = tempo.iter().position(|m| matches!(m.dir, dolce_omr_core::sheet::score::Dir::Metronome { .. })).map_or(0, |k| k + 1);
+            rows[si].marks.extend(tempo.into_iter().take(n));
         }
     }
     if std::env::var("OMR_TEXT_DEBUG").is_ok() {
