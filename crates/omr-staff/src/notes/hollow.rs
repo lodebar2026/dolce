@@ -96,8 +96,9 @@ const LEDGER_RUN: f64 = 1.2;
 /// 一页的孔，连同找孔用的两张图。
 pub struct Holes {
     /// 0：符号墨抹掉加线样的细横线（压在线上的头：孔里那截线不算墨）；1：原图（间里的头：环的上下沿并在谱线里，谱线当环壁）；
-    /// 2：原图逐行补窄白缝；3：同 0 但谱线边上的存疑像素不还墨。
-    pub imgs: [Binary; 4],
+    /// 2：原图逐行补窄白缝；3：同 0 但谱线边上的存疑像素不还墨；
+    /// 4：原图逐列补窄白缝（环的侧边竖着断了一两行的间里头）。
+    pub imgs: [Binary; 5],
     /// `(x, y, w, h)`（像素）、面积、出自哪张图。原图上的孔与第一张图的孔交叠的不重复收（压线的头在原图上被线劈成两半）。
     pub list: Vec<Hole>,
 }
@@ -157,8 +158,19 @@ pub fn page_holes(f: &PageFrame) -> Holes {
         n(y - 1).max(n(y + h)) as f64 <= GAP_SHARE * w as f64 && (line_at(x, w, (y - 1 - reach, y - 1)) || line_at(x, w, (y + h, y + h + reach)))
     };
     let third: Vec<_> = rects(&closed).into_iter().filter(|r| patched(r) && !first.iter().chain(second.iter()).chain(whole.iter()).any(|a| cross(&a.0, &r.0))).collect();
-    let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(whole.into_iter().map(|(r, a)| (r, a, 3))).chain(second.into_iter().map(|(r, a)| (r, a, 1))).chain(third.into_iter().map(|(r, a)| (r, a, 2))).collect();
-    Holes { imgs: [ink, f.bin.clone(), closed, bare], list }
+    // 原图逐列补上窄白缝（纵向一维闭运算）：间里的空心头，环的侧边竖着断开一两行，上下沿靠谱线封着，内腔从那一小截漏出去
+    let side_gap = (SIDE_GAP * sp).round() as usize;
+    let tall = close_cols(&f.bin, side_gap);
+    let mended = |&((x, y, w, h), _): &((i64, i64, i64, i64), i64)| {
+        let n = |xx: i64| (y..y + h).filter(|&yy| tall.ink(xx, yy) && !f.bin.ink(xx, yy)).count();
+        let (l, r) = ((x - 2..x).map(n).max().unwrap_or(0), (x + w..x + w + 2).map(n).max().unwrap_or(0));
+        l.max(r) <= side_gap && slanted(&tall, (x, y, w, h), sp)
+    };
+    // 与已有的孔交叠的不收——只跟头那么大的比：内腔漏出去连成的长条空白，包围盒盖着半行，不算盖住
+    let head_size = |r: &(i64, i64, i64, i64)| r.2 as f64 <= HOLE_W.1 * sp && r.3 as f64 <= HOLE_H.1 * sp;
+    let fourth: Vec<_> = rects(&tall).into_iter().filter(|r| mended(r) && !first.iter().chain(second.iter()).chain(whole.iter()).chain(third.iter()).any(|a| head_size(&a.0) && cross(&a.0, &r.0))).collect();
+    let list = first.into_iter().map(|(r, a)| (r, a, 0)).chain(whole.into_iter().map(|(r, a)| (r, a, 3))).chain(second.into_iter().map(|(r, a)| (r, a, 1))).chain(third.into_iter().map(|(r, a)| (r, a, 2))).chain(fourth.into_iter().map(|(r, a)| (r, a, 4))).collect();
+    Holes { imgs: [ink, f.bin.clone(), closed, bare, tall], list }
 }
 
 /// 被一条横线劈成上下两半的孔并回一个：压在线上的空心头，线没被当谱线抹掉（墨重的头里那截线与环连成一片），
@@ -323,6 +335,67 @@ const GAP_LINE_REACH: f64 = 0.4;
 /// 同上，那条线在孔的左右两边各至少横出几格（加线比头宽，谱线更长）
 const GAP_LINE_OUT: f64 = 0.4;
 
+/// [`page_holes`] 第五张图竖着补白缝的高度上限（格）
+const SIDE_GAP: f64 = 0.25;
+
+/// 竖着补缝补出的孔至少多宽（格）、宽至少是高的几倍、上三分之一比下三分之一的白偏右多少（相对孔宽）：
+/// 二分头的内腔是往右上斜的扁椭圆；降号的肚子、谱号的卷竖长，拍号数字围出的白不斜
+const SIDE_W: f64 = 0.6;
+const SIDE_FLAT: f64 = 1.05;
+const SIDE_LEAN: f64 = 0.1;
+
+/// 孔是不是往右上斜的扁白（见 [`SIDE_W`]）
+fn slanted(img: &Binary, (x, y, w, h): (i64, i64, i64, i64), sp: f64) -> bool {
+    if (w as f64) < SIDE_W * sp || (w as f64) < SIDE_FLAT * h as f64 {
+        return false;
+    }
+    let third = (h / 3).max(1);
+    let mid = |a: i64, b: i64| {
+        let (n, m) = (a..b).flat_map(|yy| (x..x + w).map(move |xx| (xx, yy))).filter(|&(xx, yy)| !img.ink(xx, yy)).fold((0i64, 0i64), |(n, m), (xx, _)| (n + 1, m + xx - x));
+        m as f64 / n.max(1) as f64
+    };
+    mid(y, y + third) - mid(y + h - third, y + h) >= SIDE_LEAN * w as f64
+}
+
+/// 干贴着头该在的那侧，且头这端越过头心不过 [`ALT_OVERSHOOT`] 格、或越过的那截里有同列别的头（孔或实心头）
+fn stem_fits(holes: &Holes, beside: &[(Head, Option<Stem>)], hole: (i64, i64, i64, i64), head: &Head, st: &Stem, sp: f64, scale: f64) -> bool {
+    let side = if st.up { st.x as f64 - head.x } else { head.x - st.x as f64 };
+    let over = if st.up { st.bottom as f64 - head.y } else { head.y - st.top as f64 };
+    if side <= 0.0 {
+        return false;
+    }
+    if over <= ALT_OVERSHOOT * sp {
+        return true;
+    }
+    let in_tail = |x: f64, y: f64| {
+        let d = if st.up { y - head.y } else { head.y - y };
+        (x - head.x).abs() <= 0.5 * sp && d >= 0.5 * sp && d <= over + 0.5 * sp
+    };
+    let head_like = |r: &(i64, i64, i64, i64)| r.2 as f64 >= HOLE_W.0 * sp * scale.min(1.0) && r.2 as f64 <= HOLE_W.1 * scale * sp && r.3 as f64 >= HOLE_H.0 * sp * scale.min(1.0) && r.3 as f64 <= HOLE_H.1 * scale * sp;
+    holes.list.iter().any(|(r, _, _)| *r != hole && head_like(r) && in_tail(r.0 as f64 + r.2 as f64 / 2.0, r.1 as f64 + r.3 as f64 / 2.0)) || beside.iter().any(|(b, _)| in_tail(b.x, b.y))
+}
+
+/// 逐列把上下都是墨、高不过 `gap` 的白段涂黑
+fn close_cols(img: &Binary, gap: usize) -> Binary {
+    let mut out = img.clone();
+    let (w, h) = (img.w, img.h);
+    let mut last = vec![usize::MAX; w];
+    for y in 0..h {
+        for x in 0..w {
+            if img.data[y * w + x] != 0 {
+                let l = last[x];
+                if l != usize::MAX && y - l > 1 && y - l - 1 <= gap {
+                    for yy in l + 1..y {
+                        out.data[yy * w + x] = 1;
+                    }
+                }
+                last[x] = y;
+            }
+        }
+    }
+    out
+}
+
 /// 逐行把两侧都是墨、宽不过 `gap` 的白段涂黑
 fn close_rows(img: &Binary, gap: usize) -> Binary {
     let mut out = img.clone();
@@ -396,7 +469,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 原图上的孔：两根符干（或干与小节线）夹在上下两条谱线之间的方格子也是「孔」。头的孔是斜椭圆被线截出来的，
         // 占不满包围盒；方格子占满
         let full = area as f64 / (hw * hh) as f64;
-        if which == 1 && full > BOX_FULL {
+        if matches!(which, 1 | 4) && full > BOX_FULL {
             trace(hole, format!("原图上的孔占满包围盒（{full:.2}）：是线与竖笔围出的格子"));
             continue;
         }
@@ -597,7 +670,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         }
         let (xl, xr) = (hx - left.1, hx + hw - 1 + right.1);
         // 原图上小节线（已被框架层认下）与旁边的竖笔 / 琶音线在谱线间夹出的空当不是空心头
-        if which == 1 && ((xl..hx).any(|x| claims.bar_col(si, x)) || (hx + hw..=xr).any(|x| claims.bar_col(si, x))) {
+        if matches!(which, 1 | 4) && ((xl..hx).any(|x| claims.bar_col(si, x)) || (hx + hw..=xr).any(|x| claims.bar_col(si, x))) {
             trace(hole, "原图上的孔一侧贴着小节线".into());
             continue;
         }
@@ -659,10 +732,15 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 let gap = if on_left { hx - st.x } else { st.x - (hx + hw - 1) } as f64;
                 !(0.0..=CHORD_STEM_GAP * sp).contains(&gap)
             }) => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，干 {} 不贴厚的一侧孔缘", st.x)),
+            // 竖着补缝补出的孔：干得贴着该在的那侧（朝上在右、朝下在左），头这端越过头心的那截里得有同列别的头（和弦）。
+            // 弧线与谱线、竖笔围出的小白，竖笔立在反侧，或从上下两头都穿过去
+            Some(st) if which == 4 && !stem_fits(holes, beside, hole, &head, &st, sp, scale) => trace(hole, format!("位 {pos} 竖补的孔，干 {st:?} 不在该在的一侧或两头穿出")),
             Some(st) => {
-                trace(hole, format!("二分，位 {pos}，干 {st:?}"));
+                trace(hole, format!("二分，位 {pos}，图{which}，干 {st:?}"));
                 out.push((head, Some(st)))
             }
+            // 竖着补缝补出的孔只认带干的
+            None if which == 4 => trace(hole, format!("位 {pos} 竖补的孔没有干")),
             None if second => trace(hole, format!("位 {pos} 与二度错开的实心头相贴，没有干")),
             None if chord_second.is_some() => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，没有干")),
             // 加线照实际印着的数出来的（外推落空）、又没有干：两样证据都缺，字和记号的圈旁边也凑得出细横墨
@@ -978,7 +1056,7 @@ pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, s
         // （盖住内腔大半的才算：压线的头，原图上被线切出的半截孔也是头那么大，内腔却从缺口漏了出去）
         let inter = |a: &(i64, i64, i64, i64), b: &(i64, i64, i64, i64)| ((a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0)).max(0) * ((a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1)).max(0);
         // （补缝补出的孔不算：它只认全音符，带干的头还得这里收）
-        if holes.list.iter().any(|(r, _, which)| *which != 2 && (r.2 as f64) <= HOLE_W.1 * scale * sp && (r.3 as f64) <= HOLE_H.1 * scale * sp && inter(r, &cav) as f64 >= OPEN_COVERED * (cav.2 * cav.3) as f64) {
+        if holes.list.iter().any(|(r, _, which)| !matches!(*which, 2 | 4) && (r.2 as f64) <= HOLE_W.1 * scale * sp && (r.3 as f64) <= HOLE_H.1 * scale * sp && inter(r, &cav) as f64 >= OPEN_COVERED * (cav.2 * cav.3) as f64) {
             trace(cav, "封闭的孔盖住".into());
             continue;
         }
