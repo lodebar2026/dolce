@@ -515,12 +515,31 @@ fn make_staff(bin: &Binary, hits: &[Hit], x0: usize, x1: usize, cols: usize) -> 
                 >= EXTENT_LINES
         }
     };
+    // **成片的阴影**（复印的黑边、装订沟）：三格宽、上下各出谱表三格的一条里过半是墨，端点走到它跟前为止——那里「五条线都在」不作数，
+    // 左端被拽进黑边，系统线的窗口也跟着落进去，上下两个系统就连成一个。只看谱表里面不行：糊了的谱号、调号也填得满四个间，
+    // 但它们出不了谱表多远；窗要比「方括号加系统线」两根粗竖笔宽一倍以上（一格半宽时那两笔就占过半）
+    let shade_w = (space * 3.0).round().max(4.0) as i64;
+    let shaded = |x: i64| {
+        let (mut n, mut ink_n) = (0usize, 0usize);
+        // 图外算空白：图裁得紧时末端的终止线就在图边上，只数图内的几列会过半
+        for xx in x - shade_w / 2..=x + shade_w / 2 {
+            let (a, b) = (y_at(0, xx.max(0) as usize) - space * 3.0, y_at(4, xx.max(0) as usize) + space * 3.0);
+            for y in a.round() as i64..=b.round() as i64 {
+                n += 1;
+                ink_n += bin.ink(xx, y) as usize;
+            }
+        }
+        n > 0 && ink_n * 2 > n
+    };
     let gap_max = 3.max((space * 0.5).round() as usize);
     let run_min = 4.max(space.round() as usize);
     let walk = |from: i64, dir: i64, ok: &dyn Fn(i64) -> bool| {
         let (mut end, mut gap, mut streak) = (from, 0, 0);
         let mut x = from;
         while x >= 0 && (x as usize) < bin.w {
+            if shaded(x + dir * (shade_w / 2)) {
+                break;
+            }
             if ok(x) {
                 gap = 0;
                 streak += 1;

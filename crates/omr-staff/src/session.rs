@@ -11,7 +11,7 @@
 //! | 换字（框选重认） | [`Constraints::texts`]，按识别 id；裁图读字在 `dolce-omr::region` |
 //!
 //! 识别 id 在拼接前按识别产物预发（`song/ids.rs`），所以这些操作之后没变的元素号码不变（删掉的留空号）；编辑器按号把手改放回去。
-use crate::frame::systems::System;
+use crate::frame::systems::{merge_systems, System};
 use crate::page::Page;
 use crate::song::{assemble_with, Added, Constraints, Context, Fact, NewNote, Song, ADD_BASE};
 use dolce_omr_core::sheet::result::{Rid, RidKind};
@@ -231,12 +231,6 @@ impl Session {
         }
         self.song = assemble_with(&self.pages, self.title.clone(), &self.c);
     }
-}
-
-/// 两个系统并成一个（花括号各自留着，跨两个系统的那一处不算）。
-pub fn merge_systems(a: &System, b: &System) -> System {
-    let n = a.staves.len();
-    System { staves: a.staves.iter().chain(&b.staves).copied().collect(), linked: true, braces: a.braces.iter().copied().chain(b.braces.iter().map(|k| k + n)).collect(), bracketed: a.bracketed.iter().chain(&b.bracketed).copied().collect() }
 }
 
 /// 在第 `row` 行之前拆开（`row` 在 1..行数）。

@@ -62,10 +62,15 @@ pub enum BarSrc {
 
 /// 一行谱的小节线候选（未经系统内互证）。`above` / `below`：同系统上下邻行（贯穿小节线可以伸进去）。
 pub fn staff_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Unit, above: Option<&Staff>, below: Option<&Staff>) -> Vec<Barline> {
+    barlines_with(ink, segs, s, unit, above, below, false)
+}
+
+/// 同 [`staff_barlines`]；`loose`：右边紧跟着拍号数字的（见 [`digits_after`]）也收，由调用方拿别的行作证。
+fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Unit, above: Option<&Staff>, below: Option<&Staff>, loose: bool) -> Vec<Barline> {
     let sp = s.space();
     let mut cands: Vec<VSeg> = segs
         .iter()
-        .copied()
+        .map(|v| own_part(ink, v, s, sp, above, below).unwrap_or(*v))
         .filter(|v| {
             let x = v.cx();
             // 谱行左端那根是系统线（框架层另认），不是小节线
@@ -92,7 +97,7 @@ pub fn staff_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit
             };
             // 精确时只认挂在一侧的头：两侧同时有墨的是横穿过去的延音线、弧（跨小节线的延音线正从小节线下端穿过）
             let one_side = || head_sides(ink, v, sp, (s.thick[0].ceil() as i64).max(2)).iter().any(|&(l, r)| l != r);
-            up_ok && down_ok && if snapped { !(off_line && one_side()) } else { !head_at_end(ink, v, s, sp) }
+            up_ok && down_ok && if snapped { !(off_line && one_side()) } else { !head_at_end(ink, v, s, sp) || (loose && digits_after(ink, v, sp)) }
         })
         .collect();
     cands.sort_by_key(|a| a.x0);
@@ -316,6 +321,11 @@ fn head_at_end_near<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) ->
     head_sides(ink, v, sp, near).iter().any(|&(l, r)| l || r)
 }
 
+/// 竖笔右边紧贴着一列填满谱表的墨（新拍号的两个数字）：上下两端右侧都有墨、左侧都没有。符干只有一端挂头。
+fn digits_after<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64) -> bool {
+    head_sides(ink, v, sp, (sp * 0.35).round().max(2.0) as i64) == [(false, true), (false, true)]
+}
+
 /// 竖段上端、下端各自左右两侧有没有挂着符头（判法同 [`head_at_end_near`]）。
 fn head_sides<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) -> [(bool, bool); 2] {
     let hw = (sp * HEAD_WIN).round() as i64;
@@ -339,10 +349,161 @@ fn head_sides<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) -> [(boo
     })
 }
 
+/// 长竖段横跨过这么多格就按本行那一截重量（见 [`own_part`]）；细笔本身只有 0.1~0.2 格。
+const SKEW_COLS: f64 = 0.4;
+/// 淡小节线（见 [`faint_bars`]）：每行墨占比至少、各行平均至少、两侧半格处至多。
+const FAINT_ROW: f64 = 0.6;
+const FAINT_ALL: f64 = 0.8;
+const FAINT_SIDE: f64 = 0.1;
+const FAINT_START: f64 = 10.0;
+/// 靠「行行都有」补的小节线离已认出的至少这么远（相对线距）：紧跟在小节线后面的是新拍号，数字 4 的竖笔行行同 x（看哪神的羔羊第 40 小节）。
+const NEAR_BAR: f64 = 3.0;
+
 /// 系统内互证的横向容差（相对线距）：扫描件歪一点，隔着歌词的两行就错开几像素；小节线与相邻的干至少隔一格。
 const SYS_XTOL: f64 = 0.6;
 /// 行末这么多格以内不互证（各行右端参差，别的行的那一根常是谱行右界）。
 const LINE_END: f64 = 1.5;
+
+/// 一个系统里竖线的歪斜（往下每像素 x 挪多少）。扫描件整页转了一点，隔着歌词的两行同一根小节线就错开一格上下，按绝对 x 归簇各行互相否掉。
+/// 三个候选：不歪、谱线斜率的反号（整页旋转）、各行左端连线（系统线印得是竖直的；旋转之外还有错切时与谱线斜率对不上）；
+/// 取让最多小节线行行对齐的那个，打平取先列的——端点量得不准时不会把本来对得上的弄歪。
+fn lean<P: Probe + ?Sized>(ink: &P, bars: &[Vec<Barline>], staves: &[Staff], g: &[usize], tol: f64) -> f64 {
+    if ink.exact() {
+        return 0.0;
+    }
+    let mid = |i: usize| (staves[i].ys[0] + staves[i].ys[4]) / 2.0;
+    let median = |v: &[f64]| dolce_omr_core::geom::median(v, 0.0);
+    let tilt: Vec<f64> = g.iter().map(|&i| &staves[i]).filter(|s| s.right > s.left).map(|s| -(s.top(s.right) - s.top(s.left)) / (s.right - s.left)).collect();
+    let left: Vec<f64> = g.windows(2).map(|w| (staves[w[1]].left - staves[w[0]].left) / (mid(w[1]) - mid(w[0])).max(1.0)).collect();
+    let score = |k: f64| -> usize {
+        g.windows(2)
+            .map(|w| {
+                let dx = k * (mid(w[1]) - mid(w[0]));
+                bars[w[0]].iter().filter(|a| bars[w[1]].iter().any(|b| (b.x - dx - a.x).abs() <= tol)).count()
+            })
+            .sum()
+    };
+    let mut best = (0.0, score(0.0));
+    for k in [median(&tilt), median(&left)] {
+        let n = score(k);
+        if n > best.1 {
+            best = (k, n);
+        }
+    }
+    if std::env::var("OMR_SYS_DEBUG").is_ok() {
+        eprintln!("歪斜 y{:.0} 谱线 {:.4} 左端 {:.4} → {:.4}（对上 {}，不歪 {}）", staves[g[0]].ys[0], median(&tilt), median(&left), best.0, best.1, score(0.0));
+    }
+    best.0
+}
+
+/// 贯穿两行以上的竖笔歪着走，整段横跨的列远宽过笔画本身（You Are 首页大谱表的小节线跨 15 列、笔宽 4 列），
+/// 拿整段的宽与中心去判，不是嫌宽就是位置偏出去。横跨过 [`SKEW_COLS`] 格的长竖段改取落在本行谱表里的那一截：
+/// 逐行（谱线那几行不算）量笔画左右缘取中位；上下端收到首末线——两端确实伸进邻行的才收，别的照原样由端点判据裁。
+fn own_part<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64, above: Option<&Staff>, below: Option<&Staff>) -> Option<VSeg> {
+    if ink.exact() || (v.cols as f64) <= sp * SKEW_COLS || (v.len() as f64) < sp * 6.0 {
+        return None;
+    }
+    let (top, bot) = (s.top(v.cx()).round() as i64, s.bottom(v.cx()).round() as i64);
+    if v.y0 as i64 > top + (sp * REACH_TOL) as i64 || (v.y1 as i64) < bot - (sp * REACH_TOL) as i64 {
+        return None;
+    }
+    let is_ink = |x: i64, y: i64| ink.at(x, y) == crate::frame::ink::INK;
+    let (mut ls, mut rs) = (Vec::new(), Vec::new());
+    for y in top..=bot {
+        // 这一行里最左的一段墨；一行里有两段的（双纵线、旁边贴着别的）不算
+        let xs: Vec<i64> = (v.x0 as i64..=v.x1 as i64).filter(|&x| is_ink(x, y)).collect();
+        if let (Some(&a), Some(&b)) = (xs.first(), xs.last()) {
+            if (b - a) as usize + 1 == xs.len() {
+                ls.push(a as f64);
+                rs.push(b as f64);
+            }
+        }
+    }
+    if (ls.len() as i64) * 2 < bot - top {
+        return None;
+    }
+    let (l, r) = (dolce_omr_core::geom::median(&ls, 0.0).round() as usize, dolce_omr_core::geom::median(&rs, 0.0).round() as usize);
+    // 笔画本身就有这么宽（终止线的粗笔）、不是歪出来的：照原样，免得粗细比量小了
+    if (r.max(l) - l + 1) * 2 > v.cols {
+        return None;
+    }
+    // 只伸出谱表、没通到邻行的是高音的干（天父世界第 1 小节倚音后的 B♭5），端头照原样留给端点判据
+    let y0 = if above.is_some_and(|a| v.y0 as f64 <= a.bottom(v.cx()) + sp * END_TOL) { top.max(0) as usize } else { v.y0 };
+    let y1 = if below.is_some_and(|b| v.y1 as f64 >= b.top(v.cx()) - sp * END_TOL) { bot.max(0) as usize } else { v.y1 };
+    Some(VSeg { x0: l, x1: r.max(l), y0, y1, cols: r.max(l) - l + 1 })
+}
+
+/// 印得很淡的小节线（一两列宽、断成虚点）标准图上连不成竖段，一整个系统一根都没有（奇妙的祝福首页）。松阈值图上逐列量：
+/// 折正歪斜后同一处**行行**都有竖墨、合起来断得不多，两侧各半格处又是干净的，才认——
+/// 符干、升降号的竖笔、数字旁边总贴着头、横杠，两侧不干净；单看一行断墨太多，不够作准。
+/// 头落在谱表外的干谱表里两侧也干净（齐唱的加线音行行同 x），所以首末线外一截也要看：竖墨伸出去的要一路通到邻行。回各行的 x。
+fn faint_bars<P: Probe + ?Sized>(ink: &P, rows: &[&Staff], shift: &[f64], sp: f64) -> Vec<Vec<f64>> {
+    // 一列的墨占比：谱线上下那几行不算（谱线自己就有墨）
+    let cover = |s: &Staff, x: i64, w: i64| {
+        let fx = x as f64;
+        let ys = (s.top(fx).ceil() as i64 + 1..s.bottom(fx).floor() as i64).filter(|&y| (0..5).all(|k| (s.line_y(k, fx) - y as f64).abs() > s.thick[k] + 1.0));
+        let (mut n, mut hit) = (0usize, 0usize);
+        for y in ys {
+            n += 1;
+            hit += (x - w..=x + w).any(|xx| ink.at(xx, y) != BG || ink.faint(xx, y)) as usize;
+        }
+        hit as f64 / n.max(1) as f64
+    };
+    let half = (sp * 0.5).round() as i64;
+    let reach = (sp * 0.2).round() as i64;
+    let clean = |s: &Staff, x: i64| cover(s, x - half, 0) <= FAINT_SIDE && cover(s, x + half, 0) <= FAINT_SIDE;
+    // [ya, yb] 里 x 左右各一列有墨的行占比
+    let band = |x: i64, ya: f64, yb: f64| {
+        let ys = ya.round() as i64..=yb.round() as i64;
+        let n = ys.clone().count().max(1);
+        ys.filter(|&y| (x - 1..=x + 1).any(|xx| ink.at(xx, y) != BG || ink.faint(xx, y))).count() as f64 / n as f64
+    };
+    // 第 k 行的 x 往上、往下伸出首末线的：要么没有墨，要么一路通到邻行的谱表
+    let ends = |k: usize, x: &[f64]| {
+        let (s, c) = (rows[k], x[k]);
+        let (top, bot) = (s.top(c), s.bottom(c));
+        let through = |a: usize, b: usize| {
+            let (ya, yb) = (rows[a].bottom(x[a]), rows[b].top(x[b]));
+            let steps = 8;
+            // 歪着走：分段按两行的 x 插值
+            (0..steps).map(|i| {
+                let (p, q) = (i as f64 / steps as f64, (i + 1) as f64 / steps as f64);
+                band((x[a] + (x[b] - x[a]) * (p + q) / 2.0).round() as i64, ya + (yb - ya) * p, ya + (yb - ya) * q)
+            }).sum::<f64>() / steps as f64 >= FAINT_ROW
+        };
+        let c = c.round() as i64;
+        (band(c, top - sp * 0.9, top - sp * 0.4) <= 0.3 || (k > 0 && through(k - 1, k))) && (band(c, bot + sp * 0.4, bot + sp * 0.9) <= 0.3 || (k + 1 < rows.len() && through(k, k + 1)))
+    };
+    // 行首的谱号、调号、拍号行行同 x，拍号的竖笔（4）两侧也干净：让过去
+    let (from, to) = (rows[0].left + sp * FAINT_START, rows[0].right - sp * LINE_END);
+    let mut out: Vec<(f64, Vec<f64>)> = Vec::new();
+    for x in from.ceil() as i64..=to.floor() as i64 {
+        let mut got = Vec::new();
+        let mut sum = 0.0;
+        for (s, d) in rows.iter().zip(shift) {
+            let c = x + d.round() as i64;
+            let best = (-reach..=reach).map(|e| (cover(s, c + e, 1), c + e)).fold((0.0, c), |a, b| if b.0 > a.0 || (b.0 == a.0 && (b.1 - c).abs() < (a.1 - c).abs()) { b } else { a });
+            if best.0 < FAINT_ROW || !clean(s, best.1) {
+                break;
+            }
+            sum += best.0;
+            got.push(best.1 as f64);
+        }
+        if got.len() < rows.len() || sum < FAINT_ALL * rows.len() as f64 || !(0..rows.len()).all(|k| ends(k, &got)) {
+            continue;
+        }
+        // 相邻几列都过的取合计最高的
+        match out.last_mut() {
+            Some(l) if got[0] - l.1[0] <= sp * GROUP_GAP => {
+                if sum > l.0 {
+                    *l = (sum, got);
+                }
+            }
+            _ => out.push((sum, got)),
+        }
+    }
+    out.into_iter().map(|e| e.1).collect()
+}
 
 /// 一页各行谱的小节线：先逐行出候选（贯穿小节线只许伸进同系统的邻行），再在多行系统里按同 x 互证——
 /// 别的行有、本行没有的回原图验墨补（三行以上过半的行都有就照补）；只有少数行有、别的行原图同处也没有贯穿谱行的竖墨的摘掉。
@@ -361,8 +522,14 @@ pub fn page_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], staves: &[Staff]
         }
         let sp = unit.space;
         let xtol = sp * SYS_XTOL;
-        // 各行候选按 x 归簇：(行在系统里的序, 下标, x)
+        // 竖线歪斜：各行的 x 折到第一行再比（`shift[k]`：第 k 行比第一行右移多少）
+        let slant = lean(ink, &out, staves, g, xtol);
+        let shift: Vec<f64> = g.iter().map(|&i| slant * (staves[i].ys[2] - staves[g[0]].ys[2])).collect();
+        // 各行候选按 x 归簇：(行在系统里的序, 下标, 折正的 x)
         let mut all: Vec<(usize, usize, f64)> = g.iter().enumerate().flat_map(|(k, &i)| out[i].iter().enumerate().map(move |(j, b)| (k, j, b.x))).collect();
+        for e in &mut all {
+            e.2 -= shift[e.0];
+        }
         all.sort_by(|a, b| a.2.total_cmp(&b.2));
         let mut clusters: Vec<Vec<(usize, usize, f64)>> = Vec::new();
         for e in all {
@@ -391,23 +558,23 @@ pub fn page_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], staves: &[Staff]
             let x = xs[xs.len() / 2];
             let missing: Vec<usize> = (0..n).filter(|k| !rows.contains(k)).collect();
             // 行末不互证
-            if missing.iter().chain(rows.iter()).any(|&k| x > staves[g[k]].right - sp * LINE_END) {
+            if missing.iter().chain(rows.iter()).any(|&k| x + shift[k] > staves[g[k]].right - sp * LINE_END) {
                 continue;
             }
-            let inside = |k: usize| x >= staves[g[k]].left + sp;
+            let inside = |k: usize| x + shift[k] >= staves[g[k]].left + sp;
             if n >= 3 && rows.len() * 2 > n {
-                add.extend(missing.iter().filter(|&&k| inside(k)).map(|&k| (k, x, BarSrc::Vote)));
+                add.extend(missing.iter().filter(|&&k| inside(k)).map(|&k| (k, x + shift[k], BarSrc::Vote)));
                 continue;
             }
             // 别的行回原图验墨：行行都验到才补
-            let found: Vec<Option<i64>> = missing.iter().map(|&k| bar_at(ink, &staves[g[k]], x, xtol.round() as i64, false)).collect();
+            let found: Vec<Option<i64>> = missing.iter().map(|&k| bar_at(ink, &staves[g[k]], x + shift[k], xtol.round() as i64, false)).collect();
             if found.iter().all(|f| f.is_some()) && missing.iter().all(|&k| inside(k)) {
                 add.extend(missing.iter().zip(&found).map(|(&k, f)| (k, f.unwrap() as f64, BarSrc::Ink)));
                 continue;
             }
             // 少数行有、别的行同处也没有贯穿谱行的竖墨：摘掉
             if rows.len() * 3 <= n || n == 2 {
-                let backed = missing.iter().filter(|&&k| bar_at(ink, &staves[g[k]], x, xtol.round() as i64, true).is_some()).count();
+                let backed = missing.iter().filter(|&&k| bar_at(ink, &staves[g[k]], x + shift[k], xtol.round() as i64, true).is_some()).count();
                 if (n == 2 && backed == 0) || (n >= 3 && (backed + rows.len()) * 3 <= n) {
                     drop.extend(c.iter().map(|e| (e.0, e.1)));
                 }
@@ -416,6 +583,51 @@ pub fn page_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], staves: &[Staff]
         drop.sort();
         for &(k, j) in drop.iter().rev() {
             out[g[k]].remove(j);
+        }
+        // 端头旁有墨被否的竖笔：小节线后面紧跟着新拍号，数字贴着它，上下两端都像挂着符头。三行以上的系统里行行同 x 都有才认。
+        // 只看行行都有不行：各部齐唱同一个音，干的长短位置也一样（永恒的主第 23 小节），所以候选还要过 `digits_after`
+        if n >= 3 && !ink.exact() {
+            let wide: Vec<Vec<f64>> = g
+                .iter()
+                .enumerate()
+                .map(|(k, &i)| {
+                    let above = if k > 0 { Some(&staves[g[k - 1]]) } else { None };
+                    let below = g.get(k + 1).map(|&j| &staves[j]);
+                    barlines_with(ink, segs, &staves[i], unit, above, below, true).iter().map(|b| b.x - shift[k]).collect()
+                })
+                .collect();
+            for &x in &wide[0] {
+                let known = |k: usize| out[g[k]].iter().any(|b| (b.x - shift[k] - x).abs() <= sp * NEAR_BAR) || add.iter().any(|a| a.0 == k && (a.1 - shift[k] - x).abs() <= sp * NEAR_BAR);
+                if (0..n).any(known) || x + shift[0] > staves[g[0]].right - sp * LINE_END {
+                    continue;
+                }
+                let hit: Vec<f64> = wide.iter().filter_map(|w| w.iter().copied().find(|y| (y - x).abs() <= xtol)).collect();
+                if hit.len() == n {
+                    add.extend(hit.iter().enumerate().map(|(k, y)| (k, y + shift[k], BarSrc::Ink)));
+                }
+            }
+        }
+        if !ink.exact() {
+            let rows: Vec<&Staff> = g.iter().map(|&i| &staves[i]).collect();
+            for hit in faint_bars(ink, &rows, &shift, sp) {
+                let known = |k: usize| out[g[k]].iter().any(|b| (b.x - hit[k]).abs() <= sp * NEAR_BAR) || add.iter().any(|a| a.0 == k && (a.1 - hit[k]).abs() <= sp * NEAR_BAR);
+                // 标准图上行行都连成一根、却短一截没顶到首线或末线的是符干（两行同奏，祢話如甘霖）。
+                // 伸出本行的不算：贯穿小节线在两行之间断开、前后两截各缺一头，正要靠这里认回来（破碎扫描第 4 页）
+                let stem = |k: usize| {
+                    let (top, bot) = (rows[k].top(hit[k]), rows[k].bottom(hit[k]));
+                    let (end, short) = (sp * END_TOL, sp * REACH_TOL);
+                    segs.iter().any(|v| {
+                        let (y0, y1) = (v.y0 as f64, v.y1 as f64);
+                        (v.cx() - hit[k]).abs() <= sp * 0.3 && y0 >= top - end && y1 <= bot + end && (y0 > top + short || y1 < bot - short) && y1.min(bot) - y0.max(top) >= sp * 3.5
+                    })
+                };
+                if !(0..n).any(known) && !(0..n).all(stem) {
+                    if std::env::var("OMR_SYS_DEBUG").is_ok() {
+                        eprintln!("淡小节线 y{:.0} {hit:?}", rows[0].ys[0]);
+                    }
+                    add.extend(hit.iter().enumerate().map(|(k, &x)| (k, x, BarSrc::Ink)));
+                }
+            }
         }
         for (k, x, src) in add {
             let v = &mut out[g[k]];
@@ -489,4 +701,72 @@ pub fn bar_at<P: Probe + ?Sized>(ink: &P, st: &Staff, cx: f64, range: i64, throu
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::ink::{InkLayers, WithSoft};
+    use crate::frame::staves::find_staves;
+    use dolce_omr_core::image::Binary;
+
+    const W: usize = 700;
+
+    /// 两行谱（线距 12、线宽 2，首线 40、160），左端系统线连着。
+    fn page() -> Binary {
+        let mut b = Binary::new(W, 260);
+        for top in [40usize, 160] {
+            for k in 0..5 {
+                for x in 50..660 {
+                    b.data[(top + k * 12) * W + x] = 1;
+                    b.data[(top + k * 12 + 1) * W + x] = 1;
+                }
+            }
+        }
+        rule(&mut b, |_| 50, 40..210, 1);
+        b
+    }
+
+    /// 竖笔（两列宽）；`gap` 不为 1 的断成虚点（每 6 行印 3 行）。
+    fn rule(b: &mut Binary, x: impl Fn(usize) -> usize, ys: std::ops::Range<usize>, gap: usize) {
+        for y in ys.filter(|y| gap == 1 || y % 6 < 3) {
+            b.data[y * W + x(y)] = 1;
+            b.data[y * W + x(y) + 1] = 1;
+        }
+    }
+
+    fn bars(b: &Binary, soft: Option<&Binary>) -> Vec<Vec<f64>> {
+        let (unit, staves) = find_staves(b).unwrap();
+        assert_eq!(staves.len(), 2);
+        let ink = InkLayers::new(b, &staves, &unit);
+        let segs = ink.vsegs((unit.space * 3.0) as usize, unit.thick.ceil() as usize);
+        let sys = [System { staves: vec![0, 1], linked: true, braces: vec![], bracketed: vec![] }];
+        page_barlines(&WithSoft { ink: &ink, soft }, &segs, &staves, &sys, &unit).iter().map(|r| r.iter().map(|b| b.x).collect()).collect()
+    }
+
+    /// 贯穿两行、歪着走的小节线：横跨的列宽过一格，各行按自己那一截定位。
+    #[test]
+    fn slanted_through_bar() {
+        let mut b = page();
+        rule(&mut b, |y| 320 - (y - 40) / 18, 40..210, 1);
+        let got = bars(&b, None);
+        assert_eq!(got.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1], "{got:?}");
+        assert!((got[0][0] - got[1][0] - 120.0 / 18.0).abs() <= 2.0, "{got:?}");
+    }
+
+    /// 印成虚点的小节线：标准图上断、松图上连着，两行同处都有就认；只有一行有的不认。
+    #[test]
+    fn faint_bar_needs_every_row() {
+        let mut b = page();
+        let mut soft = b.clone();
+        for top in [40, 160] {
+            rule(&mut b, |_| 320, top..top + 50, 2);
+            rule(&mut soft, |_| 320, top..top + 50, 1);
+        }
+        rule(&mut b, |_| 450, 40..90, 2);
+        rule(&mut soft, |_| 450, 40..90, 1);
+        let got = bars(&b, Some(&soft));
+        assert_eq!(got.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1], "{got:?}");
+        assert!((got[0][0] - 320.0).abs() <= 2.0, "{got:?}");
+    }
 }

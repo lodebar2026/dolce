@@ -71,8 +71,12 @@ pub fn find_systems<P: Probe + ?Sized>(bin: &P, soft: Option<&Binary>, staves: &
         let rows = (y0..=y1).filter(|&y| y >= 0 && (y as usize) < bin.height()).count();
         let frac = if (a.one_line || b.one_line) && (a.left - b.left).abs() <= sp * ONE_ALIGN { LINK_FRAC_ONE } else { LINK_FRAC };
         let std = if rows == 0 { 1.0 } else { (y0..=y1).filter(|&y| (x0..=x1).any(|x| bin.at(x, y) != BG)).count() as f64 / rows as f64 };
-        let mut linked = std >= frac;
-        if !linked && rows > 0 {
+        // 窗口落在复印黑边的网点里（一行上碎成好多段；干净的窗里只有括号、系统线两三段）：处处有墨不说明什么，要有一根直的实线
+        let speckled = rows > 0 && speckled(bin, (x0, x1), (y0, y1));
+        let mut linked = if speckled { solid(bin, a, b, (x0, x1), (y0, y1)) } else { std >= frac };
+        if speckled {
+            // 松图、虚线两条退路在网点上同样处处成立，不用
+        } else if !linked && rows > 0 {
             if let Some(sf) = soft {
                 // 松图上贴着左端最强的一列（左右各宽一列）逐行有墨的成数
                 let c0 = ((left - sp * SOFT_OUT).round() as i64).max(1);
@@ -81,7 +85,7 @@ pub fn find_systems<P: Probe + ?Sized>(bin: &P, soft: Option<&Binary>, staves: &
                 linked = f >= frac || (f >= frac.min(SOFT_FRAC) && f - std >= SOFT_GAIN);
             }
         }
-        if !linked {
+        if !linked && !speckled {
             linked = dashed(bin, a, b, sp);
         }
         if std::env::var("OMR_SYS_DEBUG").is_ok() {
@@ -98,6 +102,22 @@ pub fn find_systems<P: Probe + ?Sized>(bin: &P, soft: Option<&Binary>, staves: &
         sys.braces = (0..sys.staves.len() - 1).filter(|&k| is_brace(bin, &staves[sys.staves[k]], &staves[sys.staves[k + 1]])).collect();
     }
     out
+}
+
+/// 窗里一行上的墨段数，逐行取中位过这个数就是落在网点里。
+const SPECKLE_RUNS: usize = 4;
+
+fn speckled<P: Probe + ?Sized>(bin: &P, (x0, x1): (i64, i64), (y0, y1): (i64, i64)) -> bool {
+    let mut runs: Vec<usize> = (y0..=y1).map(|y| (x0..=x1).filter(|&x| bin.at(x, y) != BG && (x == x0 || bin.at(x - 1, y) == BG)).count()).collect();
+    runs.sort_unstable();
+    runs.get(runs.len() / 2).is_some_and(|&n| n > SPECKLE_RUNS)
+}
+
+/// 窗里有没有一根直的实线从上一行走到下一行：歪斜照两行左端的连线，单列逐行有墨过 `LINK_FRAC`（网点的列过不了）。
+fn solid<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff, (x0, x1): (i64, i64), (y0, y1): (i64, i64)) -> bool {
+    let k = (b.left - a.left) / (b.ys[2] - a.ys[2]).max(1.0);
+    let rows = (y1 - y0 + 1).max(1) as f64;
+    (x0..=x1).any(|x| (y0..=y1).filter(|&y| bin.at((x as f64 + k * (y - y0) as f64).round() as i64, y) != BG).count() as f64 / rows >= LINK_FRAC)
 }
 
 /// 括号的墨从系统线往左这么远起找（跳过系统线本身）、最远找到几格。
@@ -214,6 +234,68 @@ fn join_by_gap(gs: Vec<System>, staves: &[Staff]) -> Vec<System> {
     out
 }
 
+/// 两组小节线算「逐根对得上」：至少这么多根。
+const TWIN_BARS: usize = 2;
+/// 折正歪斜后同一根小节线上下两行最多差这么多格。
+const TWIN_TOL: f64 = 0.6;
+/// 接缝的空白至多是足行系统同一处的这么多倍。
+const SEAM_TOL: f64 = 1.25;
+
+/// 两个系统并成一个（花括号各自留着，跨两个系统的那一处不算）。
+pub fn merge_systems(a: &System, b: &System) -> System {
+    let n = a.staves.len();
+    System { staves: a.staves.iter().chain(&b.staves).copied().collect(), linked: true, braces: a.braces.iter().copied().chain(b.braces.iter().map(|k| k + n)).collect(), bracketed: a.bracketed.iter().chain(&b.bracketed).copied().collect() }
+}
+
+/// 系统线断了的系统按小节线并回去：上下相邻两组谱，行末以内的小节线至少 `TWIN_BARS` 根、
+/// 折正歪斜后一根不差地同 x（一边漏认的回原图验墨）——一个系统的小节线是对着排的，两个系统各排各的，几根全撞上多半是同一个系统。
+/// 一小节一样宽的谱两个系统也撞得上，再加两条：并完的行数不超过本页别的系统里最大的；
+/// 两组里不能都有花括号，也不能上下都像钢琴（前奏、间奏一页连着几个只有大谱表的系统，它们的花括号扫描件上常认不全，
+/// 改看接缝：与本页那些足行的系统同一处的行距差不多才并，系统之间的空白总比那里宽）。
+/// `bars` 是按现在的分组量的，并了回真，调用方要重量一遍。
+pub fn join_by_bars<P: Probe + ?Sized>(ink: &P, systems: &mut Vec<System>, bars: &[Vec<super::bars::Barline>], staves: &[Staff], unit: &Unit) -> bool {
+    let sp = unit.space;
+    // 一组谱行首末两行的小节线（行末那一条不算：各行右端本来就对着）
+    let inner = |i: usize| -> Vec<f64> { bars[i].iter().map(|b| b.x).filter(|&x| x < staves[i].right - sp * 2.0).collect() };
+    let mut joined = false;
+    let mut k = 0;
+    while k + 1 < systems.len() {
+        let (a, b) = (&systems[k], &systems[k + 1]);
+        let most = systems.iter().enumerate().filter(|(j, _)| *j != k && *j != k + 1).map(|(_, s)| s.staves.len()).max().unwrap_or(0);
+        let (i, j) = (*a.staves.last().unwrap(), b.staves[0]);
+        let (xa, xb) = (inner(i), inner(j));
+        let (sa, sb) = (&staves[i], &staves[j]);
+        // 歪斜照谱行左端连线或谱线斜率，哪个对得上都行
+        let dy = sb.ys[2] - sa.ys[2];
+        let tilt = -(sa.top(sa.right) - sa.top(sa.left)) / (sa.right - sa.left).max(1.0) * dy;
+        // 两边的小节线并在一起，每一根另一边都要有：认出来的，或回原图验得到贯穿谱行的竖墨（一边漏认了几根）；至少一边全认出来
+        let tol = sp * TWIN_TOL;
+        let covers = |from: &[f64], to: &[f64], st: &Staff, dx: f64| {
+            from.iter().all(|x| to.iter().any(|y| (y - dx - x).abs() <= tol) || super::bars::bar_at(ink, st, x + dx, tol.round() as i64, true).is_some())
+        };
+        let within = |from: &[f64], to: &[f64], dx: f64| from.iter().all(|x| to.iter().any(|y| (y - dx - x).abs() <= tol));
+        let twin = |dx: f64| (within(&xa, &xb, dx) && covers(&xb, &xa, sa, -dx)) || (within(&xb, &xa, -dx) && covers(&xa, &xb, sb, dx));
+        let same = xa.len().max(xb.len()) >= TWIN_BARS && (twin(tilt) || twin(sb.left - sa.left));
+        // 接缝在并完的系统里是第几处；足行系统同一处的行距
+        let (seam, n) = (a.staves.len(), a.staves.len() + b.staves.len());
+        let gap = |i: usize, j: usize| edge(&staves[j]).0 - edge(&staves[i]).1;
+        let like: Vec<f64> = systems.iter().filter(|s| s.staves.len() == n).map(|s| gap(s.staves[seam - 1], s.staves[seam])).collect();
+        let tight = like.iter().any(|&g| gap(i, j) <= g * SEAM_TOL);
+        if std::env::var("OMR_SYS_DEBUG").is_ok() {
+            let r = |v: &[f64]| v.iter().map(|x| x.round()).collect::<Vec<_>>();
+            eprintln!("并系统 行{i} / {j}：小节线 {:?} | {:?} 挪 {tilt:.0} 或 {:.0}；行数 {n}/{most}，接缝 {:.0} 比 {:?}，花括号 {} {} → {same}", r(&xa), r(&xb), sb.left - sa.left, gap(i, j), r(&like), a.braces.len(), b.braces.len());
+        }
+        if same && n <= most && tight && (a.braces.is_empty() || b.braces.is_empty()) {
+            let b = systems.remove(k + 1);
+            systems[k] = merge_systems(&systems[k], &b);
+            joined = true;
+        } else {
+            k += 1;
+        }
+    }
+    joined
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +346,37 @@ mod tests {
         assert_eq!(staves.len(), 2);
         let sys = find_systems(&b, None, &staves, &unit);
         assert_eq!(sys.len(), 1, "{sys:?}");
+    }
+
+    /// 系统线断了、拆成 1+1 的两行：小节线逐根对得上的并回去；对不上的、并完比别的系统行数还多的不并。
+    #[test]
+    fn joins_split_system_by_bars() {
+        use crate::frame::{bars::page_barlines, ink::InkLayers};
+        let run = |low: [usize; 2], whole: bool| {
+            let (w, h) = (600, 500);
+            let mut b = Binary::new(w, h);
+            let mut rule = |x: usize, a: usize, z: usize| (a..=z).for_each(|y| b.data[y * w + x..y * w + x + 2].fill(1));
+            for (top, xs) in [(30, [250, 420]), (110, low), (270, [200, 380]), (350, [200, 380])] {
+                xs.iter().for_each(|&x| rule(x, top, top + 40));
+            }
+            if whole {
+                rule(40, 270, 390);
+            }
+            for top in [30, 110, 270, 350] {
+                for k in 0..5 {
+                    b.data[(top + k * 10) * w + 40..(top + k * 10) * w + 570].fill(1);
+                }
+            }
+            let (unit, staves) = find_staves(&b).unwrap();
+            let mut sys = find_systems(&b, None, &staves, &unit);
+            let ink = InkLayers::new(&b, &staves, &unit);
+            let segs = ink.vsegs((unit.space * 3.0) as usize, 2);
+            let bars = page_barlines(&ink, &segs, &staves, &sys, &unit);
+            join_by_bars(&ink, &mut sys, &bars, &staves, &unit);
+            sys.iter().map(|s| s.staves.len()).collect::<Vec<_>>()
+        };
+        assert_eq!(run([250, 420], true), [2, 2]);
+        assert_eq!(run([300, 470], true), [1, 1, 2]);
+        assert_eq!(run([250, 420], false), [1, 1, 1, 1]);
     }
 }
