@@ -217,6 +217,37 @@ struct SeedStage {
     cands: Vec<(Head, Stem)>,
     samples: Vec<(f64, f64, f64)>,
     tpl: Template,
+    /// 各行的符头比本页的正文小多少（正文 1，小号行 [`CUE_K`]，见 [`row_scale`]）。
+    row_k: Vec<f64>,
+}
+
+/// 小号行（合唱谱顶上印的长笛、小提琴助奏）：谱线照常，符头、干都缩小。缩小的倍数取排版软件小音符的常见值上下。
+const CUE_K: f64 = 0.7;
+/// 认小号行：缩小的种子在谱表内至少挂上这么多个干，正文大小的不到它的这么多。
+const CUE_MIN: usize = 6;
+const CUE_NORMAL: f64 = 0.2;
+/// 这些种子与缩小的椭圆模板的吻合度中位数下限（还要比正文大小的椭圆更像）：全是二分音符的行，空心头的壁也撑得满缩小的框，不像椭圆。
+const CUE_LIKE: f64 = 0.88;
+
+/// 一行谱的符头是不是小号的：两种大小的种子各找一遍，数谱表内挂得上干、不争同一处墨的有几个。
+/// 正文大小的行里缩小的框也撑得满，但正文大小的照样数得出来；小号行里正文大小的框几乎一个也撑不满。
+fn row_scale(f: &PageFrame, solid: &crate::frame::ink::InkLayers, sum: &InkSum, claims: &Claims, si: usize, from: f64) -> f64 {
+    let count = |k: f64| {
+        let sp = f.staves[si].space() * k;
+        let v = heads::seeds_scaled(f, solid, sum, si, from, k).into_iter().filter(|h| (-2..=10).contains(&h.pos)).filter(|h| stems::find_stem(&f.stem_ink(), h, sp, f.unit.thick, None, &|x| claims.bar_col(si, x)).is_some()).collect();
+        heads::fullest(v, sp)
+    };
+    let small = count(CUE_K);
+    if small.len() < CUE_MIN || (count(1.0).len() as f64) >= CUE_NORMAL * small.len() as f64 {
+        return 1.0;
+    }
+    let tpl = Template::synthetic();
+    let like = |k: f64, r: i64| dolce_omr_core::geom::median(&small.iter().map(|h| tpl.best_score(solid, h.x, h.y, f.staves[si].space() * k, r).0).collect::<Vec<_>>(), 0.0);
+    if std::env::var_os("OMR_CUE_DEBUG").is_some() {
+        eprintln!("小号? 行 {si} 小 {} 像 {:.2} / 正文 {:.2}", small.len(), like(CUE_K, 1), like(1.0, 3));
+    }
+    let k = like(CUE_K, 1);
+    if k >= CUE_LIKE && k > like(1.0, 3) { CUE_K } else { 1.0 }
 }
 
 fn x_from(f: &PageFrame, attrs: &[RowAttrs], si: usize) -> f64 {
@@ -231,10 +262,11 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     let mut cands: Vec<(Head, Stem)> = Vec::new();
     // 自举模板的样本：争同一处墨的种子里最满的那个
     let mut samples: Vec<(f64, f64, f64)> = Vec::new();
+    let row_k: Vec<f64> = (0..f.staves.len()).map(|si| row_scale(f, &solid, &sum, claims, si, x_from(f, attrs, si))).collect();
     for si in 0..f.staves.len() {
-        let sp = f.staves[si].space();
+        let sp = f.staves[si].space() * row_k[si];
         let bar = |x: i64| claims.bar_col(si, x);
-        let seeds: Vec<(Head, Option<Stem>)> = heads::seeds(f, &solid, &sum, si, x_from(f, attrs, si))
+        let seeds: Vec<(Head, Option<Stem>)> = heads::seeds_scaled(f, &solid, &sum, si, x_from(f, attrs, si), row_k[si])
             .into_iter()
             .filter(|h| ledgers::ledger_ok(f, h, FILLED_HALF_W * sp))
             .map(|h| {
@@ -308,12 +340,15 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
             }
         }
         row.extend(stacked);
-        samples.extend(heads::fullest(row.iter().map(|(h, _)| h.clone()).collect(), sp).iter().map(|h| (h.x, h.y, sp)));
+        // 小号行不进样本：头小，干、杠在它自己的尺子里偏粗
+        if row_k[si] == 1.0 {
+            samples.extend(heads::fullest(row.iter().map(|(h, _)| h.clone()).collect(), sp).iter().map(|h| (h.x, h.y, sp)));
+        }
         cands.extend(row);
     }
     // 模板：挂得上干的种子叠出来
     let tpl = Template::bootstrap(&solid, &samples).unwrap_or_else(Template::synthetic);
-    SeedStage { solid, cands, samples, tpl }
+    SeedStage { solid, cands, samples, tpl, row_k }
 }
 
 /// 本页符头比常见的大多少（不小于 1）：实心头模板量出的头宽比 `HEAD_W`。空心头的孔、外圈的尺寸上限照它放大。
@@ -359,10 +394,12 @@ fn hole_on_stem_side(holes: &hollow::Holes, h: &Head, st: &Stem, sp: f64, hw: f6
 pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<RowNotes> {
     let claims = Claims::new(f);
     let from_of = |si: usize| x_from(f, attrs, si);
-    let SeedStage { solid, mut cands, samples, tpl } = seed_stage(f, attrs, &claims);
+    let SeedStage { solid, mut cands, samples, tpl, row_k } = seed_stage(f, attrs, &claims);
+    // 量符头、找干用的尺子：小号行的跟着缩
+    let sp_of = |si: usize| f.staves[si].space() * row_k[si];
     // 逐个打分，比本页中位数差得多的丢掉
     for (h, _) in cands.iter_mut() {
-        let (s, x, y) = tpl.best_score(&solid, h.x, h.y, f.staves[h.staff].space(), 1);
+        let (s, x, y) = tpl.best_score(&solid, h.x, h.y, sp_of(h.staff), 1);
         (h.score, h.x, h.y) = (s, x, y);
     }
     let sample_scores: Vec<f64> = samples.iter().map(|&(x, y, sp)| tpl.best_score(&solid, x, y, sp, 1).0).collect();
@@ -375,7 +412,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     let half = tpl.head_width() / 2.0;
     let mut moved = vec![false; cands.len()];
     for (i, (h, st)) in cands.iter_mut().enumerate().filter(|(_, (h, _))| h.score < floor) {
-        let sp = f.staves[h.staff].space();
+        let sp = sp_of(h.staff);
         let ax = st.x as f64 + if st.up { -half * sp } else { half * sp };
         let (s, x, y) = tpl.best_score(&solid, ax, h.y, sp, 2);
         if s > h.score {
@@ -391,7 +428,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         let idx: Vec<usize> = (0..cands.len()).filter(|&i| moved[i] == rescue).collect();
         let hs: Vec<Head> = idx.iter().map(|&i| cands[i].0.clone()).collect();
         let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
-        resolve::pick(&hs, &w, &|si| f.staves[si].space()).into_iter().map(|k| idx[k]).collect()
+        resolve::pick(&hs, &w, &sp_of).into_iter().map(|k| idx[k]).collect()
     };
     let (kept, rescued) = (pick_of(false), pick_of(true));
     let mut all: Vec<(Head, Option<Stem>)> = kept.into_iter().map(|i| (cands[i].0.clone(), Some(cands[i].1))).collect();
@@ -399,14 +436,14 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     // 空心头与全音符
     let holes = hollow::page_holes(f);
     let filled = all.clone();
-    for si in 0..f.staves.len() {
-        all.extend(hollow::hollow_heads(f, &holes, &claims, si, from_of(si), scale_of(&tpl), &filled));
+    for (si, k) in row_k.iter().enumerate() {
+        all.extend(hollow::hollow_heads(f, &holes, &claims, si, from_of(si), scale_of(&tpl) * k, &filled));
     }
     unpair_stems(&mut all);
     // 环有缺口、内腔漏出去的空心头
     if std::env::var("OMR_NO_OPEN").is_err() {
-        for si in 0..f.staves.len() {
-            let more = hollow::open_cavity_heads(f, &holes, &claims, si, from_of(si), scale_of(&tpl), &all);
+        for (si, k) in row_k.iter().enumerate() {
+            let more = hollow::open_cavity_heads(f, &holes, &claims, si, from_of(si), scale_of(&tpl) * k, &all);
             all.extend(more);
         }
     }

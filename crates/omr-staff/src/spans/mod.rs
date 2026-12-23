@@ -6,6 +6,7 @@
 //! 然后按形状分：拱着的是弧，直的成对张开的是松叶，直的、平的、左端垂着一截竖钩的是房子横线。
 //! 这里只定「是什么、在哪、挂哪个和弦」；延音线与圆滑线之分要音高，跨行的接续要声部，都在整曲拼接时定（[`crate::song`]）。
 pub mod arcs;
+mod ties;
 pub mod voltas;
 pub mod wedges;
 
@@ -689,6 +690,8 @@ pub fn page_spans(f: &PageFrame, attrs: &[RowAttrs], notes: &[RowNotes], text: &
     let mut out = judge(&f.layout, &f.ink, attrs, notes, &text.rows, ps);
     let folded = arcs::folded_ties(&f.layout, &f.ink, notes, &out.arcs);
     out.arcs.extend(folded);
+    let tied = ties::between(&f.layout, &f.ink, attrs, notes, &out.arcs);
+    out.arcs.extend(tied);
     out
 }
 

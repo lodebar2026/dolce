@@ -80,7 +80,7 @@ pub struct ChordRef {
 }
 
 impl ChordRef {
-    fn of(c: &Chord) -> Self {
+    pub(super) fn of(c: &Chord) -> Self {
         ChordRef { x: c.x, y: c.heads[0].y, grace: None }
     }
 
@@ -254,7 +254,7 @@ fn tight_tie(f: &Layout, notes: &[RowNotes], p: &Piece) -> Option<Arc> {
         && arch >= TIGHT_ARCH * sp
         && arch <= TIGHT_ARCH_PER_W * w
         && p.shape.back() <= BACK_MAX * sp
-        && p.shape.thick <= THICK_MAX * sp
+        && p.shape.thick <= thick_max(sp)
         && (p.shape.a.1 - p.shape.b.1).abs() <= BACK_MAX * sp
         && (0.3..=0.7).contains(&p.shape.peak);
     if !ok {
@@ -278,7 +278,7 @@ const LAST_DY: f64 = 1.5;
 fn last_stub(f: &Layout, notes: &[RowNotes], p: &Piece) -> Option<Arc> {
     let (sp, w) = (f.unit.space, p.width());
     let (arch, above) = p.shape.arch();
-    let ok = !p.curve && (LAST_W * sp..MIN_W * sp).contains(&w) && arch >= TIGHT_ARCH * sp && arch <= TIGHT_ARCH_PER_W * w && p.shape.back() <= BACK_MAX * sp && p.shape.thick <= THICK_MAX * sp && (0.3..=0.7).contains(&p.shape.peak);
+    let ok = !p.curve && (LAST_W * sp..MIN_W * sp).contains(&w) && arch >= TIGHT_ARCH * sp && arch <= TIGHT_ARCH_PER_W * w && p.shape.back() <= BACK_MAX * sp && p.shape.thick <= thick_max(sp) && (0.3..=0.7).contains(&p.shape.peak);
     if !ok {
         return None;
     }
@@ -377,6 +377,11 @@ fn fold(ink: &dyn Probe, y: f64, (x0, x1): (i64, i64), above: bool, sp: f64) -> 
     })
 }
 
+/// 位图上弧厚的上限（像素）：厚度量出来是整像素，线距十来像素的小图上差一像素就是一成格，放进半个像素的取整误差。
+fn thick_max(sp: f64) -> f64 {
+    THICK_MAX * sp + 0.5
+}
+
 /// 像不像弧。
 fn arch_like(p: &Piece, sp: f64, slope_max: f64, perp: bool) -> bool {
     arch_like_deep(p, sp, slope_max, perp, ARCH_MAX_PER_W)
@@ -395,7 +400,7 @@ fn arch_like_deep(p: &Piece, sp: f64, slope_max: f64, perp: bool, arch_max: f64)
         && (if p.curve || perp { arch / (1.0 + slope * slope) } else { arch }) <= arch_max * w
         && p.shape.back() <= (BACK_MAX * sp).max(BACK_PER_ARCH * arch)
         // 矢量曲线对象没有粘着的墨，厚就是排版软件画的弧肚子（Sibelius 的短延音线有三分之一格多）：不比拱高还厚就行
-        && thick <= if p.curve { (THICK_MAX * sp).max(arch.min(THICK_CURVE * sp)) } else { THICK_MAX * sp }
+        && thick <= if p.curve { (THICK_MAX * sp).max(arch.min(THICK_CURVE * sp)) } else { thick_max(sp) }
         && slope.abs() <= slope_max
         && p.shape.peak > PEAK_EDGE
         && p.shape.peak < 1.0 - PEAK_EDGE

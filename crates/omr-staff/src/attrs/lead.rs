@@ -186,6 +186,22 @@ pub struct ClefHit {
     pub used: usize,
 }
 
+/// 高音谱号下面的小 8 离谱号下端不过这么远（音级位置）。
+const EIGHT_GAP: f64 = 1.2;
+
+/// 高音谱号、低音谱号都是两格半上下宽：比这宽的一块在这个范围（相对线距）里墨最少的那一列切断，留左边。
+const CLEF_CUT: (f64, f64) = (2.0, 3.2);
+
+fn cut_clef(f: &PageFrame, s: &Staff, c: &Unit) -> Option<Unit> {
+    let sp = s.space();
+    if c.w(sp) <= CLEF_CUT.1 {
+        return None;
+    }
+    let ink = |x: i64| (c.rect.y as i64..c.rect.bottom() as i64).filter(|&y| f.ink.at(x, y) == crate::frame::ink::INK).count();
+    let cut = ((c.rect.x + CLEF_CUT.0 * sp) as i64..=(c.rect.x + CLEF_CUT.1 * sp) as i64).min_by_key(|&x| ink(x))?;
+    split_at(f, s, c, cut as f64).map(|(l, _)| l)
+}
+
 /// 单元按上下沿位置判谱号种类。回 (谱号, 把握大)。
 pub fn clef_shape(f: &PageFrame, u: &Unit, sp: f64) -> Option<(Clef, bool)> {
     let (w, h) = (u.w(sp), u.h(sp));
@@ -227,19 +243,28 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
         }
         // 谱号与系统线、括号连成一大块：把系统线之后的那部分刻出来当谱号的单元
         let carved;
+        let mut used = i + 1;
         let u = if u.h(sp) > 10.5 && u.rect.right() > s.left + sp * 1.0 {
             // 先在整条谱表带里刻；判不出再只在谱表以内刻（括号下端的弯钩伸在末线下面，会把低音谱号的下沿拉低）
             let full = carve_after_line(f, s, u, sp * 3.4, -6.0, 14.0).filter(|c| c.rect.x >= s.left - sp * 1.5);
-            let inner = || carve_after_line(f, s, u, sp * 3.4, -1.5, 7.85).filter(|c| c.rect.x >= s.left - sp * 1.5 && clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::BASS));
-            if std::env::var("OMR_CLEF_DEBUG").is_ok() {
-                let d = |c: &Option<Unit>| c.as_ref().map(|c| (c.rect.x as i64, c.top, c.bottom, c.w(sp), c.h(sp), clef_shape(f, c, sp).map(|k| k.0)));
-                eprintln!("刻谱号 行左 {:.0}：整带 {:?} 谱表内 {:?}", s.left, d(&full), d(&carve_after_line(f, s, u, sp * 3.4, -1.5, 7.85)));
-            }
             // 刻出来的下沿不可靠（括号钩、花括号都在这一带）：只收不带 8 的高音谱号
             // 也不收太窄的（高音谱号宽约是高的 0.38）：末行括号的下钩连着下面的墨，刻出来 0.9 格宽、7 格高，按位置像高音谱号（新编 236、164 末行低音谱表读成 G）
-            match full.filter(|c| clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::TREBLE && c.bottom <= 12.0) && c.w(sp) >= c.h(sp) * 0.25).or_else(inner) {
-                Some(c) => {
+            let treble = |c: &Unit| clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::TREBLE && c.bottom <= 12.0) && c.w(sp) >= c.h(sp) * 0.25;
+            let bass = |c: &Unit| clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::BASS);
+            let within = carve_after_line(f, s, u, sp * 3.4, -1.5, 7.85).filter(|c| c.rect.x >= s.left - sp * 1.5);
+            let hit = full.clone().filter(treble).or_else(|| within.clone().filter(bass)).map(|c| (c, i + 1));
+            // 刻出来的带着粘在谱号右边的调号：在谱号右缘切断；太窄的是低音谱号的卷被括号吞了，紧跟着的后半截并回来
+            let hit = hit
+                .or_else(|| full.as_ref().and_then(|c| cut_clef(f, s, c)).filter(treble).or_else(|| within.as_ref().and_then(|c| cut_clef(f, s, c)).filter(bass)).map(|c| (c, i + 1)))
+                .or_else(|| {
+                    let (c, (j, v)) = (within.as_ref()?, us.iter().enumerate().skip(i + 1).find(|(_, v)| v.h(sp) >= 2.0)?);
+                    let near = c.w(sp) < 1.9 && v.rect.x - c.rect.right() <= sp * 0.4 && v.rect.y < c.rect.bottom() && v.rect.bottom() > c.rect.y;
+                    Some((merged(s, c, v), j + 1)).filter(|(m, _)| near && m.w(sp) <= 3.3 && bass(m))
+                });
+            match hit {
+                Some((c, n)) => {
                     carved = c;
+                    used = n;
                     &carved
                 }
                 None => continue,
@@ -254,9 +279,8 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
         // 断成几截的谱号（压在谱线上的细弧只剩存疑像素，上半截与下半截分了家）：横向挨着、纵向交叠的碎块并进来再判。
         // 低音谱号的两点、隔着空隙的第一个调号记号不并
         let mut whole = u.clone();
-        let mut used = i + 1;
         if u.h(sp) >= 1.2 {
-            for (j, v) in us.iter().enumerate().skip(i + 1) {
+            for (j, v) in us.iter().enumerate().skip(used) {
                 let tiny = v.h(sp) < 0.8 && v.w(sp) < 0.8;
                 let near = v.rect.x <= whole.rect.right() + sp * 0.12;
                 let lap = v.rect.y < whole.rect.bottom() && v.rect.bottom() > whole.rect.y;
@@ -300,8 +324,8 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
                 used = used.max(j + 1);
             }
         } else if clef == Clef::TREBLE {
-            // 下面另有一个小 8
-            let eight = us.iter().any(|d| d.rect.cx() >= u.rect.x && d.rect.cx() <= u.rect.right() && d.top >= 10.3 && d.top <= 13.5 && d.bottom <= 15.6 && (0.7..=2.0).contains(&d.h(sp)) && d.w(sp) <= 1.4);
+            // 下面另有一个小 8，贴着谱号的下端；离开半格以上的是小节号（奇妙的祝福每行的小节号印在谱号正下方）
+            let eight = us.iter().any(|d| d.top - u.bottom <= EIGHT_GAP && d.rect.cx() >= u.rect.x && d.rect.cx() <= u.rect.right() && d.top >= 10.3 && d.top <= 13.5 && d.bottom <= 15.6 && (0.7..=2.0).contains(&d.h(sp)) && d.w(sp) <= 1.4);
             if eight {
                 clef = Clef::TREBLE_8VB;
             }
@@ -436,6 +460,10 @@ pub fn read_key(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from: usize, 
     best
 }
 
+/// 跳过对不上的竖笔之后，下一个降号的竖笔离上一个降号的不过这么远（相对线距）：降号之间一格一二，松的到一格半，
+/// 越过拍号、落到第一个音上的在两格上下。长短不能比：竖笔上下端粘着邻号的肚子，同一串里差一倍的都有。
+const FLAT_STEP: f64 = 1.75;
+
 /// 调号按**竖笔**读：降号一根竖笔、肚子挂在右下（指着的位置是竖笔下端往上半格）；升号两根并排的竖笔（中心是指着的位置）。
 /// 几个记号的墨连成一片、肚子与下一个的竖笔粘着时，按单元读不出来，竖笔照样数得清。回 (升降数, 右缘)。
 pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8, f64) {
@@ -448,6 +476,8 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
     // 降号
     {
         let (mut n, mut right) = (0usize, start);
+        // 串里上一根竖笔；它之后有没有跳过对不上的
+        let (mut last, mut skipped): (Option<f64>, bool) = (None, false);
         for k in &st {
             let gap = if n == 0 { KEY_GAP_FIRST + 0.4 } else { KEY_GAP + 0.2 };
             if k.x0 as f64 - right > sp * gap || n >= 7 {
@@ -471,9 +501,16 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
             let up = ink_in(f, k.x1 + 1, k.x1 + (sp * 0.3) as i64, k.top, k.top + (sp * 0.5) as i64);
             // 左边没有东西挂着（符头在干的左下、数字 4 的斜笔在竖笔左边）
             let left = ink_in(f, k.x0 - (sp * 0.5) as i64, k.x0 - 2, k.top + (sp * 0.3) as i64, k.bottom - (sp * 0.2) as i64);
+            // 对不上的跳过，断不断只看间隔：略斜的竖笔常拆成挨着的两截，肚子的外缘、粘着的谱号尾巴也数成一根。
+            // 只跳紧挨着上一根的试过，不如一律跳。跳过之后接上的要离得近（[`FLAT_STEP`]）：拍号「4」的竖笔、第一个音的干也对得上位置
             if (p - want as f64).abs() > KEY_POS_TOL || (down as f64) < sp * sp * 0.08 || up >= down || (left as f64) > sp * sp * 0.05 {
+                skipped = true;
+                continue;
+            }
+            if skipped && last.is_some_and(|x| k.cx() - x > sp * FLAT_STEP) {
                 break;
             }
+            (last, skipped) = (Some(k.cx()), false);
             n += 1;
             right = k.x1 as f64 + sp * 0.8;
         }
