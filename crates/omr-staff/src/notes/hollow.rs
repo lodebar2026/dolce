@@ -720,7 +720,9 @@ fn isolated_ring(f: &PageFrame, si: usize, holes: &Holes, hole: (i64, i64, i64, 
     let ids = [side(hx, -1, reach.0), side(hx + hw - 1, 1, reach.1)];
     let union = f.blobs.iter().filter(|b| b.id as i32 != 0 && ids.contains(&(b.id as i32))).fold(None::<(f64, f64, f64, f64)>, |u, b| {
         let r = b.rect;
-        let (x0, y0, x1, y1) = (r.x, r.y, (r.x + r.w), (r.y + r.h));
+        // 上声部休止的尾巴粘在环口上的，休止那一截不算
+        let top = super::rests::rest_on_ring(f, b, sp).map_or(r.y, |(_, u)| u.bottom());
+        let (x0, y0, x1, y1) = (r.x, top, (r.x + r.w), (r.y + r.h));
         Some(u.map_or((x0, y0, x1, y1), |u| (u.0.min(x0), u.1.min(y0), u.2.max(x1), u.3.max(y1))))
     });
     let stacked = union.is_some_and(|u| {

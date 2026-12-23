@@ -34,6 +34,8 @@ const SAMPLES: usize = 7;
 const PATH_TOL: f64 = 0.2;
 /// 一条杠相邻两根干最远隔这么多（相对线距）。
 const SPAN_MAX: f64 = 12.0;
+/// 比主杠更靠外的断杠至少有主杠的几成厚：一组里的杠一样厚（糊印的扫描件粗细差到六成），弧端不到一半。
+const STUB_THICK: f64 = 0.5;
 /// 杠横穿中间一根干时，干端最多越过杠这么多（相对线距）还算挂在这条杠上。
 const CROSS_OVER: f64 = 2.0;
 
@@ -92,6 +94,16 @@ fn attached<P: Probe + ?Sized>(ink: &P, x: i64, (a, b): (i64, i64), stem_x: i64)
     }
     let mid = |v: &[i64]| (v[0] + v[v.len() - 1]) as f64 / 2.0;
     !cur.is_empty() && (mid(&cur) - (a + b) as f64 / 2.0).abs() <= SLOPE_MAX * (xx - x).abs() as f64 + 0.5
+}
+
+/// 列 `x` 上含 `y` 的那段墨有几行。
+fn run_thick<P: Probe + ?Sized>(ink: &P, x: i64, y: f64) -> i64 {
+    let y = y.round() as i64;
+    if ink.at(x, y) == BG {
+        return 0;
+    }
+    let walk = |d: i64| (1..).take_while(|k| ink.at(x, y + d * k) != BG).count() as i64;
+    1 + walk(-1) + walk(1)
 }
 
 /// 从 (xa, ya) 到 (xb, yb) 沿直线一路有墨。
@@ -163,24 +175,23 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         let sp = stemmed[a].2;
         for (ia, &ya) in right[a].1.iter().enumerate() {
             // 往右由近及远，连上第一根就停
-            'next: for b in a + 1..stemmed.len() {
+            for b in a + 1..stemmed.len() {
                 if (left[b].0 - right[a].0) as f64 > SPAN_MAX * sp {
                     break;
                 }
-                for (ib, &yb) in left[b].1.iter().enumerate() {
-                    // 那头这一层已有别的杠连着：这头又一层斜着摸过去（半截副杠的端头离那头的主杠不远）不算
-                    if left_used[b][ib] {
-                        continue;
-                    }
-                    if connected(ink, (right[a].0, ya), (left[b].0, yb), sp) {
-                        full[a].push(ya);
-                        full[b].push(yb);
-                        right_used[a][ia] = true;
-                        left_used[b][ib] = true;
-                        crossed.push((a, b, (right[a].0, ya), (left[b].0, yb)));
-                        break 'next;
-                    }
-                }
+                // 那头这一层已有别的杠连着：这头又一层斜着摸过去（半截副杠的端头离那头的主杠不远）不算
+                let mut to = (0..left[b].1.len()).filter(|&ib| !left_used[b][ib] && connected(ink, (right[a].0, ya), (left[b].0, left[b].1[ib]), sp)).peekable();
+                let Some(&first) = to.peek() else { continue };
+                // 连得上几段的，先要与这头差不多厚的：弧从那头的杠上方掠过，两段墨挨着，斜线从哪段都摸得到
+                let ta = run_thick(ink, right[a].0, ya) as f64;
+                let ib = to.find(|&ib| run_thick(ink, left[b].0, left[b].1[ib]) as f64 >= STUB_THICK * ta).unwrap_or(first);
+                let yb = left[b].1[ib];
+                full[a].push(ya);
+                full[b].push(yb);
+                right_used[a][ia] = true;
+                left_used[b][ib] = true;
+                crossed.push((a, b, (right[a].0, ya), (left[b].0, yb)));
+                break;
             }
         }
     }
@@ -268,11 +279,18 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         let mut layers = full[k].clone();
         let r_open = right_used[k].iter().map(|u| !u && has_right);
         let l_open = left_used[k].iter().map(|u| !u && has_left);
-        let stubs = right[k].1.iter().zip(r_open.clone()).chain(left[k].1.iter().zip(l_open.clone())).filter(|(_, u)| *u).map(|(y, _)| *y);
+        let stubs = right[k].1.iter().map(|&y| (right[k].0, y)).zip(r_open.clone()).chain(left[k].1.iter().map(|&y| (left[k].0, y)).zip(l_open.clone())).filter(|(_, u)| *u).map(|(p, _)| p);
         // 断杠是副杠，总在连上的那条主杠朝头的一侧；比主杠还靠外、又在干端以外的是擦着杠过去的弧
         let st = c.stem.unwrap();
         let outer = full[k].iter().copied().fold(if st.up { f64::MAX } else { f64::MIN }, |m, y| if st.up { m.min(y) } else { m.max(y) });
-        let stubs = stubs.filter(|&y| if st.up { y >= outer || y >= st.top as f64 } else { y <= outer || y <= st.bottom as f64 });
+        // 弧的一端正顶着干梢时干量到弧上，弧就在干端以内：外侧的断杠还得和主杠差不多厚
+        let main = full[k].iter().map(|&y| run_thick(ink, right[k].0, y).max(run_thick(ink, left[k].0, y))).max().unwrap_or(0) as f64;
+        let stubs = stubs
+            .filter(|&(x, y)| {
+                let (inner, on_stem) = if st.up { (y >= outer, y >= st.top as f64) } else { (y <= outer, y <= st.bottom as f64) };
+                inner || on_stem && run_thick(ink, x, y) as f64 >= STUB_THICK * main
+            })
+            .map(|(_, y)| y);
         stub_side[k] = (r_open.clone().any(|u| u), l_open.clone().any(|u| u));
         layers.extend(stubs);
         layers.sort_by(f64::total_cmp);

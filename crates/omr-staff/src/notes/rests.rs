@@ -57,6 +57,11 @@ const TAIL_PART: f64 = 0.3;
 const TAIL_W: f64 = 0.45;
 /// 细笔底端落在块宽的这一段里（比例）。
 const TAIL_AT: (f64, f64) = (0.3, 0.85);
+/// 休止尾巴粘着的全音符环：高的范围、侧壁宽的下限（相对线距，见 [`rest_on_ring`]）。
+const RING_H: (f64, f64) = (0.7, 1.4);
+const RING_W: f64 = 0.4;
+/// 环的内腔宽范围（相对线距）。
+const BORE_W: (f64, f64) = (0.3, 1.1);
 /// 圆点与斜笔之间隔着白的行至少这么多（相对线距）。
 const GAP_ROWS: f64 = 0.1;
 /// 夹在两块墨之间、横向不长过这么多（相对线距）的存疑像素算把两块连着。
@@ -313,6 +318,11 @@ fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
         if pos < POS_MIN as f64 || pos > POS_MAX as f64 || bw > BLOCK_W.1 || bh > H_32ND || bw < CURVY_W.0 || bh < BLOCK_H.0 {
             continue;
         }
+        if let Some((t, u)) = rest_on_ring(f, b, sp) {
+            split.push(u);
+            out.push(Rest { staff: si, x: u.cx(), y: u.cy(), ntype: t, rect: (u.x, u.y, u.w, u.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
+            continue;
+        }
         let m = Mask::of(f, &ids, r, slit);
         // 并起来不是带圆点的休止、单看这一块却是：斜笔的尾巴落在下声部全音符的环口上，隔着细缝把半个环并了进来，
         // 整块高得像四分休止。本来就是断成两截的十六分休止，并起来仍带圆点，不走这里
@@ -347,6 +357,47 @@ fn rests(f: &PageFrame, si: usize, x_from: f64) -> (Vec<Rest>, Vec<Rest>) {
         v.dedup_by(|a, b| a.rect == b.rect);
     }
     (out, narrow)
+}
+
+/// 上声部的八分（及更短）休止斜笔的尾巴粘在下声部全音符的环口上，两个连成一块：块底 [`RING_H`] 格里有一处只剩细细一笔
+/// （尾巴，不宽过 [`TAIL_W`]），往下又粗成环的侧壁（[`RING_W`] 以上；环常被谱线断成左右两半，尾巴只粘着一半），往上单看是带圆点的休止。回休止的种类与它自己的外框。
+/// 二分音符的干也是环上一根细笔，但干上没有圆点，认不成休止。
+pub(super) fn rest_on_ring(f: &PageFrame, b: &crate::frame::ink::Blob, sp: f64) -> Option<(NoteType, Rect)> {
+    let r = b.rect;
+    if r.h < (H_8TH.0 + RING_H.0) * sp {
+        return None;
+    }
+    let m = Mask::of(f, &[b.id as i32], r, ((sp * SLIT).round() as usize).max(2));
+    let span = |y: usize| {
+        let runs = m.row_runs(y);
+        runs.first().zip(runs.last()).map(|(a, z)| (a.0, z.1))
+    };
+    let (from, to) = (m.h.saturating_sub((RING_H.1 * sp).round() as usize), m.h.saturating_sub((RING_H.0 * sp).round() as usize));
+    let neck = (from..=to).rev().find(|&y| span(y).is_some_and(|(a, z)| (z - a + 1) as f64 <= TAIL_W * sp))?;
+    if !(neck..m.h).filter_map(span).any(|(a, z)| (z - a + 1) as f64 >= RING_W * sp) {
+        return None;
+    }
+    // 环的中间那一行：尾巴粘着的这一侧壁与对面的侧壁夹着内腔（对面那半环可能是另一块墨）。没有对壁的是行中谱号之类的弯笔
+    let mid = r.y as i64 + (neck + m.h) as i64 / 2;
+    let ink = |x: i64| x >= 0 && (x as usize) < f.ink.w && f.labels[mid as usize * f.ink.w + x as usize] != 0;
+    let (wall, bore) = ((RING_W * 0.5 * sp).round() as i64, ((BORE_W.0 * sp).round() as i64, (BORE_W.1 * sp).round() as i64));
+    let paired = [r.x as i64, r.right() as i64 - 1].into_iter().any(|from| {
+        [-1i64, 1].into_iter().any(|d| {
+            let run = |x: i64, on: bool| (0..).take_while(|k| ink(x + d * k) == on && *k <= f.ink.w as i64).count() as i64;
+            let Some(a) = (0..(2.0 * sp) as i64).map(|k| from + d * k).find(|&x| ink(x)) else { return false };
+            let near = run(a, true);
+            let gap = run(a + d * near, false);
+            near >= wall && (bore.0..=bore.1).contains(&gap) && run(a + d * (near + gap), true) >= wall
+        })
+    });
+    if !paired {
+        return None;
+    }
+    let (x0, x1) = (0..=neck).filter_map(span).fold((usize::MAX, 0), |(a, z), (l, h)| (a.min(l), z.max(h)));
+    let u = Rect::new(r.x + x0 as f64, r.y, (x1 - x0 + 1) as f64, (neck + 1) as f64);
+    let own = Mask::of(f, &[b.id as i32], u, 2);
+    let t = curvy(&own, sp, u.w / sp, u.h / sp)?;
+    (t != NoteType::Quarter).then_some((t, u))
 }
 
 /// 全 / 二分休止：实心扁方块，一沿贴线、另一沿在间里。
