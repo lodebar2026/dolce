@@ -22,6 +22,9 @@ const WIDE: f64 = 8.0;
 const HIGH: f64 = 6.5;
 const ARC_W: f64 = 3.0;
 const ARC_FILL: f64 = 0.22;
+/// 与字连成一块的弧（[`peel_arcs`]）：每列墨厚的上限（相对线距；弧的起笔陡，竖着量厚过笔画）、剩下的字墨占外框的下限。
+const TAIL_THIN: f64 = 0.4;
+const TAIL_BODY: f64 = 0.25;
 /// 短弧样的墨块：宽过高的 `FLAT` 倍、宽过 `FLAT_W` 格、墨占外框不到 `FLAT_FILL`（横笔、连字符是实心的，占得满）。
 const FLAT: f64 = 2.0;
 const FLAT_W: f64 = 1.2;
@@ -104,6 +107,58 @@ pub struct FalseHead {
     pub staff: usize,
     pub x: f64,
     pub y: f64,
+}
+
+/// 谱表外的字与弧（或松叶的一臂）碰在一起连成一块的，拆成两块：整块宽过 [`WIDE`]，从一头数过来连着 [`ARC_W`] 格以上每列都只有
+/// 一小截墨（[`TAIL_THIN`] 格以内）的是弧，剩下那头不宽过 [`WIDE`]、墨占外框 [`TAIL_BODY`] 以上的是字（力度 `mp` 的末端贴着弧的起笔）。
+/// 不拆的话整块太宽、不当文字，力度漏读。只在切字行时用拆过的，弧那边照旧看整块。没有要拆的回 None。
+fn peel_arcs(f: &PageFrame) -> Option<PageFrame> {
+    let sp = f.unit.space;
+    let mut cut: Vec<(usize, i64, i64)> = Vec::new();
+    for (k, b) in f.blobs.iter().enumerate() {
+        let x = |s: &dolce_omr_core::sheet::Staff| b.cx.clamp(s.left, s.right);
+        if b.rect.w <= WIDE * sp || b.rect.h > ARC_W * sp || f.staves.iter().any(|s| b.rect.bottom() > s.top(x(s)) && b.rect.y < s.bottom(x(s))) {
+            continue;
+        }
+        let (x0, x1, y0, y1) = (b.rect.x as i64, b.rect.right() as i64, b.rect.y as i64, b.rect.bottom() as i64);
+        let on = |x: i64, y: i64| f.labels[y as usize * f.ink.w + x as usize] == b.id as i32;
+        let thin = |x: i64| {
+            let rows: Vec<i64> = (y0..y1).filter(|&y| on(x, y)).collect();
+            rows.first().zip(rows.last()).is_some_and(|(a, z)| (z - a + 1) as f64 <= TAIL_THIN * sp)
+        };
+        let right = (x0..x1).rev().take_while(|&x| thin(x)).count() as i64;
+        let left = (x0..x1).take_while(|&x| thin(x)).count() as i64;
+        let (a, z) = if right >= left { (x0, x1 - right) } else { (x0 + left, x1) };
+        let area = (a..z).map(|x| (y0..y1).filter(|&y| on(x, y)).count()).sum::<usize>() as f64;
+        let w = (z - a) as f64;
+        if left.max(right) as f64 >= ARC_W * sp && w >= sp && w <= WIDE * sp && area >= TAIL_BODY * w * b.rect.h {
+            cut.push((k, a, z));
+        }
+    }
+    if cut.is_empty() {
+        return None;
+    }
+    let mut g = f.clone();
+    let mut id = g.blobs.iter().map(|b| b.id).max().unwrap_or(0);
+    for (k, a, z) in cut {
+        id += 1;
+        let old = g.blobs[k].clone();
+        let (y0, y1) = (old.rect.y as i64, old.rect.bottom() as i64);
+        let (mut n, mut sx, mut sy, mut top, mut bot) = (0u32, 0.0, 0.0, y1, y0);
+        for y in y0..y1 {
+            for x in a..z {
+                let l = &mut g.labels[y as usize * f.ink.w + x as usize];
+                if *l == old.id as i32 {
+                    *l = id as i32;
+                    n += 1;
+                    (sx, sy) = (sx + x as f64, sy + y as f64);
+                    (top, bot) = (top.min(y), bot.max(y + 1));
+                }
+            }
+        }
+        g.blobs.push(Blob { id, rect: Rect::new(a as f64, top as f64, (z - a) as f64, (bot - top) as f64), area: n, cx: sx / n as f64, cy: sy / n as f64 });
+    }
+    Some(g)
 }
 
 /// 不当文字的墨块（送检时抹白）：贴着谱表的、太大的（带干的音符、弧、杠）、休止。
@@ -480,6 +535,8 @@ struct Ctx {
 
 /// 一页各条带的文字行，与落在字行里的假符头。
 pub fn page_bands(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn DigitReader) -> (Vec<Band>, Vec<FalseHead>) {
+    let peeled = peel_arcs(f);
+    let f = peeled.as_ref().unwrap_or(f);
     let (drop, maybe) = excluded(f, notes);
     if let Some(q) = std::env::var("OMR_TEXT_PROBE").ok().map(|v| v.split(',').filter_map(|t| t.parse::<usize>().ok()).collect::<Vec<_>>()).filter(|q| q.len() == 2) {
         let l = f.labels[q[1] * f.ink.w + q[0]];

@@ -75,6 +75,7 @@ impl Paper {
 }
 
 /// 一页的框架结构与各层墨（位图各模块的共同输入）：版面 + 像素层。`f.staves` 之类经 `Deref` 读版面。
+#[derive(Clone)]
 pub struct PageFrame {
     pub layout: Layout,
     pub bin: Binary,
