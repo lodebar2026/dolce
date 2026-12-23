@@ -40,6 +40,86 @@ pub fn ledger_ok(f: &PageFrame, h: &Head, half_w: f64) -> bool {
 /// 实心头的半宽（相对线距）：查加线用。
 pub const FILLED_HALF_W: f64 = 0.65;
 
+/// 相邻两条加线（最近的一条与谱表外侧那条线）的间距范围（相对线距）、各段间距之间最多差多少。
+const WALK_GAP: (f64, f64) = (0.75, 1.55);
+const WALK_EVEN: f64 = 0.3;
+/// 头心离最外一条加线不过 `WALK_ON`（相对线距）算骑在线上；离它半个加线间距（量到的，不是线距）、差不过 `WALK_HANG` 算挂在线外一级。
+/// 挂着的位置照量到的间距算：和弦名的字母圈离字脚那截横比半个间距远，单给一个固定上限会收进来。
+const WALK_ON: f64 = 0.3;
+/// 实心头的头心由墨段量，粘着加线、干头的会偏，多放一档。
+const WALK_HANG: f64 = 0.15;
+const WALK_HANG_FILLED: f64 = 0.25;
+
+/// 照实际印着的加线从谱表一条条数到头，给头的音级。有的字体加线间距比谱表的线距大三四成，按线距外推的位置
+/// 从第一条起就落空（[`ledger_ok`] 不认），第二条已差大半格，音级也多算一级。
+/// 比外推的判据多要两样：每条加线头的左右两侧都量得到、同高；各段间距大致相等。
+/// `hollow`：空心头，`h.y` 就是孔心；实心种子的 y 是贴着外推格点取的，头心另按头正中那一列的墨段量。
+pub fn ledger_walk(f: &PageFrame, h: &Head, half_w: f64, hollow: bool) -> Option<i32> {
+    if (-1..=9).contains(&h.pos) {
+        return None;
+    }
+    let s = &f.staves[h.staff];
+    let sp = s.space();
+    let dir = if h.pos < 0 { -1.0 } else { 1.0 };
+    let edge = s.y_of(h.x, if h.pos < 0 { 0.0 } else { 8.0 });
+    let max_t = (f.unit.thick * 2.0).ceil() as i64 + 1;
+    let (a, b) = ((half_w + 0.05 * sp).round() as i64, (half_w + 0.3 * sp).round() as i64);
+    let x = h.x.round() as i64;
+    // 离谱表外侧那条线多远（往外为正）的范围里找：到头心再过 WALK_ON
+    let far = (h.y - edge) * dir + WALK_ON * sp;
+    let (y0, y1) = (edge + dir * 0.5 * sp, edge + dir * far);
+    let (lo, hi) = (y0.min(y1).round() as i64, y0.max(y1).round() as i64);
+    // 一侧各列上细横墨的中心行，近的并成一条，给到谱表的距离
+    let side = |d0: i64| {
+        let mut ys: Vec<f64> = Vec::new();
+        for d in a..=b {
+            let px = x + d0 * d;
+            let mut y = lo;
+            while y <= hi {
+                if f.ink.at(px, y) != INK {
+                    y += 1;
+                    continue;
+                }
+                let (mut u, mut e) = (y, y);
+                while y - u <= max_t && f.ink.at(px, u - 1) == INK {
+                    u -= 1;
+                }
+                while e - y <= max_t && f.ink.at(px, e + 1) == INK {
+                    e += 1;
+                }
+                if e - u < max_t {
+                    ys.push(((u + e) as f64 / 2.0 - edge) * dir);
+                }
+                y = e + 1;
+            }
+        }
+        ys.sort_by(f64::total_cmp);
+        let mut out: Vec<Vec<f64>> = Vec::new();
+        for v in ys {
+            match out.last_mut() {
+                Some(g) if v - g[g.len() - 1] <= 1.0 => g.push(v),
+                _ => out.push(vec![v]),
+            }
+        }
+        out.into_iter().filter(|g| g.len() >= 2).map(|g| g[g.len() / 2]).collect::<Vec<f64>>()
+    };
+    let (l, r) = (side(-1), side(1));
+    let tol = f.unit.thick.max(2.0);
+    let lines: Vec<f64> = l.iter().filter_map(|&v| r.iter().find(|&&w| (v - w).abs() <= tol).map(|&w| (v + w) / 2.0 / sp)).collect();
+    let last = *lines.last()?;
+    let gaps: Vec<f64> = std::iter::once(0.0).chain(lines.iter().copied()).zip(&lines).map(|(p, q)| q - p).collect();
+    let (min, max) = gaps.iter().fold((f64::MAX, 0f64), |(m, n), &g| (m.min(g), n.max(g)));
+    if min < WALK_GAP.0 || max > WALK_GAP.1 || max - min > WALK_EVEN {
+        return None;
+    }
+    let cy = h.y.round() as i64;
+    let cap = (0.9 * sp) as i64;
+    let run = |d: i64| (0..=cap).take_while(|&k| f.ink.at(x, cy + d * k) == INK).last().unwrap_or(0);
+    let mid = if hollow { h.y } else { cy as f64 + (run(1) - run(-1)) as f64 / 2.0 };
+    let c = (mid - edge) * dir / sp - last;
+    let n = 2 * lines.len() as i32 + if c.abs() <= WALK_ON { 0 } else if (c - last / lines.len() as f64 / 2.0).abs() <= if hollow { WALK_HANG } else { WALK_HANG_FILLED } { 1 } else { return None };
+    Some(if h.pos < 0 { -n } else { 8 + n })
+}
 
 /// 谱表外的孔（音级 `at`，包围盒 `hole`）按实际量到的最近一条加线重算音级。
 /// 扫描件上加线离谱表的距离常比按最外一格线距外推的多出或少零点几格（纸张伸缩、排版时加线另画），

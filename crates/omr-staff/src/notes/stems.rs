@@ -37,6 +37,10 @@ const STEM_BREAK_SOFT: f64 = 1.0;
 /// 干的列可以在量到的头缘之外这么多（相对线距）：斜着印的头，干接在头的下角 / 上角，量缘的那两行够不着它。
 const EDGE_OUT: f64 = 0.15;
 
+/// 印成一串短截的干（[`broken_stem`]）：相邻两截之间最多断多宽、各截里的墨合起来至少占全长多少（相对线距 / 比例）。
+const DASH_GAP: f64 = 0.75;
+const DASH_INK: f64 = 0.35;
+
 /// 一根符干。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stem {
@@ -173,6 +177,58 @@ pub fn find_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, edge
     let drift = (0.35 * sp).round().max(3.0) as i64;
     scan_stem(ink, cy, sp, thick, xl, xr, None, 0, MIN_LEN, taken)
         .or_else(|| scan_stem(ink, cy, sp, thick, xl, xr, None, drift, MIN_LEN, taken))
+}
+
+/// 干印成一串短截（断口一处接一处，每一截都不够 [`run_end`] 单看断口两头的长度）：在正经那一侧的头缘（朝上在右、朝下在左）
+/// 顺着一列往外走，收细的短截，断口不过 [`DASH_GAP`] 格，走到宽墨（符杠、符尾、别的头）或断开为止。
+/// 证据比 [`find_stem`] 弱，只给模板分够、别的几路都没挂上干的实心头用。
+pub fn broken_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, edges: (i64, i64), taken: &dyn Fn(i64) -> bool) -> Option<Stem> {
+    let cy = h.y.round() as i64;
+    let thin_w = ((THIN_W * sp) as i64).max((thick * 2.5) as i64);
+    let gap = (DASH_GAP * sp) as i64;
+    let out = ((EDGE_OUT * sp).round() as i64).max(1);
+    let half = (0.4 * sp).round() as i64;
+    let mut best: Option<(i64, Stem)> = None;
+    for (dir, edge) in [(-1i64, edges.1), (1, edges.0)] {
+        for x0 in edge - out..=edge + out {
+            if taken(x0) {
+                continue;
+            }
+            let (mut x, mut y, mut end, mut n, mut from) = (x0, cy + dir * half, cy + dir * half, 0i64, 0i64);
+            while (y - end).abs() <= gap {
+                y += dir;
+                if y < 0 || y >= ink.height() as i64 {
+                    break;
+                }
+                let Some(nx) = [x, x - 1, x + 1].into_iter().find(|&nx| (nx - x0).abs() <= out && ink.at(nx, y) == INK) else { continue };
+                if width_at(ink, nx, y, thin_w) > thin_w {
+                    // 还没离开头：头缘上的墨不算；走出去之后碰到宽墨就到头了
+                    if (y - cy).abs() as f64 > 0.75 * sp {
+                        if n > 0 {
+                            end = y;
+                        }
+                        break;
+                    }
+                    end = y;
+                    from = (y - cy).abs();
+                    n = 0;
+                    continue;
+                }
+                x = nx;
+                end = y;
+                n += 1;
+            }
+            let len = (end - cy).abs();
+            if (len as f64) < MIN_LEN * sp || (n as f64) < DASH_INK * (len - from.max(half)) as f64 {
+                continue;
+            }
+            if best.is_none_or(|(bn, _)| n > bn) {
+                let st = if dir < 0 { Stem { x: x0, top: end, bottom: cy, up: true } } else { Stem { x: x0, top: cy, bottom: end, up: false } };
+                best = Some((n, st));
+            }
+        }
+    }
+    best.map(|b| b.1)
 }
 
 /// 头的左右缘：在中心上下各 [`EDGE_ROW`] 格的两行上数连着的墨。

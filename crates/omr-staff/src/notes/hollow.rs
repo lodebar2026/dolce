@@ -7,7 +7,7 @@
 //! 孔认不出的两路补：环有缺口、内腔漏出去的按「四向碰墨」的白认（[`open_cavity_heads`]）；
 //! 挂着空心头的干上别的头照参照头的墨比（[`along_stem_heads`]）。
 use super::heads::{band, Head, HeadKind, POS_MAX, POS_MIN};
-use super::ledgers::ledger_ok;
+use super::ledgers::{ledger_ok, ledger_walk};
 use super::resolve::Claims;
 use super::stems::{find_stem, Stem};
 use crate::frame::ink::{Probe, BG, LINE};
@@ -421,7 +421,15 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         if (at - at.round()).abs() > GRID_TOL {
             at = measured.unwrap_or(at);
         }
-        let pos = at.round() as i32;
+        let mut pos = at.round() as i32;
+        // 加线印得比线距疏的字体，外推的格点对不上：照实际印着的加线数（壁厚先按常见的四分之一格估）
+        let walk = |x: f64, half_w: f64| ledger_walk(f, &Head { staff: si, x, y: cy, pos: raw.round() as i32, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None }, half_w, true);
+        let mut walked = false;
+        if (at - pos as f64).abs() > GRID_TOL {
+            if let Some(p) = walk(cx, hw as f64 / 2.0 + 0.25 * sp) {
+                (pos, at, walked) = (p, p as f64, true);
+            }
+        }
         if (at - pos as f64).abs() > GRID_TOL || !(POS_MIN..=POS_MAX).contains(&pos) {
             trace(hole, format!("孔心音级 {at:.2} 不在格点上（图{which}）"));
             continue;
@@ -600,7 +608,13 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         }
         let half_w = (xr - xl + 1) as f64 / 2.0;
         let mut head = Head { staff: si, x: (xl + xr) as f64 / 2.0, y: cy, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
-        if !ledger_ok(f, &head, half_w) {
+        if !walked && !ledger_ok(f, &head, half_w) {
+            if let Some(p) = walk(head.x, half_w) {
+                (head.pos, pos) = (p, p);
+                walked = true;
+            }
+        }
+        if !walked && !ledger_ok(f, &head, half_w) {
             trace(hole, format!("位 {pos} 在谱表外、没有加线"));
             continue;
         }
@@ -651,6 +665,8 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             }
             None if second => trace(hole, format!("位 {pos} 与二度错开的实心头相贴，没有干")),
             None if chord_second.is_some() => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，没有干")),
+            // 加线照实际印着的数出来的（外推落空）、又没有干：两样证据都缺，字和记号的圈旁边也凑得出细横墨
+            None if walked => trace(hole, format!("位 {pos} 加线外推落空，没有干")),
             None => {
                 // 全音符：够宽、所在墨块就是孤立的一个环
                 let (alone, union) = isolated_ring(f, si, holes, hole, y, (left.1, right.1), half, scale, sp);
@@ -967,7 +983,7 @@ pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, s
             continue;
         }
         let (cx, cy) = (cav.0 as f64 + cav.2 as f64 / 2.0, cav.1 as f64 + cav.3 as f64 / 2.0);
-        let pos = s.pos(cx, cy).round() as i32;
+        let mut pos = s.pos(cx, cy).round() as i32;
         if !(POS_MIN..=POS_MAX).contains(&pos) {
             trace(cav, format!("位 {pos} 出界"));
             continue;
@@ -998,12 +1014,21 @@ pub fn open_cavity_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, s
             trace(cav, format!("头盒墨 {fill:.2}"));
             continue;
         }
-        let head = Head { staff: si, x: cx, y: cy, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
-        if !ledger_ok(f, &head, hw as f64 / 2.0) {
-            trace(cav, format!("位 {pos} 加线不成"));
-            continue;
+        let mut head = Head { staff: si, x: cx, y: cy, pos, kind: HeadKind::Half, fill: 0.0, score: 0.0, acc: None, cross: false, rid: None };
+        let walked = !ledger_ok(f, &head, hw as f64 / 2.0);
+        if walked {
+            let Some(p) = ledger_walk(f, &head, hw as f64 / 2.0, true) else {
+                trace(cav, format!("位 {pos} 加线不成"));
+                continue;
+            };
+            (head.pos, pos) = (p, p);
         }
         let Some(st) = find_stem(&f.stem_ink(), &head, sp, f.unit.thick, Some((bx0, bx0 + hw - 1)), &|x| claims.bar_col(si, x)) else {
+            // 加线外推落空又没有干的不认（同 [`hollow_heads`]）
+            if walked {
+                trace(cav, format!("位 {pos} 加线外推落空，没有干"));
+                continue;
+            }
             // 没干：全音符（够宽、孤立的一个环）。左右壁从内腔中心那一行往外数
             let (y, half) = (cy.round() as i64, ((0.22 * sp).round() as i64).max(1));
             let run = |x0: i64, dir: i64| (0..(WALL_MAX * scale * sp) as i64).take_while(|&t| img.ink(x0 + dir * (t + 1), y)).count() as i64;

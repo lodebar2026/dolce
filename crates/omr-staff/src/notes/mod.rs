@@ -218,6 +218,8 @@ pub(crate) fn bridged(f: &PageFrame, b: &Blob, slit: usize) -> Vec<i32> {
 struct SeedStage {
     solid: crate::frame::ink::InkLayers,
     cands: Vec<(Head, Stem)>,
+    /// 哪一路都挂不上干的种子（印成一串短截的干另找，见 [`stems::broken_stem`]）。
+    bare: Vec<Head>,
     samples: Vec<(f64, f64, f64)>,
     tpl: Template,
     /// 各行的符头比本页的正文小多少（正文 1，小号行 [`CUE_K`]，见 [`row_scales`]）。
@@ -294,13 +296,19 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     let mut cands: Vec<(Head, Stem)> = Vec::new();
     // 自举模板的样本：争同一处墨的种子里最满的那个
     let mut samples: Vec<(f64, f64, f64)> = Vec::new();
+    let mut bare: Vec<Head> = Vec::new();
     let row_k = row_scales(f, &solid, &sum, claims, &|si| x_from(f, attrs, si));
     for si in 0..f.staves.len() {
         let sp = f.staves[si].space() * row_k[si];
         let bar = |x: i64| claims.bar_col(si, x);
         let seeds: Vec<(Head, Option<Stem>)> = heads::seeds_scaled(f, &solid, &sum, si, x_from(f, attrs, si), row_k[si])
             .into_iter()
-            .filter(|h| ledgers::ledger_ok(f, h, FILLED_HALF_W * sp))
+            .filter_map(|mut h| {
+                if !ledgers::ledger_ok(f, &h, FILLED_HALF_W * sp) {
+                    h.pos = ledgers::ledger_walk(f, &h, FILLED_HALF_W * sp, false)?;
+                }
+                Some(h)
+            })
             .map(|h| {
                 let ink = f.stem_ink();
                 // 头印花了、中间漏着白点的：从头心往外量缘走到白点就停，贴着头缘的干落在窗外。种子本来就是在封好小孔的墨层上找的，
@@ -377,6 +385,8 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
                 stacked.push((h.clone(), st));
             }
         }
+        let left = seeds.iter().filter(|(h, st)| st.is_none() && !stacked.iter().any(|(o, _): &(Head, Stem)| o == h));
+        bare.extend(left.map(|(h, _)| h.clone()));
         row.extend(stacked);
         // 小号行不进样本：头小，干、杠在它自己的尺子里偏粗
         if row_k[si] == 1.0 {
@@ -386,7 +396,7 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     }
     // 模板：挂得上干的种子叠出来
     let tpl = Template::bootstrap(&solid, &samples).unwrap_or_else(Template::synthetic);
-    SeedStage { solid, cands, samples, tpl, row_k }
+    SeedStage { solid, cands, bare, samples, tpl, row_k }
 }
 
 /// 本页符头比常见的大多少（不小于 1）：实心头模板量出的头宽比 `HEAD_W`。空心头的孔、外圈的尺寸上限照它放大。
@@ -432,7 +442,7 @@ fn hole_on_stem_side(holes: &hollow::Holes, h: &Head, st: &Stem, sp: f64, hw: f6
 pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<RowNotes> {
     let claims = Claims::new(f);
     let from_of = |si: usize| x_from(f, attrs, si);
-    let SeedStage { solid, mut cands, samples, tpl, row_k } = seed_stage(f, attrs, &claims);
+    let SeedStage { solid, mut cands, bare, samples, tpl, row_k } = seed_stage(f, attrs, &claims);
     // 量符头、找干用的尺子：小号行的跟着缩
     let sp_of = |si: usize| f.staves[si].space() * row_k[si];
     // 逐个打分，比本页中位数差得多的丢掉
@@ -513,6 +523,22 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         })
         .collect();
     all.extend(late);
+    // 干印成一串短截的清晰实心头：别的几路都认完，没占着那团墨的才收
+    let mut dashed: Vec<(Head, Stem)> = Vec::new();
+    for mut h in bare {
+        let sp = sp_of(h.staff);
+        (h.score, h.x, h.y) = tpl.best_score(&solid, h.x, h.y, sp, 1);
+        if h.score < floor || all.iter().any(|(o, _)| o.staff == h.staff && (o.x - h.x).abs() < half * sp && (o.pos - h.pos).abs() <= 1) {
+            continue;
+        }
+        let edges = ((h.x - half * sp).round() as i64, (h.x + half * sp).round() as i64);
+        if let Some(st) = stems::broken_stem(&f.stem_ink(), &h, sp, f.unit.thick, edges, &|x| claims.bar_col(h.staff, x)) {
+            dashed.push((h, st));
+        }
+    }
+    let hs: Vec<Head> = dashed.iter().map(|(h, _)| h.clone()).collect();
+    let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
+    all.extend(resolve::pick(&hs, &w, &sp_of, &|_| false).into_iter().map(|i| (dashed[i].0.clone(), Some(dashed[i].1))));
 
     // 两声部同音共用一个头（上下各一根干）：一个头出两个音，各挂各的干
     let scale = scale_of(&tpl);
