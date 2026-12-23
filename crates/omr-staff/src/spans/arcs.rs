@@ -49,6 +49,8 @@ const OVER_DY: f64 = 6.0;
 /// 纵向距离在花费里的份量；正上（下）方的那个头纵向远一点不算什么，份量轻些。
 const DY_COST: f64 = 0.4;
 const DY_COST_OVER: f64 = 0.2;
+/// 位图上弧端跑到了头的背面（朝上拱的弧起在头的下面）的添这么多花费：多半是正对着的另一个音的。
+const FACE_COST: f64 = 0.2;
 /// 弧端离符头心纵向不过这么多（相对线距）是贴着它画的（见 [`beam_head`]）。
 const HEAD_NEAR: f64 = 1.75;
 /// 一条笔画有这么多列落在某个符头的框里，是那个头的轮廓（空心头的上半圈连着旁边升号的横笔），不是弧。
@@ -119,6 +121,8 @@ struct Spot {
     dy: f64,
     /// 弧端在它朝弧那一侧（宽弧离得远时要；不要求时为真）。
     facing: bool,
+    /// 弧端就在它朝弧那一侧（不管要不要求）。
+    faced: bool,
     /// 弧端在它正上（下）方、朝弧那一侧。
     over: bool,
 }
@@ -145,10 +149,10 @@ fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, ou
     // 朝上拱的弧起在干朝上的音上，起笔在干端之上；起笔落在干的左边、又低过干端的，是从前一个音（多半带着符尾，起笔让到符尾右边）来的；
     // 贴着这个音自己的头起笔的（和弦上方的延音线）不算
     let blocked = |c: &Chord| start && !exact && above && c.stem.is_some_and(|s| s.up && x < s.x as f64 - STEM_LEFT * sp && y > s.top as f64 && y < s.bottom as f64) && !c.heads.iter().any(|h| (h.x - x).abs() <= HEAD_HALF * sp && (h.y - y).abs() <= HEAD_NEAR * sp);
-    let mains = chords.iter().enumerate().filter(|(_, c)| !blocked(c)).map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: at_tip(c).filter(|t| (t - x).abs() < (c.x - x).abs()).unwrap_or(c.x), dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)), over: c.heads.iter().any(|h| over(c.x, dy_to(c, y), h.y)) });
+    let mains = chords.iter().enumerate().filter(|(_, c)| !blocked(c)).map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: at_tip(c).filter(|t| (t - x).abs() < (c.x - x).abs()).unwrap_or(c.x), dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)), faced: c.heads.iter().any(|h| toward(h.y)), over: c.heads.iter().any(|h| over(c.x, dy_to(c, y), h.y)) });
     let graces = chords.iter().enumerate().filter(|_| exact).flat_map(|(i, c)| c.grace_x.iter().zip(&c.graces).enumerate().map(move |(k, (&gx, g))| (At { chord: i, grace: Some(k) }, gx, g))).filter_map(|(at, gx, g)| {
         let near = g.iter().map(|&(pos, _)| st.y_of(gx, pos as f64)).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))?;
-        Some(Spot { at, x: gx, dy: (near - y).abs(), facing: facing(near), over: over(gx, (near - y).abs(), near) })
+        Some(Spot { at, x: gx, dy: (near - y).abs(), facing: facing(near), faced: toward(near), over: over(gx, (near - y).abs(), near) })
     });
     let dx = |s: &Spot| if exact { ((s.x - x).abs() - HEAD_HALF * sp).max(0.0) } else if s.over { (s.x - (x + want) / 2.0).abs() } else { (s.x - want).abs() };
     mains
@@ -157,7 +161,7 @@ fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, ou
         .filter(|s| {
             s.x >= lo && s.x <= hi && (s.over || (s.dy <= max_dy * sp && (s.dy <= END_DY * sp || s.facing)))
         })
-        .map(|s| (s.at, (dx(&s) + if s.over && !exact { DY_COST_OVER } else { DY_COST } * s.dy) / sp))
+        .map(|s| (s.at, (dx(&s) + if s.over && !exact { DY_COST_OVER } else { DY_COST } * s.dy) / sp + if exact || s.faced { 0.0 } else { FACE_COST }))
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 

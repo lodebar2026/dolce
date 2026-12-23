@@ -296,9 +296,8 @@ const HUG_LINE: f64 = 0.6;
 const HUG_PAST: f64 = 1.0;
 /// 量谱线本来的上下沿取左右各这么宽（相对线距）。
 const HUG_SIDE: f64 = 8.0;
-/// 一截平顶笔画（[`caps`]）宽至少这么多；两头离开谱线、往弧背另一侧伸出至少这么多（相对线距）。
+/// 一截平顶笔画（[`caps`]）宽至少这么多（相对线距）。
 const CAP_MIN: f64 = 0.6;
-const CAP_TAIL: f64 = 0.2;
 
 /// 弧肚子贴着、压着一条谱线走时，露出来的只是谱线上（下）沿多厚出来的一两个像素，细笔画掩膜里没有，按走向外推又差之毫厘就跑到线的另一侧。
 /// 这里顺着谱线一列一列看：来的那一侧（0）→ 肚子那一侧（1）→ 离开谱线的那一侧（2），只许往前走。
@@ -307,11 +306,11 @@ fn hug(f: &PageFrame, s: &Stroke, left: bool, above: bool, sp: f64) -> Vec<(i32,
     let out = if left { -1i64 } else { 1 };
     let x_end = if left { s.x0 } else { s.x1() };
     let y_end = s.mid(x_end);
-    // 端头紧挨着的谱线，左右一段里各列的上下沿拿来定它本来的厚薄
+    // 端头紧挨着的谱线；左右一段里各列的上下沿拿来定它本来的厚薄
+    let Some((st, k)) = f.staves.iter().flat_map(|st| (0..5).map(move |k| (st, k))).find(|(st, k)| (st.line_y(*k, x_end as f64) - y_end).abs() <= 0.35 * sp) else { return Vec::new() };
     let near = |x: i64, y: i64, r: i64| (0..=r).flat_map(|d| [y + d, y - d]).find(|&u| f.ink.at(x, u) == LINE);
-    let Some(ly) = near(x_end + out, y_end.round() as i64, (0.3 * sp).max(3.0) as i64) else { return Vec::new() };
     let run = |x: i64| {
-        let y = near(x, ly, 1)?;
+        let y = near(x, st.line_y(k, x as f64).round() as i64, 1)?;
         let up = (0..).take_while(|d| f.ink.at(x, y - d) == LINE).count() as i64;
         let down = (0..).take_while(|d| f.ink.at(x, y + d) == LINE).count() as i64;
         Some((y - up + 1, y + down - 1))
@@ -319,7 +318,6 @@ fn hug(f: &PageFrame, s: &Stroke, left: bool, above: bool, sp: f64) -> Vec<(i32,
     let side = (HUG_SIDE * sp) as i64;
     let runs: Vec<(i64, (i64, i64))> = (x_end - side..=x_end + side).filter_map(|x| Some((x, run(x)?))).collect();
     // 谱线微斜、微弯时逐列的沿随它的走势移（[`Staff::line_y`]），与走势的差取中位
-    let Some((st, k)) = f.staves.iter().flat_map(|st| (0..5).map(move |k| (st, k))).find(|(st, k)| (st.line_y(*k, x_end as f64) - ly as f64).abs() <= 0.3 * sp) else { return Vec::new() };
     let mid = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         v.get(v.len() / 2).copied()
@@ -337,7 +335,9 @@ fn hug(f: &PageFrame, s: &Stroke, left: bool, above: bool, sp: f64) -> Vec<(i32,
     let mut phase = if (y_end - (top + bottom) as f64 / 2.0) * dir as f64 >= 0.0 { 1 } else if rising { 0 } else { return Vec::new() };
     // 端头要挨着谱线；悬在线外收住的弧，近旁线上的毛刺不是它的尾巴
     let e = s.cols[if left { 0 } else { s.cols.len() - 1 }];
-    if e.1 as i64 + 1 < top || e.0 as i64 - 1 > bottom {
+    // （差一点没够着也算：线边那一两行像素常归了谱线）
+    let slack = (HUG_TAIL * sp).ceil() as i64;
+    if e.1 as i64 + slack < top || e.0 as i64 - slack > bottom {
         return Vec::new();
     }
     let from = phase;
@@ -351,7 +351,7 @@ fn hug(f: &PageFrame, s: &Stroke, left: bool, above: bool, sp: f64) -> Vec<(i32,
         let (a, b) = ((1..=k).rev().take_while(|&i| on(i)).last()?, (k..).take_while(|&i| i <= k + most && on(i)).last()?);
         (b - a < most).then_some((a, b))
     };
-    let (mut cols, mut good, mut last, mut hidden, mut seen) = (Vec::new(), 0, 1i64, 0i64, 0);
+    let (mut cols, mut good, mut last, mut hidden, mut seen, mut stems) = (Vec::new(), 0, 1i64, 0i64, 0, 0.0);
     for n in 1..=(HUG_MAX * sp) as i64 {
         let x = x_end + out * n;
         // 这一侧接着走；挨着线时才许换到下一侧
@@ -374,12 +374,16 @@ fn hug(f: &PageFrame, s: &Stroke, left: bool, above: bool, sp: f64) -> Vec<(i32,
                 seen += 1;
                 good = cols.len();
             }
-            None if last <= 2 && run(x).is_some() => {
+            // 与谱线重合，或快到谱线时叫一根符干挡住
+            None if last <= 2 && run(x).is_some() || f.ink.at(x, if here(phase) < 0 { edges(x).0 - last } else { edges(x).1 + last }) == INK && phase == 0 && stems < GAP_INK * sp => {
+                stems += (last > 2) as i32 as f64;
                 hidden += 1;
                 if hidden as f64 > HUG_HIDDEN * sp {
                     break;
                 }
-                last = 1;
+                if last <= 2 {
+                    last = 1;
+                }
                 let (t, b) = edges(x);
                 cols.push((t as i32, b as i32));
             }
@@ -419,7 +423,7 @@ fn caps(f: &PageFrame, s: &mut Stroke, sp: f64) {
         let (Some(a), Some(b)) = (l.last(), r.last()) else { continue };
         // 平顶笔画自己跨着谱线，背面那一沿就是谱线的沿
         let back = if above { s.cols.iter().map(|c| c.1).max() } else { s.cols.iter().map(|c| c.0).min() }.unwrap();
-        let fell = |c: &(i32, i32)| (if above { c.1 - back } else { back - c.0 }) as f64 >= CAP_TAIL * sp;
+        let fell = |c: &(i32, i32)| (if above { c.1 - back } else { back - c.0 }) as f64 >= HUG_TAIL * sp;
         if fell(a) && fell(b) {
             put_ends(s, l, r);
             return;
@@ -430,7 +434,8 @@ fn caps(f: &PageFrame, s: &mut Stroke, sp: f64) {
 /// 弧的两端各往外续描一截（[`follow`]）。
 fn extend_tails(f: &PageFrame, heads: &[(f64, f64)], s: &mut Stroke, sp: f64) {
     let shape = shape(s);
-    if s.width() < TAIL_MIN * sp || shape.arch().0 < TAIL_ARCH * sp || shape.thick > arcs::THICK_MAX * sp {
+    // 墨厚按垂直于两端连线算：斜着的弧竖着量偏厚
+    if s.width() < TAIL_MIN * sp || shape.arch().0 < TAIL_ARCH * sp || shape.thick / shape.slope().hypot(1.0) > arcs::THICK_MAX * sp {
         return;
     }
     let (l, r) = (follow(f, heads, s, true, sp), follow(f, heads, s, false, sp));
@@ -456,6 +461,42 @@ fn trim_heads(heads: &[(f64, f64)], s: &mut Stroke, sp: f64) {
     let r = (l..n).rev().take_while(|&i| inside(s.x0 + i as i64, &s.cols[i])).count();
     s.cols = s.cols[l..n - r].to_vec();
     s.x0 += l as i64;
+}
+
+/// 两条笔画相切、相交（松叶的臂搭着底下那条弧的顶）时并成一段走，追踪在并拢、分开处各断一次：左边两条、中间一段、右边两条。
+/// 按走向把左右配成两对（最顺的那一对先定，剩下的归剩下的），中间那一段两条都有份。
+fn untangle(mut v: Vec<Stroke>, sp: f64) -> Vec<Stroke> {
+    let span = (sp * 0.8).max(3.0) as usize;
+    let touch = |a: &(i32, i32), b: &(i32, i32)| a.0 <= b.1 + 1 && a.1 >= b.0 - 1;
+    let mut i = 0;
+    while i < v.len() {
+        let m = &v[i];
+        let (first, last) = (m.cols[0], m.cols[m.cols.len() - 1]);
+        let l: Vec<usize> = (0..v.len()).filter(|&j| v[j].x1() + 1 == m.x0 && touch(&v[j].cols[v[j].cols.len() - 1], &first)).collect();
+        let r: Vec<usize> = (0..v.len()).filter(|&j| v[j].x0 == m.x1() + 1 && touch(&v[j].cols[0], &last)).collect();
+        let (&[a, b], &[c, d]) = (&l[..], &r[..]) else {
+            i += 1;
+            continue;
+        };
+        let bend = |p: usize, q: usize| (v[p].end_slope(false, span) - v[q].end_slope(true, span)).abs();
+        let straight = bend(a, c).min(bend(b, d)) <= bend(a, d).min(bend(b, c));
+        let through = |p: usize, q: usize| {
+            let mut s = v[p].clone();
+            s.join(m);
+            s.join(&v[q]);
+            s
+        };
+        let two = if straight { [through(a, c), through(b, d)] } else { [through(a, d), through(b, c)] };
+        let mut gone = [i, a, b, c, d];
+        gone.sort_unstable();
+        gone.iter().rev().for_each(|&j| {
+            v.remove(j);
+        });
+        v.extend(two);
+        v.sort_by_key(|s| (s.x0, s.cols[0].0));
+        i = 0;
+    }
+    v
 }
 
 /// 续描（[`extend_tails`]）会走进原先没接上的碎段：整条贴着一条更宽的笔画走的去掉，免得一条弧认成两条。
@@ -563,12 +604,16 @@ fn split_cusps(v: Vec<Stroke>, heads: &[(f64, f64)], sp: f64) -> Vec<Stroke> {
             let z: Vec<f64> = s.cols.iter().map(|c| dir * (c.0 + c.1) as f64 / 2.0).collect();
             let i = (half..n - half).max_by(|&i, &j| depth(&z, i).total_cmp(&depth(&z, j)))?;
             let depth = depth(&z, i);
-            let (l, r) = (part(s, 0, i + 1), part(s, i, n));
-            let kink = dir * (l.end_slope(false, span) - r.end_slope(true, span));
-            let arched = [&l, &r].iter().all(|h| shape(h).arch().1 == (dir > 0.0));
             // 尖的正下（上）方就是一个符头：前一条收在它上面、后一条从它起
             let (x, y) = ((s.x0 + i as i64) as f64, s.mid(s.x0 + i as i64));
             let on_head = heads.iter().any(|h| (h.0 - x).abs() <= CUSP_HEAD.0 * sp && (0.0..=CUSP_HEAD.1 * sp).contains(&(dir * (h.1 - y))));
+            // 尖印得粗的底是平的（几列一样高），量两边的走向与拱向时不带它。没有符头作证的不去平底：
+            // 去了折角就显大，长弧上的一处毛刺也够切
+            let flat = |j: &usize| *j == i || on_head && z[*j] >= z[i] - 1.0;
+            let (from, to) = ((0..=i).rev().take_while(flat).last()?, (i..n).take_while(flat).last()?);
+            let (l, r) = (part(s, 0, from + 1), part(s, to, n));
+            let kink = dir * (l.end_slope(false, span) - r.end_slope(true, span));
+            let arched = [&l, &r].iter().all(|h| shape(h).arch().1 == (dir > 0.0));
             let (deep, bent) = if on_head { (CUSP_DEPTH_HEAD, CUSP_KINK_HEAD) } else { (CUSP_DEPTH, CUSP_KINK) };
             let wide = on_head || i.min(n - 1 - i) as f64 >= CUSP_HALF * sp;
             (arched && wide && depth >= deep * sp && kink >= bent).then_some(i)
@@ -595,7 +640,7 @@ const TEXT_WIDE: f64 = 1.15;
 pub fn pieces(f: &PageFrame, notes: &[RowNotes], text: &PageText) -> Vec<Piece> {
     let sp = f.unit.space;
     let mask = thin_mask(f, (THIN * sp).round().max(2.0) as usize);
-    let raw = trace(&mask, f.ink.w, f.ink.h, (MIN_PIECE * sp).round().max(3.0) as usize);
+    let raw = untangle(trace(&mask, f.ink.w, f.ink.h, (MIN_PIECE * sp).round().max(3.0) as usize), sp);
     // 字行里的笔画（横、撇、捺）不当候选。一整段字的框几乎就是这一条拱着的笔画的，是孤零零的短弧被当成字送去认了，不是字
     let in_text = |s: &Stroke| {
         let sh = shape(s);
