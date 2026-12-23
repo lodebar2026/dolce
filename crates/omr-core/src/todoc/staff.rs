@@ -179,6 +179,14 @@ fn direction_of(d: &Dir, staff: Option<u8>) -> Option<Direction> {
             x.span_type = Some(if t == "stop" { SpanType::Stop } else { SpanType::Start });
             x.placement = Some(Placement::Below);
         }
+        Dir::Octave(shift) => {
+            x.kind = "octave-shift".into();
+            x.span_type = Some(if shift.is_some() { SpanType::Start } else { SpanType::Stop });
+            // 8va 写 `down`（记谱比实际低）、印在谱表上方；止端照 MusicXML 只写 size
+            let n = shift.unwrap_or(1);
+            x.shift = shift.map(|_| OctaveShift { dir: if n > 0 { ShiftDir::Down } else { ShiftDir::Up }, size: n.abs() as f64 * 7.0 + 1.0 });
+            x.placement = shift.map(|_| if n > 0 { Placement::Above } else { Placement::Below });
+        }
         Dir::Metronome { per_minute, circa, unit, paren } => {
             x.kind = "metronome".into();
             x.placement = Some(Placement::Above);
@@ -912,6 +920,8 @@ mod tests {
         b2.spans.push(SpanMark { kind: SpanKind::Tied, start: false, number: 1, above: true, pitch: Some(e4), grace: None, src: Src::default() });
         b2.spans.push(SpanMark { kind: SpanKind::Slur, start: false, number: 2, above: false, pitch: None, grace: None, src: Src::default() });
         b2.post.push(Dir::Wedge(Wedge::Stop).into());
+        a.pre.push(Dir::Octave(Some(1)).into());
+        b2.post.push(Dir::Octave(None).into());
         let m = OMeasure { events: vec![a, b2], ending_start: Some(OEnding { number: 1, closed: true }), ending_stop: Some(OEnding { number: 1, closed: true }), repeat_end: true, ..Default::default() };
         let b = score_to_doc(&one(vec![m]));
         let song = &b.doc.songs[0];
@@ -925,6 +935,8 @@ mod tests {
         let first = &x[x.find("<step>C</step>").unwrap()..x.find("<step>E</step>").unwrap()];
         assert!(!first.contains("<tie ") && first.contains("<slur type=\"start\" number=\"2\" placement=\"below\" id=\"omrS2\"/>"));
         assert!(x.contains("<tied type=\"start\" number=\"1\" orientation=\"over\" id=\"omrT1\"/>") && x.contains("<tied type=\"stop\" number=\"1\"/>"));
+        // 8va 写 down、印在上方；止端写在它罩着的末一个音之后
+        assert!(x.contains("<octave-shift type=\"down\" size=\"8\"/>") && x.find("<octave-shift type=\"stop\"").unwrap() > x.rfind("</note>").unwrap());
         assert!(x.contains("<wedge type=\"crescendo\"/>") && x.find("<wedge type=\"stop\"/>").unwrap() > x.rfind("</note>").unwrap());
         assert!(x.contains("<ending number=\"1\" type=\"start\">1.</ending>") && x.contains("<repeat direction=\"backward\"/>"));
     }

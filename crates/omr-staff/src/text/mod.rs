@@ -3,6 +3,7 @@
 pub mod classify;
 pub mod header;
 pub mod lines;
+pub mod octaves;
 
 use crate::attrs::DigitReader;
 use crate::notes::RowNotes;
@@ -20,6 +21,8 @@ pub struct PageText {
     pub credits: Vec<Credit>,
     /// 各条带切出的行（排查与核对用）。
     pub bands: Vec<lines::Band>,
+    /// 八度线（[`octaves`]；标签与读成字的横线已从 `bands` 里拿掉）。
+    pub octaves: Vec<octaves::Octave>,
     /// 落在字行里的假符头（由页识别从音符里摘掉）。
     pub false_heads: Vec<lines::FalseHead>,
     /// 各行谱左边印的声部名（与 `staves` 同序；分谱、总谱系统开头的「扬琴」「Violin」），没有为 None。
@@ -133,6 +136,7 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
     let Some(ocr) = ocr else { return PageText { rows: (0..f.staves.len()).map(|_| RowText::default()).collect(), ..Default::default() } };
     let (mut bands, false_heads) = lines::page_bands(f, src, notes, ocr);
     bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
+    let octaves = octaves::take(&f.staves, &f.ink, &mut bands);
     let mut rows = classify::classify(f, &bands, false);
     let (credits, tempo) = header::page_credits(f, src, ocr);
     // 页眉里的速度记号归首行谱（那行谱上方的带里已认出节拍器的不重复记）
@@ -149,5 +153,5 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
             }
         }
     }
-    PageText { rows, credits, bands, false_heads, labels: Vec::new(), ..Default::default() }
+    PageText { rows, credits, bands, octaves, false_heads, labels: Vec::new(), ..Default::default() }
 }

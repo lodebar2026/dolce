@@ -262,7 +262,7 @@ pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measur
             continue;
         }
         let kind = if w.cresc { score::Wedge::Crescendo } else { score::Wedge::Diminuendo };
-        let cont = k == 0 && w.x0 <= lead + WEDGE_EDGE * sp && carried.is_some_and(|(s, c)| s + 1 == sys && c == w.cresc) && unstop(prev);
+        let cont = k == 0 && w.x0 <= lead + WEDGE_EDGE * sp && carried.is_some_and(|(s, c)| s + 1 == sys && c == w.cresc) && unstop(prev, &Dir::Wedge(score::Wedge::Stop));
         // 两端都带这一条画的横向范围（判分端看端点在图上是不是两可，见 [`Song::layout_json`]）
         let src = wedge_src(w, ids);
         if !cont {
@@ -273,6 +273,41 @@ pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measur
         if w.x1 >= right - WEDGE_EDGE * sp {
             *open = Some((sys, w.cresc));
         }
+    }
+}
+
+/// 八度线两头各放出去这么多（相对线距）：标签左缘多半对着头一个音的头，钩收在末一个音头的右缘。
+const OCTAVE_REACH: f64 = 0.7;
+
+/// 一行谱上画到行尾、没有收口的八度线：(哪个系统, 几个八度)。
+pub(super) type OpenOctave = Option<(usize, i8)>;
+
+/// 头心在 `x` 的和弦罩在这条八度线里。
+pub(super) fn covers(o: &crate::text::octaves::Octave, x: f64, sp: f64) -> bool {
+    x >= o.x0 - OCTAVE_REACH * sp && x <= o.x1 + OCTAVE_REACH * sp
+}
+
+/// 一行谱的八度线挂到事件上：起端记在罩着的最早一个音前，止端记在罩着的最晚收的那个音后。音高在 [`covers`] 罩着的音上已挪过。
+/// 跨行：上一个系统同一槽位画到行尾、没有收口的（`open`），这一行从头一个音起又印着同向的标签，是同一条——
+/// 删掉上一条的止端（在 `prev` 里），这一条不另起；同松叶（[`row_wedges`]）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn row_octaves(octaves: &[&crate::text::octaves::Octave], anchors: &[Anchor], ms: &mut [Measure], sp: f64, right: f64, sys: usize, open: &mut OpenOctave, prev: &mut [Measure], ids: &Ids) {
+    let mut carried = open.take();
+    for o in octaves {
+        let on: Vec<&Anchor> = anchors.iter().filter(|a| covers(o, a.x, sp)).collect();
+        let ev = |a: &Anchor| &ms[a.bar].events[a.event];
+        let first = on.iter().min_by_key(|a| (a.bar, ev(a).onset)).copied().copied();
+        let last = on.iter().max_by_key(|a| (a.bar, ev(a).onset + ev(a).divisions())).copied().copied();
+        let (Some(a), Some(b)) = (first, last) else { continue };
+        let src = Src { rid: None, at: Some(ids.at(o.rect)) };
+        let from_start = anchors.iter().all(|x| x.x >= a.x);
+        if !(carried.take().is_some_and(|(s, n)| s + 1 == sys && n == o.shift) && from_start && unstop(prev, &Dir::Octave(None))) {
+            ms[a.bar].events[a.event].pre.push(Placed { dir: Dir::Octave(Some(o.shift)), src, late: 0 });
+        }
+        if !o.closed && o.x1 >= right - WEDGE_EDGE * sp {
+            *open = Some((sys, o.shift));
+        }
+        ms[b.bar].events[b.event].post.push(Placed { dir: Dir::Octave(None), src, late: 0 });
     }
 }
 
@@ -304,12 +339,12 @@ pub(super) fn lend_beats(wedges: &[&Wedge], own: &[Anchor], other: &[Anchor], ms
     }
 }
 
-/// 删掉这一槽位已拼好的小节里最后一个松叶止端（上一行画到行尾的那条，续段接着它）。删到了才回 true。
-fn unstop(prev: &mut [Measure]) -> bool {
+/// 删掉这一槽位已拼好的小节里最后一个止端 `stop`（上一行画到行尾的那条松叶、八度线，续段接着它）。删到了才回 true。
+fn unstop(prev: &mut [Measure], stop: &Dir) -> bool {
     for m in prev.iter_mut().rev() {
         for e in m.events.iter_mut().rev() {
             for list in [&mut e.post, &mut e.pre] {
-                if let Some(n) = list.iter().rposition(|d| d.dir == Dir::Wedge(score::Wedge::Stop)) {
+                if let Some(n) = list.iter().rposition(|d| d.dir == *stop) {
                     list.remove(n);
                     return true;
                 }

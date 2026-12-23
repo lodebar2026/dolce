@@ -404,7 +404,8 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         let lines = crate::text::strip_labels(&f.layout, lines);
         let mut lines = lines;
         let rehearsals = text::take_rehearsals(&f.layout, &mut lines, &text::boxes(&vp, sp));
-        let bands = text::bands(&f.layout, lines);
+        let mut bands = text::bands(&f.layout, lines);
+        let octaves = crate::text::octaves::take(&f.layout.staves, &ink, &mut bands);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for b in &bands {
                 for l in &b.lines {
@@ -429,7 +430,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
                 }
             }
         }
-        crate::text::PageText { rows, credits, bands, false_heads: Vec::new(), labels, running, footer }
+        crate::text::PageText { rows, credits, bands, octaves, false_heads: Vec::new(), labels, running, footer }
     };
     let ps = spans::pieces(&vp, &f.staff_lines, f.layout.unit.space);
     if std::env::var("OMR_VEC_PIECES").is_ok() {

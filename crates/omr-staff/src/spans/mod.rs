@@ -648,6 +648,10 @@ pub fn pieces(f: &PageFrame, notes: &[RowNotes], text: &PageText) -> Vec<Piece> 
         let sh = shape(s);
         let arc = s.width() >= arcs::MIN_W * sp && sh.arch().0 >= arcs::MIN_ARCH * sp && sh.back() <= arcs::BACK_PER_ARCH * sh.arch().0;
         let (cx, cy) = ((s.x0 + s.x1()) as f64 / 2.0, s.mid((s.x0 + s.x1()) / 2));
+        // 八度线的虚线、实线与钩
+        if text.octaves.iter().any(|o| cx >= o.x0 - sp && cx <= o.x1 + sp && (cy - o.y).abs() <= sp) {
+            return true;
+        }
         text.bands.iter().flat_map(|b| b.lines.iter()).flat_map(|l| l.segs.iter()).any(|g| cx >= g.rect.x && cx <= g.rect.right() && cy >= g.rect.y && cy <= g.rect.bottom() && !(arc && (s.width() >= TEXT_ARC * g.rect.w || s.width() > TEXT_WIDE * g.rect.h)))
     };
     let raw: Vec<Stroke> = raw.into_iter().filter(|s| !in_text(s)).collect();

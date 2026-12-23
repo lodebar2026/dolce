@@ -34,6 +34,9 @@ fn main() {
         for (i, r) in page.text.rows.iter().enumerate() {
             println!("  谱行 {i}（y {:.0}）：歌词 {} 行；记号 {}", f.staves[i].ys[0], r.lyrics.len(), r.marks.iter().map(|m| format!("{:.0}:{:?}", m.x, m.dir)).collect::<Vec<_>>().join(" "));
         }
+        for o in &page.text.octaves {
+            println!("  八度线 行{} x {:.0}~{:.0} y {:.0} {:+} 个八度 {}", o.staff, o.x0, o.x1, o.y, o.shift, if o.closed { "带钩" } else { "没有钩" });
+        }
         for c in &page.text.credits {
             println!("  页眉 {:?} {:?} {:.1}pt：{}", c.kind, c.justify, c.size, c.text);
         }

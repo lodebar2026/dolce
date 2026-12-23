@@ -172,6 +172,8 @@ pub(super) struct Asm {
     open_volta: Vec<Option<Ending>>,
     /// 各声部画到行尾、等下一个系统接着的松叶。
     open_wedge: Vec<OpenWedge>,
+    /// 各声部画到行尾、没有收口的八度线。
+    open_octave: Vec<OpenOctave>,
     geom: Vec<PageGeom>,
     pub(super) ids: Ids,
     systems: Vec<SystemLayout>,
@@ -355,6 +357,7 @@ impl Asm {
             cross_spans: Vec::new(),
             open_volta: vec![None; nparts],
             open_wedge: vec![None; nparts],
+            open_octave: vec![None; nparts],
             geom,
             ids,
             systems: Vec::new(),
@@ -520,6 +523,8 @@ impl Asm {
         for l in page.spans.loose.iter().filter(|l| l.staff == i && !fermata(l.rect.cx())) {
             self.doubts.push(Doubt::new(Locus { measure: Some(sc.from + sc.shifted(sc.bar_of(l.rect.cx()))), ..here }, self.ids.at(l.rect).rect, codes::SLUR_LOOSE));
         }
+        let octaves: Vec<_> = page.text.octaves.iter().filter(|o| o.staff == i).collect();
+        row_octaves(&octaves, &anchors, &mut ms, sp_row, f.staves[i].right, sc.sys_i, &mut self.open_octave[p], &mut self.parts[p].measures, &self.ids);
         let sys_anchors = anchors.clone();
         // 吉他谱：TAB 的品位按 x 配给同一列的音
         if let Some(tr) = page.layout.tabs.iter().find(|t| t.staff == i) {
@@ -682,6 +687,10 @@ impl Asm {
                     };
                     p
                 }).collect();
+                // 八度线罩着的音记实际音高；临时记号按谱面的位置管（上面 `held` 用的是记谱音高）
+                if let Some(o) = sc.page.text.octaves.iter().find(|o| o.staff == i && covers(o, ch.x, f.staves[i].space())) {
+                    ps.iter_mut().chain(shown.iter_mut().map(|s| &mut s.0)).chain(gs.iter_mut().flatten()).chain(grace_shown.iter_mut().map(|s| &mut s.0)).for_each(|p| p.octave += o.shift);
+                }
                 let cross: Vec<Pitch> = ch.heads.iter().zip(&ps).filter(|(h, _)| h.cross).map(|(_, p)| *p).collect();
                 let sp = f.staves[i].space();
                 let mut hs: Vec<HeadSrc> = ch.heads.iter().zip(&ps).map(|(h, p)| HeadSrc { pitch: Some(*p), src: ids.src(h.rid, RidKind::Note, head_rect(h.x, h.y, sp)) }).collect();
