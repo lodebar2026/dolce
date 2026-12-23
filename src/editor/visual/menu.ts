@@ -36,15 +36,12 @@ const usable = (a: VisualAction, mode: VisualMode): boolean => inMode(a.modes, m
 // ───────────────────────── 按钮上的短名 ─────────────────────────
 
 /** 按钮上写的字（缺省用动作名）；乐谱符号不在这里，画成图标（`ui/shell/actionicons.tsx`，Bravura）。完整名称与快捷键在按钮的提示里。
- *  八度点、减时线、附点用组合字符叠在「1」上，与谱面上的样子一致。 */
+ *  简谱的八度点、减时线也是图标：组合字符叠在「1」上位置靠字体，会偏到一边。 */
 export const SHORT: Record<string, string> = {
   "mode.insert": "\u258F", // ▏ 竖线光标
   "mode.edit": "\u25AE", // ▮ 方块光标
   "step.up": "\u2191", "step.down": "\u2193", // ↑ ↓ 音级
   "semi.up": "+\u00BD", "semi.down": "\u2212\u00BD", // ±½ 半音
-  "oct.up": "1\u0307", // 1̇
-  "oct.down": "1\u0323", // 1̣
-  "dur.halve": "1\u0332", // 1̲ 加减时线
   "dur.double": "\u00D72", // ×2
   "dur.dot": "1\u00B7", // 1·
   "sus.add": "1 \u2013", // 1 –

@@ -68,6 +68,11 @@ const line = (d: string): JSX.Element => <path d={d} fill="none" stroke="current
 const arc = (d: string): JSX.Element => <path d={d} fill="currentColor" />;
 /** 简谱的数字：与按钮上的「1·」「1 –」同一种字。`x` 是左沿，`s` 是字号（谱线间距） */
 const num = (d: string, x: number, y = 0, s = 3.2): JSX.Element => <text x={x} y={y} font-size={s} fill="currentColor">{d}</text>;
+/** 简谱的「1」带八度点、减时线：`own` 以数字中线为 x=0、基线为 y=0，三个用同一块画布，成排时数字一样高。
+ *  不用组合字符（U+0307 / U+0323 / U+0332）叠：点落在哪由字体定，界面字体没有配好的组合时会掉到数字右边 */
+const one = (own: ComponentChildren): JSX.Element =>
+  board(2.4, -1, 3.5, 1, [], <g transform="translate(1.2 0)"><text text-anchor="middle" font-size="3.55" fill="currentColor">1</text>{own}</g>);
+const octDot = (y: number): JSX.Element => <circle cx="0" cy={y} r="0.3" fill="currentColor" />;
 const volta = (n: string): JSX.Element => board(4.6, 0, 3.4, 1, [], <>{line("M0.12 0V-3.28H4.6")}<text x="0.8" y="-0.5" font-size="2.6" fill="currentColor">{n}</text></>);
 const words = (...x: ComponentChildren[]): JSX.Element => <Fragment>{x}</Fragment>;
 
@@ -112,6 +117,7 @@ const barIcons = (kind: BarKind): Record<string, JSX.Element> => ({
 /** 按动作（`id`，成排的是 `id:键`） */
 export const ACTION_ICONS: Record<string, JSX.Element> = {
   "dur.set:7": note("whole"), "dur.set:6": note("half"), "dur.set:5": note("quarter"), "dur.set:4": note("n8"), "dur.set:3": note("n16"), "dur.set:2": note("n32"), "dur.set:1": note("n64"),
+  "oct.up": one(octDot(-3.2)), "oct.down": one(octDot(0.7)), "dur.halve": one(line("M-1 0.6H1")),
   "acc.sharp": row(1.1, ["sharp"]), "acc.flat": row(1.1, ["flat"]), "acc.natural": row(1.1, ["natural"]),
   // 简谱上连的是数字，不是符头（五线谱的见 `STAFF_ICONS`）
   "slur.toggle": board(5.2, 0, 4, 1, [], <>{num("1", 0)}{num("2", 3.2)}{arc("M0.9 -2.8Q2.6 -4.7 4.3 -2.8Q2.6 -4.1 0.9 -2.8Z")}</>),
