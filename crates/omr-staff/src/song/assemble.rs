@@ -513,7 +513,13 @@ impl Asm {
         anchors.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.voice.cmp(&b.voice)));
         let sp_row = f.staves[i].space();
         let arcs: Vec<(usize, &Arc)> = page.spans.arcs.iter().enumerate().filter(|(_, a)| a.staff == i && a.end_staff == i).collect();
-        row_arcs(&arcs, &anchors, &ms, sc.from, sp_row, f.vector, sc.sys_i, &mut self.pending[p], &mut self.span_recs[p], &mut self.ids);
+        let here = Locus { page: pn + 1, system: sc.sys_i, row: k, measure: None, note: None };
+        row_arcs(&arcs, &anchors, &ms, sc.from, sp_row, f.vector, sc.sys_i, &mut self.pending[p], &mut self.span_recs[p], &mut self.ids, here, &mut self.doubts);
+        // 延长记号的拱也像弧
+        let fermata = |x: f64| notes.chords.iter().map(|c| (c.x, &c.arts)).chain(notes.rests.iter().map(|r| (r.x, &r.arts))).any(|(cx, v)| (cx - x).abs() <= 1.3 * sp_row && v.contains(&dolce_omr_core::sheet::score::Art::Fermata));
+        for l in page.spans.loose.iter().filter(|l| l.staff == i && !fermata(l.rect.cx())) {
+            self.doubts.push(Doubt::new(Locus { measure: Some(sc.from + sc.shifted(sc.bar_of(l.rect.cx()))), ..here }, self.ids.at(l.rect).rect, codes::SLUR_LOOSE));
+        }
         let sys_anchors = anchors.clone();
         // 吉他谱：TAB 的品位按 x 配给同一列的音
         if let Some(tr) = page.layout.tabs.iter().find(|t| t.staff == i) {
@@ -835,6 +841,7 @@ impl Asm {
         let Asm { mut parts, span_recs, pending, cross_spans, mut doubts, stats, fused, geom, systems, .. } = self;
         let pages = plan.pages;
         for ((part, mut recs), left) in parts.iter_mut().zip(span_recs).zip(pending) {
+            doubts.extend(left.iter().filter_map(spans::Pending::doubt));
             recs.extend(left.into_iter().filter_map(spans::Pending::settle));
             mark_spans(part, recs);
         }

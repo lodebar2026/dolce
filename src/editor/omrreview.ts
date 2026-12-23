@@ -56,6 +56,9 @@ export function nextFrom<T extends { at: number }>(list: readonly T[], at: numbe
 
 /** 说的就是「拍数不对」的可疑码：拍数自检开着时由它逐小节报（改了随时重算），不重复列 */
 const BEAT_CODES = new Set(["beat.short", "beat.over"]);
+
+/** 说的是一条弧，不是哪个音、哪个小节 */
+const isArc = (d: { code: string }): boolean => d.code.startsWith("slur.");
 const LAST = Number.MAX_SAFE_INTEGER;
 
 export class OmrReview {
@@ -182,11 +185,12 @@ export class OmrReview {
         if (!now || now.changed) continue;
         id = diff.staffNoteOfOmr.get(d.rid)?.chord;
       } else {
-        const inside = [...res.noteBoxes].filter(([, b]) => b.page === box.page && within(center(b.box), box));
+        // 弧自成一处：不与同一小节的拍数、谱号并成一条，框里的音改过也不算它处理过了
+        const inside = isArc(d) ? [] : [...res.noteBoxes].filter(([, b]) => b.page === box.page && within(center(b.box), box));
         if (inside.some(([rid]) => !diff.now.has(rid) || diff.now.get(rid)!.changed)) continue;
         id = this.noteIn(box);
       }
-      const anchor = d.rid ?? `s${d.at.page}.${d.at.system ?? 0}.${d.at.row ?? 0}.${d.at.measure ?? 0}`;
+      const anchor = d.rid ?? `s${d.at.page}.${d.at.system ?? 0}.${d.at.row ?? 0}.${d.at.measure ?? 0}${isArc(d) ? `.${Math.round(d.rect.x)}.${Math.round(d.rect.y)}` : ""}`;
       const same = byAnchor.get(anchor);
       if (!same) byAnchor.set(anchor, { codes: [d.code], ids: id === undefined ? [] : [id], box });
       else if (!same.codes.includes(d.code)) same.codes.push(d.code);

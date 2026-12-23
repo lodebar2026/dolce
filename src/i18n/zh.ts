@@ -1358,6 +1358,8 @@ export const zh = {
   "omr.doubt.key.carried": "这一行没读出调号，沿用前面的",
   "omr.doubt.clef.carried": "这一行没读出谱号，沿用前面的",
   "omr.doubt.part.guess": "这一行可能是另一个声部，不对就在左栏「声部」里改",
+  "omr.doubt.slur.open": "一条连线跨到另一行，另一半没找到",
+  "omr.doubt.slur.loose": "有一笔像连线，没找到它连的音，谱里没有记",
   "omr.doubt.tab.pitch": "五线谱与六线谱印的不是同一个音，按六线谱取的",
   "omr.doubt.tab.tuning": "看起来不是标准调弦，在左栏「声部」里核对各弦",
   "omr.doubt.tab.unread": "这一页的六线谱没读出来，弦和品位是自动排的",

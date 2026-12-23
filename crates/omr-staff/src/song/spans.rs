@@ -40,9 +40,16 @@ pub(super) struct Pending {
     /// 下一个系统没有续段时改收在这里：起端之后本行最后一个音（只有矢量页给）。
     pub(super) alt: Option<End>,
     pub(super) src: Src,
+    /// 在哪一行谱（报可疑用）。
+    pub(super) at: Locus,
 }
 
 impl Pending {
+    /// 没等到续段、也没有别处可收的半条：丢掉，报一条可疑。
+    pub(super) fn doubt(&self) -> Option<Doubt> {
+        self.src.at.filter(|_| self.alt.is_none()).map(|s| Doubt::new(Locus { measure: Some(self.end.measure), ..self.at }, s.rect, codes::SLUR_OPEN))
+    }
+
     /// 没等到续段：弧尾拖到行末小节线的圆滑线（矢量页的弧不会漏认续段），收在本行最后一个音上。
     pub(super) fn settle(self) -> Option<SpanRec> {
         let b = self.alt?;
@@ -110,9 +117,11 @@ pub(super) fn arc_rect(arc: &Arc, sp: f64) -> Rect {
 
 /// 一行谱的弧挂到事件上：两端都有的直接记；画到行尾的留给下一个系统同一声部从行首来的那半条接。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure], from: usize, sp: f64, exact: bool, sys: usize, pending: &mut Vec<Pending>, recs: &mut Vec<SpanRec>, ids: &mut Ids) {
+pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure], from: usize, sp: f64, exact: bool, sys: usize, pending: &mut Vec<Pending>, recs: &mut Vec<SpanRec>, ids: &mut Ids, at: Locus, doubts: &mut Vec<Doubt>) {
     let (keep, stale) = std::mem::take(pending).into_iter().partition(|p| p.sys + 1 >= sys);
     *pending = keep;
+    let stale: Vec<Pending> = stale;
+    doubts.extend(stale.iter().filter_map(Pending::doubt));
     recs.extend(stale.into_iter().filter_map(Pending::settle));
     let find = |c: ChordRef| find_anchor(anchors, c, sp);
     let end = |i: usize| {
@@ -141,8 +150,9 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
                 let adjacent = held(i, j) || !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
                 recs.push(SpanRec { a: end_at(i, arc.start), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
             }
-            (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end_at(i, arc.start), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
+            (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end_at(i, arc.start), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect), at }),
             (None, Some(j)) if arc.start.is_none() => incoming.push((ak, arc, j)),
+            (Some(i), Some(_)) => doubts.push(Doubt::new(Locus { measure: Some(from + anchors[i].bar), ..at }, ids.at(rect).rect, codes::SLUR_LOOSE)),
             _ => {}
         }
     }
@@ -159,6 +169,7 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
     }
     // 上一行没有可接的：弧尖早于头一个音一两格的写法也有，罩着几个音的从本行头一个音起（位图；矢量页的续段不会漏认）
     for (ak, arc, j) in incoming.into_iter().filter(|_| !exact) {
+        doubts.push(Doubt::new(Locus { measure: Some(from + anchors[j].bar), ..at }, ids.at(arc_rect(arc, sp)).rect, codes::SLUR_OPEN));
         if let Some(i) = (0..j).find(|&i| anchors[i].x > arc.a.0 && !same(i, j)) {
             let adjacent = !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
             recs.push(SpanRec { a: end(i), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, arc_rect(arc, sp)) });

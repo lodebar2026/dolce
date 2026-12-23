@@ -62,6 +62,8 @@ const FOLLOW_MAX: f64 = 14.0;
 #[derive(Clone, Debug, Default)]
 pub struct PageSpans {
     pub arcs: Vec<arcs::Arc>,
+    /// 像弧却没挂上音的（待检查清单）。
+    pub loose: Vec<arcs::Loose>,
     pub wedges: Vec<wedges::Wedge>,
     pub voltas: Vec<voltas::Volta>,
 }
@@ -687,8 +689,8 @@ pub fn page_spans(f: &PageFrame, attrs: &[RowAttrs], notes: &[RowNotes], text: &
 pub fn judge(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], notes: &[RowNotes], text: &[RowText], ps: Vec<Piece>) -> PageSpans {
     let wedges = wedges::wedges(f, attrs, text, &ps);
     let voltas = voltas::voltas(f, ink, attrs, &ps);
-    let arcs = arcs::arcs(f, attrs, notes, &ps);
-    PageSpans { arcs, wedges, voltas }
+    let (arcs, loose) = arcs::arcs(f, attrs, notes, &ps);
+    PageSpans { arcs, loose, wedges, voltas }
 }
 
 #[cfg(test)]

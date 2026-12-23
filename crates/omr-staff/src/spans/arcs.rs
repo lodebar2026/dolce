@@ -58,6 +58,9 @@ const IN_HEAD: f64 = 0.5;
 /// 止端没挂上、退到左边最后一个和弦（[`arcs`] 里的 `trailing`）：弧端越过小节线这么多格以内还算在这一小节里；花费。
 const BAR_SLACK: f64 = 0.8;
 const TRAIL_COST: f64 = 5.0;
+/// 没挂上音的弧报给用户看：离谱表不过这么远、至少这么宽（相对线距）。
+const LOOSE_OFF: f64 = 4.0;
+const LOOSE_W: f64 = 2.0;
 /// 跨谱表弧两端朝另一行谱方向的高差下限（相对线距）。
 const CROSS_RISE: f64 = 2.0;
 /// 跨行的半条：空着的那一端要越过本行最外的和弦这么多、离谱表端不过这么多（相对线距）。
@@ -292,8 +295,29 @@ const STACKED_DY: f64 = 0.75;
 /// 矢量页两条曲线的两端各相距不过这么多（相对线距）才算同一条。
 const SAME_ARC: f64 = 0.25;
 
-pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]) -> Vec<Arc> {
+/// 没挂上音的弧：哪一行谱、框（像素）。
+/// 弧端、松叶端「旁边另一个音也差不多近」试过报可疑，撤了：合唱谱上按差多少分档，各档真错的都是一成上下，与随便挑一条没有分别。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loose {
+    pub staff: usize,
+    pub rect: dolce_omr_core::image::Rect,
+}
+
+/// 挂不上音的笔画里真像弧的（位图）：离最近那行谱不远、在行首区右边、拱得端正。
+fn loose_of(f: &Layout, attrs: &[RowAttrs], p: &Piece) -> Option<Loose> {
+    let (a, b) = (p.shape.a, p.shape.b);
+    let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    let off = |s: &Staff| (s.top(mx) - my).max(my - s.bottom(mx)).max(0.0);
+    let (si, st) = f.staves.iter().enumerate().filter(|(_, s)| mx > s.left && mx < s.right).min_by(|x, y| off(x.1).total_cmp(&off(y.1)))?;
+    let sp = st.space();
+    let ok = !p.curve && a.0 >= attrs.get(si).map_or(st.left, |r| r.lead_end) - OPEN_EDGE * sp && off(st) <= LOOSE_OFF * sp && p.width() >= LOOSE_W * sp && arch_like(p, sp, SLOPE_MAX, false);
+    let (y0, y1) = p.stroke.cols.iter().fold((f64::MAX, f64::MIN), |(u, v), c| (u.min(c.0 as f64), v.max(c.1 as f64)));
+    ok.then(|| Loose { staff: si, rect: dolce_omr_core::image::Rect::new(a.0, y0, b.0 - a.0, y1 - y0) })
+}
+
+pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]) -> (Vec<Arc>, Vec<Loose>) {
     let mut out: Vec<(Arc, f64)> = Vec::new();
+    let mut loose = Vec::new();
     for p in pieces {
         if let Some(arc) = tight_tie(f, notes, p) {
             out.push((arc, p.width()));
@@ -457,7 +481,9 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
                 Some(_) => {}
                 None => out.push((arc, p.width())),
             }
+        } else if let Some(l) = loose_of(f, attrs, p) {
+            loose.push(l);
         }
     }
-    out.into_iter().map(|(a, _)| a).collect()
+    (out.into_iter().map(|(a, _)| a).collect(), loose)
 }

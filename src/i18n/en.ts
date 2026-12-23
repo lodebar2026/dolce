@@ -1359,6 +1359,8 @@ export const en: Record<MsgKey, string> = {
   "omr.doubt.key.carried": "no key signature read on this line; carried over",
   "omr.doubt.clef.carried": "no clef read on this line; carried over",
   "omr.doubt.part.guess": "this line may belong to another part; if so, change it under Parts on the left",
+  "omr.doubt.slur.open": "a slur or tie crosses a line break, but its other half wasn't found",
+  "omr.doubt.slur.loose": "this stroke looks like a slur or tie, but its notes weren't found, so it was left out",
   "omr.doubt.tab.pitch": "the staff and the tab show different notes; the tab was used",
   "omr.doubt.tab.tuning": "this does not look like standard tuning; check the strings under Parts on the left",
   "omr.doubt.tab.unread": "the tab on this page could not be read; strings and frets were assigned automatically",
