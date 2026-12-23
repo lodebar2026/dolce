@@ -31,6 +31,12 @@ const SAME_STAFF: f64 = 2.5;
 /// 压满符杠的谱行逐列五连断成许多小截。
 const STAFF_SUPPORT: f64 = 0.12;
 const MIN_COLS: usize = 16;
+/// 五条线都断成虚线的谱行（扫描件页底常见），同一列上很少五条都有墨，量到的列远不够。量到这么多列、又与已收的谱行不相叠
+/// （中线隔 `BROKEN_AWAY` 格以上；相叠的是错开一条线的假五连）的先存疑，照本页谱行的左右端从头验到尾：
+/// 每条线看左右半格的小窗，五条里四条有墨的列占到 `BROKEN_FILL` 才收。
+const BROKEN_COLS: usize = 5;
+const BROKEN_AWAY: f64 = 7.0;
+const BROKEN_FILL: f64 = 0.7;
 /// 偏移曲线的滑动中位数窗口（取样列数）。
 const SMOOTH: usize = 9;
 /// 谱行左右端内偏移起伏不过这么多像素（且整体不过一像素）的不挂曲线。
@@ -120,7 +126,8 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
     }
 
     let need = MIN_COLS.max((cols as f64 * STAFF_SUPPORT) as usize);
-    let mut staves = Vec::new();
+    let mut staves: Vec<Staff> = Vec::new();
+    let mut broken: Vec<Staff> = Vec::new();
     for r in rows {
         let mut xs: Vec<usize> = r.hits.iter().map(|h| h.x).collect();
         xs.dedup();
@@ -129,6 +136,9 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
         }
         // 列数不够比例的，过了最低列数、又横跨页宽三分之一以上也留：压满符杠和字的谱行逐列五连漏得多
         if xs.len() < need && (xs.len() < MIN_COLS || r.x1 - r.x0 < bin.w / 3) {
+            if xs.len() >= BROKEN_COLS {
+                broken.push(make_staff(bin, &r.hits, r.x0, r.x1, cols));
+            }
             continue;
         }
         staves.push(make_staff(bin, &r.hits, r.x0, r.x1, cols));
@@ -136,6 +146,10 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
     if staves.is_empty() {
         return None;
     }
+    let end = |f: fn(&Staff) -> f64| median(&staves.iter().map(f).collect::<Vec<_>>(), 0.0);
+    let (l, r) = (end(|s| s.left), end(|s| s.right));
+    broken.retain(|b| staves.iter().all(|s| (s.ys[2] - b.ys[2]).abs() >= space * BROKEN_AWAY) && dashed_fill(bin, b, l, r) >= BROKEN_FILL);
+    staves.extend(broken);
     staves.sort_by(|a, b| a.ys[0].total_cmp(&b.ys[0]));
     // 同一行谱认成两行：横向重叠、首线在重叠段中点差不过 `SAME_STAFF` 格的（真的两行谱至少隔一个谱表高）。
     // 差不过半格是两截都往外验墨延到整行，留横跨更长的那行；
@@ -181,6 +195,24 @@ fn line_fill(bin: &Binary, s: &Staff, l: f64, r: f64) -> f64 {
             all += 1;
             hit += (yc - h..=yc + h).any(|y| bin.ink(x as i64, y)) as usize;
         }
+        x += COL_STEP as f64;
+    }
+    hit as f64 / all.max(1) as f64
+}
+
+/// `[l, r]` 段上逐取样列，五条线里至少 `EXTENT_LINES` 条在左右半格的小窗内有墨的比例（虚线也够得上）。
+fn dashed_fill(bin: &Binary, s: &Staff, l: f64, r: f64) -> f64 {
+    let half = (s.space() * 0.5).round() as i64;
+    let (mut hit, mut all) = (0usize, 0usize);
+    let mut x = l;
+    while x <= r {
+        let inked = |k: &usize| {
+            let yc = s.line_y(*k, x).round() as i64;
+            let h = (s.thick[*k] / 2.0).ceil() as i64 + 1;
+            (x as i64 - half..=x as i64 + half).any(|xx| (yc - h..=yc + h).any(|y| bin.ink(xx, y)))
+        };
+        all += 1;
+        hit += ((0..5).filter(inked).count() >= EXTENT_LINES) as usize;
         x += COL_STEP as f64;
     }
     hit as f64 / all.max(1) as f64

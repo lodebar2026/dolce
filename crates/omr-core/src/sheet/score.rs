@@ -151,6 +151,9 @@ pub struct Lyric {
     pub number: u8,
     pub text: String,
     pub syllabic: Syllabic,
+    /// 印在谱表上方。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub above: bool,
     #[serde(default)]
     pub src: Src,
 }

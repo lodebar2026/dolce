@@ -416,7 +416,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
                 }
             }
         }
-        let mut rows = crate::text::classify::classify(&f.layout, &bands, true);
+        let mut rows = crate::text::classify::classify(&f.layout, &bands, &notes, true);
         text::dynamics(&f.layout, &syms, &mut rows);
         for (si, m) in rehearsals {
             rows[si].marks.push(m);

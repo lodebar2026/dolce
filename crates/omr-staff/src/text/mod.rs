@@ -164,7 +164,7 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
     let (mut bands, false_heads) = lines::page_bands(f, src, notes, &signs.used, ocr);
     bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
     let octaves = octaves::take(&f.staves, &f.ink, &mut bands);
-    let mut rows = classify::classify(f, &bands, false);
+    let mut rows = classify::classify(f, &bands, notes, false);
     follow_signs(f, &signs, &mut rows);
     for (staff, m) in signs.marks {
         rows[staff].marks.push(m);

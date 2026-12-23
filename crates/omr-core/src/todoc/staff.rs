@@ -336,6 +336,7 @@ impl Builder {
                 text: lm.as_ref().map_or_else(|| text.clone(), |(_, r)| r.clone()),
                 syllabic: Some(Syllabic::parse(syl)),
                 verse_label: lm.map(|(lab, _)| lab),
+                placement: l.above.then_some(Placement::Above),
                 ..Lyric::default()
             };
             if shy {
@@ -885,7 +886,7 @@ mod tests {
         let mut low = Event::new(vec![OPitch { step: 0, octave: 3, alter: 0 }], ONoteType::Half, 0, Some(false));
         low.voice = 2;
         low.arts.push(Art::Fermata);
-        low.lyrics.push(OLyric { number: 2, text: "1.道".into(), syllabic: OSyllabic::Single, src: src(RidKind::Lyric, 4) });
+        low.lyrics.push(OLyric { number: 2, text: "1.道".into(), syllabic: OSyllabic::Single, above: false, src: src(RidKind::Lyric, 4) });
         low.src.push(HeadSrc { pitch: Some(OPitch { step: 0, octave: 3, alter: 0 }), src: src(RidKind::Note, 7) });
         low.pre.push(Dir::Harmony("F#m7/C#".into()).into());
         low.pre.push(Placed { dir: Dir::Dynamics("mf".into()), src: src(RidKind::Dynamics, 1), late: 0 });

@@ -4,8 +4,8 @@
 //!   中音谱号正好撑满谱表且左边两根竖笔），不比模板。
 //! - 调号按**位置自证**：谱号定了，第 i 个升号 / 降号该在哪条线、哪个间是定的；单元挨个往右接，位置对得上、形状不矛盾的才算。
 //! - 拍号：上下两个数字正好各占半个谱表，数字交给 OCR；C / ¢ 骑在中线上。
-use super::units::{carve_after_line, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
-use super::{DigitReader, RowAttrs};
+use super::units::{carve_after_line, crop_top, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
+use super::{DigitReader, RowAttrs, TimeCol};
 use crate::page::PageFrame;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::ocr::surface::Gray;
@@ -202,6 +202,11 @@ fn cut_clef(f: &PageFrame, s: &Staff, c: &Unit) -> Option<Unit> {
     split_at(f, s, c, cut as f64).map(|(l, _)| l)
 }
 
+/// 高音谱号的上端最高到这个音级位置；探得更高的是上面粘着别的东西。
+const CLEF_TOP_MAX: f64 = -5.3;
+/// 高音谱号上端通常在这个音级位置（首线上方一格半）。
+const TREBLE_TOP: f64 = -3.2;
+
 /// 单元按上下沿位置判谱号种类。回 (谱号, 把握大)。
 pub fn clef_shape(f: &PageFrame, u: &Unit, sp: f64) -> Option<(Clef, bool)> {
     let (w, h) = (u.w(sp), u.h(sp));
@@ -209,7 +214,7 @@ pub fn clef_shape(f: &PageFrame, u: &Unit, sp: f64) -> Option<(Clef, bool)> {
         return None;
     }
     // 高音谱号：上端在首线上方一格半到两格多、下端在末线下方一格上下（挂着 8 的再低两格）；探得更远的是连着别的东西
-    if u.top <= -1.0 && u.top >= -5.3 && u.bottom >= 8.8 && u.bottom <= 15.6 && h >= 5.0 {
+    if u.top <= -1.0 && u.top >= CLEF_TOP_MAX && u.bottom >= 8.8 && u.bottom <= 15.6 && h >= 5.0 {
         let sure = (1.9..=3.5).contains(&w) && u.top <= -1.8 && u.bottom >= 9.6;
         // 下面挂着 8（连成一块的）
         let clef = if u.bottom >= 12.6 { Clef::TREBLE_8VB } else { Clef::TREBLE };
@@ -311,6 +316,19 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
         } else {
             &whole
         };
+        // 上面粘着框号（小节号框的下边压在谱号顶上）的高音谱号：下沿对、上端探得过高，从谱号该有的上端裁开再判
+        let clipped;
+        let u = if u.top < CLEF_TOP_MAX && (9.6..=12.0).contains(&u.bottom) && clef_shape(f, u, sp).is_none() {
+            match crop_top(f, s, u, TREBLE_TOP).filter(|c| clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::TREBLE)) {
+                Some(c) => {
+                    clipped = c;
+                    &clipped
+                }
+                None => u,
+            }
+        } else {
+            u
+        };
         let Some((mut clef, mut sure)) = clef_shape(f, u, sp) else { continue };
         let mut right = u.rect.right();
         if clef == Clef::BASS {
@@ -335,6 +353,26 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
             right = u.rect.x + u.rect.h.min(sp * 7.6) * 0.38;
         }
         return Some(ClefHit { clef, sure, rect: u.rect, right, used });
+    }
+    bass_by_dots(s, us)
+}
+
+/// 断成左右几截的低音谱号（左边的圆头与右边的弧隔着三分之一格，哪一截单看都不够宽）：凭两点作证。
+/// 第四线上下各一个小点、竖直对齐是低音谱号独有的；它们左边谱表以内的碎块合起来是低音谱号的上下沿与宽度，就收。
+fn bass_by_dots(s: &Staff, us: &[Unit]) -> Option<ClefHit> {
+    let sp = s.space();
+    let near = |u: &Unit| u.rect.x <= s.left + sp * (CLEF_WITHIN + 3.0);
+    let dot = |u: &Unit, pos: f64| (0.2..=0.8).contains(&u.w(sp)) && (0.2..=0.8).contains(&u.h(sp)) && (u.mid() - pos).abs() <= 0.7;
+    for (i, a) in us.iter().enumerate().filter(|(_, u)| near(u) && dot(u, 1.0)) {
+        let Some((j, b)) = us.iter().enumerate().find(|(_, b)| dot(b, 3.0) && (b.rect.cx() - a.rect.cx()).abs() <= sp * 0.5) else { continue };
+        let x1 = a.rect.right().min(b.rect.right());
+        let parts = us.iter().enumerate().filter(|&(k, u)| {
+            k != i && k != j && u.rect.x >= (x1 - sp * 4.2).max(s.left + sp * 0.3) && u.rect.right() <= x1 && u.top >= -1.2 && u.bottom <= 7.8 && !(u.w(sp) < 0.5 && u.h(sp) >= 3.0)
+        });
+        let Some(m) = parts.map(|(_, u)| u.clone()).reduce(|a, b| merged(s, &a, &b)) else { continue };
+        if (1.6..=3.3).contains(&m.w(sp)) && (-1.2..=1.2).contains(&m.top) && (4.6..=7.8).contains(&m.bottom) {
+            return Some(ClefHit { clef: Clef::BASS, sure: true, rect: m.rect, right: a.rect.right().max(b.rect.right()), used: i.max(j) + 1 });
+        }
     }
     None
 }
@@ -383,6 +421,8 @@ pub fn read_key(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from: usize, 
             let u = &us[j];
             // 不沾谱表的、碎点（低音谱号的两点、污点）跳过
             if !on_staff(u) || (u.h(sp) < 1.2 && u.w(sp) < 1.0) {
+                // 比点大、像降号肚子的小块（竖笔印淡断没了）跳过归跳过，「没印调号」就不敢说死
+                sure &= n > 0 || u.h(sp) < 0.95 || u.w(sp) < 0.5;
                 j += 1;
                 continue;
             }
@@ -478,6 +518,8 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
         let (mut n, mut right) = (0usize, start);
         // 串里上一根竖笔；它之后有没有跳过对不上的
         let (mut last, mut skipped): (Option<f64>, bool) = (None, false);
+        // 上一个降号的肚子占的范围 (右缘, 上, 下)
+        let mut bowl: Option<(i64, i64, i64)> = None;
         for k in &st {
             let gap = if n == 0 { KEY_GAP_FIRST + 0.4 } else { KEY_GAP + 0.2 };
             if k.x0 as f64 - right > sp * gap || n >= 7 {
@@ -500,7 +542,11 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
             let down = ink_in(f, k.x1 + 1, k.x1 + (sp * 0.6) as i64, k.bottom - (sp * 0.9) as i64, k.bottom);
             let up = ink_in(f, k.x1 + 1, k.x1 + (sp * 0.3) as i64, k.top, k.top + (sp * 0.5) as i64);
             // 左边没有东西挂着（符头在干的左下、数字 4 的斜笔在竖笔左边）
-            let left = ink_in(f, k.x0 - (sp * 0.5) as i64, k.x0 - 2, k.top + (sp * 0.3) as i64, k.bottom - (sp * 0.2) as i64);
+            let (la, lb) = (k.x0 - (sp * 0.5) as i64, k.x0 - 2);
+            let (ta, tb) = (k.top + (sp * 0.3) as i64, k.bottom - (sp * 0.2) as i64);
+            // 上一个降号的肚子不算挂着的：排得密时它就贴着这一根竖笔的左上（荣耀进城四个降号，第三个的竖笔挨着第二个的肚子）
+            let prev = bowl.map_or(0, |(x, y0, y1)| ink_in(f, la, lb.min(x), ta.max(y0), tb.min(y1)));
+            let left = ink_in(f, la, lb, ta, tb) - prev;
             // 对不上的跳过，断不断只看间隔：略斜的竖笔常拆成挨着的两截，肚子的外缘、粘着的谱号尾巴也数成一根。
             // 只跳紧挨着上一根的试过，不如一律跳。跳过之后接上的要离得近（[`FLAT_STEP`]）：拍号「4」的竖笔、第一个音的干也对得上位置
             if (p - want as f64).abs() > KEY_POS_TOL || (down as f64) < sp * sp * 0.08 || up >= down || (left as f64) > sp * sp * 0.05 {
@@ -511,6 +557,7 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
                 break;
             }
             (last, skipped) = (Some(k.cx()), false);
+            bowl = Some((k.x1 + sp as i64, k.bottom - (sp * 1.6) as i64, k.bottom + (sp * 0.2) as i64));
             n += 1;
             right = k.x1 as f64 + sp * 0.8;
         }
@@ -558,6 +605,9 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
 pub struct TimeHit {
     pub time: Option<Time>,
     pub right: f64,
+    /// 这一列的左缘与上下沿（音级位置）。
+    pub left: f64,
+    pub span: (f64, f64),
 }
 
 /// 把一块符号墨裁成白底黑字的小图（谱线存疑像素当底），四周垫白。
@@ -625,7 +675,7 @@ pub fn read_time_at(f: &PageFrame, s: &Staff, us: &[&Unit], ocr: Option<&dyn Dig
         let open = ink_in(f, (xc + (x1 - xc) * 0.2) as i64, x1 as i64, ya, yb);
         let closed = ink_in(f, x0 as i64, xc as i64, ya, yb);
         if open * 3 <= closed && closed as f64 >= sp * 0.15 * (yb - ya + 1) as f64 {
-            return Some(TimeHit { time: Some(Time { beats: 4, beat_type: 4, symbol: TimeSymbol::Common }), right: x1 });
+            return Some(TimeHit { time: Some(Time { beats: 4, beat_type: 4, symbol: TimeSymbol::Common }), right: x1, left: x0, span: (top, bottom) });
         }
         return None;
     }
@@ -655,7 +705,7 @@ pub fn read_time_at(f: &PageFrame, s: &Staff, us: &[&Unit], ocr: Option<&dyn Dig
     if straddled(f, x0, x1, ym, sp) {
         return None;
     }
-    let Some(ocr) = ocr else { return Some(TimeHit { time: None, right: x1 }) };
+    let Some(ocr) = ocr else { return Some(TimeHit { time: None, right: x1, left: x0, span: (top, bottom) }) };
     let a = ocr.read_digit(&cell(f, x0 as i64 - 1, x1 as i64 + 1, ya, ym.round() as i64 - 1));
     let b = ocr.read_digit(&cell(f, x0 as i64 - 1, x1 as i64 + 1, ym.round() as i64 + 1, yb));
     let num = a.as_deref().and_then(|v| digits_of(v, |d| matches!(d, 2..=9 | 12)));
@@ -675,10 +725,10 @@ pub fn read_time_at(f: &PageFrame, s: &Staff, us: &[&Unit], ocr: Option<&dyn Dig
         // 读不成两个数字、中线上又有墨连着：当 ¢（骑中线的 C 加一根竖笔）
         let st = stems(f, us[0], 0.8);
         if st.len() == 1 && w >= 1.1 {
-            return Some(TimeHit { time: Some(Time { beats: 2, beat_type: 2, symbol: TimeSymbol::Cut }), right: x1 });
+            return Some(TimeHit { time: Some(Time { beats: 2, beat_type: 2, symbol: TimeSymbol::Cut }), right: x1, left: x0, span: (top, bottom) });
         }
     }
-    Some(TimeHit { time: t, right: x1 })
+    Some(TimeHit { time: t, right: x1, left: x0, span: (top, bottom) })
 }
 
 /// 中线 `ym` 那一行（上下各容小半格都得如此，线本身是存疑墨不算）是不是「墨—白—墨」、两道墨各贴着列的一缘：空心头的左右壁。
@@ -823,6 +873,7 @@ pub fn read_lead(f: &PageFrame, row: usize, ocr: Option<&dyn DigitReader>) -> Ro
     let end = f.bars[row].iter().filter(|b| !in_time_col(sp, &us, b.x)).map(|b| b.x0).find(|&x| x > right + sp).unwrap_or(f64::MAX).min(s.left + sp * 14.0);
     if let Some(t) = read_time(f, s, &us, right - sp * 0.2, end, ocr) {
         out.time = t.time;
+        out.time_col = Some(TimeCol { left: t.left, right: t.right, top: t.span.0, bottom: t.span.1, before: right });
         right = t.right;
     }
     out.lead_end = right;

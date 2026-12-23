@@ -172,6 +172,20 @@ pub fn clip_rows(f: &PageFrame, s: &Staff, u: &Unit, y_seed: f64, gap: i64) -> O
     Some(unit_of(s, rect, u.ids.clone(), u.area * rect.h / u.rect.h))
 }
 
+/// 单元在音级位置 `pos` 以上的部分裁掉，外框按剩下的墨重算。
+pub fn crop_top(f: &PageFrame, s: &Staff, u: &Unit, pos: f64) -> Option<Unit> {
+    let y0 = s.y_of(u.rect.cx(), pos).round().max(0.0) as usize;
+    let (mut a, mut b, mut t, mut d, mut n) = (usize::MAX, 0, usize::MAX, 0, 0usize);
+    for y in y0..(u.rect.bottom().ceil() as usize).min(f.ink.h) {
+        for x in u.rect.x.floor().max(0.0) as usize..(u.rect.right().ceil() as usize).min(f.ink.w) {
+            if u.ids.contains(&f.labels[y * f.ink.w + x]) {
+                (a, b, t, d, n) = (a.min(x), b.max(x), t.min(y), d.max(y), n + 1);
+            }
+        }
+    }
+    (n > 0).then(|| unit_of(s, Rect::new(a as f64, t as f64, (b - a + 1) as f64, (d - t + 1) as f64), u.ids.clone(), n as f64))
+}
+
 /// 单元里的通高竖笔：纵向墨段不短于单元高的 `frac` 的那些列，相邻列并成一根。回每根的 (左列, 右列, 上端, 下端)。
 pub fn stems(f: &PageFrame, u: &Unit, frac: f64) -> Vec<(i64, i64, i64, i64)> {
     let need = (u.rect.h * frac).max(2.0) as i64;

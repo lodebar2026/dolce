@@ -541,7 +541,12 @@ impl Asm {
         row_wedges(&wedges, &beats, &mut ms, &bar_of, sp_row, (lead_of(page, i), f.staves[i].right), sc.sys_i, &mut self.open_wedge[p], &mut self.parts[p].measures, &self.ids);
         let dx = SAME_ONSET * f.staves[i].space();
         let closed = close_word(&self.parts[p].measures, &anchors, &page.text.rows[i], f.staves[i].space());
-        attach_text(&mut ms, anchors, &rests, (i, closed.as_ref().unwrap_or(&page.text.rows[i])), dx, plan.han_lines, plan.bar_nos, &bar_of, &mut self.ids);
+        let mut row_text = std::borrow::Cow::Borrowed(closed.as_ref().unwrap_or(&page.text.rows[i]));
+        // 全曲第一行谱上方是页眉区：标题字距也拉得开，认成上方歌词的不算
+        if sc.sys_i == 0 && sc.rows[0] == i && row_text.lyrics.iter().any(|l| l.above) {
+            row_text.to_mut().lyrics.retain(|l| !l.above);
+        }
+        attach_text(&mut ms, anchors, &rests, (i, &row_text), dx, plan.han_lines, plan.bar_nos, &bar_of, &mut self.ids);
         // 行中切换：落在哪个小节；最后一条小节线之后的（行末预告）不属于这一行
         for ch in &a.changes {
             let j = sc.bs.iter().filter(|b| b.x < ch.x).count();

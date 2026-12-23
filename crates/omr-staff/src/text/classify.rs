@@ -1,6 +1,7 @@
 //! 文字行的分类与归属：歌词行归上面那行谱、逐行编号；和弦、节拍器归下面那行谱；
 //! 力度、跳转、表情术语归近的那行。只定「是什么、在哪一行谱的哪个 x」，挂到哪个音由整曲拼接时按 x 定。
 use super::lines::{Band, GeoLine, Seg};
+use crate::notes::RowNotes;
 use crate::page::Layout;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::{Dir, NoteType};
@@ -23,6 +24,13 @@ const LYRIC_START: usize = 3;
 const LYRIC_D_TOL: f64 = 0.5;
 /// 两行横向交叠过较窄那行的这个比例，算上下对着。
 const XOVER: f64 = 0.3;
+/// 汉字歌词相邻两字的中心距（中位）至少是字宽的这么多倍：词按音对位，字距拉开；说明文字一字挨一字（一倍出头）。
+const HAN_SPREAD: f64 = 1.5;
+/// 音节中心离音不过这么多格（或半个音节宽），算底下有音。
+const UNDER: f64 = 1.0;
+/// 谱上方的一行词归下面那行谱：上面那行有音的音节不过这么多成（碰巧对上的），下面那行至少这么多成（漏认的除外）。
+const OVER_IDLE: f64 = 0.2;
+const OVER_SUNG: f64 = 0.6;
 /// 和弦记号离下面那行谱的首线不过这么多格（混排谱的和弦印在简谱行上方），且比离上面那行谱近。
 const CHORD_REACH: f64 = 9.0;
 /// 一页至少读出这么多个和弦记号才算有和弦。
@@ -41,6 +49,8 @@ pub struct LyricLine {
     /// 写出时拉丁词的行号排在全曲汉字词之后（[`crate::song`]）。
     pub number: u8,
     pub latin: bool,
+    /// 印在这行谱的上方（上声部另唱一套词，见 [`over_lyrics`]）。行号排在下方各行之后。
+    pub above: bool,
     pub row: LyricRow,
     /// 行的纵向范围（页内坐标）。
     pub y0: f64,
@@ -143,6 +153,109 @@ fn is_page_no(t: &str) -> bool {
 fn section_label(t: &str) -> bool {
     let core: String = t.chars().filter(|c| !"()（）[]【】:：. 　".contains(*c)).collect();
     ["副歌", "和声", "合唱", "齐唱", "独唱", "领唱", "女声", "男声", "重唱", "尾声", "副歌)"].contains(&core.as_str())
+}
+
+/// 唱法说明「第二节以后唱」「第一、二节齐唱」：起头点明是第几节（段），收在怎么唱上。与歌词一样按音拉开字距排，
+/// 只能认字。
+fn verse_note(t: &str) -> bool {
+    let core: String = t.chars().filter(|c| !c.is_whitespace() && !"()（）[]【】:：.。".contains(*c)).collect();
+    let Some(rest) = core.strip_prefix('第') else { return false };
+    let num = rest.trim_start_matches(|c: char| c.is_ascii_digit() || "一二三四五六七八九十、,，至到".contains(c));
+    num.len() < rest.len() && (num.starts_with('节') || num.starts_with('節') || num.starts_with('段')) && (num.ends_with('唱') || num.ends_with('奏'))
+}
+
+/// 印在下面那行谱上方的歌词行（回 `lines` 里的下标）：一行谱两个声部唱的词不同时，上声部的词印在谱表上方
+/// （高声部独唱、男女声错开进来）。只看离下面近、够得着的；花括号里的谱行是伴奏，不看。要三样都对：
+///
+/// - 照歌词的排法印：同一处也印速度、表情、声部说明、曲名，都读得成一串字。歌词汉字一字对一音，字距拉得比字宽；
+///   拉丁词按音节断开、词中带连字符。
+/// - 音节底下那行谱有音。
+/// - 上面那行也是人声谱、又够得着的（同一系统里，或上一系统的末行），词本来归上面那行；距离拉得开（两行词、低音加线），
+///   分不出，看音——上面那行在这些音节处歇着，才是下面那行的词。上面是花括号谱行（诗歌本只有一副大谱表的，词也印在它下面）的，
+///   看这行词是不是从上面那行一段段叠下来的。
+///
+/// 认出一行后，紧挨着它的另一种文字的那行（中英对照）不必再有这些特征。第一页首行谱上方是页眉区，这里不知道是第几页，
+/// 装配时去掉。
+fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> Vec<usize> {
+    let Some(z) = b.below else { return Vec::new() };
+    let Some((sys, k)) = f.systems.iter().find_map(|s| Some((s, s.staves.iter().position(|&i| i == z)?))) else { return Vec::new() };
+    if sys.braces.iter().any(|&u| k == u || k == u + 1) {
+        return Vec::new();
+    }
+    let st = &f.staves[z];
+    let sp = st.space();
+    // 离下面那行谱、上面那行谱各几格
+    let gaps = |l: &GeoLine| {
+        let cx = l.cx();
+        let above = b.above.map(|a| (l.y0 - f.staves[a].bottom(cx.clamp(f.staves[a].left, f.staves[a].right))) / f.staves[a].space());
+        ((st.top(cx.clamp(st.left, st.right)) - l.y1) / sp, above)
+    };
+    let ok = |l: &GeoLine| {
+        let (dz, da) = gaps(l);
+        let text: String = line_chars(l).iter().map(|c| c.ch).collect();
+        (0.0..=LYRIC_FIRST).contains(&dz)
+            && da.is_none_or(|d| dz < d)
+            && lyric_like(&text)
+            && !section_label(&text)
+            && !verse_note(&text)
+            && !is_term_line(&text)
+            && !words::has_staff_term(&text)
+            && !chords::is_annotation_line(&unspaced(&text))
+            && !l.segs.iter().any(|s| mark_of(s, true, false, false).iter().any(|m| matches!(m.dir, Dir::Metronome { .. })))
+    };
+    let near = |a: &GeoLine, b: &GeoLine| {
+        let (u, d) = if a.y0 < b.y0 { (a, b) } else { (b, a) };
+        d.y0 - u.y1 <= LYRIC_GAP * u.h().min(d.h())
+    };
+    // 往上顺着相邻的歌词行走得到靠近上面那行谱的：上面那行好几段词往下叠，后几段离下面更近
+    let stacked = |l: &GeoLine| {
+        let mut cur = l;
+        loop {
+            let (x0, x1) = cur.span();
+            let up = lines.iter().filter(|o| o.y0 < cur.y0 && near(o, cur) && o.span().0 < x1 && x0 < o.span().1 && lyric_like(&line_chars(o).iter().map(|c| c.ch).collect::<String>()));
+            let Some(o) = up.max_by(|a, b| a.y0.total_cmp(&b.y0)) else { return false };
+            let (dz, da) = gaps(o);
+            if da.is_some_and(|d| d <= dz) {
+                return true;
+            }
+            cur = o;
+        }
+    };
+    // 上面那行是人声谱、又够得着的，词也可能是它的
+    let braced = |a: usize| f.systems.iter().any(|s| s.staves.iter().position(|&i| i == a).is_some_and(|k| s.braces.iter().any(|&u| k == u || k == u + 1)));
+    let shared = |l: &GeoLine| {
+        b.above.is_some_and(|a| !braced(a)) && gaps(l).1.is_some_and(|d| d <= LYRIC_FIRST)
+    };
+    let cand: Vec<usize> = (0..lines.len()).filter(|&i| ok(&lines[i])).collect();
+    // 底下有音的音节占几成
+    let fit = |row: &RowNotes, l: &GeoLine| {
+        let syls = syllables(&line_chars(l)).syls;
+        let hit = syls.iter().filter(|s| row.chords.iter().any(|c| (c.x - s.x).abs() <= (s.w / 2.0).max(UNDER * sp))).count();
+        hit as f64 / syls.len().max(1) as f64
+    };
+    let up = (k > 0 || cand.iter().any(|&i| shared(&lines[i]))).then_some(b.above).flatten();
+    let theirs = |l: &GeoLine| {
+        notes.get(z).is_some_and(|r| fit(r, l) >= OVER_SUNG) && up.and_then(|a| notes.get(a)).map_or_else(|| !stacked(l), |r| fit(r, l) <= OVER_IDLE)
+    };
+    let sung = |l: &GeoLine| {
+        let chars = line_chars(l);
+        let row = syllables(&chars);
+        if row.syls.len() < LYRIC_START {
+            return false;
+        }
+        let han: Vec<&Ch> = chars.iter().filter(|c| dolce_omr_core::text::chars::is_han(c.ch)).collect();
+        if han.len() >= LYRIC_START {
+            let mut gaps: Vec<f64> = han.windows(2).map(|w| (w[1].cx() - w[0].cx()) / (w[0].x1 - w[0].x0).max(w[1].x1 - w[1].x0).max(1.0)).collect();
+            gaps.sort_by(f64::total_cmp);
+            return gaps[gaps.len() / 2] >= HAN_SPREAD;
+        }
+        chars.windows(3).any(|w| w[1].ch == '-' && w[0].ch.is_ascii_lowercase() && w[2].ch.is_ascii_lowercase())
+    };
+    let mut out: Vec<usize> = cand.iter().copied().filter(|&i| sung(&lines[i]) && theirs(&lines[i])).collect();
+    let extra: Vec<usize> = cand.into_iter().filter(|i| !out.contains(i) && out.iter().any(|&k| near(&lines[k], &lines[*i]))).collect();
+    out.extend(extra);
+    out.sort_unstable();
+    out
 }
 
 fn unspaced(t: &str) -> String {
@@ -514,7 +627,7 @@ fn take_dynamics(cs: &mut Vec<Ch>, y0: f64, y1: f64) -> Vec<Mark> {
 }
 
 /// 各条带的行 → 各行谱的歌词与记号（与 `staves` 同序）。`exact`：字取自 PDF 文字层。
-pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
+pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> Vec<RowText> {
     let mut rows: Vec<RowText> = (0..f.staves.len()).map(|_| RowText::default()).collect();
     // 本页成行歌词（够数音节、离上面那行谱比离下面近）离上面那行谱几格：一栏头一行只有一两个音节的拿来比
     let lyric_d: Vec<f64> = bands
@@ -554,6 +667,8 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
         let (Some(a), Some(z), Some(da), Some(dz)) = (b.above, b.below, d_above, d_below) else { return false };
         exact && dz < 1.0 && da > 3.0 * dz.max(1.0) && f.systems.iter().any(|s| s.braces.iter().any(|&u| s.staves.get(u) == Some(&a) && s.staves.get(u + 1) == Some(&z)))
     };
+    // 印在谱表上方的词，等下方各行编完号再接在后面
+    let mut over: Vec<(usize, LyricLine)> = Vec::new();
     for b in bands {
         // 歌词链：从上面那行谱往下数。已收下的歌词行 (x0, x1, y1, 行高, 拉丁)；`blocked`：链断处那行的横向范围（它下面的不再收）
         let mut chain: Vec<(f64, f64, f64, f64, bool)> = Vec::new();
@@ -566,7 +681,17 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
         let lines: Vec<GeoLine> = b.lines.iter().filter_map(|l| strip_bar_numbers(f, b, l)).flat_map(|l| split_scripts(&l)).collect();
         // 页脚：从版权声明那行起往下都是（版权、复印说明、网址、页码），不当歌词与记号
         let footer = lines.iter().position(|l| dolce_omr_core::text::header::is_rights(&line_chars(l).iter().map(|c| c.ch).collect::<String>())).filter(|_| b.below.is_none());
-        for l in &lines[..footer.unwrap_or(lines.len())] {
+        let over_at = over_lyrics(f, b, &lines, notes);
+        for (li, l) in lines[..footer.unwrap_or(lines.len())].iter().enumerate() {
+            if over_at.contains(&li) {
+                if std::env::var("OMR_TEXT_DEBUG").is_ok() {
+                    eprintln!("谱上方歌词 上{:?} 下{:?} y{:.0} {:?}", b.above, b.below, l.y0, line_chars(l).iter().map(|c| c.ch).collect::<String>());
+                }
+                let row = syllables(&line_chars(l));
+                let latin = script_of(&row.syls.iter().map(|s| s.text.as_str()).collect::<String>()) == Script::Latin;
+                over.push((b.below.unwrap(), LyricLine { number: 0, latin, above: true, row, y0: l.y0, y1: l.y1 }));
+                continue;
+            }
             // 续页的书眉（「2　扬琴」「扬琴　3」）：首行谱上方一行里页码与字各成一段，整行不收（小节号已剔掉）
             if b.above.is_none() && l.segs.iter().any(|s| is_page_no(&s.text())) && l.segs.iter().any(|s| han_count(&s.text()) > 0) {
                 continue;
@@ -585,7 +710,7 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
             let chars = line_chars(l);
             let text: String = chars.iter().map(|c| c.ch).collect();
             let (x0, x1) = (l.segs.iter().map(|s| s.rect.x).fold(f64::MAX, f64::min), l.segs.iter().map(|s| s.rect.right()).fold(f64::MIN, f64::max));
-            let over = |a0: f64, a1: f64| a1.min(x1) - a0.max(x0) > XOVER * (a1 - a0).min(x1 - x0);
+            let across = |a0: f64, a1: f64| a1.min(x1) - a0.max(x0) > XOVER * (a1 - a0).min(x1 - x0);
             // 和弦行优先：贴着下面那行谱、整行是和弦记号
             let chord_zone = d_below.is_some_and(|d| d <= CHORD_REACH && d_above.is_none_or(|a| d < a));
             let chord_line = chord_zone && chords::is_annotation_line(&unspaced(&text));
@@ -612,12 +737,12 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
             let bit = !exact && (one || syllable_bit(&text));
             let tol = if bit { 2.0 * LYRIC_D_TOL } else { LYRIC_D_TOL };
             if let Some(a) = b.above.filter(|_| !exact && !accompaniment(b) && word_tail(&text) && d_above.is_some_and(|d| d <= LYRIC_FIRST)) {
-                rows[a].tail = Some(LyricLine { number: 1, latin: true, row: syllables(&chars), y0: l.y0, y1: l.y1 });
+                rows[a].tail = Some(LyricLine { number: 1, latin: true, above: false, row: syllables(&chars), y0: l.y0, y1: l.y1 });
             }
             let short = (exact && short_word(&text) || bit) && d_above.is_some_and(|d| lyric_d.iter().any(|v| (v - d).abs() <= tol));
-            if let Some(a) = b.above.filter(|_| !chord_line && !tempo_line && !accompaniment(b) && tall && !is_term_line(&text) && (lyric_like(&text) || short) && !blocked.iter().any(|&(a0, a1)| over(a0, a1))) {
+            if let Some(a) = b.above.filter(|_| !chord_line && !tempo_line && !accompaniment(b) && tall && !is_term_line(&text) && (lyric_like(&text) || short) && !blocked.iter().any(|&(a0, a1)| across(a0, a1))) {
                 // 横向盖得住它的上方歌词行：没有就是这一栏的头一行（看离谱表多远），有就看与最下面那行的空隙
-                let mut prev: Vec<(f64, f64, f64, f64, bool)> = chain.iter().filter(|c| over(c.0, c.1)).copied().collect();
+                let mut prev: Vec<(f64, f64, f64, f64, bool)> = chain.iter().filter(|c| across(c.0, c.1)).copied().collect();
                 let gap_ok = |prev: &[(f64, f64, f64, f64, bool)]| match prev.iter().map(|c| (c.2, c.3)).max_by(|p, q| p.0.total_cmp(&q.0)) {
                     None => d_above.is_some_and(|d| d <= LYRIC_FIRST || in_system || d_below.is_some_and(|z| d < z)),
                     Some((bottom, h)) => l.y0 - bottom <= LYRIC_GAP * h.min(l.h()),
@@ -625,14 +750,14 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
                 let mut ok = gap_ok(&prev);
                 // 接不上的上方那几行合起来没几个字（碎墨读成的假行），这一行自己离谱表不远：丢掉它们、从这一行起头
                 if !ok && !prev.is_empty() && d_above.is_some_and(|d| d <= LYRIC_FIRST) {
-                    let weak: usize = chain.iter().zip(&chain_at).filter(|(c, _)| over(c.0, c.1)).map(|(_, a)| a.1).sum();
+                    let weak: usize = chain.iter().zip(&chain_at).filter(|(c, _)| across(c.0, c.1)).map(|(_, a)| a.1).sum();
                     if weak <= WEAK_SYLS {
                         for (c, at) in chain.iter().zip(&chain_at) {
-                            if over(c.0, c.1) {
+                            if across(c.0, c.1) {
                                 rows[a].lyrics[at.0].row.syls.clear();
                             }
                         }
-                        let keep: Vec<bool> = chain.iter().map(|c| !over(c.0, c.1)).collect();
+                        let keep: Vec<bool> = chain.iter().map(|c| !across(c.0, c.1)).collect();
                         let mut k = keep.iter();
                         chain.retain(|_| *k.next().unwrap());
                         let mut k = keep.iter();
@@ -676,7 +801,7 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
                         // 行号 = 上方同种文字、横向盖得住它的行数 + 1（副歌一行夹在主歌几行右边，是它那一栏的第 1 行）
                         let number = 1 + prev.iter().filter(|c| c.4 == latin).count() as u8;
                         chain_at.push((rows[a].lyrics.len(), row.syls.len()));
-                        rows[a].lyrics.push(LyricLine { number, latin, row, y0: l.y0, y1: l.y1 });
+                        rows[a].lyrics.push(LyricLine { number, latin, above: false, row, y0: l.y0, y1: l.y1 });
                         chain.push((x0, x1, l.y1, l.h(), latin));
                         rows[a].marks.extend(taken);
                         rows[a].marks.extend(jumps);
@@ -756,6 +881,10 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
     }
     for r in rows.iter_mut() {
         r.lyrics.retain(|l| !l.row.syls.is_empty());
+    }
+    for (z, mut l) in over {
+        l.number = 1 + rows[z].lyrics.iter().filter(|o| o.latin == l.latin).map(|o| o.number).max().unwrap_or(0);
+        rows[z].lyrics.push(l);
     }
     // 整页读出的和弦记号不到三个的不要：没有和弦的谱面上，延长记号、弧头偶尔读成一个 C、D
     // （文字层的字是准的，不会凭空读出和弦：只写了一个的照记）

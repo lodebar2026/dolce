@@ -85,9 +85,12 @@ pub struct GeoLine {
 }
 
 impl GeoLine {
+    /// 左右界（段按 x 排好）。
+    pub fn span(&self) -> (f64, f64) {
+        (self.segs.first().map_or(0.0, |s| s.rect.x), self.segs.last().map_or(0.0, |s| s.rect.right()))
+    }
     pub fn cx(&self) -> f64 {
-        let a = self.segs.first().map_or(0.0, |s| s.rect.x);
-        let b = self.segs.last().map_or(0.0, |s| s.rect.right());
+        let (a, b) = self.span();
         (a + b) / 2.0
     }
     pub fn h(&self) -> f64 {

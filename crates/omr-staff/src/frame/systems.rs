@@ -138,6 +138,26 @@ const BRACE_BULGE: f64 = 0.14;
 /// 尖处紧贴系统线的是括号内侧那一笔）；方括号是一根直的粗竖笔，三处中心一样；只有系统线的，左边没墨。
 /// 是的话回括号墨占的行数比例。
 fn brace_cover<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> Option<f64> {
+    let m = marks(bin, a, b)?;
+    (m.da >= BRACE_BULGE && m.db >= BRACE_BULGE).then_some(m.cover)
+}
+
+/// 两行左边的括号墨：占的行数比例，尖比上、下两条臂各靠里多少格。
+struct Marks {
+    cover: f64,
+    da: f64,
+    db: f64,
+}
+
+impl Marks {
+    /// 直的：方括号那根粗竖笔。
+    fn straight(&self) -> bool {
+        self.da < BRACE_BULGE && self.db < BRACE_BULGE
+    }
+}
+
+/// 量两行左边的括号墨，墨不到 `MARK_COVER` 或三处有一处没墨的回 `None`。
+fn marks<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> Option<Marks> {
     let sp = (a.space() + b.space()) / 2.0;
     // 系统线在 y 处的横坐标：过两行左端的直线。扫描件整页歪斜时上下两行左端能差出半格以上，拿一个横坐标当系统线，
     // 一头的臂量到系统线自己身上、另一头又量远了，弯与直就分不出来
@@ -174,12 +194,11 @@ fn brace_cover<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> Option<f64> 
     let cover = (arm_a.len() + arm_b.len() + tip.len()) as f64 / (na + nb + nt).max(1) as f64;
     let med = |v: &[f64]| dolce_omr_core::geom::median(v, f64::NAN);
     let (ma, mb, mt) = (med(&arm_a), med(&arm_b), med(&tip));
-    let (da, db) = (mt - ma, mt - mb);
-    let brace = cover >= MARK_COVER && da >= sp * BRACE_BULGE && db >= sp * BRACE_BULGE;
+    let m = Marks { cover, da: (mt - ma) / sp, db: (mt - mb) / sp };
     if std::env::var("OMR_BRACE_DEBUG").is_ok() {
-        eprintln!("括号 y{:.0}~{:.0}：墨 {:.2}，臂 {:.2} / {:.2}、尖 {:.2}（格，相对系统线）→ {}", at, bb, cover, ma / sp, mb / sp, mt / sp, if brace { "花括号" } else { "否" });
+        eprintln!("括号 y{:.0}~{:.0}：墨 {:.2}，臂 {:.2} / {:.2}、尖 {:.2}（格，相对系统线）", at, bb, cover, ma / sp, mb / sp, mt / sp);
     }
-    brace.then_some(cover)
+    (cover >= MARK_COVER && m.da.is_finite() && m.db.is_finite()).then_some(m)
 }
 
 /// 两行之间的系统线断成虚线（扫描件上人声方括号与钢琴大谱表之间那一截细线）：左端附近找墨最满的一列，
@@ -261,7 +280,8 @@ pub fn merge_systems(a: &System, b: &System) -> System {
 /// 折正歪斜后一根不差地同 x（一边漏认的回原图验墨）——一个系统的小节线是对着排的，两个系统各排各的，几根全撞上多半是同一个系统。
 /// 一小节一样宽的谱两个系统也撞得上，再加两条：并完的行数不超过本页别的系统里最大的；
 /// 两组里不能都有花括号，也不能上下都像钢琴（前奏、间奏一页连着几个只有大谱表的系统，它们的花括号扫描件上常认不全，
-/// 改看接缝：与本页那些足行的系统同一处的行距差不多才并，系统之间的空白总比那里宽）。
+/// 改看接缝：与本页那些足行的系统同一处的行距差不多才并，系统之间的空白总比那里宽）。上面那组是方括号括着的人声、
+/// 下面那组不是的，不会是接连的钢琴系统，不看接缝：人声下行底下带不带歌词，这处的行距能差一半。
 /// `bars` 是按现在的分组量的，并了回真，调用方要重量一遍。
 pub fn join_by_bars<P: Probe + ?Sized>(ink: &P, systems: &mut Vec<System>, bars: &[Vec<super::bars::Barline>], staves: &[Staff], unit: &Unit) -> bool {
     let sp = unit.space;
@@ -280,17 +300,24 @@ pub fn join_by_bars<P: Probe + ?Sized>(ink: &P, systems: &mut Vec<System>, bars:
         let tilt = -(sa.top(sa.right) - sa.top(sa.left)) / (sa.right - sa.left).max(1.0) * dy;
         // 两边的小节线并在一起，每一根另一边都要有：认出来的，或回原图验得到贯穿谱行的竖墨（一边漏认了几根）；至少一边全认出来
         let tol = sp * TWIN_TOL;
-        let covers = |from: &[f64], to: &[f64], st: &Staff, dx: f64| {
-            from.iter().all(|x| to.iter().any(|y| (y - dx - x).abs() <= tol) || super::bars::bar_at(ink, st, x + dx, tol.round() as i64, true).is_some())
+        // 验墨先看挨着接缝的那一行；那一行的小节线被笔迹、符干盖着时，同组别的行上验得到也算（一组的小节线本来就对着）
+        let covers = |from: &[f64], to: &[f64], at: &Staff, group: &[usize], st: &Staff, dx: f64| {
+            let slope = dx / (st.ys[2] - at.ys[2]);
+            from.iter().all(|x| {
+                to.iter().any(|y| (y - dx - x).abs() <= tol)
+                    || super::bars::bar_at(ink, st, x + dx, tol.round() as i64, true).is_some()
+                    || group.iter().map(|&g| &staves[g]).any(|g| super::bars::bar_at(ink, g, x + slope * (g.ys[2] - at.ys[2]), tol.round() as i64, true).is_some())
+            })
         };
         let within = |from: &[f64], to: &[f64], dx: f64| from.iter().all(|x| to.iter().any(|y| (y - dx - x).abs() <= tol));
-        let twin = |dx: f64| (within(&xa, &xb, dx) && covers(&xb, &xa, sa, -dx)) || (within(&xb, &xa, -dx) && covers(&xa, &xb, sb, dx));
+        let twin = |dx: f64| (within(&xa, &xb, dx) && covers(&xb, &xa, sb, &a.staves, sa, -dx)) || (within(&xb, &xa, -dx) && covers(&xa, &xb, sa, &b.staves, sb, dx));
         let same = xa.len().max(xb.len()) >= TWIN_BARS && (twin(tilt) || twin(sb.left - sa.left));
         // 接缝在并完的系统里是第几处；足行系统同一处的行距
         let (seam, n) = (a.staves.len(), a.staves.len() + b.staves.len());
         let gap = |i: usize, j: usize| edge(&staves[j]).0 - edge(&staves[i]).1;
         let like: Vec<f64> = systems.iter().filter(|s| s.staves.len() == n).map(|s| gap(s.staves[seam - 1], s.staves[seam])).collect();
-        let tight = like.iter().any(|&g| gap(i, j) <= g * SEAM_TOL);
+        let bracket = |s: &System| s.staves.len() > 1 && s.staves.windows(2).all(|w| marks(ink, &staves[w[0]], &staves[w[1]]).is_some_and(|m| m.straight()));
+        let tight = like.iter().any(|&g| gap(i, j) <= g * SEAM_TOL) || bracket(a) && !bracket(b);
         if std::env::var("OMR_SYS_DEBUG").is_ok() {
             let r = |v: &[f64]| v.iter().map(|x| x.round()).collect::<Vec<_>>();
             eprintln!("并系统 行{i} / {j}：小节线 {:?} | {:?} 挪 {tilt:.0} 或 {:.0}；行数 {n}/{most}，接缝 {:.0} 比 {:?}，花括号 {} {} → {same}", r(&xa), r(&xb), sb.left - sa.left, gap(i, j), r(&like), a.braces.len(), b.braces.len());

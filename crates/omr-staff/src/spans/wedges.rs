@@ -105,7 +105,7 @@ pub fn wedges(f: &Layout, attrs: &[RowAttrs], text: &[RowText], pieces: &[Piece]
             // 归它上面那行谱（松叶印在所属谱表的下方、歌词之上）；上面没有谱表的归下面最近的
             // 松叶头顶上那行谱的歌词（横向有音节与它交叠、整行在它上面）的下沿
             let floor = |k: usize| {
-                let over = |l: &&LyricLine| l.y1 <= y && l.row.syls.iter().any(|s| s.x + s.w / 2.0 >= x0 && s.x - s.w / 2.0 <= x1);
+                let over = |l: &&LyricLine| !l.above && l.y1 <= y && l.row.syls.iter().any(|s| s.x + s.w / 2.0 >= x0 && s.x - s.w / 2.0 <= x1);
                 text.get(k)?.lyrics.iter().filter(over).map(|l| l.y1).max_by(f64::total_cmp)
             };
             let Some(staff) = owner_row(f, mx, y, ABOVE_FAR, &floor) else { continue };

@@ -36,6 +36,19 @@ pub struct RowAttrs {
     /// 行首区（谱号、调号、拍号）的右缘 x。
     pub lead_end: f64,
     pub changes: Vec<Change>,
+    /// 行首拍号那一列（位图；只给同系统否决用）。
+    #[serde(skip)]
+    pub time_col: Option<TimeCol>,
+}
+
+/// 行首读成拍号的那一列墨：左右缘、上下沿（音级位置），与它前面（谱号、调号）的右缘。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TimeCol {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+    pub before: f64,
 }
 
 /// 读一个数字格（拍号的上下两个数字）。回 OCR 逐字的候选（每个字按分降序的前若干名）；读不了回 None。
@@ -74,6 +87,7 @@ impl DigitReader for CachedOcr {
 pub fn page_attrs(f: &PageFrame, ocr: Option<&dyn DigitReader>) -> Vec<RowAttrs> {
     let mut rows: Vec<RowAttrs> = (0..f.staves.len()).map(|i| lead::read_lead(f, i, ocr)).collect();
     let raw: Vec<_> = rows.iter().map(|r| r.key).collect();
+    agree::veto_time(f, &mut rows);
     agree::system_agree(f, &mut rows);
     agree::page_share(f, &raw, &mut rows);
     rows

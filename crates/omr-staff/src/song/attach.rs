@@ -154,7 +154,7 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
         // 第 1 行一个字都没有的，是共用的一行，记到第 1 行
         let occupied = &first[line.latin as usize];
         let mut shared = vec![false; place.len()];
-        if line.number > 1 {
+        if line.number > 1 && !line.above {
             let mut k = 0;
             while k < place.len() {
                 let mut e = k;
@@ -182,7 +182,7 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
                 None => {
                     let rid = ids.syl(staff, li, k);
                     let src = ids.src(rid, RidKind::Lyric, Rect::new(syl.x - syl.w / 2.0, line.y0, syl.w, line.y1 - line.y0));
-                    e.lyrics.push(Lyric { number, text, syllabic: syl.syllabic, src })
+                    e.lyrics.push(Lyric { number, text, syllabic: syl.syllabic, above: line.above, src })
                 }
             }
         }

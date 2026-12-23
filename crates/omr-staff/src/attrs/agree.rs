@@ -1,8 +1,54 @@
 //! 同系统互证：一个系统里各行的调号相同、拍号相同（打击乐行除外）。把握不大的行照同系统里把握大的多数改。
 //! 全页共享（[`page_share`]）：同种记号读少了的行补成本页最长的那串。
 use super::RowAttrs;
-use crate::page::Layout;
+use super::units::ink_in;
+use crate::page::{Layout, PageFrame};
 use dolce_omr_core::sheet::music::{ClefSign, Key, Time};
+
+/// 拍号列上下两半各要有这么多墨（平方线距）才算有东西。
+const TIME_HALF_INK: f64 = 0.35;
+
+/// **拍号的同系统否决**（位图）：拍号各行同时印在同一列，没读出来的行那一列也该有撑满谱表（或骑中线）的墨。
+/// 某行读到「拍号」、别的行同一列却多半上下两半缺墨的，是把和弦、全音符加弧、休止读成了数——否掉，行首区退回调号右缘
+/// （不退的话第一个音连着被当成行首区吃掉，而且一行的误读会由 [`system_agree`] 推给全系统）。
+/// 只看有没有墨、不看读不读得出：真拍号只有半数行读得出的常见（数字印糊、数字粘着调号）。
+pub fn veto_time(f: &PageFrame, rows: &mut [RowAttrs]) {
+    for sys in &f.systems {
+        let g = &sys.staves;
+        if g.len() < 2 {
+            continue;
+        }
+        let veto: Vec<usize> = g
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let (Some(c), si) = (rows[i].time_col, &f.staves[i]) else { return false };
+                let mut seen = (0usize, 0usize); // (有墨的行, 缺墨的行)
+                for &j in g.iter().filter(|&&j| !f.staves[j].one_line) {
+                    let s = &f.staves[j];
+                    let sp = s.space();
+                    let dx = s.left - si.left;
+                    let (x0, x1) = (c.left + dx - sp * 0.3, c.right + dx + sp * 0.3);
+                    let xc = (x0 + x1) / 2.0;
+                    let y = |p: f64| s.y_of(xc, p).round() as i64;
+                    let half = |a: f64, b: f64| ink_in(f, x0 as i64, x1 as i64, y(a), y(b)) as f64 >= sp * sp * TIME_HALF_INK;
+                    if j == i || (half(c.top.max(-0.5), 3.7) && half(4.3, c.bottom.min(8.5))) {
+                        seen.0 += 1;
+                    } else {
+                        seen.1 += 1;
+                    }
+                }
+                // 一行对一行说不准（大谱表两行的左端、调号宽窄差一点，窗口就偏了），要两行以上缺墨
+                seen.1 >= 2 && seen.1 >= seen.0
+            })
+            .collect();
+        for i in veto {
+            let c = rows[i].time_col.take().unwrap();
+            rows[i].time = None;
+            rows[i].lead_end = c.before;
+        }
+    }
+}
 
 pub fn system_agree(f: &Layout, rows: &mut [RowAttrs]) {
     for sys in &f.systems {
