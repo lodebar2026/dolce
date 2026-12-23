@@ -63,7 +63,7 @@ fn main() -> Result<(), String> {
                 println!("词 行{i} 第{} y{:.0}~{:.0} {}", l.number, l.y0, l.y1, l.row.syls.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" "));
             }
             for m in &r.marks {
-                println!("记号 行{i} x{:.0} y{:.0} {:?}", m.x, m.rect.y, m.dir);
+                println!("记号 行{i} x{:.0}~{:.0} y{:.0}~{:.0} {:?}", m.x, m.rect.right(), m.rect.y, m.rect.bottom(), m.dir);
             }
         }
     }

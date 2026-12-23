@@ -62,17 +62,8 @@ struct TC {
 /// 文字层逐字成行（工作坐标）。音乐字体的字、页边外的不要。
 /// `extra`：要插进字行的音乐字形（和弦里的升降号，记成 `b` / `#`）与外框；只并进纵向交叠、横向贴着（一个字号内）的行。
 /// `tiles`：谱面大图以外的小图（页面坐标，逐字贴的汉字图），按行拼条送 `ocr` 读，字并进同基线的文字层行。
-/// `rendered`：文字层有不可靠字体时的整页渲染图，那几段从它裁条重读。`over`：可能压在字上的力度字形。
-pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<&Gray>, tiles: &[PageImage], extra: &[(char, Rect)], over: &[&VSym]) -> Vec<GeoLine> {
-    // 压在字上的音乐记号（力度贴着歌词印）先从渲染图上抹掉，不然裁条里两样墨混成别的字
-    let clean = rendered.filter(|_| !over.is_empty()).map(|g| {
-        let mut g = g.clone();
-        for s in over {
-            erase_rings(&mut g, &vp.objs[s.obj as usize].rings, &s.rect);
-        }
-        g
-    });
-    let rendered = clean.as_ref().or(rendered);
+/// `rendered`：文字层有不可靠字体时的渲染图（只画正文字体的字），那几段从它裁条重读。
+pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<&Gray>, tiles: &[PageImage], extra: &[(char, Rect)]) -> Vec<GeoLine> {
     let reread = rendered.zip(ocr);
     let bad_fonts = dolce_omr_core::source::vector::unreliable_fonts_of(&vp.chars);
     let mut cs: Vec<TC> = Vec::new();
@@ -525,32 +516,6 @@ fn opens_with_half(g: &Gray, r: &Rect) -> bool {
     }
     let holes: Vec<usize> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| !out[(y + 1) * pw + x + 1] && !ink(a + x, t + y)).map(|(_, y)| y).collect();
     !holes.is_empty() && holes.iter().all(|&y| 2 * y >= h)
-}
-
-/// 渲染图上把一组轮廓盖住的地方涂白（扫描线求交，奇偶填充；左右上下各让出一像素的抗锯齿边）。
-fn erase_rings(g: &mut Gray, rings: &[Vec<(f64, f64)>], r: &Rect) {
-    let (y0, y1) = ((r.y - 1.0).max(0.0) as usize, ((r.bottom() + 2.0).max(0.0) as usize).min(g.h));
-    for y in y0..y1 {
-        for dy in [-0.5, 0.5, 1.5] {
-            let v = y as f64 + dy;
-            let mut xs: Vec<f64> = Vec::new();
-            for ring in rings {
-                for (i, &p) in ring.iter().enumerate() {
-                    let q = ring[(i + 1) % ring.len()];
-                    if (p.1 <= v) != (q.1 <= v) {
-                        xs.push(p.0 + (v - p.1) / (q.1 - p.1) * (q.0 - p.0));
-                    }
-                }
-            }
-            xs.sort_by(f64::total_cmp);
-            for c in xs.chunks_exact(2) {
-                let (a, b) = ((c[0] - 1.0).max(0.0) as usize, ((c[1] + 1.0).max(0.0).ceil() as usize).min(g.w));
-                for x in a..b {
-                    g.data[y * g.w + x] = 255;
-                }
-            }
-        }
-    }
 }
 
 /// 从渲染图（与工作坐标对齐）裁一段字的条送 OCR，字位折回工作坐标。

@@ -81,19 +81,17 @@ impl PdfDoc {
 
     /// 整页渲染（`scale` 倍，1 = 每点一像素），透明处按白纸。
     pub fn render(&self, i: usize, scale: f64) -> Result<Rendered, String> {
+        self.with_page(i, |l, page| unsafe { render_page(l, page, scale) })?
+    }
+
+    /// 只渲染字体名（去了子集前缀）过得了 `keep` 的文字，其余对象都不画：字与别的记号叠印时，字自己的墨是完整的。
+    /// 停用对象只作用在这次载入的页面上。
+    pub fn render_text(&self, i: usize, scale: f64, keep: impl Fn(&str) -> bool) -> Result<Rendered, String> {
         self.with_page(i, |l, page| unsafe {
-            let w = (l.b.FPDF_GetPageWidthF(page) as f64 * scale).round().max(1.0) as c_int;
-            let h = (l.b.FPDF_GetPageHeightF(page) as f64 * scale).round().max(1.0) as c_int;
-            let bmp = l.b.FPDFBitmap_Create(w, h, 0);
-            if bmp.is_null() {
-                return Err(format!("建 {w}×{h} 位图失败"));
+            for k in 0..l.b.FPDFPage_CountObjects(page) {
+                keep_text(l, l.b.FPDFPage_GetObject(page, k), &keep);
             }
-            l.b.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFF_FFFF);
-            // 1 = FPDF_ANNOT（画注释外观）
-            l.b.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, 1);
-            let out = bitmap_rgba(l, bmp);
-            l.b.FPDFBitmap_Destroy(bmp);
-            Ok(out)
+            render_page(l, page, scale)
         })?
     }
 
@@ -251,6 +249,39 @@ unsafe fn walk(l: &Lib, page: FPDF_PAGE, obj: FPDF_PAGEOBJECT, parent: M, h: f64
             }
         }
         _ => {}
+    }
+}
+
+/// 载好的一页画成位图（白底）。
+unsafe fn render_page(l: &Lib, page: FPDF_PAGE, scale: f64) -> Result<Rendered, String> {
+    let w = (l.b.FPDF_GetPageWidthF(page) as f64 * scale).round().max(1.0) as c_int;
+    let h = (l.b.FPDF_GetPageHeightF(page) as f64 * scale).round().max(1.0) as c_int;
+    let bmp = l.b.FPDFBitmap_Create(w, h, 0);
+    if bmp.is_null() {
+        return Err(format!("建 {w}×{h} 位图失败"));
+    }
+    l.b.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFF_FFFF);
+    // 1 = FPDF_ANNOT（画注释外观）
+    l.b.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, 1);
+    let out = bitmap_rgba(l, bmp);
+    l.b.FPDFBitmap_Destroy(bmp);
+    Ok(out)
+}
+
+/// 停用一个对象里不要的部分：不是文字的、字体过不了 `keep` 的（Form 逐层进去）。
+unsafe fn keep_text(l: &Lib, obj: FPDF_PAGEOBJECT, keep: &dyn Fn(&str) -> bool) {
+    let on = match l.b.FPDFPageObj_GetType(obj) {
+        PAGEOBJ_FORM => {
+            for k in 0..l.b.FPDFFormObj_CountObjects(obj).max(0) {
+                keep_text(l, l.b.FPDFFormObj_GetObject(obj, k as c_ulong), keep);
+            }
+            true
+        }
+        PAGEOBJ_TEXT => keep(&strip_subset(&font_name(l, l.b.FPDFTextObj_GetFont(obj))).0),
+        _ => false,
+    };
+    if !on {
+        l.b.FPDFPageObj_SetIsActive(obj, 0);
     }
 }
 

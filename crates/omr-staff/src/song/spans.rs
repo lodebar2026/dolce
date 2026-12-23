@@ -15,6 +15,8 @@ pub(super) struct End {
     pub(super) onset: u32,
     pub(super) voice: u8,
     pub(super) pitches: Vec<Pitch>,
+    /// 落在这个音前面的第几个倚音上。
+    pub(super) grace: Option<usize>,
 }
 
 /// 一条两端都定了的弧。`adjacent`：两端之间同声部没有别的音（延音线的「时间相邻」）。
@@ -88,6 +90,8 @@ pub(super) struct CrossSpan {
     pub(super) p2: usize,
     pub(super) m2: usize,
     pub(super) e2: usize,
+    /// 两端各落在第几个倚音上。
+    pub(super) graces: (Option<usize>, Option<usize>),
     pub(super) above: bool,
     pub(super) src: Src,
 }
@@ -114,8 +118,9 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
     let end = |i: usize| {
         let a = &anchors[i];
         let e = &ms[a.bar].events[a.event];
-        End { measure: from + a.bar, event: a.event, onset: e.onset, voice: a.voice, pitches: e.pitches.clone() }
+        End { measure: from + a.bar, event: a.event, onset: e.onset, voice: a.voice, pitches: e.pitches.clone(), grace: None }
     };
+    let end_at = |i: usize, c: Option<ChordRef>| End { grace: c.and_then(|c| c.grace), ..end(i) };
     let same = |i: usize, j: usize| anchors[i].bar == anchors[j].bar && anchors[i].event == anchors[j].event;
     // 一段拍点里有没有与第 i 个同声部的别的音
     let voiced = |range: std::ops::Range<usize>, i: usize| range.into_iter().any(|k| anchors[k].voice == anchors[i].voice && !same(k, i));
@@ -133,14 +138,14 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
         match (arc.start.and_then(find), arc.end.and_then(find)) {
             (Some(i), Some(j)) if i < j && !same(i, j) => {
                 let adjacent = held(i, j) || !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
-                recs.push(SpanRec { a: end(i), b: end(j), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
+                recs.push(SpanRec { a: end_at(i, arc.start), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
             }
-            (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end(i), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
+            (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end_at(i, arc.start), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
             (None, Some(j)) if arc.start.is_none() => {
                 let from_prev = |p: &Pending| p.sys + 1 == sys;
                 let Some(n) = pending.iter().position(|p| from_prev(p) && p.above == arc.above).or_else(|| pending.iter().position(from_prev)) else { continue };
                 let p = pending.remove(n);
-                recs.push(SpanRec { a: p.end, b: end(j), above: arc.above, adjacent: p.last && !voiced(0..j, j), exact, src: p.src });
+                recs.push(SpanRec { a: p.end, b: end_at(j, arc.end), above: arc.above, adjacent: p.last && !voiced(0..j, j), exact, src: p.src });
             }
             _ => {}
         }
@@ -183,7 +188,8 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             if r.above { v.last().copied() } else { v.first().copied() }
         };
         let grouped = tied.iter().any(|t| t.0 == ka && t.1 == kb);
-        let pair = if !r.adjacent {
+        // 落在倚音上的不是两个主音相连，不当延音线
+        let pair = if !r.adjacent || r.a.grace.or(r.b.grace).is_some() {
             None
         } else if !shared.is_empty() && (grouped || ties_outer(r)) {
             // 画在上方的连最高的那个共同音，下方的连最低的
@@ -198,7 +204,7 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
         let src = |kind: RidKind| Src { rid: r.src.rid.map(|x| Rid { kind, ..x }), at: r.src.at };
         let (mark, stop_pitch) = if let Some((pa, pb)) = pair {
             tied.push((ka, kb, pa, pb));
-            (SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: r.above, pitch: Some(pa), src: src(RidKind::Tie) }, Some(pb))
+            (SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: r.above, pitch: Some(pa), grace: None, src: src(RidKind::Tie) }, Some(pb))
         } else {
             // 同两端又来一条：位图上多半是同一条弧的碎段；矢量页上画在另一侧的是另一条（上下两个声部各一条）
             if slurred.contains(&(ka, kb, r.above)) || !r.exact && (grouped || slurred.contains(&(ka, kb, !r.above))) {
@@ -208,9 +214,9 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             let Some(number) = (1..=SLUR_NUMBERS).find(|n| !open.iter().any(|o| o.0 == *n)) else { continue };
             open.push((number, key(&r.b)));
             slurred.push((ka, kb, r.above));
-            (SpanMark { kind: SpanKind::Slur, start: true, number, above: r.above, pitch: None, src: src(RidKind::Slur) }, None)
+            (SpanMark { kind: SpanKind::Slur, start: true, number, above: r.above, pitch: None, grace: r.a.grace, src: src(RidKind::Slur) }, None)
         };
         part.measures[r.a.measure].events[r.a.event].spans.push(mark);
-        part.measures[r.b.measure].events[r.b.event].spans.push(SpanMark { start: false, pitch: stop_pitch, ..mark });
+        part.measures[r.b.measure].events[r.b.event].spans.push(SpanMark { start: false, pitch: stop_pitch, grace: r.b.grace, ..mark });
     }
 }

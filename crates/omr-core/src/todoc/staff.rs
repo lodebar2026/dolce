@@ -360,8 +360,8 @@ impl Builder {
         }
     }
 
-    /// 一个事件 → 和弦（音、歌词、奏法），弧的各端记进待配对池。
-    fn chord_of(&mut self, e: &os::Event, perc: bool, multi: bool, at: f64) -> Chord {
+    /// 一个事件 → 和弦（音、歌词、奏法），弧的各端记进待配对池。`graces`：它前面各倚音的元素 id（弧端落在倚音上的记到倚音上）。
+    fn chord_of(&mut self, e: &os::Event, graces: &[ElementId], perc: bool, multi: bool, at: f64) -> Chord {
         let id = self.ids.next();
         let staff = if multi { e.staff.max(1) as f64 } else { 1.0 };
         let voice = e.voice.max(1) as f64;
@@ -383,6 +383,7 @@ impl Builder {
             let placement = sm.filter(|s| s.start && s.kind == SpanKind::Slur).map(|s| if s.above { Placement::Above } else { Placement::Below });
             let orientation = sm.filter(|s| s.start && s.kind == SpanKind::Tied).map(|s| if s.above { Orientation::Over } else { Orientation::Under });
             let rid = sm.filter(|s| s.start).and_then(|s| rid_of(&s.src));
+            let id = sm.and_then(|s| graces.get(s.grace?)).copied().unwrap_or(id);
             b.pending.push(Pending { t: at, staff, voice, start, kind, number, id, note, pitch, placement, orientation, rid });
         };
         if e.pitches.is_empty() {
@@ -563,10 +564,10 @@ impl Builder {
                     self.place(d, &at, &mut harmonies, &mut directions);
                 }
                 // 倚音：带斜杠的小音符，不占拍，排在它修饰的那个音前面
-                let mut grace_from = None;
+                let mut grace_ids = Vec::new();
                 for g in &e.graces {
                     let id = self.ids.next();
-                    grace_from.get_or_insert(id);
+                    grace_ids.push(id);
                     let mut gc = Chord { id, duration: Duration { divisions: 0.0, kind: Some(NoteType::Eighth), dots: 0.0, time_mod: None }, voice: e.voice.max(1) as f64, staff: if multi { e.staff.max(1) as f64 } else { 1.0 }, ..Chord::default() };
                     gc.oid = self.oid();
                     gc.grace = Some(GraceInfo { slash: Some(true), ..Default::default() });
@@ -576,9 +577,9 @@ impl Builder {
                     }
                     out.elements.push(Element::Chord(gc));
                 }
-                let mut ch = self.chord_of(e, *perc, multi, cursor);
+                let mut ch = self.chord_of(e, &grace_ids, *perc, multi, cursor);
                 // 倚音到主音的弧：同一时刻一起一收，用最大的号，不与音上的圆滑线（从 1 号用起）混
-                if let Some(from) = grace_from.filter(|_| e.grace_slur) {
+                if let Some(from) = grace_ids.first().copied().filter(|_| e.grace_slur) {
                     for (start, id) in [(true, from), (false, ch.id)] {
                         self.pending.push(Pending { t: cursor, staff: ch.staff, voice: ch.voice, start, kind: MarkType::Slur, number: GRACE_SLUR, id, note: 0.0, pitch: None, placement: None, orientation: None, rid: None });
                     }
@@ -902,13 +903,13 @@ mod tests {
     fn spans() {
         let (c, e4) = (OPitch { step: 0, octave: 4, alter: 0 }, OPitch { step: 2, octave: 4, alter: 0 });
         let mut a = Event::new(vec![c, e4], ONoteType::Quarter, 0, Some(true));
-        a.spans.push(SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: true, pitch: Some(e4), src: src(RidKind::Tie, 1) });
-        a.spans.push(SpanMark { kind: SpanKind::Slur, start: true, number: 2, above: false, pitch: None, src: src(RidKind::Slur, 2) });
+        a.spans.push(SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: true, pitch: Some(e4), grace: None, src: src(RidKind::Tie, 1) });
+        a.spans.push(SpanMark { kind: SpanKind::Slur, start: true, number: 2, above: false, pitch: None, grace: None, src: src(RidKind::Slur, 2) });
         a.pre.push(Dir::Wedge(Wedge::Crescendo).into());
         let mut b2 = Event::new(vec![e4], ONoteType::Quarter, 0, Some(true));
         b2.onset = 24;
-        b2.spans.push(SpanMark { kind: SpanKind::Tied, start: false, number: 1, above: true, pitch: Some(e4), src: Src::default() });
-        b2.spans.push(SpanMark { kind: SpanKind::Slur, start: false, number: 2, above: false, pitch: None, src: Src::default() });
+        b2.spans.push(SpanMark { kind: SpanKind::Tied, start: false, number: 1, above: true, pitch: Some(e4), grace: None, src: Src::default() });
+        b2.spans.push(SpanMark { kind: SpanKind::Slur, start: false, number: 2, above: false, pitch: None, grace: None, src: Src::default() });
         b2.post.push(Dir::Wedge(Wedge::Stop).into());
         let m = OMeasure { events: vec![a, b2], ending_start: Some(OEnding { number: 1, closed: true }), ending_stop: Some(OEnding { number: 1, closed: true }), repeat_end: true, ..Default::default() };
         let b = score_to_doc(&one(vec![m]));
@@ -926,6 +927,24 @@ mod tests {
         assert!(x.contains("<wedge type=\"crescendo\"/>") && x.find("<wedge type=\"stop\"/>").unwrap() > x.rfind("</note>").unwrap());
         assert!(x.contains("<ending number=\"1\" type=\"start\">1.</ending>") && x.contains("<repeat direction=\"backward\"/>"));
     }
+
+    /// 止在倚音上的圆滑线记到倚音那个音符上，与倚音自己连主音的小弧各走各的号。
+    #[test]
+    fn slur_to_grace() {
+        let p = |step: u8| OPitch { step, octave: 4, alter: 0 };
+        let slur = |start: bool, grace: Option<usize>| SpanMark { kind: SpanKind::Slur, start, number: 1, above: true, pitch: None, grace, src: Src::default() };
+        let mut a = Event::new(vec![p(0)], ONoteType::Quarter, 0, Some(true));
+        a.spans.push(slur(true, None));
+        let mut b = Event::new(vec![p(2)], ONoteType::Quarter, 0, Some(true));
+        (b.onset, b.graces, b.grace_slur) = (24, vec![vec![p(4)]], true);
+        b.spans.push(slur(false, Some(0)));
+        let x = score_to_music_xml(&one(vec![OMeasure { events: vec![a, b], ..Default::default() }]));
+        let at = |s: &str| x.find(s).unwrap_or_else(|| panic!("{s}\n{x}"));
+        let (grace, main) = (&x[at("<grace")..at("<step>E</step>")], &x[at("<step>E</step>")..]);
+        assert!(grace.contains("type=\"stop\" number=\"1\"") && grace.contains("type=\"start\" number=\"6\""), "{x}");
+        assert!(main.contains("type=\"stop\" number=\"6\"") && !main.contains("number=\"1\""), "{x}");
+    }
+
     #[test]
     fn beams_and_multi_rest() {
         let n = |t: ONoteType, beam: u32, onset: u32| Event { onset, beam, ..Event::new(vec![OPitch { step: 0, octave: 5, alter: 0 }], t, 0, Some(true)) };

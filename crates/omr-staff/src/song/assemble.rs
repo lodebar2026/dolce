@@ -801,6 +801,7 @@ impl Asm {
                 p2: sc.slots[k2],
                 m2: sc.from + sc.shifted(a2.bar),
                 e2: a2.event,
+                graces: (cs.grace, ce.grace),
                 above: arc.above,
                 src: ids.src(ids.arc(ak), RidKind::Slur, rect),
             });

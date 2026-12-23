@@ -12,7 +12,7 @@ use crate::notes::meter::{self, Bar, Stats};
 use crate::notes::rests::Rest;
 use crate::notes::{Chord, RowNotes, SAME_ONSET};
 use dolce_omr_core::sheet::meter::{same_onset, timeline, SHARED};
-use crate::text::classify::RowText;
+use crate::text::classify::{Mark, RowText};
 use crate::spans::arcs::{Arc, ChordRef};
 use crate::spans::wedges::Wedge;
 use dolce_omr_core::sheet::music::Pitch;

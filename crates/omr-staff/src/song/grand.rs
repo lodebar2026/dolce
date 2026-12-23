@@ -117,9 +117,9 @@ pub(super) fn merge(parts: Vec<Part>, pairs: &[usize], cross: &[super::spans::Cr
                     open.retain(|o| o.1 >= start);
                     let Some(number) = (SLUR_NUMBERS * 2 + 1..=SLUR_NUMBER_MAX).find(|n| !open.iter().any(|o| o.0 == *n)) else { continue };
                     open.push((number, end));
-                    let mark = SpanMark { kind: SpanKind::Slur, start: true, number, above: cs.above, pitch: None, src: cs.src };
+                    let mark = SpanMark { kind: SpanKind::Slur, start: true, number, above: cs.above, pitch: None, grace: cs.graces.0, src: cs.src };
                     upper.measures[cs.m1].events[e1].spans.push(mark);
-                    upper.measures[cs.m2].events[e2].spans.push(SpanMark { start: false, ..mark });
+                    upper.measures[cs.m2].events[e2].spans.push(SpanMark { start: false, grace: cs.graces.1, ..mark });
                 }
             }
         }

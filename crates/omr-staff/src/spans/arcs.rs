@@ -43,16 +43,22 @@ const CROSS_RISE: f64 = 2.0;
 const OPEN_PAST: f64 = 0.8;
 const OPEN_EDGE: f64 = 3.5;
 
-/// 指认一个和弦：它的 x 与最上面那个头的 y（同一拍点上下两个声部各带干的两个和弦 x 相同）。
+/// 指认一个和弦：它的 x 与最上面那个头的 y（同一拍点上下两个声部各带干的两个和弦 x 相同）；
+/// 弧端落在它前面的倚音上时 `grace` 是第几个倚音（[`Chord::graces`] 的下标，只有矢量页给）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChordRef {
     pub x: f64,
     pub y: f64,
+    pub grace: Option<usize>,
 }
 
 impl ChordRef {
     fn of(c: &Chord) -> Self {
-        ChordRef { x: c.x, y: c.heads[0].y }
+        ChordRef { x: c.x, y: c.heads[0].y, grace: None }
+    }
+
+    fn at(chords: &[Chord], at: At) -> Self {
+        ChordRef { grace: at.grace, ..Self::of(&chords[at.chord]) }
     }
 }
 
@@ -78,29 +84,36 @@ fn dy_to(c: &Chord, y: f64) -> f64 {
     c.heads.iter().map(|h| h.y).chain(tips).map(|v| (v - y).abs()).fold(f64::MAX, f64::min)
 }
 
+/// 弧端挂在哪：第几个和弦，或它前面的第几个倚音。
+#[derive(Clone, Copy)]
+struct At {
+    chord: usize,
+    grace: Option<usize>,
+}
+
 /// 弧端可以落的一处：和弦（心在 `x`）或它前面的倚音。
 struct Spot {
-    chord: usize,
+    at: At,
     x: f64,
     dy: f64,
     /// 弧端在它朝弧那一侧（宽弧离得远时要）。
     facing: bool,
 }
 
-/// 弧的一端 `(x, y)` 在这一行里挂哪个和弦：回 `(和弦下标, 花费)`。`start`：起端（和弦在弧端左边一点）。
+/// 弧的一端 `(x, y)` 在这一行里挂哪个和弦：回 `(挂处, 花费)`。`start`：起端（和弦在弧端左边一点）。
 /// `exact`：矢量曲线对象，端点就是画的端点——横向按离符头边缘多远算（碰着哪个头就是哪个），倚音也算一处；
 /// 位图描出来的端头常短一截，照「起端在头心稍右、止端在头心稍左」的常态偏着算。
-fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, out: f64, max_dy: f64, above: Option<bool>, exact: bool) -> Option<(usize, f64)> {
+fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, out: f64, max_dy: f64, above: Option<bool>, exact: bool) -> Option<(At, f64)> {
     let sp = st.space();
     // 从符头边缘量起的，容差也从边缘算（起端早于符头的弧，左边隔着一个干很长的音时不会让给它的干端）
     let out = if exact { out + HEAD_HALF } else { out };
     let (lo, hi) = if start { (x - END_IN * sp, x + out * sp) } else { (x - out * sp, x + END_IN * sp) };
     let want = if start { x - END_BIAS * sp } else { x + END_BIAS * sp };
     let facing = |hy: f64| above.is_none_or(|ab| if ab { y < hy } else { y > hy });
-    let mains = chords.iter().enumerate().map(|(i, c)| Spot { chord: i, x: c.x, dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)) });
-    let graces = chords.iter().enumerate().filter(|_| exact).flat_map(|(i, c)| c.grace_x.iter().zip(&c.graces).map(move |(&gx, g)| (i, gx, g))).filter_map(|(i, gx, g)| {
+    let mains = chords.iter().enumerate().map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: c.x, dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)) });
+    let graces = chords.iter().enumerate().filter(|_| exact).flat_map(|(i, c)| c.grace_x.iter().zip(&c.graces).enumerate().map(move |(k, (&gx, g))| (At { chord: i, grace: Some(k) }, gx, g))).filter_map(|(at, gx, g)| {
         let near = g.iter().map(|&(pos, _)| st.y_of(gx, pos as f64)).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))?;
-        Some(Spot { chord: i, x: gx, dy: (near - y).abs(), facing: facing(near) })
+        Some(Spot { at, x: gx, dy: (near - y).abs(), facing: facing(near) })
     });
     let dx = |s: &Spot| if exact { ((s.x - x).abs() - HEAD_HALF * sp).max(0.0) } else { (s.x - want).abs() };
     mains
@@ -110,17 +123,17 @@ fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, ou
             let over = exact && s.facing && (s.x - x).abs() <= HEAD_HALF * sp && s.dy <= END_DY_WIDE * sp;
             s.x >= lo && s.x <= hi && (over || (s.dy <= max_dy * sp && (s.dy <= END_DY * sp || s.facing)))
         })
-        .map(|s| (s.chord, (dx(&s) + 0.4 * s.dy) / sp))
+        .map(|s| (s.at, (dx(&s) + 0.4 * s.dy) / sp))
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-fn anchor(st: &Staff, chords: &[Chord], p: (f64, f64), start: bool, wide: bool, above: bool, exact: bool) -> Option<(usize, f64)> {
+fn anchor(st: &Staff, chords: &[Chord], p: (f64, f64), start: bool, wide: bool, above: bool, exact: bool) -> Option<(At, f64)> {
     anchor_with(st, chords, p, start, END_OUT, END_DY, None, exact)
         .or_else(|| wide.then(|| anchor_with(st, chords, p, start, END_OUT, END_DY_WIDE, Some(above), exact)).flatten())
 }
 
 /// 矢量曲线的起端可以早于符头、止端可以过了符头一格多（起在低音前面、收在后一拍的空处）。画到行尾、从行首来的那一端不走这条。
-fn anchor_loose(st: &Staff, chords: &[Chord], p: (f64, f64), start: bool, wide: bool, above: bool) -> Option<(usize, f64)> {
+fn anchor_loose(st: &Staff, chords: &[Chord], p: (f64, f64), start: bool, wide: bool, above: bool) -> Option<(At, f64)> {
     anchor_with(st, chords, p, start, END_IN, if wide { END_DY_WIDE } else { END_DY }, Some(above), true)
 }
 
@@ -161,10 +174,10 @@ pub fn squeezed_tie(f: &Layout, notes: &[RowNotes], (x0, x1): (f64, f64), y: f64
         }
         let chords = &notes[si].chords;
         let (Some((i, ci)), Some((j, cj))) = (anchor(st, chords, a, true, false, above, false), anchor(st, chords, b, false, false, above, false)) else { continue };
-        let (xi, xj) = (chords[i].x, chords[j].x);
+        let (xi, xj) = (chords[i.chord].x, chords[j.chord].x);
         let between = chords.iter().any(|c| c.x > xi + 0.3 * sp && c.x < xj - 0.3 * sp);
         if xi < cx && cx < xj && !between && best.as_ref().is_none_or(|o| ci + cj < o.1) {
-            best = Some((Arc { staff: si, end_staff: si, a, b, above, start: Some(ChordRef::of(&chords[i])), end: Some(ChordRef::of(&chords[j])) }, ci + cj));
+            best = Some((Arc { staff: si, end_staff: si, a, b, above, start: Some(ChordRef::at(chords, i)), end: Some(ChordRef::at(chords, j)) }, ci + cj));
         }
     }
     best.map(|(arc, _)| arc)
@@ -227,26 +240,26 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
             // 矢量曲线的端点准：离第一个音的头不过半格多的是起在它上面的，不是续段
             let past = if p.curve { HEAD_HALF + END_BIAS } else { OPEN_PAST };
             // 画到行尾的弧常只比末音的头多伸出一点：容差从头心量，伸出头边缘的归行尾，不挂到末音上
-            let e = e.filter(|&(j, _)| !(p.curve && to_next && b.0 - chords[j].x > END_OUT * sp));
+            let e = e.filter(|&(j, _)| !(p.curve && to_next && b.0 - chords[j.chord].x > END_OUT * sp));
             let from_prev = a.0 < first - past * sp && a.0 <= lead + OPEN_EDGE * sp;
             // 矢量曲线的止端收在小节线前、休止上（Sibelius 导出的谱常把弧尾拖到小节线）：挂到同一小节里它左边最后一个和弦
             let trailing = || {
                 let j = chords.iter().rposition(|c| c.x < b.0)?;
                 let bar = f.bars.get(si).is_some_and(|v| v.iter().any(|l| l.x > chords[j].x && l.x < b.0 - BAR_SLACK * sp));
-                (!bar && dy_to(&chords[j], (a.1 + b.1) / 2.0) <= END_DY_CROSS * sp).then_some((j, TRAIL_COST))
+                (!bar && dy_to(&chords[j], (a.1 + b.1) / 2.0) <= END_DY_CROSS * sp).then_some((At { chord: j, grace: None }, TRAIL_COST))
             };
             let s = s.or_else(|| if p.curve && !from_prev { anchor_loose(st, chords, a, true, wide, above) } else { None });
             let e = e.or_else(|| if p.curve && !to_next { anchor_loose(st, chords, b, false, wide, above).or_else(trailing) } else { None });
             let cand = match (s, e) {
-                (Some((i, ci)), Some((j, cj))) if chords[i].x < chords[j].x => Some((Some(ChordRef::of(&chords[i])), Some(ChordRef::of(&chords[j])), ci + cj)),
+                (Some((i, ci)), Some((j, cj))) if chords[i.chord].x < chords[j.chord].x => Some((Some(ChordRef::at(chords, i)), Some(ChordRef::at(chords, j)), ci + cj)),
                 (Some((i, ci)), _) => {
                     // 画到行尾：越过本行最后一个和弦、离谱表右端不远。起端是本行最后一个和弦（跨行延音线）；
                     // 矢量曲线对象本身是一整条弧（不是没接上的碎段），起端在前面的也收：跨行的圆滑线罩着行末几个音（八段锦中音笙第 52 小节）
-                    (to_next && (p.curve || chords[i].x >= last - 1.0)).then_some((Some(ChordRef::of(&chords[i])), None, ci + 10.0))
+                    (to_next && (p.curve || chords[i.chord].x >= last - 1.0)).then_some((Some(ChordRef::at(chords, i)), None, ci + 10.0))
                 }
                 (None, Some((j, cj))) => {
                     // 从行首来：起在本行第一个和弦之前、离行首区不远；止端是第一个和弦（矢量曲线对象同上，止端可在后面）
-                    (from_prev && (p.curve || chords[j].x <= first + 1.0)).then_some((None, Some(ChordRef::of(&chords[j])), cj + 10.0))
+                    (from_prev && (p.curve || chords[j.chord].x <= first + 1.0)).then_some((None, Some(ChordRef::at(chords, j)), cj + 10.0))
                 }
                 // 接上一行的半条（矢量曲线）整个画在行首区里，没够着第一个音：止端就是第一个和弦
                 (None, None) if p.curve => chords.first().and_then(|c| {
@@ -293,10 +306,10 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
                                 .flatten()
                         });
                         if let (Some((i, ci)), Some((j, cj))) = (s, e) {
-                            if c2[j].x > c1[i].x + 0.8 * sp {
+                            if c2[j.chord].x > c1[i.chord].x + 0.8 * sp {
                                 let cost = ci + cj;
                                 if best.as_ref().is_none_or(|b| cost < b.1) {
-                                    best = Some((Arc { staff: s1, end_staff: s2, a, b, above, start: Some(ChordRef::of(&c1[i])), end: Some(ChordRef::of(&c2[j])) }, cost));
+                                    best = Some((Arc { staff: s1, end_staff: s2, a, b, above, start: Some(ChordRef::at(c1, i)), end: Some(ChordRef::at(c2, j)) }, cost));
                                 }
                             }
                         }

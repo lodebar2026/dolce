@@ -122,6 +122,9 @@ pub struct SpanMark {
     /// 画在音的上方（朝上拱）。
     pub above: bool,
     pub pitch: Option<Pitch>,
+    /// 这一端落在这个音前面的第几个倚音上（[`Event::graces`] 的下标；`None` 落在音自己上）。
+    #[serde(default)]
+    pub grace: Option<usize>,
     /// 识别 id 与源框（两端同一个；id 只写在起端）。
     #[serde(default)]
     pub src: Src,

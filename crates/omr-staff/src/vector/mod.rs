@@ -392,8 +392,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         t
     } else {
         let tiles = dolce_omr_core::source::raster::side_tiles(pc, None);
-        let over: Vec<&glyphs::VSym> = syms.iter().filter(|s| s.name.starts_with("dynamic")).collect();
-        let mut lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs, &over);
+        let mut lines = text::text_lines(&vp, ocr, rendered, &tiles, &accs);
         // TAB 上的品位数字不是文字
         for l in lines.iter_mut() {
             l.segs.retain(|s| !f.layout.tabs.iter().any(|t| t.covers(&s.rect)));

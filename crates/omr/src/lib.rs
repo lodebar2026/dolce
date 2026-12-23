@@ -195,7 +195,7 @@ impl Doc {
         Ok(Rendered { w, h, rgba })
     }
 
-    /// 一页的识别输入（PDF 取内嵌图与矢量内容；文字层有不可靠字体的纯矢量页另渲一张灰度图）。
+    /// 一页的识别输入（PDF 取内嵌图与矢量内容；文字层有不可靠字体的纯矢量页另渲一张只有正文字的灰度图）。
     pub fn source(&self, i: usize) -> Result<PageSource, String> {
         let (doc, i) = match self.part(i)? {
             (Part::Pdf(d), j) => (d, j),
@@ -204,7 +204,7 @@ impl Doc {
         let pc = doc.content(i, ContentOpts { images: true, paths: true, text: true, outlines: true })?;
         let raster = page_image(&pc);
         let rendered = (raster.is_none() && !dolce_omr_core::source::vector::unreliable_fonts(&pc).is_empty())
-            .then(|| doc.render(i, VEC_SCALE).ok())
+            .then(|| doc.render_text(i, VEC_SCALE, |font| dolce_omr_core::sheet::shapes::music_family(font).is_none()).ok())
             .flatten()
             .map(|r| gray_of(&r));
         Ok(PageSource { raster, content: Some(pc), rendered })

@@ -47,6 +47,17 @@ pub(super) struct Anchor {
     pub(super) voice: u8,
 }
 
+/// 系统开头的速度提示语后面接着印的节拍器（「欢快 热烈地  ♩=144」基线错开一点、没并成一条的）与它是同一个速度标记，从提示语的左端起管：
+/// 节拍器自己的左端常已伸到第 2 小节上方。认「接着印」看三样：上下交叠、节拍器起在提示语收尾的那一小节里、两者之间没有别的记号。回提示语的 x。
+fn tempo_head(marks: &[Mark], m: &Mark, bar_of: &dyn Fn(f64) -> usize) -> Option<f64> {
+    if !matches!(m.dir, Dir::Metronome { .. }) {
+        return None;
+    }
+    let row = |o: &&Mark| o.rect.y < m.rect.bottom() && o.rect.bottom() > m.rect.y;
+    let before = marks.iter().filter(row).filter(|o| o.rect.right() <= m.rect.x).max_by(|a, b| a.rect.right().total_cmp(&b.rect.right()))?;
+    (matches!(before.dir, Dir::Words { above: true, jump: None, .. }) && bar_of(before.x) == 0 && bar_of(before.rect.right()) == bar_of(m.x)).then_some(before.x)
+}
+
 /// 一行谱的歌词与记号按 x 挂到音上。横向挨着（同一拍点）的几个和弦只留声部 1 的那个。
 /// `rests`：这一行谱的休止拍点——整行没有音（只有休止，如器乐声部开头空着）时记号挂到它们上，歌词不挂。
 /// `bar_of`：页内 x 落在这一系统的第几小节。
@@ -129,6 +140,8 @@ pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &
         }
     }
     for (mi, m) in text.marks.iter().enumerate() {
+        let joined = tempo_head(&text.marks, m, bar_of).map(|x| Mark { x, ..m.clone() });
+        let m = joined.as_ref().unwrap_or(m);
         let nearest = || (0..xs.len()).min_by(|&a, &b| (xs[a] - m.x).abs().total_cmp(&(xs[b] - m.x).abs())).unwrap();
         let mut post = false;
         let at = match m.dir {
@@ -250,4 +263,26 @@ fn unstop(prev: &mut [Measure]) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dolce_omr_core::sheet::score::NoteType;
+
+    #[test]
+    fn metronome_joins_tempo_words() {
+        let words = |x: f64, w: f64| Mark { x, rect: Rect::new(x, 100.0, w, 40.0), dir: Dir::Words { text: "欢快".into(), above: true, jump: None } };
+        let beat = |x: f64, y: f64| Mark { x, rect: Rect::new(x, y, 60.0, 30.0), dir: Dir::Metronome { per_minute: 144, circa: false, unit: NoteType::Quarter, paren: false } };
+        // 每小节宽 100
+        let bar = |x: f64| (x / 100.0) as usize;
+        let at = |ms: &[Mark]| tempo_head(ms, ms.last().unwrap(), &bar);
+        // 提示语伸进第 2 小节，节拍器接在后面、基线错开一点
+        assert_eq!(at(&[words(10.0, 100.0), beat(150.0, 80.0)]), Some(10.0));
+        // 隔到后面的小节、不在一排、提示语不在系统开头、中间夹着别的提示语的，各管各的
+        assert_eq!(at(&[words(10.0, 60.0), beat(150.0, 80.0)]), None);
+        assert_eq!(at(&[words(10.0, 100.0), beat(150.0, 20.0)]), None);
+        assert_eq!(at(&[words(110.0, 30.0), beat(150.0, 80.0)]), None);
+        assert_eq!(at(&[words(10.0, 100.0), words(115.0, 20.0), beat(150.0, 80.0)]), None);
+    }
 }

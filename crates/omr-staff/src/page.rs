@@ -196,7 +196,7 @@ pub struct PageSource {
     pub raster: Option<SourceImage>,
     /// PDF 页的内容（路径、文字层与字形轮廓）；图片文件没有。
     pub content: Option<PageContent>,
-    /// 文字层有不可靠字体时整页渲染的灰度图（每点 `VEC_SCALE` 像素，与矢量页工作坐标对齐），那几段字从它裁条读。
+    /// 文字层有不可靠字体时渲染的灰度图：只画正文字体的字，压在字上的力度、弧、谱线都不在里面（每点 `VEC_SCALE` 像素，与矢量页工作坐标对齐），那几段字从它裁条读。
     pub rendered: Option<dolce_omr_core::ocr::surface::Gray>,
 }
 
@@ -209,7 +209,7 @@ pub fn recognize_source(src: &PageSource, ocr: Option<&dyn DigitReader>) -> Opti
                 let scale = p.layout.up * r.w as f64 / r.rect.w.max(1e-9);
                 let vp = dolce_omr_core::source::vector::VecPage::build(pc, scale, (r.rect.x, r.rect.y));
                 let tiles = dolce_omr_core::source::raster::side_tiles(pc, Some(&r.rect));
-                let lines = crate::vector::text::text_lines(&vp, ocr, None, &tiles, &[], &[]);
+                let lines = crate::vector::text::text_lines(&vp, ocr, None, &tiles, &[]);
                 let pt = if r.size_known { r.pt_per_px() } else { 1.0 };
                 let layer = crate::vector::text::header(&p.layout, &vp, &lines, pt);
                 if std::env::var("OMR_VEC_DEBUG").is_ok() {
