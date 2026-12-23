@@ -5,12 +5,16 @@
 //! - 一行谱都找不出：逐档放松阈值重来（谱线印得淡的页），到找得出为止；
 //! - 细线扫描件：松阈值图里的纵向长游程（小节线、符干）并回原图——整页换松阈值会让谱线变粗、谱号糊掉；
 //! - 个别谱行淡：松阈值图里细而长的横向游程（谱线、加线）只补原图的断口，补完多找出谱行、或那一行沿线有墨的列明显变多才留；
+//! - 符头印成中灰、或拿网点 / 细线网纹印成的：把头里的白填实（[`fill_gray_holes`]、[`fill_screened`]）；
 //! - 网点 / 网纹 / 水印：见 [`super::texture`]。
 //!
 //! 不做几何变换（不推平、不纠斜）：弯、斜的谱线由谱表曲线处理，交出的坐标对得回原页面。
 use super::texture::clean_texture;
 use crate::frame::staves::find_staves;
 use dolce_omr_core::image::Binary;
+use dolce_omr_core::pixel::ccl::connected_components;
+use dolce_omr_core::pixel::contour::for_each_hole;
+use dolce_omr_core::pixel::morph::ellipse_open;
 use dolce_omr_core::pixel::texture::merge_horizontal;
 use dolce_omr_core::sheet::{Staff, Unit};
 use dolce_omr_core::source::raster::{fix_polarity, Binarizer, SourceImage};
@@ -35,6 +39,34 @@ const VERT_RUN: f64 = 1.5;
 const LINE_RUN: f64 = 3.0;
 /// 补线后一行谱沿线有墨的列占比至少涨这么多，才把这一行的谱表带换成补过线的像素。
 const FAINT_GAIN: f64 = 0.15;
+
+/// 灰墨填实：内腔最大多少平方线距（二分音符头的内腔约半格见方，附近的灰度才说得清是墨是纸）；
+/// 内腔灰度在墨与纸之间的位置低于正中就算墨。
+const HOLLOW_AREA: f64 = 0.8;
+const HOLLOW_GRAY: f64 = 0.5;
+/// 内腔的灰度取这一分位（从暗到亮）：低分辨率页上二分音符的小内腔糊成灰的，但中间最亮、向边上渐暗，灰墨则整片一样灰。
+const HOLLOW_BRIGHT: f64 = 0.9;
+/// 本页够格的内腔里灰的占到这么多才填：灰墨是整页的印刷特征（占 2%~7%），零星一两块灰的多半是糊了的二分音符。
+const HOLLOW_PAGE: f64 = 0.02;
+/// 小于这么多平方线距的内腔是针孔，归 [`super::texture`]。
+const HOLLOW_MIN: f64 = 0.03;
+/// 网纹填实（[`fill_screened`]）：抹平用的方窗半径（相对线距），比网纹的间距大、比二分音符头的内腔小。
+const SCREEN_BLUR: f64 = 0.1;
+/// 抹平后墨量过这么多算实的：网纹印的头约一半是墨。
+const SCREEN_INK: f64 = 0.35;
+/// 容得下这么大的椭圆（横、纵半径，相对线距）才像符头：谱线、符干、符杠、字的笔画都容不下。
+const SCREEN_RX: f64 = 0.35;
+const SCREEN_RY: f64 = 0.28;
+/// 宽过这么多线距的不填：两层符杠之间的缝抹平后也是实的，但横着长；差二度并排的两个头也只有两格多。
+const SCREEN_WIDE: f64 = 2.2;
+/// 待填的白块周边挨着纸白的比例最多这么多：网纹的白点让墨围着，头与谱线、邻头之间的楔形缝朝外开着口，
+/// 填了头就成了方块，上下两条线上各认出一个头。
+const SCREEN_OPEN: f64 = 0.2;
+/// 符头大小的块里待填的白多过这个比例，算有白点的。
+const SCREEN_SPOT: f64 = 0.02;
+/// 本页有白点的块占到这么多才填：头印得实的页，能填的只剩休止符的凹口、字的笔画间，填了休止就认不出。
+/// 合唱谱语料里头印得实的页都在三成以下，网纹印的多在四成半以上。
+const SCREEN_PAGE: f64 = 0.45;
 
 /// 一页成像的结果。
 pub struct Imaged {
@@ -72,8 +104,9 @@ pub fn image_page(src: &SourceImage) -> Imaged {
         fix_polarity(&mut bin);
         let mut found = find_staves(&bin);
         let mut halftone = None;
-        if let Some((_, s)) = &found {
+        if let Some((u, s)) = &found {
             halftone = clean_texture(&mut bin, s, true);
+            fill_screened(&mut bin, None, u.space);
             found = find_staves(&bin);
         }
         return Imaged { bin, up: 1, soft: None, faint: false, halftone: halftone.unwrap_or(0.0), staves: found };
@@ -133,6 +166,11 @@ pub fn image_page(src: &SourceImage) -> Imaged {
         }
     }
     let (mut bin, soft, up, mut found) = got;
+    if let Some((u, _)) = &found {
+        if fill_gray_holes(&mut bin, bz.gray(up), u.space) > 0 {
+            found = find_staves(&bin);
+        }
+    }
     let mut faint = false;
     if let Some((u, _)) = &found {
         if u.thick / u.space < FAINT_RATIO {
@@ -142,8 +180,9 @@ pub fn image_page(src: &SourceImage) -> Imaged {
         }
     }
     let mut halftone = None;
-    if let Some((_, s)) = &found {
+    if let Some((u, s)) = &found {
         halftone = clean_texture(&mut bin, s, true);
+        fill_screened(&mut bin, Some(bz.gray(up)), u.space);
         found = find_staves(&bin);
     }
     // 淡谱线补回
@@ -170,6 +209,146 @@ pub fn image_page(src: &SourceImage) -> Imaged {
         }
     }
     Imaged { bin, up, soft: Some(soft), faint, halftone: halftone.unwrap_or(0.0), staves: found }
+}
+
+/// 灰墨填实的笔画（符头印成中灰、边上深）：局部阈值在宽一些的灰块中间取白，实心头成了环。
+/// 被墨围死、不大过头的内腔（`HOLLOW_AREA` 平方线距）的白块，灰度离周围的墨比离周围的纸近的（`HOLLOW_GRAY`），填成墨。回填了几块。
+fn fill_gray_holes(bin: &mut Binary, gray: &[u8], space: f64) -> usize {
+    let (w, h) = (bin.w, bin.h);
+    let cap = (HOLLOW_AREA * space * space) as usize;
+    let pad = space.round() as usize;
+    let mut fill: Vec<usize> = Vec::new();
+    let (mut n, mut all) = (0, 0);
+    for_each_hole(&bin.data, w, h, cap, |o| {
+        if o.area > cap || (o.area as f64) < HOLLOW_MIN * space * space {
+            return;
+        }
+        all += 1;
+        let mut lum: Vec<u8> = o.px.iter().map(|&i| gray[i]).collect();
+        lum.sort_unstable();
+        let inside = lum[((lum.len() - 1) as f64 * HOLLOW_BRIGHT) as usize] as f64;
+        let (x0, x1, y0, y1) = (o.x0.saturating_sub(pad), (o.x1 + pad).min(w - 1), o.y0.saturating_sub(pad), (o.y1 + pad).min(h - 1));
+        let around = |ink: u8| median_of((y0..=y1).flat_map(|y| (x0..=x1).map(move |x| y * w + x)).filter(|&i| bin.data[i] == ink).map(|i| gray[i]));
+        let (black, white) = (around(1), around(0));
+        if (inside - black) / (white - black).max(1.0) < HOLLOW_GRAY {
+            fill.extend_from_slice(o.px);
+            n += 1;
+        }
+    });
+    if (n as f64) < HOLLOW_PAGE * all as f64 {
+        return 0;
+    }
+    for i in fill {
+        bin.data[i] = 1;
+    }
+    n
+}
+
+/// 拿网点或细线网纹印成的实心头（1 位扫描件里最常见）：头里黑白相间，按「满不满」量的种子框、模板都够不着。
+/// 把墨量在小窗里抹平，抹平后够黑、又容得下一个符头的地方，里头的白填成墨。
+///
+/// 只在头多半印花了的页上做（`SCREEN_PAGE`）。放在 [`clean_texture`] 之后：先填了头，整页的针孔占比就低过它的门槛，符杠、谱线上的针孔反而没人补。
+fn fill_screened(bin: &mut Binary, gray: Option<&[u8]>, space: f64) {
+    let (w, h) = (bin.w, bin.h);
+    let r = ((space * SCREEN_BLUR).round() as usize).max(1);
+    // 每个像素的墨量 0~255：灰度页按本页墨、纸的中位灰度归一，1 位页就是墨点
+    let amount: Vec<u8> = match gray {
+        None => bin.data.iter().map(|&v| if v != 0 { 255 } else { 0 }).collect(),
+        Some(g) => {
+            let of = |ink: u8| median_of(bin.data.iter().zip(g).filter(|(&b, _)| b == ink).map(|(_, &v)| v));
+            let (black, white) = (of(1), of(0));
+            g.iter().map(|&v| ((white - v as f64) / (white - black).max(1.0) * 255.0).clamp(0.0, 255.0) as u8).collect()
+        }
+    };
+    let mean = box_mean(&amount, w, h, r);
+    let solid: Vec<u8> = bin.data.iter().zip(&mean).map(|(&b, &m)| (b != 0 || m as f64 > SCREEN_INK * 255.0) as u8).collect();
+    let open = ellipse_open(&solid, w, h, (space * SCREEN_RX).round() as i32, (space * SCREEN_RY).round() as i32);
+    let mut blobs = vec![0i32; w * h];
+    let flat = connected_components(&open, w, h, 0.0, &mut blobs);
+    let narrow: Vec<bool> = flat.as_chunks::<8>().0.iter().map(|c| c[3] <= space * SCREEN_WIDE).collect();
+    // 待填的白，连成块，逐块数周边挨着纸白的有多少
+    let want: Vec<u8> = blobs.iter().zip(&bin.data).map(|(&l, &b)| (l > 0 && b == 0 && narrow[l as usize - 1]) as u8).collect();
+    let mut labels = vec![0i32; w * h];
+    let flat = connected_components(&want, w, h, 0.0, &mut labels);
+    let mut rim = vec![(0u32, 0u32); flat.as_chunks::<8>().0.len()];
+    for i in (0..w * h).filter(|&i| want[i] != 0) {
+        let (x, y) = (i % w, i / w);
+        let (all, white) = &mut rim[labels[i] as usize - 1];
+        let near = [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)];
+        for j in near.into_iter().flatten().filter(|&j| want[j] == 0) {
+            *all += 1;
+            *white += (bin.data[j] == 0) as u32;
+        }
+    }
+    let fill: Vec<usize> = (0..w * h)
+        .filter(|&i| want[i] != 0 && {
+            let (all, white) = rim[labels[i] as usize - 1];
+            white as f64 <= SCREEN_OPEN * all as f64
+        })
+        .collect();
+    // 本页是不是这么印的：符头大小的块里，有白可填的占多少
+    let mut heads = vec![(0u32, 0u32); narrow.len()];
+    for &l in blobs.iter().filter(|&&l| l > 0) {
+        heads[l as usize - 1].0 += 1;
+    }
+    for &i in &fill {
+        heads[blobs[i] as usize - 1].1 += 1;
+    }
+    let of = heads.iter().zip(&narrow).filter(|(_, &n)| n).map(|(c, _)| c);
+    let (n, spotty) = of.fold((0u32, 0u32), |(n, k), &(all, white)| (n + 1, k + (white as f64 > SCREEN_SPOT * all as f64) as u32));
+    if (spotty as f64) < SCREEN_PAGE * n as f64 {
+        return;
+    }
+    for i in fill {
+        bin.data[i] = 1;
+    }
+}
+/// 方窗（半径 `r`）均值，窗出页边的部分不算。
+fn box_mean(a: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
+    let mut row = vec![0u32; w * h];
+    for (src, dst) in a.chunks_exact(w).zip(row.chunks_exact_mut(w)) {
+        let mut sum: u32 = src[..r.min(w)].iter().map(|&v| v as u32).sum();
+        for x in 0..w {
+            if x + r < w {
+                sum += src[x + r] as u32;
+            }
+            if x > r {
+                sum -= src[x - r - 1] as u32;
+            }
+            dst[x] = sum / ((x + r).min(w - 1) - x.saturating_sub(r) + 1) as u32;
+        }
+    }
+    let mut col = vec![0u32; w];
+    for y in 0..r.min(h) {
+        for x in 0..w {
+            col[x] += row[y * w + x];
+        }
+    }
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        let n = ((y + r).min(h - 1) - y.saturating_sub(r) + 1) as u32;
+        for x in 0..w {
+            if y + r < h {
+                col[x] += row[(y + r) * w + x];
+            }
+            if y > r {
+                col[x] -= row[(y - r - 1) * w + x];
+            }
+            out[y * w + x] = (col[x] / n) as u8;
+        }
+    }
+    out
+}
+
+fn median_of(it: impl Iterator<Item = u8>) -> f64 {
+    let mut c = [0usize; 256];
+    let mut n = 0;
+    for v in it {
+        c[v as usize] += 1;
+        n += 1;
+    }
+    let mut k = 0;
+    c.iter().position(|&m| { k += m; k * 2 >= n.max(1) }).unwrap_or(0) as f64
 }
 
 /// 把 `soft` 里纵向游程不短于 `min_run` 的像素并进 `bin`。
@@ -237,4 +416,40 @@ fn merge_faint_staves(bin: &mut Binary, trial: &Binary, staves: &[Staff], u: &Un
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 线距 20 的纸上一个头大小的椭圆（中心 40,40），`ink` 说椭圆里哪些像素是墨。
+    fn head(ink: impl Fn(usize, usize) -> bool) -> Binary {
+        let (w, h) = (80, 80);
+        let inside = |x: usize, y: usize| ((x as f64 - 40.0) / 12.0).powi(2) + ((y as f64 - 40.0) / 9.5).powi(2) <= 1.0;
+        let data = (0..w * h).map(|i| (inside(i % w, i / w) && ink(i % w, i / w)) as u8).collect();
+        Binary { data, w, h }
+    }
+
+    #[test]
+    fn 网纹印的头填实_空心头不动() {
+        let full = head(|_, _| true).data.iter().filter(|&&v| v != 0).count();
+        let mut striped = head(|x, y| (x + y) % 3 != 0);
+        fill_screened(&mut striped, None, 20.0);
+        assert!(striped.data.iter().filter(|&&v| v != 0).count() as f64 > 0.93 * full as f64);
+        let ring = head(|x, y| ((x as f64 - 40.0) / 8.0).powi(2) + ((y as f64 - 40.0) / 5.5).powi(2) > 1.0);
+        let mut b = head(|x, y| ring.data[y * 80 + x] != 0);
+        fill_screened(&mut b, None, 20.0);
+        assert_eq!(b.data, ring.data);
+    }
+
+    #[test]
+    fn 灰墨的内腔填成墨_纸白的内腔留着() {
+        let hole = |x: usize, y: usize| (35..45).contains(&x) && (37..43).contains(&y);
+        for (g, filled) in [(90u8, true), (230, false)] {
+            let mut b = head(|x, y| !hole(x, y));
+            let gray: Vec<u8> = (0..80 * 80).map(|i| if hole(i % 80, i / 80) { g } else if b.data[i] != 0 { 40 } else { 240 }).collect();
+            assert_eq!(fill_gray_holes(&mut b, &gray, 20.0) > 0, filled);
+            assert_eq!(b.data[40 * 80 + 40] != 0, filled);
+        }
+    }
 }

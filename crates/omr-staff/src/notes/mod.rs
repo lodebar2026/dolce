@@ -29,6 +29,8 @@ use stems::Stem;
 pub(crate) const SAME_STEM: f64 = 0.25;
 /// 模板分比本页挂干种子的中位数低这么多的种子丢掉。
 const TPL_DROP: f64 = 0.2;
+/// 量一柱墨多高时看候选正中左右各这么宽（相对线距）的几列：避开两侧的干。
+const LONE_COLS: f64 = 0.25;
 /// 两个和弦的头横向相隔不到这么多（相对线距）的算同一拍点（上下两个声部各自带干）。
 pub const SAME_ONSET: f64 = 0.8;
 /// 常见字体的实心头宽（相对线距，按模板过中心那一行量）。
@@ -464,7 +466,14 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         let idx: Vec<usize> = (0..cands.len()).filter(|&i| moved[i] == rescue).collect();
         let hs: Vec<Head> = idx.iter().map(|&i| cands[i].0.clone()).collect();
         let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
-        resolve::pick(&hs, &w, &sp_of).into_iter().map(|k| idx[k]).collect()
+        let tall = |i: usize| {
+            let (h, sp) = (&hs[i], sp_of(hs[i].staff));
+            let (cx, cy, far) = (h.x.round() as i64, h.y.round() as i64, sp.round() as i64);
+            let q = (sp * LONE_COLS).round() as i64;
+            let runs = (-q..=q).map(|dx| (-far..=far).filter(|&dy| solid.at(cx + dx, cy + dy) != BG).count() as f64);
+            dolce_omr_core::geom::median(&runs.collect::<Vec<_>>(), 0.0) >= resolve::LONE_RUN * sp
+        };
+        resolve::pick(&hs, &w, &sp_of, &tall).into_iter().map(|k| idx[k]).collect()
     };
     let (kept, rescued) = (pick_of(false), pick_of(true));
     let mut all: Vec<(Head, Option<Stem>)> = kept.into_iter().map(|i| (cands[i].0.clone(), Some(cands[i].1))).collect();

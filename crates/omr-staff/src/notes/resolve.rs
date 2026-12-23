@@ -15,6 +15,10 @@ const INNER_BEAM_END: f64 = 1.5;
 const BEAM_WIDE: f64 = 1.6;
 const OUTER_BEAM_WIDE: f64 = 0.8;
 
+/// 候选正中的墨柱（中间几列上下各一格内有墨的行数，取中位）够这么高（相对线距）的，才容得下差三度的两个头：
+/// 一个头高一格，两个头两格，取正中。不要求连着：两个头之间常留一丝白。
+pub const LONE_RUN: f64 = 1.5;
+
 /// 已经归了框架层的墨：各行谱定下的小节线（不带存疑标记、由本行竖段认出的）占的列。
 pub struct Claims {
     bars: Vec<Vec<(i64, i64)>>,
@@ -36,7 +40,11 @@ impl Claims {
 ///
 /// 上下叠着的三度两个头（中间夹一条加线或谱线）连成一柱墨，正中那个音级上种子框也撑得满；
 /// 只按「谁最满留谁」会把两个头并成中间那一个。两头的两个候选互不相争，合起来的分比中间一个高。
-pub fn pick(heads: &[Head], w: &[f64], sp_of: &dyn Fn(usize) -> f64) -> Vec<usize> {
+///
+/// 反过来，骑在间上的一个头印得肿时，上下两条线上的候选也各够得着门槛，两个低分合起来同样胜过中间那个高分。
+/// 分开这两种靠墨柱的高：`tall(i)` 是候选 i 正中那几列的墨有没有两个头高（见 [`LONE_RUN`]），没有的，
+/// 夹着它的上下两个候选也算相争，三个里只留一个。
+pub fn pick(heads: &[Head], w: &[f64], sp_of: &dyn Fn(usize) -> f64, tall: &dyn Fn(usize) -> bool) -> Vec<usize> {
     let n = heads.len();
     let mut comp: Vec<usize> = (0..n).collect();
     fn root(c: &mut [usize], mut i: usize) -> usize {
@@ -56,6 +64,16 @@ pub fn pick(heads: &[Head], w: &[f64], sp_of: &dyn Fn(usize) -> f64) -> Vec<usiz
             }
         }
     }
+    // 夹着一个独头的上下两个候选
+    let mut rivals: Vec<(usize, usize)> = Vec::new();
+    for m in 0..n {
+        let side = |d: i32| (0..n).filter(move |&i| heads[i].pos - heads[m].pos == d).filter(|&i| clash(i, m)).collect::<Vec<_>>();
+        let (lo, hi) = (side(-1), side(1));
+        if !lo.is_empty() && !hi.is_empty() && !tall(m) {
+            rivals.extend(lo.iter().flat_map(|&a| hi.iter().map(move |&b| (a, b))));
+        }
+    }
+    let clash = |i: usize, j: usize| clash(i, j) || rivals.contains(&(i, j)) || rivals.contains(&(j, i));
     let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
     for i in 0..n {
         groups.entry(root(&mut comp, i)).or_default().push(i);
