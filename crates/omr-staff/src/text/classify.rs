@@ -237,9 +237,10 @@ fn han_hint(t: &str) -> bool {
         && !dolce_omr_core::text::header::ends_with_role(t)
 }
 
-/// 渐强、渐弱的文字：有一个词以 cresc / decresc / dim 起头（「dim.」「poco a poco cresc.」「diminuendo」）。
-fn hairpin_word(text: &str) -> bool {
-    text.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| w.starts_with("cresc") || w.starts_with("decresc") || w == "dim" || w.starts_with("dimin"))
+/// 只管一只手的文字：「(r.h.)」「L.H.」「m.d.」「m.s.」。
+fn one_hand(text: &str) -> bool {
+    let t: String = text.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect();
+    matches!(t.as_str(), "rh" | "lh" | "md" | "ms" | "mg")
 }
 
 /// 一段字是不是记号 / 文字指示；是的话交出来。`above`：印在所归谱行的上方；`exact`：字取自 PDF 文字层（逐字可信），
@@ -701,7 +702,7 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
             if !(jumps && to_below && d_above.is_some()) && dist > MARK_REACH.max(if chord_zone { CHORD_REACH } else { 0.0 }) {
                 continue;
             }
-            // 大谱表两行之间的力度管两只手，归上面那行（只看 OCR 路线：文字层那路按字形认的力度另有归属）
+            // 大谱表两行之间的力度管两只手，归上面那行（制谱软件与 MusicXML 的惯例：记上行、下方，两行间居中；只看 OCR 路线：文字层那路按字形认的力度另有归属）
             let hands = matches!((b.above, b.below), (Some(a), Some(z)) if f.systems.iter().any(|s| s.braces.iter().any(|&u| s.staves.get(u) == Some(&a) && s.staves.get(u + 1) == Some(&z))));
             let dyn_row = |si: usize| if hands && !exact { b.above.unwrap_or(si) } else { si };
             // 和弦只归下面那行谱
@@ -740,10 +741,14 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
                         Dir::Rehearsal(_) => b.below.filter(|_| apart).unwrap_or(si),
                         _ if name => b.below.filter(|_| apart).unwrap_or(si),
                         Dir::Dynamics(_) => dyn_row(si),
-                        // 渐强弱的文字（cresc.、dim. poco a poco）与力度一样管两只手
-                        Dir::Words { ref text, .. } if hairpin_word(text) => dyn_row(si),
+                        // 两行之间的文字（cresc.、rit.、a tempo、dolce）与力度一样管两只手；「l.h.」「r.h.」只管一只手，照远近
+                        Dir::Words { ref text, jump: None, .. } if !one_hand(text) && hands => b.above.unwrap_or(si),
                         _ => si,
                     };
+                    // 改归上面那行的，印在它的下方
+                    if let Dir::Words { above, .. } = &mut m.dir {
+                        *above &= Some(row) != b.above;
+                    }
                     rows[row].marks.push(m);
                 }
             }
