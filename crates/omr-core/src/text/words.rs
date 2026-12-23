@@ -11,7 +11,11 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| {
 /// 五线谱谱面上另有的表情词：缩写（`espr.`、`Ped.`）、弦乐指明弦的 `sul G`，与英文副词（诗歌本、合唱谱的「Gently」「Freely」）。
 /// 英文副词也是常见的歌词词，只在五线谱路线（文字带分得出谱表上下的记号行）连同 [`TERM`] 一起用（[`has_staff_term`]）。
 static EXPR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually)\b").unwrap()
+    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully)\b").unwrap()
+});
+/// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」），与间奏（谱上也有印作「Interelude」的）。
+static PART: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:a few |all |solo )?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?(?: ?[&+,/] ?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?)*|intere?lude)$").unwrap()
 });
 static DYNAMIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(ppp|pp|p|mp|mf|fff|ff|f|sfz|sf|fz|fp)$").unwrap());
 static JUMP_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:D\.?\s*[SC]\b.*|fine\.?|to\s*coda.*|coda)$").unwrap());
@@ -41,6 +45,20 @@ pub fn has_staff_term(text: &str) -> bool {
 pub fn voice_label(text: &str) -> bool {
     let letters: Vec<char> = text.chars().filter(char::is_ascii_alphabetic).collect();
     text.chars().all(|c| matches!(c, 'S' | 'A' | 'T' | 'B' | '.' | ' ')) && (letters.len() >= 2 || letters.len() == 1 && text.trim().ends_with('.')) && letters.iter().enumerate().all(|(i, c)| !letters[..i].contains(c))
+}
+
+/// 整串是声部名或间奏提示：交出写法（`&` 两边补上空格——词间的窄空白 OCR 常读丢）。英文歌词里也有「men」，只认首字母大写的。
+pub fn part_name(text: &str) -> Option<String> {
+    let t = text.trim();
+    if !t.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return None;
+    }
+    if PART.is_match(t) {
+        return Some(t.split('&').map(str::trim).collect::<Vec<_>>().join(" & "));
+    }
+    // 粗体大字的字距宽，词里多读出空格（「Tenor & B ass」）：并起来再认
+    let tight: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    (t.contains('&') && PART.is_match(&tight)).then(|| tight.replace('&', " & "))
 }
 
 /// 整串是力度记号（小写比）。
@@ -95,6 +113,12 @@ mod tests {
         assert_eq!(jump("D.C."), Some(Jump::DaCapo));
         assert_eq!(jump("Fine"), Some(Jump::Fine));
         assert_eq!(jump("Finely"), None);
+        assert_eq!(part_name("Soprano&Alto").as_deref(), Some("Soprano & Alto"));
+        assert_eq!(part_name("Soprano 1").as_deref(), Some("Soprano 1"));
+        assert_eq!(part_name("A few sopranos").as_deref(), Some("A few sopranos"));
+        assert_eq!(part_name("Tenor&B ass").as_deref(), Some("Tenor & Bass"));
+        assert_eq!(part_name("men"), None);
+        assert_eq!(part_name("Men of God"), None);
         assert!(has_term("poco rit.") && has_term("D.S.") && !has_term("praise") && !has_term("divine"));
     }
 }

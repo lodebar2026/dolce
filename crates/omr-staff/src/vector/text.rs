@@ -179,7 +179,7 @@ pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<
                     (true, Some((g, ocr))) => reread_strip(g, ocr, &rect).unwrap_or(chars),
                     _ => chars,
                 };
-                segs.push(Seg { chars, rect });
+                segs.push(Seg { chars, rect, boxed: false });
             }
             cur.clear();
         };

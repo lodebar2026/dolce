@@ -50,6 +50,9 @@ const GUTTER: f64 = 3.0;
 const PLAIN_MIN: f64 = 0.4;
 /// 两栏的行中心相差不过全带正常行高（`one_h`）的这个比例，算同一行（短截无上下延笔画时中心可偏出两三成，仍远小于行距或插空副歌行）。
 const SAME_ROW: f64 = 0.32;
+/// 排练号的方框：四边离字不过这么多格，墨占外框不到这个比例。
+const BOX_PAD: f64 = 2.0;
+const BOX_FILL: f64 = 0.4;
 /// 送检条四周留的白边（原图像素）。
 const PAD: usize = 3;
 
@@ -58,6 +61,8 @@ const PAD: usize = 3;
 pub struct Seg {
     pub chars: Vec<Ch>,
     pub rect: Rect,
+    /// 外面画着方框（排练号）。
+    pub boxed: bool,
 }
 
 impl Seg {
@@ -211,6 +216,15 @@ fn strip(f: &PageFrame, src: &SourceImage, rect: &Rect, drop: &HashSet<i32>) -> 
     (g, x0, y0)
 }
 
+/// 外面套着一个方框：有个墨块四边都在这一段之外、离得不远（各 `BOX_PAD` 格以内），墨只占外框的一圈。
+fn in_box(f: &PageFrame, r: &Rect) -> bool {
+    let sp = f.unit.space;
+    let near = |d: f64| d > 0.0 && d <= BOX_PAD * sp;
+    f.blobs.iter().any(|b| {
+        near(r.x - b.rect.x) && near(b.rect.right() - r.right()) && near(r.y - b.rect.y) && near(b.rect.bottom() - r.bottom()) && (b.area as f64) < BOX_FILL * b.rect.w * b.rect.h
+    })
+}
+
 /// 读一段：送 OCR、字位折回页内坐标、补词间空格（与简谱同一份 `place_line`）。读不出字回 None。
 fn read_seg(f: &PageFrame, src: &SourceImage, rect: Rect, drop: &HashSet<i32>, ocr: &dyn DigitReader) -> Option<Seg> {
     let (g, sx0, _) = strip(f, src, &rect, drop);
@@ -224,7 +238,8 @@ fn read_seg(f: &PageFrame, src: &SourceImage, rect: Rect, drop: &HashSet<i32>, o
     let (y0, y1) = (rect.y.max(0.0) as usize, (rect.bottom() as usize).min(f.ink.h));
     let col = |x: i64| (y0..y1).any(|y| f.ink.tri[y * pw + x as usize] == INK && !drop.contains(&f.labels[y * pw + x as usize]));
     let chars = place_line(got.iter().map(|c| (c.ch.as_str(), c.x0, c.x1)), |r| (sx0 as f64 + r * w) * up, Some, &col_spans(x0 as i64, x1 as i64, col), (x0 as f64, x1 as f64), rect.h);
-    (!chars.is_empty()).then_some(Seg { chars, rect })
+    let boxed = chars.len() <= 2 && in_box(f, &rect);
+    (!chars.is_empty()).then_some(Seg { chars, rect, boxed })
 }
 
 /// 一条带里的行。`ref_si`：拿哪一行谱的弯度拉平；`(y0, y1)`：带的纵向范围（拉平后的坐标）。

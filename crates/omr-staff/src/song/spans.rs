@@ -142,10 +142,12 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
             }
             (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end_at(i, arc.start), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect) }),
             (None, Some(j)) if arc.start.is_none() => {
-                let from_prev = |p: &Pending| p.sys + 1 == sys;
-                let Some(n) = pending.iter().position(|p| from_prev(p) && p.above == arc.above).or_else(|| pending.iter().position(from_prev)) else { continue };
+                // 上一行画到行尾的有几条时：同侧的优先，再是「末音 → 首音」（跨行延音线）与罩着几个音的各配各的
+                let to_first = !voiced(0..j, j);
+                let rank = |p: &Pending| (p.above != arc.above, p.last != to_first);
+                let Some(n) = (0..pending.len()).filter(|&n| pending[n].sys + 1 == sys).min_by_key(|&n| rank(&pending[n])) else { continue };
                 let p = pending.remove(n);
-                recs.push(SpanRec { a: p.end, b: end_at(j, arc.end), above: arc.above, adjacent: p.last && !voiced(0..j, j), exact, src: p.src });
+                recs.push(SpanRec { a: p.end, b: end_at(j, arc.end), above: arc.above, adjacent: p.last && to_first, exact, src: p.src });
             }
             _ => {}
         }
