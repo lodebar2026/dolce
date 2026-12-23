@@ -38,6 +38,8 @@ const ACC_SLIT: f64 = 0.4;
 const DOT_SIZE: (f64, f64) = (0.18, 0.6);
 const DOT_ASPECT: (f64, f64) = (0.6, 1.7);
 const DOT_FILL: f64 = 0.6;
+/// 印扁一像素的点（见 [`marks`]）：点心离间心不过这么多（半格为 1）。
+const DOT_CENTRED: f64 = 0.3;
 /// 点心在头心右边多远（相对线距；第二个点再远半格多）。
 const DOT_DX: (f64, f64) = (0.7, 2.6);
 /// 点离最近的间心最多差这么多、离头的音级最多差这么多（半格为 1）。
@@ -163,7 +165,12 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
         if cx < x_from || cx > s.right || cy < lo || cy >= hi || w < DOT_SIZE.0 || w > DOT_SIZE.1 || h < DOT_SIZE.0 || h > DOT_SIZE.1 {
             return None;
         }
-        if w / h < DOT_ASPECT.0 || w / h > DOT_ASPECT.1 || (b.area as f64) < DOT_FILL * b.rect.w * b.rect.h {
+        // 线距十几像素的扫描件上点只有四到七像素大，圆点会印扁一像素：端正落在谱表间心的容这一像素。
+        // 不看位置、凡扁或竖长的小块都容试过：新编成批把字的笔画、碎屑认成附点
+        let pos = s.pos(cx, cy);
+        let centred = (0.0..=8.0).contains(&pos) && (pos - (((pos - 1.0) / 2.0).round() * 2.0 + 1.0)).abs() <= DOT_CENTRED;
+        let flat = if centred { (w - 1.0 / sp) / h } else { w / h };
+        if w / h < DOT_ASPECT.0 || flat > DOT_ASPECT.1 || (b.area as f64) < DOT_FILL * b.rect.w * b.rect.h {
             return None;
         }
         Some((cx, cy))

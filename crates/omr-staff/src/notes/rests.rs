@@ -62,6 +62,10 @@ const RING_H: (f64, f64) = (0.7, 1.4);
 const RING_W: f64 = 0.4;
 /// 环的内腔宽范围（相对线距）。
 const BORE_W: (f64, f64) = (0.3, 1.1);
+/// 断开的斜笔往下接尾巴（[`tailed`]）：竖向隔缝不过这么多（相对线距；一条谱线连同断墨），
+/// 尾巴右缘在上一截末行左端以左、右端以右各不过这么多（斜笔往左下走，所以左边放得宽）。
+const TAIL_GAP: f64 = 0.4;
+const TAIL_DX: (f64, f64) = (0.3, 0.15);
 /// 圆点与斜笔之间隔着白的行至少这么多（相对线距）。
 const GAP_ROWS: f64 = 0.1;
 /// 夹在两块墨之间、横向不长过这么多（相对线距）的存疑像素算把两块连着。
@@ -352,6 +356,13 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
             }
         }
         let ntype = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx) } else { curvy(&m, sp, bw, bh) };
+        // 斜笔断在谱线上、尾巴另成一块的：顺着接下去再认，只收带圆点的
+        if ntype.is_none() && bh > BLOCK_H.1 {
+            if let Some((t, u)) = tailed(f, &m, r, sp) {
+                out.push(Rest { staff: si, x: u.cx(), y: u.cy(), ntype: t, rect: (u.x, u.y, u.w, u.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
+                continue;
+            }
+        }
         if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd)) {
             let dst = if bh <= BLOCK_H.1 && bw < BLOCK_W.0 {
                 if !square_corners(&m, ntype == NoteType::Whole) {
@@ -414,6 +425,52 @@ pub(super) fn rest_on_ring(f: &PageFrame, b: &crate::frame::ink::Blob, sp: f64) 
     let own = Mask::of(f, &[b.id as i32], u, 2);
     let t = curvy(&own, sp, u.w / sp, u.h / sp)?;
     (t != NoteType::Quarter).then_some((t, u))
+}
+
+/// 带圆点的休止断成上下几截：细斜笔穿过谱线那几行只有谱线粗细、被当成线，淡印的还再断一截，尾巴成了另外的小碎块。
+/// 从块 `r`（像素 `m`）最底下一行的墨往下找窄碎块（不宽过 [`TAIL_W`]，竖向隔缝 [`TAIL_GAP`]、横向落在 [`TAIL_DX`] 之内），
+/// 一截截接上，隔着的几行照两头的墨斜着补满，合起来是带圆点的休止才收。[`bridged`] 只看同一行里的缝，接不上这种。
+fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)> {
+    let top = r.y as i64;
+    let mut px: Vec<(i64, i64)> = (0..m.w * m.h).filter(|&i| m.d[i]).map(|i| (r.x as i64 + (i % m.w) as i64, top + (i / m.w) as i64)).collect();
+    let span = |px: &[(i64, i64)], y: i64| px.iter().filter(|p| p.1 == y).fold((i64::MAX, i64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let mut best = None;
+    let mut bottom = r.bottom() as i64 - 1;
+    loop {
+        let (xa, xb) = span(&px, bottom);
+        let next = f
+            .blobs
+            .iter()
+            .filter(|o| {
+                let (gap, right) = (o.rect.y - bottom as f64 - 1.0, o.rect.right() - 1.0);
+                o.rect.w <= TAIL_W * sp && gap >= 0.0 && gap <= TAIL_GAP * sp && right >= xa as f64 - TAIL_DX.0 * sp && right <= xb as f64 + TAIL_DX.1 * sp
+            })
+            .min_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+        let Some(o) = next else { return best };
+        let (ox, oy, id) = (o.rect.x as i64, o.rect.y as i64, o.id as i32);
+        let add: Vec<(i64, i64)> = (oy..o.rect.bottom() as i64)
+            .flat_map(|y| (ox..o.rect.right() as i64).map(move |x| (x, y)))
+            .filter(|&(x, y)| f.labels[y as usize * f.ink.w + x as usize] == id)
+            .collect();
+        let (na, nb) = span(&add, oy);
+        for y in bottom + 1..oy {
+            let t = (y - bottom) as f64 / (oy - bottom) as f64;
+            let at = |a: i64, b: i64| (a as f64 + (b - a) as f64 * t).round() as i64;
+            px.extend((at(xa, na)..=at(xb, nb)).map(|x| (x, y)));
+        }
+        px.extend(add);
+        bottom = o.rect.bottom() as i64 - 1;
+        let (x0, x1) = px.iter().fold((i64::MAX, i64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let u = Rect::new(x0 as f64, r.y, (x1 - x0 + 1) as f64, (bottom - top + 1) as f64);
+        if u.h > H_32ND * sp || u.w > CURVY_W.1 * sp {
+            return best;
+        }
+        let mut own = Mask { w: u.w as usize, h: u.h as usize, d: vec![false; (u.w * u.h) as usize] };
+        px.iter().for_each(|p| own.d[(p.1 - top) as usize * own.w + (p.0 - x0) as usize] = true);
+        if let Some(t) = curvy(&own, sp, u.w / sp, u.h / sp).filter(|t| *t != NoteType::Quarter) {
+            best = Some((t, u));
+        }
+    }
 }
 
 /// 全 / 二分休止：实心扁方块，一沿贴线、另一沿在间里。
