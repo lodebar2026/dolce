@@ -522,7 +522,7 @@ impl Asm {
         beats.extend(anchors.iter().copied());
         beats.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.voice.cmp(&b.voice)));
         let bar_of = |x: f64| sc.bar_of(x);
-        row_wedges(&wedges, &beats, &mut ms, &bar_of, sp_row, (lead_of(page, i), f.staves[i].right), sc.sys_i, &mut self.open_wedge[p], &mut self.parts[p].measures);
+        row_wedges(&wedges, &beats, &mut ms, &bar_of, sp_row, (lead_of(page, i), f.staves[i].right), sc.sys_i, &mut self.open_wedge[p], &mut self.parts[p].measures, &self.ids);
         let dx = SAME_ONSET * f.staves[i].space();
         attach_text(&mut ms, anchors, &rests, (i, &page.text.rows[i]), dx, plan.han_lines, &bar_of, &mut self.ids);
         // 行中切换：落在哪个小节；最后一条小节线之后的（行末预告）不属于这一行

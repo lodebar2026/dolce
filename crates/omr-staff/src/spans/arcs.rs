@@ -42,7 +42,7 @@ const WIDE_W: f64 = 7.0;
 const OVER_DY: f64 = 6.0;
 /// 纵向距离在花费里的份量；正上（下）方的那个头纵向远一点不算什么，份量轻些。
 const DY_COST: f64 = 0.4;
-const DY_COST_OVER: f64 = 0.3;
+const DY_COST_OVER: f64 = 0.2;
 /// 弧端离符头心纵向不过这么多（相对线距）是贴着它画的（见 [`beam_head`]）。
 const HEAD_NEAR: f64 = 1.75;
 /// 一条笔画有这么多列落在某个符头的框里，是那个头的轮廓（空心头的上半圈连着旁边升号的横笔），不是弧。

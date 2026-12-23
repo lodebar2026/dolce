@@ -333,18 +333,29 @@ fn profile(f: &PageFrame, cand: &[(&Blob, f64)], off: &dyn Fn(f64) -> f64, y0: f
 fn block_lines(f: &PageFrame, src: &SourceImage, cx: &mut Ctx, cand: &[(&Blob, f64)], off: &dyn Fn(f64) -> f64, sp: f64, char_h: f64, one_h: f64, y0: f64, y1: f64, ocr: &dyn DigitReader) -> Vec<GeoLine> {
     let body = |b: &Blob| b.rect.h >= BODY_H.0 * sp && b.rect.w <= BODY_W * sp;
     let (prof, runs) = profile(f, cand, off, y0, y1);
+    let in_run = |b: &Blob, a: usize, z: usize| {
+        let t = b.rect.y - off(b.cx) - y0;
+        t < z as f64 + 1.0 && t + b.rect.h > a as f64
+    };
     // 一个字的上下部件不相连（「二」、碎开的「三」「主」）：相邻两截合起来不过一个字高、两截各有正经字身块（不是待定的扁稀块）的是同一行。
     // 单字成栏时只有它自己的投影，会在部件之间断开（新编 009「三一上主」）；字行上方贴着的延音线那一截只有扁稀块，不并（破碎干净版）
     let has_body = |a: usize, z: usize| {
         cand.iter().any(|(b, _)| {
-            let t = b.rect.y - off(b.cx) - y0;
-            body(b) && !cx.maybe.contains_key(&(b.id as i32)) && t < z as f64 + 1.0 && t + b.rect.h > a as f64
+            body(b) && !cx.maybe.contains_key(&(b.id as i32)) && in_run(b, a, z)
         })
+    };
+    // 字头上的一点（「主」「永」）够不上字身：这一截里的墨都是点（不是待定的扁稀块）、都落在下面那截某个宽过半个字的字身块的左右之内，也是同一个字。
+    // 不并的话单字成栏时那一点裁在条外，「主」读成「王」（破碎干净版）。
+    // 窄的字身不算：外文词里 i 的点、页边的竖痕也是「点在字身上」，并了会把行带撑高、整行词读丢（弥赛亚之歌「Al-le-lu-ia」）
+    let dot_of = |(a, z): (usize, usize), (c, d): (usize, usize)| {
+        let mut dots = cand.iter().map(|(b, _)| *b).filter(|b| in_run(b, a, z)).peekable();
+        dots.peek().is_some()
+            && dots.all(|p| !cx.maybe.contains_key(&(p.id as i32)) && cand.iter().any(|(b, _)| body(b) && b.rect.w >= one_h * 0.5 && in_run(b, c, d) && p.rect.x >= b.rect.x && p.rect.right() <= b.rect.right()))
     };
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for (a, z) in runs {
         match merged.last_mut() {
-            Some(m) if (z - m.0 + 1) as f64 <= one_h * ONE_CHAR && has_body(m.0, m.1) && has_body(a, z) => m.1 = z,
+            Some(m) if (z - m.0 + 1) as f64 <= one_h * ONE_CHAR && has_body(a, z) && (has_body(m.0, m.1) || dot_of(*m, (a, z))) => m.1 = z,
             _ => merged.push((a, z)),
         }
     }

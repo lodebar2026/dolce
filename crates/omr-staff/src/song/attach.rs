@@ -221,7 +221,7 @@ pub(super) type OpenWedge = Option<(usize, bool)>;
 /// 跨行：上一个系统同一槽位画到行尾的（`open`）、这一行行首起的同向的一条是它的续段——删掉上一条的止端（在 `prev` 里，那一槽位已拼好的小节）、
 /// 这一条不另起；这一行画到行尾的记进 `open`。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measure], bar_of: &dyn Fn(f64) -> usize, sp: f64, (lead, right): (f64, f64), sys: usize, open: &mut OpenWedge, prev: &mut [Measure]) {
+pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measure], bar_of: &dyn Fn(f64) -> usize, sp: f64, (lead, right): (f64, f64), sys: usize, open: &mut OpenWedge, prev: &mut [Measure], ids: &Ids) {
     let carried = open.take();
     let mut ws: Vec<&&Wedge> = wedges.iter().collect();
     ws.sort_by(|a, b| a.x0.total_cmp(&b.x0));
@@ -245,11 +245,13 @@ pub(super) fn row_wedges(wedges: &[&Wedge], anchors: &[Anchor], ms: &mut [Measur
         }
         let kind = if w.cresc { score::Wedge::Crescendo } else { score::Wedge::Diminuendo };
         let cont = k == 0 && w.x0 <= lead + WEDGE_EDGE * sp && carried.is_some_and(|(s, c)| s + 1 == sys && c == w.cresc) && unstop(prev);
+        // 两端都带这一条画的横向范围（判分端看端点在图上是不是两可，见 [`Song::layout_json`]）
+        let src = Src { rid: None, at: Some(ids.at(Rect::new(w.x0, w.y, w.x1 - w.x0, 0.0))) };
         if !cont {
-            ms[anchors[i].bar].events[anchors[i].event].pre.push(Dir::Wedge(kind).into());
+            ms[anchors[i].bar].events[anchors[i].event].pre.push(Placed { dir: Dir::Wedge(kind), src });
         }
         let e = &mut ms[anchors[j].bar].events[anchors[j].event];
-        if after { &mut e.post } else { &mut e.pre }.push(Dir::Wedge(score::Wedge::Stop).into());
+        if after { &mut e.post } else { &mut e.pre }.push(Placed { dir: Dir::Wedge(score::Wedge::Stop), src });
         if w.x1 >= right - WEDGE_EDGE * sp {
             *open = Some((sys, w.cresc));
         }

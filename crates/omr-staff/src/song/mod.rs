@@ -312,6 +312,53 @@ pub fn assemble_with(pages: &[Page], title: Option<String>, c: &Constraints) -> 
 }
 
 impl Song {
+    /// 版面摘要里的 `notes`：各音（休止一条）的识别号、所在谱行、左右缘、和弦号，挂在它上面的松叶起端 `ws`、止端 `we` 的横坐标
+    /// （`wa`：止端写在音后，收在小节末）。判分端据此看松叶端点落在两个音之间时是不是两可。坐标是原图像素。
+    fn layout_notes(&self) -> Vec<String> {
+        // (声部, 第几谱表) → 各系统的那一行：起止小节、全曲谱行号
+        let mut rows: std::collections::HashMap<(usize, u8), Vec<(usize, usize, usize)>> = std::collections::HashMap::new();
+        for r in self.systems.iter().flat_map(|s| &s.rows) {
+            let (part, staff) = self.slot_at.get(r.part).copied().unwrap_or((r.part, 1));
+            rows.entry((part, staff)).or_default().push((r.from, r.to, r.row));
+        }
+        let wedge = |v: &[score::Placed], start: bool| {
+            v.iter().find(|d| matches!(d.dir, Dir::Wedge(w) if (w != score::Wedge::Stop) == start)).and_then(|d| d.src.at).map(|a| if start { a.rect.x } else { a.rect.right() })
+        };
+        let mut out = Vec::new();
+        let mut chord = 0;
+        for (pi, part) in self.score.parts.iter().enumerate() {
+            for (mi, e) in part.measures.iter().enumerate().flat_map(|(mi, m)| m.events.iter().map(move |e| (mi, e))) {
+                let Some(row) = rows.get(&(pi, e.staff.max(1))).and_then(|v| v.iter().find(|r| (r.0..=r.1).contains(&mi))).map(|r| r.2) else { continue };
+                chord += 1;
+                let written: Vec<Src> = if e.pitches.is_empty() { vec![e.src_of(None)] } else { e.pitches.iter().map(|p| e.src_of(Some(p))).collect() };
+                for (k, (rid, at)) in written.iter().filter_map(|s| s.rid.zip(s.at)).enumerate() {
+                    let id: String = rid.to_string().chars().filter(char::is_ascii_digit).collect();
+                    let mut o = format!("{{\"id\":{id},\"row\":{row},\"l\":{:.1},\"r\":{:.1},\"chord\":{chord}", at.rect.x, at.rect.right());
+                    if e.pitches.is_empty() {
+                        o.push_str(",\"rest\":true");
+                    }
+                    if k > 0 {
+                        o.push_str(",\"extra\":true");
+                    } else {
+                        if let Some(x) = wedge(&e.pre, true) {
+                            o.push_str(&format!(",\"ws\":{x:.1}"));
+                        }
+                        let after = wedge(&e.post, false);
+                        if let Some(x) = wedge(&e.pre, false).or(after) {
+                            o.push_str(&format!(",\"we\":{x:.1}"));
+                        }
+                        if after.is_some() {
+                            o.push_str(",\"wa\":true");
+                        }
+                    }
+                    o.push('}');
+                    out.push(o);
+                }
+            }
+        }
+        out
+    }
+
     /// 版面摘要（判分脚本离线读的那份 JSON 文本）。
     pub fn layout_json(&self) -> String {
         let mut o = String::from("{\"version\":1,\"systems\":[");
@@ -344,7 +391,7 @@ impl Song {
             })
             .collect();
         let m = &self.meter;
-        o.push_str(&format!("],\"vector\":{},\"clean\":{},\"notes\":[],\"rowSp\":{{{sp}}},\"doubts\":[{}],\"meter\":{{\"checked\":{},\"fullBefore\":{},\"fullAfter\":{},\"fixed\":{}}}}}", self.vector, self.clean, ds.join(","), m.checked, m.full_before, m.full_after, m.fixed));
+        o.push_str(&format!("],\"vector\":{},\"clean\":{},\"notes\":[{}],\"rowSp\":{{{sp}}},\"doubts\":[{}],\"meter\":{{\"checked\":{},\"fullBefore\":{},\"fullAfter\":{},\"fixed\":{}}}}}", self.vector, self.clean, self.layout_notes().join(","), ds.join(","), m.checked, m.full_before, m.full_after, m.fixed));
         o
     }
 }
