@@ -2,7 +2,7 @@
 //! 圆点、短横、左开口的楔），位置相对它挂的那个和弦（或休止）；尺寸一律按本行线距归一。
 //! 单音震音（[`attach_tremolo`]）目前只有矢量路按字形认出斜道后挂。
 //!
-//! 琶音线、位图路的震音、换气记号没做；干端那一侧的断奏点、保持线不认；谱表里压着线（被线切碎）的记号认不出。
+//! 琶音线见 [`super::arpeggio`]。位图路的震音、换气记号没做；干端那一侧的断奏点、保持线不认；谱表里压着线（被线切碎）的记号认不出。
 //! 倚音见 [`super::graces`]。
 use super::RowNotes;
 use crate::frame::ink::Blob;
@@ -206,6 +206,34 @@ pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
             attach_art(row, sp, kind, b.cx, b.cy, b.rect, dx_max, gap_max, false);
         }
     }
+}
+
+/// 琶音线右缘到和弦最左头的左缘不过这么远（相对线距）；中间隔着临时记号的多放这么多。
+const ARP_GAP: f64 = 1.5;
+const ARP_ACC: f64 = 1.2;
+
+/// 琶音线离这个和弦最远多少（相对线距）。
+pub fn arpeggio_reach(c: &super::Chord) -> f64 {
+    ARP_GAP + if c.heads.iter().any(|h| h.acc.is_some()) { ARP_ACC } else { 0.0 }
+}
+
+/// 琶音线（一列波纹的外框）挂到右边紧挨着、头的纵向范围与它交叠的和弦。两种证据共用；挂上了回 true。
+pub fn attach_arpeggio(row: &mut RowNotes, sp: f64, r: dolce_omr_core::image::Rect) -> bool {
+    let hit = row
+        .chords
+        .iter_mut()
+        .filter(|c| c.heads.iter().any(|h| h.y >= r.y - 0.5 * sp && h.y <= r.bottom() + 0.5 * sp))
+        .filter_map(|c| {
+            let left = c.heads.iter().map(|h| h.x).fold(f64::MAX, f64::min) - super::HEAD_W / 2.0 * sp;
+            let gap = left - r.right();
+            (gap >= -0.2 * sp && gap <= arpeggio_reach(c) * sp).then_some((gap, c))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, c)) = hit else { return false };
+    if !c.arts.contains(&Art::Arpeggiate) {
+        c.arts.push(Art::Arpeggiate);
+    }
+    true
 }
 
 /// 延长记号（拱的外框 `r`、拱顶朝上 `up`）挂到音或休止：拱顶朝上的记在它下面那一行谱上，倒着的记在上面那一行；

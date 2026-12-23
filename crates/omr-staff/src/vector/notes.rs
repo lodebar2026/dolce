@@ -8,7 +8,7 @@ use super::glyphs::VSym;
 use super::VecInk;
 use crate::attrs::lead::{Acc, KEY_GAP, KEY_GAP_FIRST, KEY_POS_TOL};
 use crate::attrs::{Change, RowAttrs};
-use crate::notes::artics::{art_reach, attach_art, attach_fermata, attach_tremolo};
+use crate::notes::artics::{art_reach, attach_arpeggio, attach_art, attach_fermata, attach_tremolo};
 use crate::notes::heads::{Head, HeadKind, POS_MAX, POS_MIN};
 use crate::notes::marks::{attach_acc, attach_acc_stacked, attach_dots};
 use crate::notes::resolve::Claims;
@@ -39,10 +39,9 @@ const BAND_MIN: f64 = 0.18;
 const GRACE_EM: f64 = 0.8;
 /// 行中的调号串紧跟在小节线（或换谱号）之后这么多格以内。
 const MID_KEY_GAP: f64 = 2.0;
-/// 琶音波纹：同一列的段横向错开不过 [`ARP_COL_DX`]、上下相隔不过 [`ARP_COL_GAP`]；列右缘到和弦最左头的左缘不过 [`ARP_GAP`]（线距）。
+/// 琶音波纹：同一列的段横向错开不过 [`ARP_COL_DX`]、上下相隔不过 [`ARP_COL_GAP`]（线距）。
 const ARP_COL_DX: f64 = 0.3;
 const ARP_COL_GAP: f64 = 0.5;
-const ARP_GAP: f64 = 1.5;
 /// 打击乐谱号（两道竖条）比高音谱号窄两格上下，后面的调号照高音谱号的位置起排：离谱号右缘的上限多放这么多（线距；八段锦小钗 3.3 格）。
 const PERC_KEY_GAP: f64 = 1.5;
 /// 行中调号串的右缘离下一个符头至少这么多格：紧贴符头的是那个音的临时记号。
@@ -528,21 +527,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
             }
         }
         for c in cols {
-            let hit = row
-                .chords
-                .iter_mut()
-                .filter(|ch| ch.heads.iter().any(|h| h.y >= c.y - 0.5 * sp && h.y <= c.bottom() + 0.5 * sp))
-                .filter_map(|ch| {
-                    let left = ch.heads.iter().map(|h| h.x).fold(f64::MAX, f64::min) - HEAD_W / 2.0 * sp;
-                    let gap = left - c.right();
-                    (gap >= -0.2 * sp && gap <= ARP_GAP * sp).then_some((gap, ch))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, ch)) = hit {
-                if !ch.arts.contains(&Art::Arpeggiate) {
-                    ch.arts.push(Art::Arpeggiate);
-                }
-            }
+            attach_arpeggio(row, sp, c);
         }
         // 震音：SMuFL 名带道数（tremolo1–4）
         for s in syms.iter().filter(|s| s.cx() > from && staff_of(f, s, -12.0, 20.0) == Some(si)) {
