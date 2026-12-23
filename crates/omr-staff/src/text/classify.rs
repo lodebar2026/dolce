@@ -61,6 +61,8 @@ pub struct Mark {
 pub struct RowText {
     pub lyrics: Vec<LyricLine>,
     pub marks: Vec<Mark>,
+    /// 行首单独一个小写音节（「a」）：光看这一页分不清是碎墨还是词尾，拼接时上一个系统的词停在连字符上才收成歌词。
+    pub tail: Option<LyricLine>,
 }
 
 fn line_chars(l: &GeoLine) -> Vec<Ch> {
@@ -204,6 +206,12 @@ fn single_han(text: &str) -> bool {
 fn syllable_bit(text: &str) -> bool {
     let Some(core) = text.trim().strip_suffix('-') else { return false };
     (2..=4).contains(&core.len()) && core.chars().all(|c| c.is_ascii_alphabetic()) && core.chars().skip(1).all(|c| c.is_ascii_lowercase())
+}
+
+/// 一行只有一两个小写拉丁字母：可能是上一行那个词的末音节（「Glo - ri -」换行后剩下的「a」），见 [`RowText::tail`]。
+fn word_tail(text: &str) -> bool {
+    let t = text.trim().trim_end_matches([',', '.', '!', ';']);
+    (1..=2).contains(&t.len()) && t.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// 排练号：方头括号 / 方括号里一两个大写字母、或字母接一位数字（`【A】`、`[ B1 ]`），交出去掉空白的写法。
@@ -539,6 +547,9 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
             // 或一个带连字符的音节（「Glo-」）。这样的一行只有一两个字，行顶随那个字的高矮浮动，容差放一倍
             let bit = !exact && (one || syllable_bit(&text));
             let tol = if bit { 2.0 * LYRIC_D_TOL } else { LYRIC_D_TOL };
+            if let Some(a) = b.above.filter(|_| !exact && !accompaniment(b) && word_tail(&text) && d_above.is_some_and(|d| d <= LYRIC_FIRST)) {
+                rows[a].tail = Some(LyricLine { number: 1, latin: true, row: syllables(&chars), y0: l.y0, y1: l.y1 });
+            }
             let short = (exact && short_word(&text) || bit) && d_above.is_some_and(|d| lyric_d.iter().any(|v| (v - d).abs() <= tol));
             if let Some(a) = b.above.filter(|_| !chord_line && !tempo_line && !accompaniment(b) && tall && !is_term_line(&text) && (lyric_like(&text) || short) && !blocked.iter().any(|&(a0, a1)| over(a0, a1))) {
                 // 横向盖得住它的上方歌词行：没有就是这一栏的头一行（看离谱表多远），有就看与最下面那行的空隙

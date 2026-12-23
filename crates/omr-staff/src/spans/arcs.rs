@@ -2,6 +2,7 @@
 use super::Piece;
 use crate::attrs::RowAttrs;
 use crate::notes::{Chord, RowNotes};
+use crate::frame::ink::{Probe, INK};
 use crate::page::Layout;
 use dolce_omr_core::sheet::staff::Staff;
 
@@ -265,6 +266,117 @@ fn tight_tie(f: &Layout, notes: &[RowNotes], p: &Piece) -> Option<Arc> {
     a.heads.iter().any(|h| b.heads.iter().any(|g| g.pos == h.pos)).then_some(arc)
 }
 
+/// 画到行尾的延音线，末音与小节线之间只剩一条缝时画成的小拱：宽的下限（上限是 [`MIN_W`]）、左端离末音头心、右端离谱表右端的范围，
+/// 离末音纵向的上限（相对线距）。
+const LAST_W: f64 = 0.5;
+const LAST_FROM: f64 = 0.4;
+const LAST_EDGE: f64 = 1.0;
+const LAST_DY: f64 = 1.5;
+
+/// 行尾小节线前那条窄得不到 [`MIN_W`] 的半条延音线：小拱整个在末音右边、贴着谱表右端、与末音差不多高。
+/// 朝哪边拱不作数（挤成这样时排版软件换过边），接不接得上由下一行行首来的半条定。
+fn last_stub(f: &Layout, notes: &[RowNotes], p: &Piece) -> Option<Arc> {
+    let (sp, w) = (f.unit.space, p.width());
+    let (arch, above) = p.shape.arch();
+    let ok = !p.curve && (LAST_W * sp..MIN_W * sp).contains(&w) && arch >= TIGHT_ARCH * sp && arch <= TIGHT_ARCH_PER_W * w && p.shape.back() <= BACK_MAX * sp && p.shape.thick <= THICK_MAX * sp && (0.3..=0.7).contains(&p.shape.peak);
+    if !ok {
+        return None;
+    }
+    let (a, b) = (p.shape.a, p.shape.b);
+    f.staves.iter().enumerate().find_map(|(si, st)| {
+        let sp = st.space();
+        let c = notes[si].chords.last()?;
+        let y = (a.1 + b.1) / 2.0;
+        let near = c.heads.iter().any(|h| (h.y - y).abs() <= LAST_DY * sp);
+        (near && a.0 >= c.x + LAST_FROM * sp && b.0 <= st.right && b.0 >= st.right - LAST_EDGE * sp).then(|| Arc { staff: si, end_staff: si, a, b, above, start: Some(ChordRef::of(c)), end: None })
+    })
+}
+
+/// 折起来的延音线（[`folded_ties`]）：两个同音头心最远、小钩离头的范围、小钩的高、横向鼓出（起笔一侧、收笔一侧）、墨宽的上限（相对线距）。
+const FOLD_DX: (f64, f64) = (1.0, 2.3);
+const FOLD_DY: (f64, f64) = (0.6, 4.5);
+const FOLD_H: (f64, f64) = (0.6, 1.7);
+const FOLD_OUT: (f64, f64) = (0.3, 0.25);
+const FOLD_THICK: f64 = 0.45;
+
+/// 两个同音头挨到几乎相接时，延音线的起笔（让开前一个音的符尾、杠）反而在收笔右边，曲线折成一个朝右鼓的小钩「⊃」，
+/// 逐列追踪追不出来（一列上有两层墨）。这里逐**行**看：两音之间、后一个音的干左边，每行最靠右的那段细墨自上而下（弧在下方时自下而上）
+/// 先往右、再往左折回，另一头悬空——符尾从干上长出来、起笔那头连着干，不会悬空。只认紧邻的两个同音，后一个带临时记号的不算。
+/// `known`：已经认出的弧，同两端的不重复收。
+pub fn folded_ties(f: &Layout, ink: &dyn Probe, notes: &[RowNotes], known: &[Arc]) -> Vec<Arc> {
+    let mut out = Vec::new();
+    for (si, st) in f.staves.iter().enumerate() {
+        let sp = st.space();
+        let chords = &notes[si].chords;
+        for (i, a) in chords.iter().enumerate() {
+            // 同一列上两个声部各一个和弦的，右边最近的拍点上可能有两个
+            let dx = |c: &Chord| (c.x - a.x) / sp;
+            for b in chords.iter().filter(|c| (FOLD_DX.0..=FOLD_DX.1).contains(&dx(c))) {
+                if chords.iter().enumerate().any(|(k, c)| k != i && dx(c) > 0.4 && dx(c) < dx(b) - 0.4) {
+                    continue;
+                }
+                let Some(h) = b.heads.iter().find(|h| h.acc.is_none() && a.heads.iter().any(|g| g.pos == h.pos)) else { continue };
+                let (start, end) = (Some(ChordRef::of(a)), Some(ChordRef::of(b)));
+                if known.iter().any(|k| k.staff == si && k.start == start && k.end == end) {
+                    continue;
+                }
+                let x0 = (a.x + 0.3 * sp) as i64;
+                let x1 = b.stem.filter(|s| s.x as f64 > b.x - 0.2 * sp).map_or((b.x + HEAD_HALF * sp) as i64, |s| s.x - 2);
+                for above in [true, false] {
+                    if let Some((p, q)) = fold(ink, h.y, (x0, x1), above, sp) {
+                        out.push(Arc { staff: si, end_staff: si, a: p, b: q, above, start, end });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 找小钩：回起笔（悬空的那头）、收笔两点。
+fn fold(ink: &dyn Probe, y: f64, (x0, x1): (i64, i64), above: bool, sp: f64) -> Option<((f64, f64), (f64, f64))> {
+    let d = if above { 1 } else { -1 };
+    let on = |x: i64, y: i64| ink.at(x, y) == INK;
+    let run = |y: i64| {
+        let r = (x0..=x1).rev().find(|&x| on(x, y))?;
+        let l = (x0..=r).rev().take_while(|&x| on(x, y)).last()?;
+        Some((l, r))
+    };
+    let far = y.round() as i64 - d * (FOLD_DY.1 * sp) as i64;
+    let rows = ((FOLD_DY.1 - FOLD_DY.0) * sp) as i64;
+    (0..rows).find_map(|k| {
+        let y0 = far + d * k;
+        let first = run(y0)?;
+        if (first.0 - 1..=first.1 + 1).any(|x| on(x, y0 - d)) {
+            return None;
+        }
+        let mid = |r: (i64, i64)| (r.0 + r.1) as f64 / 2.0;
+        let (mut prev, mut top) = (first, mid(first));
+        for n in 1..=(FOLD_H.1 * sp) as i64 {
+            let yy = y0 + d * n;
+            if (rows - k) < n {
+                return None;
+            }
+            let next = run(yy).filter(|r| r.0 <= prev.1 + 1 && r.1 >= prev.0 - 1);
+            // 收笔直着落下、没折回来的：这一头也悬空，两头都不连着别的墨
+            let Some(r) = next else {
+                let hung = !(prev.0 - 1..=prev.1 + 1).any(|x| on(x, yy));
+                return (hung && n as f64 >= FOLD_H.0 * sp && top - mid(first) >= FOLD_OUT.0 * sp).then(|| ((mid(first), y0 as f64), (mid(prev), (yy - d) as f64)));
+            };
+            if (r.1 - r.0 + 1) as f64 > FOLD_THICK * sp {
+                return None;
+            }
+            top = top.max(mid(r));
+            if n as f64 >= FOLD_H.0 * sp && top - mid(first) >= FOLD_OUT.0 * sp && top - mid(r) >= FOLD_OUT.1 * sp {
+                return Some(((mid(first), y0 as f64), (mid(r), yy as f64)));
+            }
+            prev = r;
+        }
+        None
+    })
+}
+
 /// 像不像弧。
 fn arch_like(p: &Piece, sp: f64, slope_max: f64, perp: bool) -> bool {
     arch_like_deep(p, sp, slope_max, perp, ARCH_MAX_PER_W)
@@ -320,6 +432,10 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
     let mut loose = Vec::new();
     for p in pieces {
         if let Some(arc) = tight_tie(f, notes, p) {
+            out.push((arc, p.width()));
+            continue;
+        }
+        if let Some(arc) = last_stub(f, notes, p) {
             out.push((arc, p.width()));
             continue;
         }

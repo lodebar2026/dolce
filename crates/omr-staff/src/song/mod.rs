@@ -19,7 +19,7 @@ use dolce_omr_core::sheet::music::Pitch;
 use dolce_omr_core::sheet::result::{codes, Doubt, Locus, Rid, RidKind, RidSeq, Src, SrcBox};
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::{self, measure_divisions, Attrs, Dir, HeadSrc, Placed, Ending, Event, Lyric, Measure, Part, Score, SpanKind, SpanMark};
-use dolce_omr_core::text::lyrics::align;
+use dolce_omr_core::text::lyrics::{align, Syllabic};
 use serde::Serialize;
 
 mod assemble;

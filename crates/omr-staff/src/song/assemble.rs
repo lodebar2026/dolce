@@ -533,7 +533,8 @@ impl Asm {
         let bar_of = |x: f64| sc.bar_of(x);
         row_wedges(&wedges, &beats, &mut ms, &bar_of, sp_row, (lead_of(page, i), f.staves[i].right), sc.sys_i, &mut self.open_wedge[p], &mut self.parts[p].measures, &self.ids);
         let dx = SAME_ONSET * f.staves[i].space();
-        attach_text(&mut ms, anchors, &rests, (i, &page.text.rows[i]), dx, plan.han_lines, &bar_of, &mut self.ids);
+        let closed = close_word(&self.parts[p].measures, &anchors, &page.text.rows[i], f.staves[i].space());
+        attach_text(&mut ms, anchors, &rests, (i, closed.as_ref().unwrap_or(&page.text.rows[i])), dx, plan.han_lines, &bar_of, &mut self.ids);
         // 行中切换：落在哪个小节；最后一条小节线之后的（行末预告）不属于这一行
         for ch in &a.changes {
             let j = sc.bs.iter().filter(|b| b.x < ch.x).count();

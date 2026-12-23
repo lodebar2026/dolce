@@ -56,7 +56,7 @@ impl Ids {
                         }
                     }
                     let text = &page.text.rows[i];
-                    ps[i] = text.lyrics.iter().map(|l| l.row.syls.iter().map(|_| seq.take(RidKind::Lyric)).collect()).collect();
+                    ps[i] = text.lyrics.iter().chain(&text.tail).map(|l| l.row.syls.iter().map(|_| seq.take(RidKind::Lyric)).collect()).collect();
                     pm[i] = text
                         .marks
                         .iter()

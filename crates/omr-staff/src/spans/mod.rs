@@ -682,7 +682,10 @@ pub fn pieces(f: &PageFrame, notes: &[RowNotes], text: &PageText) -> Vec<Piece> 
 /// 一页的线性符号。
 pub fn page_spans(f: &PageFrame, attrs: &[RowAttrs], notes: &[RowNotes], text: &PageText) -> PageSpans {
     let ps = pieces(f, notes, text);
-    judge(&f.layout, &f.ink, attrs, notes, &text.rows, ps)
+    let mut out = judge(&f.layout, &f.ink, attrs, notes, &text.rows, ps);
+    let folded = arcs::folded_ties(&f.layout, &f.ink, notes, &out.arcs);
+    out.arcs.extend(folded);
+    out
 }
 
 /// 细笔画 → 弧、松叶、房子（像素页、矢量页同一份判据；`ink` 是回看墨迹的探针）。

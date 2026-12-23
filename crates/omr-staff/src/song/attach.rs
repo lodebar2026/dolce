@@ -58,13 +58,30 @@ fn tempo_head(marks: &[Mark], m: &Mark, bar_of: &dyn Fn(f64) -> usize) -> Option
     (matches!(before.dir, Dir::Words { above: true, jump: None, .. }) && bar_of(before.x) == 0 && bar_of(before.rect.right()) == bar_of(m.x)).then_some(before.x)
 }
 
+/// 行首单独的那个音节（[`RowText::tail`]）接不接得上：上一个系统里这个声部最后一个拉丁音节停在连字符上（词没完），
+/// 这个音节又正在本行头一个音底下（一格半以内）。接得上回收下它的一行文字。
+pub(super) fn close_word(prev: &[Measure], anchors: &[Anchor], text: &RowText, sp: f64) -> Option<RowText> {
+    let tail = text.tail.as_ref()?;
+    let first = anchors.iter().map(|a| a.x).fold(f64::MAX, f64::min);
+    let near = tail.row.syls.len() == 1 && (tail.row.syls[0].x - first).abs() <= 1.5 * sp;
+    let last = prev.iter().rev().flat_map(|m| m.events.iter().rev()).find_map(|e| e.lyrics.iter().find(|l| l.text.chars().any(|c| c.is_ascii_alphabetic())))?;
+    if !near || !matches!(last.syllabic, Syllabic::Begin | Syllabic::Middle) || text.lyrics.iter().any(|l| l.latin) {
+        return None;
+    }
+    let mut out = text.clone();
+    let mut line = tail.clone();
+    line.row.syls[0].syllabic = Syllabic::End;
+    out.lyrics.push(line);
+    Some(out)
+}
+
 /// 一行谱的歌词与记号按 x 挂到音上。横向挨着（同一拍点）的几个和弦只留声部 1 的那个。
 /// `rests`：这一行谱的休止拍点——整行没有音（只有休止，如器乐声部开头空着）时记号挂到它们上，歌词不挂。
 /// `bar_of`：页内 x 落在这一系统的第几小节。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn attach_text(ms: &mut [Measure], mut anchors: Vec<Anchor>, rests: &[Anchor], (staff, text): (usize, &RowText), same_dx: f64, han_lines: u8, bar_of: &dyn Fn(f64) -> usize, ids: &mut Ids) {
     if anchors.is_empty() {
-        let marks_only = RowText { lyrics: Vec::new(), marks: text.marks.clone() };
+        let marks_only = RowText { marks: text.marks.clone(), ..Default::default() };
         if rests.is_empty() || marks_only.marks.is_empty() {
             return;
         }
