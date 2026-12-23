@@ -4,6 +4,7 @@
 use super::*;
 use crate::page::Layout;
 use dolce_omr_core::sheet::music::Time;
+use dolce_omr_core::text::hanvariant;
 
 /// 全曲先定下来的量（逐系统拼接只读）。
 pub(super) struct Plan<'a> {
@@ -839,6 +840,7 @@ impl Asm {
             let rid = s.src.rid.filter(|_| s.code == codes::TAB_PITCH);
             doubts.push(Doubt { rid, ..Doubt::new(Locus { page: at.page, system, row, measure: Some(s.measure), note: None }, at.rect, s.code) });
         }
+        restore_traditional(&mut score);
         apply_texts(&mut score, &plan.c.texts);
         let mut song = Song { score, systems, pages: geom, slot_at, assignment: plan.slots_all, doubts, meter: stats, fused, vector, clean };
         let gs = partbook::groups(pages);
@@ -848,5 +850,15 @@ impl Asm {
             partbook::split(&mut song, pages, &gs);
         }
         song
+    }
+}
+
+/// 歌词通篇是繁体时，读成简体字形的零星几个字换回繁体（判据见 [`hanvariant::mostly_traditional`]）。
+fn restore_traditional(score: &mut Score) {
+    let mut lyrics: Vec<&mut String> = score.parts.iter_mut().flat_map(|p| &mut p.measures).flat_map(|m| &mut m.events).flat_map(|e| &mut e.lyrics).map(|l| &mut l.text).collect();
+    if hanvariant::mostly_traditional(lyrics.iter().flat_map(|t| t.chars())) {
+        for t in &mut lyrics {
+            **t = t.chars().map(|c| hanvariant::traditional_of(c).unwrap_or(c)).collect();
+        }
     }
 }

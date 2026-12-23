@@ -8,15 +8,15 @@ use dolce_omr_core::sheet::staff::Staff;
 /// 弧的宽度下限、拱高下限（相对线距）；拱高还不得低于宽的这么多、不得高过宽的这么多（延长记号的拱又短又高）。
 /// 「不低于宽的这么多」防的是微斜的直线（歌词延长线、松叶的臂）；矢量曲线对象（[`Piece::curve`]）本身画成曲线，不受它限：
 /// Guitar Pro 转曲 PDF 跨两小节的全音符延音线宽三十多格、拱高只半格（宽的 1.5%）。
-const MIN_W: f64 = 1.1;
-const MIN_ARCH: f64 = 0.15;
+pub(crate) const MIN_W: f64 = 1.1;
+pub(crate) const MIN_ARCH: f64 = 0.15;
 const ARCH_PER_W: f64 = 0.03;
 const ARCH_MAX_PER_W: f64 = 0.45;
 /// 倚音连主音的小弧拱高与宽之比的上限：两头挨得近，画得比半圆（0.5）还深一点。
 const GRACE_ARCH_PER_W: f64 = 0.65;
 /// 背面（不朝拱的一侧）鼓出不过这么多（相对线距）与拱高的这么多。
 const BACK_MAX: f64 = 0.12;
-const BACK_PER_ARCH: f64 = 0.3;
+pub(crate) const BACK_PER_ARCH: f64 = 0.3;
 /// 墨厚（各列中位）不过这么多（相对线距）；两端连线的斜率上限；拱顶不在最外这一截里。
 pub(crate) const THICK_MAX: f64 = 0.32;
 const THICK_CURVE: f64 = 0.5;
@@ -38,6 +38,15 @@ const END_DY: f64 = 2.6;
 const END_DY_WIDE: f64 = 4.5;
 const END_DY_CROSS: f64 = 7.5;
 const WIDE_W: f64 = 7.0;
+/// 弧端正落在符头的正上（下）方（横向不出符头半宽）、朝着它的，隔这么远也是它（相对线距）：琶音低音上空起笔的弧、大谱表两行之间的弧。
+const OVER_DY: f64 = 6.0;
+/// 纵向距离在花费里的份量；正上（下）方的那个头纵向远一点不算什么，份量轻些。
+const DY_COST: f64 = 0.4;
+const DY_COST_OVER: f64 = 0.3;
+/// 弧端离符头心纵向不过这么多（相对线距）是贴着它画的（见 [`beam_head`]）。
+const HEAD_NEAR: f64 = 1.75;
+/// 一条笔画有这么多列落在某个符头的框里，是那个头的轮廓（空心头的上半圈连着旁边升号的横笔），不是弧。
+const IN_HEAD: f64 = 0.5;
 /// 止端没挂上、退到左边最后一个和弦（[`arcs`] 里的 `trailing`）：弧端越过小节线这么多格以内还算在这一小节里；花费。
 const BAR_SLACK: f64 = 0.8;
 const TRAIL_COST: f64 = 5.0;
@@ -102,8 +111,10 @@ struct Spot {
     at: At,
     x: f64,
     dy: f64,
-    /// 弧端在它朝弧那一侧（宽弧离得远时要）。
+    /// 弧端在它朝弧那一侧（宽弧离得远时要；不要求时为真）。
     facing: bool,
+    /// 弧端在它正上（下）方、朝弧那一侧。
+    over: bool,
 }
 
 /// 弧的一端 `(x, y)` 在这一行里挂哪个和弦：回 `(挂处, 花费)`。`start`：起端（和弦在弧端左边一点）。
@@ -116,32 +127,47 @@ fn anchor_with(st: &Staff, chords: &[Chord], (x, y): (f64, f64), start: bool, ou
     let out = if exact { out + HEAD_HALF } else { out };
     let (lo, hi) = if start { (x - END_IN * sp, x + out * sp) } else { (x - out * sp, x + END_IN * sp) };
     let want = if start { x - END_BIAS * sp } else { x + END_BIAS * sp };
-    let facing = |hy: f64| !faced || if above { y < hy } else { y > hy };
+    let toward = |hy: f64| if above { y < hy } else { y > hy };
+    let facing = |hy: f64| !faced || toward(hy);
+    let over = |hx: f64, dy: f64, hy: f64| toward(hy) && (hx - x).abs() <= HEAD_HALF * sp && dy <= if exact { END_DY_WIDE } else { OVER_DY } * sp;
     // 位图的起端画在干端那一侧时对着干端，不对着头（朝上的干在头右边大半个头宽，对着头量会让给下一个密排的音）；单个的符尾还要让过去
     let at_tip = |c: &Chord| {
         let s = c.stem.filter(|s| start && !exact && above == s.up)?;
         Some(s.x as f64 + if s.up && c.tails > 0 && !c.beamed { FLAG_W * sp } else { 0.0 })
     };
-    let mains = chords.iter().enumerate().map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: at_tip(c).filter(|t| (t - x).abs() < (c.x - x).abs()).unwrap_or(c.x), dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)) });
+    let mains = chords.iter().enumerate().map(|(i, c)| Spot { at: At { chord: i, grace: None }, x: at_tip(c).filter(|t| (t - x).abs() < (c.x - x).abs()).unwrap_or(c.x), dy: dy_to(c, y), facing: c.heads.iter().any(|h| facing(h.y)), over: c.heads.iter().any(|h| over(c.x, dy_to(c, y), h.y)) });
     let graces = chords.iter().enumerate().filter(|_| exact).flat_map(|(i, c)| c.grace_x.iter().zip(&c.graces).enumerate().map(move |(k, (&gx, g))| (At { chord: i, grace: Some(k) }, gx, g))).filter_map(|(at, gx, g)| {
         let near = g.iter().map(|&(pos, _)| st.y_of(gx, pos as f64)).min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))?;
-        Some(Spot { at, x: gx, dy: (near - y).abs(), facing: facing(near) })
+        Some(Spot { at, x: gx, dy: (near - y).abs(), facing: facing(near), over: over(gx, (near - y).abs(), near) })
     });
-    let dx = |s: &Spot| if exact { ((s.x - x).abs() - HEAD_HALF * sp).max(0.0) } else { (s.x - want).abs() };
+    let dx = |s: &Spot| if exact { ((s.x - x).abs() - HEAD_HALF * sp).max(0.0) } else if s.over { (s.x - (x + want) / 2.0).abs() } else { (s.x - want).abs() };
     mains
         .chain(graces)
         // 端点正落在符头的正上（下）方的（和弦的弧连高音，收在下一拍低音的上空），隔得远一点也是它
         .filter(|s| {
-            let over = exact && s.facing && (s.x - x).abs() <= HEAD_HALF * sp && s.dy <= END_DY_WIDE * sp;
-            s.x >= lo && s.x <= hi && (over || (s.dy <= max_dy * sp && (s.dy <= END_DY * sp || s.facing)))
+            s.x >= lo && s.x <= hi && (s.over || (s.dy <= max_dy * sp && (s.dy <= END_DY * sp || s.facing)))
         })
-        .map(|s| (s.at, (dx(&s) + 0.4 * s.dy) / sp))
+        .map(|s| (s.at, (dx(&s) + if s.over && !exact { DY_COST_OVER } else { DY_COST } * s.dy) / sp))
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 fn anchor(st: &Staff, chords: &[Chord], p: (f64, f64), start: bool, wide: bool, above: bool, exact: bool) -> Option<(At, f64)> {
     anchor_with(st, chords, p, start, END_OUT, END_DY, above, false, exact)
         .or_else(|| wide.then(|| anchor_with(st, chords, p, start, END_OUT, END_DY_WIDE, above, true, exact)).flatten())
+}
+
+/// 位图上罩着好几个音的弧起在杠组第二个音上的，改记到这一组的头一个音：排版软件把起笔画在头一个音的干右边，
+/// 描出来的端头又常叫谱线吃掉一截，量着就离第二个音更近了；长弧从组中间起的写法极少。头一个音离得远的不动；
+/// 端头贴着第二个音的符头的（离它不过 [`HEAD_NEAR`]），就是从它起的。
+fn beam_head(chords: &[Chord], i: usize, (x, y): (f64, f64), above: bool, sp: f64) -> usize {
+    let beam = chords[i].beam;
+    if beam == 0 || chords[i].heads.iter().any(|h| (h.y - y).abs() <= HEAD_NEAR * sp) {
+        return i;
+    }
+    let mut before = chords.iter().enumerate().filter(|(_, c)| c.beam == beam && c.x < chords[i].x);
+    let (Some((k, c)), None) = (before.next(), before.next()) else { return i };
+    let at = c.stem.filter(|s| s.up && above).map_or(c.x, |s| s.x as f64);
+    if x - at <= END_IN * sp { k } else { i }
 }
 
 /// 矢量曲线的起端可以早于符头、止端可以过了符头一格多（起在低音前面、收在后一拍的空处）。画到行尾、从行首来的那一端不走这条。
@@ -237,6 +263,10 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
         if !p.curve && notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).any(|h| [a, b].iter().all(|e| (e.0 - h.x).abs() <= HEAD_W * f.unit.space && (e.1 - h.y).abs() <= HEAD_HALF * f.unit.space)) {
             continue;
         }
+        let inside = |hx: f64, hy: f64| p.stroke.cols.iter().enumerate().filter(|(i, c)| ((p.stroke.x0 + *i as i64) as f64 - hx).abs() <= HEAD_W * f.unit.space && ((c.0 + c.1) as f64 / 2.0 - hy).abs() <= HEAD_HALF * f.unit.space).count();
+        if !p.curve && notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).any(|h| inside(h.x, h.y) as f64 >= IN_HEAD * p.width()) {
+            continue;
+        }
         // 各行谱里各自找两端，取挂得最好的那一行；两端都挂上的优先
         let mut best: Option<(Arc, f64)> = None;
         // 位图上跨行、又不是「末音 / 首音」的半条：只一端有音可证，跨谱表弧（起笔也常在行首区边上）配得上两端时让给它
@@ -251,6 +281,7 @@ pub fn arcs(f: &Layout, attrs: &[RowAttrs], notes: &[RowNotes], pieces: &[Piece]
             let wide = p.width() >= WIDE_W * sp;
             let chords = &notes[si].chords;
             let (s, e) = (anchor(st, chords, a, true, wide, above, p.curve), anchor(st, chords, b, false, wide, above, p.curve));
+            let s = if wide && !p.curve { s.map(|(at, c)| (At { chord: beam_head(chords, at.chord, a, above, sp), ..at }, c)) } else { s };
             // 弧端越过本行最外的音、挨着谱表那一端的，是画到行尾 / 从行首来的
             let lead = attrs.get(si).map_or(st.left, |r| r.lead_end.max(st.left));
             let (first, last) = (chords.first().map_or(f64::MAX, |c| c.x), chords.last().map_or(f64::MIN, |c| c.x));

@@ -127,9 +127,59 @@ pub fn simplified_of(c: char) -> Option<char> {
     table().get(&c).copied()
 }
 
+/// 该字若是只在简体里用的字形，返回它的繁体形；否则 None。
+/// 「只在简体里用」按 Big5 判：繁体字集里没有这个字形（静、悦、来）。繁体也用的（后、里、几、只）不动；
+/// 对应几个繁体的（发 → 發 / 髮）说不准是哪个，也不动。
+/// 「祢」虽不在 Big5 里，繁体的诗歌却拿它称神（「你」的敬称），与它的繁体「禰」不是一个字，不动。
+pub fn traditional_of(c: char) -> Option<char> {
+    static T: OnceLock<HashMap<char, Option<char>>> = OnceLock::new();
+    let t = T.get_or_init(|| {
+        let mut m: HashMap<char, Option<char>> = HashMap::new();
+        for s in PAIRS {
+            for p in s.chars().collect::<Vec<_>>().as_chunks::<2>().0 {
+                if p[1] != '祢' && in_big5(p[0]) && !in_big5(p[1]) {
+                    m.entry(p[1]).and_modify(|v| *v = None).or_insert(Some(p[0]));
+                }
+            }
+        }
+        m
+    });
+    t.get(&c).copied().flatten()
+}
+
+fn in_big5(c: char) -> bool {
+    !encoding_rs::BIG5.encode(c.encode_utf8(&mut [0; 4])).2
+}
+
+/// 繁体字至少有这么多个、且是只在简体里用的字的这么多倍，才算整篇是繁体。
+const TRAD_MIN: usize = 10;
+const TRAD_PER_SIMP: usize = 4;
+
+/// 一篇字是不是繁体的：排版不会在繁体词里零星夹几个简体字形，这时读出来的简体是认错了字形，按 [`traditional_of`] 换得。
+/// 真混着排的（简体字多过几成）不算。
+pub fn mostly_traditional(text: impl Iterator<Item = char>) -> bool {
+    let (mut trad, mut simp) = (0, 0);
+    for c in text {
+        if traditional_of(c).is_some() {
+            simp += 1;
+        } else if simplified_of(c).and_then(traditional_of) == Some(c) {
+            trad += 1;
+        }
+    }
+    trad >= TRAD_MIN && trad >= TRAD_PER_SIMP * simp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traditional() {
+        assert_eq!("静悦贵稣终扬来".chars().filter_map(traditional_of).collect::<String>(), "靜悅貴穌終揚來");
+        assert!("后里几只发我祢".chars().all(|c| traditional_of(c).is_none()));
+        assert!(mostly_traditional("親愛耶穌來揚聲頌讚萬國們靜悦".chars()));
+        assert!(!mostly_traditional("亲爱耶穌来扬声颂赞万国静".chars()));
+    }
 
     #[test]
     fn pairs() {

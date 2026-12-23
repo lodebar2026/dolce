@@ -31,7 +31,7 @@ fn main() {
             println!("  房子 行{} x {:.0}~{:.0} y {:.0} {}", v.staff, v.x0, v.x1, v.y, if v.closed { "收口" } else { "不收口" });
         }
         if let Some((x, y)) = at {
-            for p in pieces(f, &page.text) {
+            for p in pieces(f, &page.notes, &page.text) {
                 let s = &p.shape;
                 let (mx, my) = ((s.a.0 + s.b.0) / 2.0, p.mid_y());
                 if (mx - x).abs() > r + p.width() / 2.0 || (my - y).abs() > r {

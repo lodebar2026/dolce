@@ -33,13 +33,28 @@ const JOIN_DY_PER: f64 = 0.12;
 const COVER_SLACK: f64 = 0.35;
 /// 弧肚子整个埋进谱线的两半（[`join_sunken`]）：断口里谱线比两侧同一条线厚的列至少占这么多。
 const SUNK_THICK: f64 = 0.5;
-/// 陡的弧尾（跨谱表琶音的弧起笔近乎竖直，纵向墨段厚过 [`THIN`]，按列追踪在那里断开）：弧端走向陡过这么多就改按行往外续描（[`steep_tail`]）。
-const TAIL_SLOPE: f64 = 0.8;
-/// 续描时一行里的墨段不宽过这么多、断口（谱线不算）不过这么多行（相对线距）。
-const TAIL_THIN: f64 = 0.35;
-const TAIL_GAP: f64 = 0.2;
-/// 续描每走一格高，横向至少要往外挪这么多（相对线距）：不挪的是符干、小节线。
-const TAIL_DRIFT: f64 = 0.12;
+/// 弧端续描（[`follow`]）：拿末端这么长一截（相对线距）拟合走向与弯度，往外一步一像素地外推。
+const FOLLOW_FIT: f64 = 2.5;
+/// 续描时沿法向找墨：偏离外推位置不过这么多、每看不见一格再放这么多；墨沿法向不厚过这么多才是弧（相对线距）。
+const FOLLOW_OFF: f64 = 0.16;
+const FOLLOW_OFF_PER: f64 = 0.1;
+const FOLLOW_THIN: f64 = 0.36;
+/// 看不见弧的一段最多多长（相对线距）：埋在谱线里、压在符杠或符干下、印断的白。
+const FOLLOW_LINE: f64 = 3.0;
+const FOLLOW_INK: f64 = 1.3;
+const FOLLOW_BLANK: f64 = 0.4;
+/// 尾巴细过一个像素的，位图上只隔一段落下孤零零的一两个像素：白过这么长以内遇着这样的点（沿法向不厚过两个像素、不出外推的曲线）也算见到。
+const FOLLOW_DOTS: f64 = 1.4;
+const FOLLOW_DOT_OFF: f64 = 0.12;
+/// 埋过谱线、压过墨（不是短短的白）之后，要重新见到这么长的弧才算接上（相对线距）。
+const FOLLOW_SEEN: f64 = 0.25;
+/// 续描不穿过符头（头心周围这么大的框，相对线距）：弧收在头上，头另一侧的是干、是下一条弧。
+const FOLLOW_HEAD: (f64, f64) = (0.75, 0.55);
+/// 这一列竖着连成的墨长过这么多（相对线距），又长过按弧的走向该有的这么多倍的，是符干、小节线。
+const FOLLOW_STEM: f64 = 1.0;
+const FOLLOW_STEM_PER: f64 = 2.0;
+/// 往外续到头的长度上限（相对线距）。
+const FOLLOW_MAX: f64 = 14.0;
 
 /// 一页的线性符号。
 #[derive(Clone, Debug, Default)]
@@ -91,86 +106,177 @@ fn thin_mask(f: &PageFrame, max: usize) -> Vec<u8> {
     m
 }
 
-/// 从弧的一端（`left` 左端）按行往外续描陡的一截，交出要补的各列墨段（自端点往外，逐列一段）。
-/// 走向由那一端自己的斜率定（往上还是往下），每行取挨着上一行的那段窄墨；撞上宽墨（符头、谱号）、断开、不再往外挪（符干）就停。
-fn steep_tail(f: &PageFrame, s: &Stroke, left: bool, sp: f64) -> Vec<(i32, i32)> {
-    let k = s.end_slope(left, (sp * 0.5).max(3.0) as usize);
-    if k.abs() < TAIL_SLOPE {
-        return Vec::new();
+/// 末端几点在以走向为横轴的局部坐标里拟合 `v = a + b·u + c·u²`，交出 `(a, b, c)`；点太少为 None。
+fn fit_quad(pts: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
+    if pts.len() < 4 {
+        return None;
     }
-    let out = if left { -1i64 } else { 1 };
-    // 往外走时 y 朝哪边：左端往左走，斜率为正的往上
-    let dy = if (k > 0.0) == left { -1i64 } else { 1 };
-    let (mut x, col) = if left { (s.x0, s.cols[0]) } else { (s.x1(), s.cols[s.cols.len() - 1]) };
-    let x_end = x;
-    let mut y = if dy < 0 { col.0 as i64 } else { col.1 as i64 };
-    let (thin, gap_max, window) = ((TAIL_THIN * sp).max(3.0) as i64, (TAIL_GAP * sp).max(2.0) as i64, sp.round() as usize);
-    let ink = |x: i64, y: i64| f.ink.at(x, y) == INK;
-    let mut rows: Vec<(i64, i64)> = Vec::new();
-    let mut gap = 0;
-    loop {
-        y += dy;
-        if y < 0 || y >= f.ink.h as i64 {
+    let (mut s, mut t) = ([0.0f64; 5], [0.0f64; 3]);
+    for &(u, v) in pts {
+        let mut p = 1.0;
+        for (k, sk) in s.iter_mut().enumerate() {
+            *sk += p;
+            if k < 3 {
+                t[k] += p * v;
+            }
+            p *= u;
+        }
+    }
+    let det = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let m = [[s[0], s[1], s[2]], [s[1], s[2], s[3]], [s[2], s[3], s[4]]];
+    let d = det(m);
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let col = |k: usize| {
+        let mut n = m;
+        for (row, &v) in n.iter_mut().zip(&t) {
+            row[k] = v;
+        }
+        det(n) / d
+    };
+    Some((col(0), col(1), col(2)))
+}
+
+/// 从弧的一端（`left` 左端）顺着走向与弯度往外续描，交出要补的各列墨段（自端点往外，逐列一段）。
+///
+/// 按列追踪（[`trace`]）在几种地方会断在弧的半路上：陡的一截（纵向墨段厚过 [`THIN`]）、肚子或尾巴贴着谱线（像素全算在存疑里）、
+/// 从符杠与符干底下穿过、尾巴细得印成一串点。这里不分是哪一种：拿末端一截拟合一条二次曲线往外推，沿法向看推到的地方有没有细墨；
+/// 看不见时照推，只在谱线、墨、白各自的限度内（[`FOLLOW_LINE`] 等），重新见到了才算数——推到最后没再见到的那一截不要。
+fn follow(f: &PageFrame, heads: &[(f64, f64)], s: &Stroke, left: bool, sp: f64) -> Vec<(i32, i32)> {
+    let out = if left { -1.0 } else { 1.0 };
+    let n = s.cols.len();
+    let fit = FOLLOW_FIT * sp;
+    // 由近及远取末端一截的中线
+    let x_end = if left { s.x0 } else { s.x1() };
+    // 已见到的点，末端在最后
+    let mut seen: Vec<(f64, f64)> = (0..n.min(fit as usize)).rev().map(|i| if left { s.x0 + i as i64 } else { s.x1() - i as i64 }).map(|x| (x as f64, s.mid(x))).collect();
+    let first = seen.len();
+    let at = |x: f64, y: f64| f.ink.at(x.round() as i64, y.round() as i64);
+    let thin = (FOLLOW_THIN * sp).max(3.0);
+    // `v`：按走向与法向厚度，这一列该有多厚
+    let upright = |x: f64, y: f64, v: f64| {
+        let most = (FOLLOW_STEM * sp).max(FOLLOW_STEM_PER * v);
+        let reach = |dir: f64| (1..).take_while(|&i| i as f64 <= most && at(x, y + dir * i as f64) == INK).count();
+        (reach(1.0) + reach(-1.0) + 1) as f64 > most
+    };
+    let (mut line, mut ink, mut blank) = (0.0f64, 0.0f64, 0.0f64);
+    // 看不见一段之后重新见到的点先记在这里，够长了才并进 `seen`
+    let mut fresh: Vec<(f64, f64)> = Vec::new();
+    let mut hidden = false;
+    let mut frame: Option<((f64, f64), (f64, f64), (f64, f64, f64))> = None;
+    let mut u = 0.0;
+    for _ in 0..((FOLLOW_MAX + FOLLOW_LINE) * sp) as usize {
+        if frame.is_none() {
+            // 以末端为原点、末端一小截的走向为横轴
+            let o = *seen.last().unwrap();
+            let near = seen.iter().rev().find(|p| (p.0 - o.0).hypot(p.1 - o.1) >= 0.5 * sp).copied();
+            let Some(q) = near else { break };
+            let d = (o.0 - q.0).hypot(o.1 - q.1);
+            let t = ((o.0 - q.0) / d, (o.1 - q.1) / d);
+            let local: Vec<(f64, f64)> = seen.iter().rev().take_while(|p| (p.0 - o.0).hypot(p.1 - o.1) <= fit).map(|p| ((p.0 - o.0) * t.0 + (p.1 - o.1) * t.1, (p.1 - o.1) * t.0 - (p.0 - o.0) * t.1)).collect();
+            let Some(q) = fit_quad(&local) else { break };
+            frame = Some((o, t, q));
+            u = 0.0;
+        }
+        u += 1.0;
+        let (o, t, (a, b, c)) = frame.unwrap();
+        let v = a + b * u + c * u * u;
+        let (x, y) = (o.0 + t.0 * u - t.1 * v, o.1 + t.1 * u + t.0 * v);
+        // 走到这里的切向、法向
+        let k = b + 2.0 * c * u;
+        let r = (1.0 + k * k).sqrt();
+        let (tx, ty) = ((t.0 - t.1 * k) / r, (t.1 + t.0 * k) / r);
+        // 不再往外走的不是弧尾（符干、小节线）
+        if tx * out < 0.08 {
             break;
         }
-        // 断过几行，横向可能挪开的量也跟着放
-        let near = [0, out, -out, 2 * out, 3 * out].into_iter().take(if gap > 0 { 5 } else { 3 }).map(|d| x + d).find(|&u| ink(u, y));
-        let Some(u) = near else {
-            if (-1..=1).any(|d| f.ink.at(x + d, y) == LINE) {
+        if heads.iter().any(|h| (h.0 - x).abs() <= FOLLOW_HEAD.0 * sp && (h.1 - y).abs() <= FOLLOW_HEAD.1 * sp) {
+            break;
+        }
+        let (nx, ny) = (-ty, tx);
+        let off = FOLLOW_OFF * sp + FOLLOW_OFF_PER * u;
+        let near = (0..=(off.ceil() as i64)).flat_map(|d| [d as f64, -d as f64]).find(|d| at(x + nx * d, y + ny * d) == INK);
+        let specks = blank > FOLLOW_BLANK * sp;
+        let near = near.filter(|d| !specks || d.abs() <= (FOLLOW_DOT_OFF * sp).max(1.0));
+        let run = near.map(|d| {
+            let reach = |dir: f64| (1..).take_while(|&i| i as f64 <= thin + 1.0 && at(x + nx * (d + dir * i as f64), y + ny * (d + dir * i as f64)) == INK).count() as f64;
+            let (hi, lo) = (reach(1.0), reach(-1.0));
+            (d + (hi - lo) / 2.0, hi + lo + 1.0)
+        });
+        let on_line = [0.0, 1.0, -1.0].iter().any(|d| at(x + nx * d, y + ny * d) == LINE);
+        match run {
+            Some((d, w)) if w <= if specks { 2.0 } else { thin } && !upright(x + nx * d, y + ny * d, w / tx.abs()) => {
+                let p = (x + nx * d, y + ny * d);
+                if hidden {
+                    fresh.push(p);
+                    if fresh.len() as f64 >= FOLLOW_SEEN * sp {
+                        seen.append(&mut fresh);
+                        hidden = false;
+                    } else {
+                        continue;
+                    }
+                } else {
+                    seen.push(p);
+                }
+                (line, ink, blank) = (0.0, 0.0, 0.0);
+                frame = None;
+                if (p.0 - x_end as f64).hypot(p.1 - s.mid(x_end)) > FOLLOW_MAX * sp {
+                    break;
+                }
                 continue;
             }
-            gap += 1;
-            if gap > gap_max {
-                break;
-            }
-            continue;
-        };
-        let (mut a, mut b) = (u, u);
-        while ink(a - 1, y) && b - a <= thin {
-            a -= 1;
+            _ if on_line => line += 1.0,
+            Some(_) => ink += 1.0,
+            None => blank += 1.0,
         }
-        while ink(b + 1, y) && b - a <= thin {
-            b += 1;
-        }
-        if b - a >= thin {
-            // 撞上宽墨的是贴着符头、杠走的，不是弧尾
-            return Vec::new();
-        }
-        gap = 0;
-        x = if left { a } else { b };
-        rows.push((x, y));
-        if rows.len() > window && ((rows[rows.len() - 1 - window].0 - x).abs() as f64) < TAIL_DRIFT * sp {
-            rows.truncate(rows.len() - 1 - window);
+        fresh.clear();
+        hidden |= line + ink > FOLLOW_BLANK * sp;
+        if line > FOLLOW_LINE * sp || ink > FOLLOW_INK * sp || blank > FOLLOW_DOTS * sp || specks && near.is_some() {
             break;
         }
     }
+    // 逐列一段墨
     let mut cols: Vec<(i32, i32)> = Vec::new();
-    let mut last = if dy < 0 { col.0 } else { col.1 };
-    for (x, y) in rows {
-        let n = (x - x_end) * out;
+    let mut last = s.mid(x_end).round() as i32;
+    let half = (s.shape().thick / 2.0).max(0.5);
+    for &(x, y) in &seen[first..] {
+        let n = ((x.round() as i64 - x_end) as f64 * out) as i64;
         if n <= 0 {
             continue;
         }
-        let y = y as i32;
-        while (cols.len() as i64) < n {
-            cols.push((last.min(y), last.max(y)));
+        let y = y.round() as i32;
+        // 断口按直线补
+        let m = cols.len() as i64;
+        let from = last;
+        for g in m + 1..=n {
+            let v = from + ((y - from) as f64 * (g - m) as f64 / (n - m) as f64).round() as i32;
+            cols.push((last.min(v), last.max(v)));
+            last = v;
         }
         let c = cols.last_mut().unwrap();
         *c = (c.0.min(y), c.1.max(y));
         last = y;
     }
+    // 只见到一两个像素的不算
+    if (cols.len() as f64) < half {
+        cols.clear();
+    }
     cols
 }
 
-/// 本来就宽过这么多（相对线距）的笔画才续描：碎段没有可靠的走向；单个符尾的弯钩按列只追得出一格上下，续到底就像一条陡的短弧。
+/// 本来就宽过这么多、拱过这么多（相对线距）的笔画才续描：碎段没有可靠的走向，直的（松叶的臂、连谱横杠）没有弯度可推；
+/// 单个符尾的弯钩按列只追得出一格上下，续到底就像一条陡的短弧。
 const TAIL_MIN: f64 = 1.4;
+const TAIL_ARCH: f64 = 0.1;
 
-/// 两端陡的各往外续描一截（[`steep_tail`]）。
-fn extend_tails(f: &PageFrame, s: &mut Stroke, sp: f64) {
-    if s.width() < TAIL_MIN * sp {
+/// 弧的两端各往外续描一截（[`follow`]）。
+fn extend_tails(f: &PageFrame, heads: &[(f64, f64)], s: &mut Stroke, sp: f64) {
+    let shape = s.shape();
+    if s.width() < TAIL_MIN * sp || shape.arch().0 < TAIL_ARCH * sp || shape.thick > arcs::THICK_MAX * sp {
         return;
     }
-    let (l, r) = (steep_tail(f, s, true, sp), steep_tail(f, s, false, sp));
+    let (l, r) = (follow(f, heads, s, true, sp), follow(f, heads, s, false, sp));
     s.x0 -= l.len() as i64;
     s.cols.splice(0..0, l.into_iter().rev());
     s.cols.extend(r);
@@ -278,15 +384,20 @@ fn split_cusps(v: Vec<Stroke>, sp: f64) -> Vec<Stroke> {
     out
 }
 
+/// 一条笔画占一段字框宽的这么多，那段「字」就是它（[`pieces`]）。
+const TEXT_ARC: f64 = 0.6;
+
 /// 整页的细笔画（跨谱线接好的）。落在字行里的不要。
-pub fn pieces(f: &PageFrame, text: &PageText) -> Vec<Piece> {
+pub fn pieces(f: &PageFrame, notes: &[RowNotes], text: &PageText) -> Vec<Piece> {
     let sp = f.unit.space;
     let mask = thin_mask(f, (THIN * sp).round().max(2.0) as usize);
     let raw = trace(&mask, f.ink.w, f.ink.h, (MIN_PIECE * sp).round().max(3.0) as usize);
-    // 字行里的笔画（横、撇、捺）不当候选
+    // 字行里的笔画（横、撇、捺）不当候选。一整段字的框几乎就是这一条拱着的笔画的，是孤零零的短弧被当成字送去认了，不是字
     let in_text = |s: &Stroke| {
+        let sh = s.shape();
+        let arc = s.width() >= arcs::MIN_W * sp && sh.arch().0 >= arcs::MIN_ARCH * sp && sh.back() <= arcs::BACK_PER_ARCH * sh.arch().0;
         let (cx, cy) = ((s.x0 + s.x1()) as f64 / 2.0, s.mid((s.x0 + s.x1()) / 2));
-        text.bands.iter().flat_map(|b| b.lines.iter()).flat_map(|l| l.segs.iter()).any(|g| cx >= g.rect.x && cx <= g.rect.right() && cy >= g.rect.y && cy <= g.rect.bottom())
+        text.bands.iter().flat_map(|b| b.lines.iter()).flat_map(|l| l.segs.iter()).any(|g| cx >= g.rect.x && cx <= g.rect.right() && cy >= g.rect.y && cy <= g.rect.bottom() && !(arc && s.width() >= TEXT_ARC * g.rect.w))
     };
     let raw: Vec<Stroke> = raw.into_iter().filter(|s| !in_text(s)).collect();
     let tol = JoinTol { max_gap: (GAP_MAX * sp) as i64, dy: JOIN_DY * sp, dy_per_gap: JOIN_DY_PER, span: (sp * 0.8).max(3.0) as usize };
@@ -307,7 +418,8 @@ pub fn pieces(f: &PageFrame, text: &PageText) -> Vec<Piece> {
         ink as f64 <= GAP_INK * sp && blank as f64 <= GAP_BLANK * sp
     };
     let mut out = join_sunken(f, join_all(raw, tol, &passable), sp);
-    out.iter_mut().for_each(|s| extend_tails(f, s, sp));
+    let heads: Vec<(f64, f64)> = notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).map(|h| (h.x, h.y)).collect();
+    out.iter_mut().for_each(|s| extend_tails(f, &heads, s, sp));
     drop_covered(&mut out, sp);
     let out = split_cusps(out, sp);
     out.into_iter().map(|stroke| Piece { shape: stroke.shape(), stroke, curve: false }).collect()
@@ -315,7 +427,7 @@ pub fn pieces(f: &PageFrame, text: &PageText) -> Vec<Piece> {
 
 /// 一页的线性符号。
 pub fn page_spans(f: &PageFrame, attrs: &[RowAttrs], notes: &[RowNotes], text: &PageText) -> PageSpans {
-    let ps = pieces(f, text);
+    let ps = pieces(f, notes, text);
     judge(&f.layout, &f.ink, attrs, notes, &text.rows, ps)
 }
 

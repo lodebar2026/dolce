@@ -33,7 +33,7 @@ pub(super) fn profiles(pages: &[Page]) -> Vec<Vec<StaffProfile>> {
                         let clef = page.attrs[i].clef;
                         // 音域：按行首谱号折算各头的全音阶级数取中位（谱号没认出就不量，免得 F 谱号的行按 G 算）
                         let pitch = clef.and_then(|c| median(page.notes[i].chords.iter().flat_map(|ch| ch.heads.iter()).map(|h| c.pitch_at(h.pos)).map(|p| p.octave as i32 * 7 + p.step as i32).collect()));
-                        StaffProfile { clef, brace: None, bracket: None, lyric: !page.text.rows[i].lyrics.is_empty(), pitch, label: None }
+                        StaffProfile { clef, brace: None, bracket: None, lyric: !page.text.rows[i].lyrics.is_empty(), pitch, label: printed_name(&page.text.rows[i]) }
                     })
                     .collect();
             for &k in &sys.braces {
@@ -49,6 +49,23 @@ pub(super) fn profiles(pages: &[Page]) -> Vec<Vec<StaffProfile>> {
         }
     }
     out
+}
+
+/// 谱行上方印的声部名（「Soprano 1」「Men」，声部进来的那一处印一次）；一行里印了两个不同的（中途换人、分部）说不准，不取。
+/// 「间奏」一类不是声部。
+fn printed_name(text: &RowText) -> Option<String> {
+    let mut names: Vec<String> = text
+        .marks
+        .iter()
+        .filter_map(|m| match &m.dir {
+            Dir::Words { text, .. } => dolce_omr_core::text::words::part_name(text),
+            _ => None,
+        })
+        .map(|n| n.to_lowercase())
+        .filter(|n| !n.starts_with("inter"))
+        .collect();
+    names.dedup();
+    (names.len() == 1).then(|| names.remove(0))
 }
 
 /// 谱号对上 / 对不上的分（对不上要压得住音域那一项：谱号是硬证据）。同为 G 或 F、只差八度记号的不表态（八度小字常读丢）。
@@ -177,7 +194,8 @@ fn unsure(rows: &[StaffProfile], slots: &[Slot], labels: bool) -> Option<usize> 
     (0..rows.len()).find(|&i| best - place_but(rows, slots, labels, Some((i, won[i]))).1 < PITCH_W)
 }
 
-/// 同一档行数的系统之间把标签、花括号上下半传开（版式规矩：行数一样的系统各行身份也一样；标签只在声部进入处印一次）。只补空着的。
+/// 同一档行数的系统之间把标签、花括号上下半传开（版式规矩：行数一样的系统各行身份也一样；标签只在声部进入处印一次，
+/// 管到下一次印名为止，头一次印名之前的系统照头一次的）。只补空着的。
 fn propagate(rows: &mut [Vec<StaffProfile>]) {
     let mut counts: Vec<usize> = rows.iter().map(|r| r.len()).filter(|&k| k > 0).collect();
     counts.sort_unstable();
@@ -188,10 +206,10 @@ fn propagate(rows: &mut [Vec<StaffProfile>]) {
             continue;
         }
         for i in 0..k {
-            if let Some((lb, _)) = mode(group.iter().filter_map(|&s| rows[s][i].label.clone())) {
-                for &s in &group {
-                    rows[s][i].label.get_or_insert_with(|| lb.clone());
-                }
+            let mut now = group.iter().find_map(|&s| rows[s][i].label.clone());
+            for &s in &group {
+                now = rows[s][i].label.clone().or(now);
+                rows[s][i].label.clone_from(&now);
             }
         }
         let braced: Vec<usize> = group.iter().copied().filter(|&s| rows[s].iter().any(|t| t.brace.is_some())).collect();
