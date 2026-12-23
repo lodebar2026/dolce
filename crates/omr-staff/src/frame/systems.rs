@@ -99,7 +99,10 @@ pub fn find_systems<P: Probe + ?Sized>(bin: &P, soft: Option<&Binary>, staves: &
     }
     let mut out = join_by_gap(groups.into_iter().map(|g| System { linked: g.len() > 1, staves: g, braces: Vec::new(), bracketed: Vec::new() }).collect(), staves);
     for sys in out.iter_mut().filter(|s| s.linked) {
-        sys.braces = (0..sys.staves.len() - 1).filter(|&k| is_brace(bin, &staves[sys.staves[k]], &staves[sys.staves[k + 1]])).collect();
+        let found: Vec<Option<f64>> = (0..sys.staves.len() - 1).map(|k| brace_cover(bin, &staves[sys.staves[k]], &staves[sys.staves[k + 1]])).collect();
+        // 一行谱只在一个花括号里：紧挨着的两对都像（人声方括号的下钩与花括号的上臂接成一条），留墨满的那对，一样满的留靠下的
+        let beats = |k: usize, other: Option<&Option<f64>>, tie: bool| other.copied().flatten().is_none_or(|o| found[k].is_some_and(|c| c > o || tie && c == o));
+        sys.braces = (0..found.len()).filter(|&k| found[k].is_some() && beats(k, found.get(k + 1), false) && beats(k, k.checked_sub(1).and_then(|j| found.get(j)), true)).collect();
     }
     out
 }
@@ -125,18 +128,25 @@ const MARK_NEAR: f64 = 0.35;
 const MARK_FAR: f64 = 4.0;
 /// 两行之间那一段有括号墨的行至少占这几成。
 const MARK_COVER: f64 = 0.7;
-/// 花括号的尖（两行之间）与两条臂（两行谱身中段）的横向中心至少差这么多格（同一个方向）。
-const BRACE_BULGE: f64 = 0.2;
+/// 花括号的尖（两行之间）那一笔比两条臂（两行谱身中段）的横向中心至少近系统线这么多格。
+/// 尖比臂还靠外的不是花括号：是声乐行方括号旁边的声部名、杂墨（合唱谱里真花括号一律靠里，靠外的都是误认）。
+/// 合唱谱全部相邻两行量下来是两堆：直的在 0 上下、弯的在 0.4 上下，中间 0.1～0.14 最稀，切在那里。
+const BRACE_BULGE: f64 = 0.14;
 
 /// 上下相邻、左端连着的两行是不是花括号括着（钢琴大谱表）：逐行取紧贴系统线左边的那段墨的横向中心，
 /// 花括号是弯的，两行之间那一段（尖）与两行谱身中段（臂）的中心差出一截（实测合唱谱：臂离系统线 1.2 格、尖 0.8 格，
 /// 尖处紧贴系统线的是括号内侧那一笔）；方括号是一根直的粗竖笔，三处中心一样；只有系统线的，左边没墨。
-fn is_brace<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> bool {
+/// 是的话回括号墨占的行数比例。
+fn brace_cover<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> Option<f64> {
     let sp = (a.space() + b.space()) / 2.0;
-    let line = a.left.min(b.left);
-    let (x_near, x_far) = ((line - sp * MARK_NEAR).round() as i64, ((line - sp * MARK_FAR).round() as i64).max(0));
-    // 这一行紧贴系统线左边那段墨的中心
+    // 系统线在 y 处的横坐标：过两行左端的直线。扫描件整页歪斜时上下两行左端能差出半格以上，拿一个横坐标当系统线，
+    // 一头的臂量到系统线自己身上、另一头又量远了，弯与直就分不出来
+    let ((ya, _), (_, yb)) = (edge(a), edge(b));
+    let line_at = |y: f64| a.left + (b.left - a.left) * (y - ya) / (yb - ya).max(1.0);
+    // 这一行紧贴系统线左边那段墨的中心（相对系统线）
     let center = |y: i64| -> Option<f64> {
+        let line = line_at(y as f64);
+        let (x_near, x_far) = ((line - sp * MARK_NEAR).round() as i64, ((line - sp * MARK_FAR).round() as i64).max(0));
         let mut x = x_near;
         while x >= x_far && bin.at(x, y) == BG {
             x -= 1;
@@ -148,7 +158,7 @@ fn is_brace<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> bool {
         while x >= x_far && bin.at(x, y) != BG {
             x -= 1;
         }
-        Some((r + x + 1) as f64 / 2.0)
+        Some((r + x + 1) as f64 / 2.0 - line)
     };
     let band = |y0: f64, y1: f64| -> (Vec<f64>, usize) {
         let ys: Vec<i64> = (y0.round() as i64..=y1.round() as i64).filter(|&y| y >= 0 && (y as usize) < bin.height()).collect();
@@ -165,11 +175,11 @@ fn is_brace<P: Probe + ?Sized>(bin: &P, a: &Staff, b: &Staff) -> bool {
     let med = |v: &[f64]| dolce_omr_core::geom::median(v, f64::NAN);
     let (ma, mb, mt) = (med(&arm_a), med(&arm_b), med(&tip));
     let (da, db) = (mt - ma, mt - mb);
-    let brace = cover >= MARK_COVER && da.abs() >= sp * BRACE_BULGE && db.abs() >= sp * BRACE_BULGE && da.signum() == db.signum();
+    let brace = cover >= MARK_COVER && da >= sp * BRACE_BULGE && db >= sp * BRACE_BULGE;
     if std::env::var("OMR_BRACE_DEBUG").is_ok() {
-        eprintln!("括号 y{:.0}~{:.0}：墨 {:.2}，臂 {:.2} / {:.2}、尖 {:.2}（格，相对系统线）→ {}", at, bb, cover, (ma - line) / sp, (mb - line) / sp, (mt - line) / sp, if brace { "花括号" } else { "否" });
+        eprintln!("括号 y{:.0}~{:.0}：墨 {:.2}，臂 {:.2} / {:.2}、尖 {:.2}（格，相对系统线）→ {}", at, bb, cover, ma / sp, mb / sp, mt / sp, if brace { "花括号" } else { "否" });
     }
-    brace
+    brace.then_some(cover)
 }
 
 /// 两行之间的系统线断成虚线（扫描件上人声方括号与钢琴大谱表之间那一截细线）：左端附近找墨最满的一列，

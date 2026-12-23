@@ -237,6 +237,11 @@ fn han_hint(t: &str) -> bool {
         && !dolce_omr_core::text::header::ends_with_role(t)
 }
 
+/// 渐强、渐弱的文字：有一个词以 cresc / decresc / dim 起头（「dim.」「poco a poco cresc.」「diminuendo」）。
+fn hairpin_word(text: &str) -> bool {
+    text.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| w.starts_with("cresc") || w.starts_with("decresc") || w == "dim" || w.starts_with("dimin"))
+}
+
 /// 一段字是不是记号 / 文字指示；是的话交出来。`above`：印在所归谱行的上方；`exact`：字取自 PDF 文字层（逐字可信），
 /// 只有这时才认单独的中文提示——OCR 读的碎墨、歌词残段同样是几个汉字，分不开。
 /// 段首的排练号（`【A】 欢快 热烈地 ♩=144`）单挂一条，其余照常认；行首与小节号连成一段的（`49 【C】`）小节号不要。
@@ -735,6 +740,8 @@ pub fn classify(f: &Layout, bands: &[Band], exact: bool) -> Vec<RowText> {
                         Dir::Rehearsal(_) => b.below.filter(|_| apart).unwrap_or(si),
                         _ if name => b.below.filter(|_| apart).unwrap_or(si),
                         Dir::Dynamics(_) => dyn_row(si),
+                        // 渐强弱的文字（cresc.、dim. poco a poco）与力度一样管两只手
+                        Dir::Words { ref text, .. } if hairpin_word(text) => dyn_row(si),
                         _ => si,
                     };
                     rows[row].marks.push(m);
