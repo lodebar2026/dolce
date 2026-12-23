@@ -48,7 +48,7 @@ fn changing_voice_count_breaks_continuity() {
 fn single_voice_keeps_weak_head_and_checks_octave() {
     let mut notes = [row(&[1, 2]), row(&[2, 3])];
     notes[1].nums[0].octave = 1;
-    spans::pair_halves(&mut notes, &[OPEN, Halves { weak_head: Some(0), ..Default::default() }]);
+    spans::pair_chain(&mut notes, &[OPEN, Halves { weak_head: Some(0), ..Default::default() }], &[0, 1]);
     assert_eq!(notes[0].nums[1].slur_start, 1);
     assert_eq!(notes[1].nums[0].slur_stop, 1);
     assert!(!notes[0].nums[1].tie_start);
@@ -75,7 +75,7 @@ fn missing_middle_voice_does_not_skip_a_system() {
 #[test]
 fn equal_digits_far_apart_are_not_a_tie() {
     let mut notes = [row(&[1, 2, 3]), row(&[2, 4])];
-    spans::pair_halves(&mut notes, &[OPEN, HEAD]);
+    spans::pair_chain(&mut notes, &[OPEN, HEAD], &[0, 1]);
     assert_eq!(notes[0].nums[1].slur_start, 1);
     assert_eq!(notes[1].nums[0].slur_stop, 1);
     assert!(!notes[1].nums[0].tie_stop);
@@ -94,7 +94,7 @@ fn no_implied_tie_to_another_voice() {
 #[test]
 fn rest_is_not_an_arc_endpoint() {
     let mut notes = [row(&[1, 2]), row(&[0, 3])];
-    spans::pair_halves(&mut notes, &[OPEN, HEAD]);
+    spans::pair_chain(&mut notes, &[OPEN, HEAD], &[0, 1]);
     assert_eq!(notes[0].nums[1].slur_start, 0);
     assert_eq!(notes[1].nums[0].slur_stop, 0);
 }
@@ -103,9 +103,19 @@ fn rest_is_not_an_arc_endpoint() {
 fn accidental_change_is_not_a_tie() {
     let mut notes = [row(&[1, 2]), row(&[2, 3])];
     notes[1].nums[0].accidental = Some("sharp");
-    spans::pair_halves(&mut notes, &[OPEN, HEAD]);
+    spans::pair_chain(&mut notes, &[OPEN, HEAD], &[0, 1]);
     assert_eq!(notes[1].nums[0].slur_stop, 1);
     assert!(!notes[1].nums[0].tie_stop);
+}
+
+#[test]
+fn accidental_omitted_after_barline_is_still_a_tie() {
+    // ♯4 | 4：延音过小节线，后一个音不再印升号
+    let mut notes = [row(&[1, 4]), row(&[4, 3])];
+    notes[0].nums[1].accidental = Some("sharp");
+    spans::pair_chain(&mut notes, &[OPEN, HEAD], &[0, 1]);
+    assert!(notes[0].nums[1].tie_start && notes[1].nums[0].tie_stop);
+    assert_eq!(notes[0].nums[1].slur_start, 0);
 }
 
 #[test]

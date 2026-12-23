@@ -26,12 +26,8 @@ pub struct Halves {
     pub weak_head: Option<usize>,
 }
 
-/// 单声部按行序配对。合唱谱按声部传入行号，见 `pair_chain`。
-pub fn pair_halves(notes: &mut [RowNotes], halves: &[Halves]) {
-    pair_chain(notes, halves, &(0..halves.len()).collect::<Vec<_>>());
-}
-
-/// 行尾有开口、同声部下一行有收口才接。只有末音接首音才是时间相邻。
+/// 一条声部行链（行号从上到下，见 `arc_chains`）里，行尾有开口、下一行有收口才接。只有末音接首音才是时间相邻，同音高的记延音线。
+/// 延音过了小节线，后一个音的升降号常省去不印（`♯4 | 4`），没印的照样算同音；印了不一样的才是换了音。
 pub(crate) fn pair_chain(notes: &mut [RowNotes], halves: &[Halves], chain: &[usize]) {
     for rows in chain.windows(2) {
         let (i, j) = (rows[0], rows[1]);
@@ -41,7 +37,7 @@ pub(crate) fn pair_chain(notes: &mut [RowNotes], halves: &[Halves], chain: &[usi
             continue;
         }
         if a + 1 == notes[i].nums.len() && b == 0 && from.digit != crate::result::RHYTHM_DIGIT
-            && from.digit == to.digit && from.octave == to.octave && from.accidental == to.accidental
+            && from.digit == to.digit && from.octave == to.octave && (to.accidental.is_none() || from.accidental == to.accidental)
         {
             notes[i].nums[a].tie_start = true;
             notes[j].nums[b].tie_stop = true;
@@ -52,7 +48,7 @@ pub(crate) fn pair_chain(notes: &mut [RowNotes], halves: &[Halves], chain: &[usi
     }
 }
 
-/// 一行谱上方的弧，记到两端的音上。`y_min`：上方带的顶（上一行的歌词底）。回这一行的跨行半弧，留给 [`pair_halves`] 配对。
+/// 一行谱上方的弧，记到两端的音上。`y_min`：上方带的顶（上一行的歌词底）。回这一行的跨行半弧，留给 `pair_chain` 配对。
 pub fn arcs(ink: &Ink, row: &RowFrame, rn: &mut RowNotes, y_min: f64, ocr: &CachedOcr) -> Halves {
     let h = row.h();
     let w = ink.w();
