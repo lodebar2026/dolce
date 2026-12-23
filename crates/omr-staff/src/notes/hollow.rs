@@ -10,7 +10,7 @@ use super::heads::{band, Head, HeadKind, POS_MAX, POS_MIN};
 use super::ledgers::ledger_ok;
 use super::resolve::Claims;
 use super::stems::{find_stem, Stem};
-use crate::frame::ink::LINE;
+use crate::frame::ink::{Probe, BG, LINE};
 use crate::page::PageFrame;
 use dolce_omr_core::image::Binary;
 use dolce_omr_core::pixel::contour::find_holes_area;
@@ -532,7 +532,19 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 let cyi = cy.round() as i64;
                 let reach = (BESIDE_STEM * sp) as i64;
                 // 实心头干朝上，空心头的干就是这一列在头心以下的那段（反之亦然）
-                if st.up { (st.bottom - cyi >= reach).then_some(Stem { x: st.x, top: cyi + 1, bottom: st.bottom, up: false }) } else { (cyi - st.top >= reach).then_some(Stem { x: st.x, top: st.top, bottom: cyi - 1, up: true }) }
+                let own = |x: i64, end: i64| if st.up { Stem { x, top: cyi + 1, bottom: end, up: false } } else { Stem { x, top: end, bottom: cyi - 1, up: true } };
+                let end = if st.up { st.bottom } else { st.top };
+                if (end - cyi) * (if st.up { 1 } else { -1 }) >= reach {
+                    return Some(own(st.x, end));
+                }
+                // 两根干错开一两列的（各贴各的头缘，矢量导出的细干常不落在同一列）：实心头的干到头心为止，
+                // 旁边那一列从头缘起另有一根朝反方向的
+                let (d, ink) = (if st.up { 1 } else { -1 }, f.stem_ink());
+                let from = cyi + d * (0.5 * sp).round() as i64;
+                let slack = f.unit.thick.ceil() as i64 + 1;
+                let (len, x) = (st.x - slack..=st.x + slack).map(|x| ((0..).take_while(|k| ink.at(x, from + d * k) != BG).count() as i64, x)).max()?;
+                let end = from + d * (len - 1);
+                (len > 0 && (end - cyi).abs() >= reach).then_some(own(x, end))
             });
             match stem {
                 Some(st) => {
