@@ -23,6 +23,11 @@ const PAIR_EDGE: f64 = 0.45;
 const FUSED_W: f64 = 0.45;
 const FUSED_REACH: f64 = 1.6;
 const FUSED_BAND: f64 = 0.5;
+/// 降号的竖笔与肚子之间断开的缝最多几列。
+const ACC_SEAM: i64 = 2;
+/// 记号竖笔头上掠过的弧：竖向多厚以内（相对线距）、占到条宽的几成。
+const ARC_THIN: f64 = 0.4;
+const ARC_SPAN: f64 = 0.5;
 /// 头的半高（相对线距）。
 const HEAD_HALF_H: f64 = 0.5;
 /// 记号块并进了前一个音的块、右边又不碰自己的头：块右缘到头左缘最多隔这么多（相对线距），记号贴着头排。
@@ -193,7 +198,7 @@ fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f6
     let (ya, yb) = (((hy - FUSED_BAND * sp).floor() as i64).max(0), ((hy + FUSED_BAND * sp).ceil() as i64).min(f.ink.h as i64 - 1));
     let mine = |x: i64| x >= 0 && (x as usize) < f.ink.w && (ya..=yb).any(|y| u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]));
     let gap = (reach..right).rev().find(|&x| !mine(x)).map(|x| x + 1);
-    let strip = |left: i64| -> Option<(Unit, Acc)> {
+    let strip_to = |left: i64, right: i64| -> Option<(Unit, Acc)> {
         if ((right - left) as f64) < FUSED_W * sp {
             return None;
         }
@@ -201,17 +206,64 @@ fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f6
         // 条右界就是块右缘（记号块在右边并进前一组、不碰自己的头）时不必再切
         let a = if (right as f64) < rest.rect.right() { split_at(f, s, &rest, right as f64)?.0 } else { rest };
         let a = clip_rows(f, s, &a, hy, ((ACC_SLIT * sp).round() as i64).max(2))?;
-        let k = acc_sized(&a, sp).then(|| acc_kind(f, &a, sp)).flatten()?;
+        if let Some(k) = acc_kind(f, &a, sp) {
+            return Some((a, k));
+        }
+        // 竖笔的一头顶着弧：去掉弧那一截再认。只认还原号与降号（端头是单独一根竖笔）；升号会由前一个音的干与头凑出来
+        let a = shave_arc(f, s, &a, sp)?;
+        let k = acc_kind(f, &a, sp).filter(|k| matches!(k, Acc::Flat | Acc::Natural))?;
         Some((a, k))
     };
+    // 头左缘那一线上另有朝下的干（二度叠着的另一声部的头）：带进条里竖向就长出一截。照头左缘切不出来时退掉一根干粗再切。
+    // 只认还原号（两边都是直的竖笔）：放开升号，前一个音的干与和弦下方的头会凑出一个
+    let thick = f.unit.thick.ceil().max(1.0) as i64;
+    let strip = |left: i64| strip_to(left, right).or_else(|| strip_to(left, right - thick).filter(|g| g.1 == Acc::Natural));
     if let Some(got) = gap.and_then(strip) {
+        return Some(got);
+    }
+    // 空当只有一两列宽的，是降号竖笔与肚子之间断开的缝，不是与前一个音之间的：跨过去再往左找；
+    // 头左缘估得偏右、空当露出一两列的（记号贴着头而没碰上）也是这样
+    let slit = gap.and_then(|g| {
+        let end = (reach.max(g - 1 - ACC_SEAM)..g - 1).rev().find(|&x| mine(x))?;
+        (reach..end).rev().find(|&x| !mine(x)).map(|x| x + 1)
+    });
+    if let Some(got) = slit.and_then(strip) {
         return Some(got);
     }
     // 别的和弦的干（`stems`，横过头那一高的）：照空当切不出记号时，条从空当以右最靠右的那根干右边起再切一次。
     // 试过一律从干右边起切：干穿过记号（记号竖笔被认成别的和弦的干）的，记号被切掉一半，合唱谱丢了六处原本认得的记号
-    let thick = f.unit.thick.ceil().max(1.0) as i64;
     let wall = stems.iter().copied().filter(|&x| x >= gap.unwrap_or(reach) - thick && x + thick < right).max()?;
     strip(wall + thick)
+}
+
+/// 弧从记号竖笔头上掠过、与竖笔粘着的，切下来的条一端多出一截斜的薄墨。从条的左缘或右缘往里数，连着几列在这一端都只有
+/// 薄薄一小截墨（[`ARC_THIN`] 格以内）、再往里隔着空白才到记号的，是弧；占到条宽的 [`ARC_SPAN`] 就把它所在的那几行裁掉。
+/// 一直数到弧粘着的那根竖笔为止；还原号自己的横笔夹在两根竖笔之间，从边上数不到。按整行满墨找横不行：弧是斜的，没有一行满。
+fn shave_arc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64) -> Option<Unit> {
+    let (x0, x1) = (u.rect.x.floor().max(0.0) as i64, (u.rect.right().ceil() as i64).min(f.ink.w as i64));
+    let (y0, y1) = (u.rect.y as i64, u.rect.bottom() as i64);
+    let ink = |x: i64, y: i64| u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]);
+    // 从一端往里的第一截墨：薄、后面还有别的墨，回它最靠里的一行离这一端几行
+    let cap = |x: i64, down: bool| -> Option<i64> {
+        let at = |k: i64| ink(x, if down { y0 + k } else { y1 - 1 - k });
+        let n = y1 - y0;
+        let a = (0..n).find(|&k| at(k))?;
+        let b = (a..n).find(|&k| !at(k))?;
+        ((b - a) as f64 <= ARC_THIN * sp && b as f64 <= sp && (b..n).any(at)).then_some(b)
+    };
+    for down in [true, false] {
+        for rev in [true, false] {
+            let cols: Vec<i64> = if rev { (x0..x1).rev().map_while(|x| cap(x, down)).collect() } else { (x0..x1).map_while(|x| cap(x, down)).collect() };
+            if (cols.len() as f64) < ARC_SPAN * (x1 - x0) as f64 {
+                continue;
+            }
+            let d = cols.into_iter().max()?;
+            let top = if down { y0 + d } else { y0 };
+            let r = dolce_omr_core::image::Rect::new(u.rect.x, top as f64, u.rect.w, (y1 - y0 - d) as f64);
+            return clip_rows(f, s, &Unit { rect: r, ..u.clone() }, r.cy(), 1);
+        }
+    }
+    None
 }
 
 /// 一个临时记号（外框 `r`、指着的音级 `pos`）挂到它右边紧挨着、音级对得上的头。两种证据共用；挂上了回那个和弦的下标。
