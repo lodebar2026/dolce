@@ -75,6 +75,15 @@ fn continues(bin: &Binary, h: &Hit) -> bool {
     })
 }
 
+/// 横向不重叠的两截是不是同一行谱（被密集音符隔断）：比**相邻两端**的中心（斜、弯的谱行两截各自的中位数可以差过一格），
+/// 容半格加上两端间距的 2%（页面倾斜）。
+fn ends_meet(a: &[Hit], b: &[Hit], space: f64) -> bool {
+    let first = |v: &[Hit]| v.iter().min_by_key(|h| h.x).map(|h| (h.x, h.cy())).unwrap();
+    let last = |v: &[Hit]| v.iter().max_by_key(|h| h.x).map(|h| (h.x, h.cy())).unwrap();
+    let ((xa, ya), (xb, yb)) = if last(a).0 < first(b).0 { (last(a), first(b)) } else { (first(a), last(b)) };
+    (ya - yb).abs() <= space * TRACK_STEP + xa.abs_diff(xb) as f64 * 0.02
+}
+
 /// 找一页的谱表；一行都凑不出（封面、歌词页、简谱页）回 None。谱表自上而下排好。
 pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
     let max_space = MAX_SPACE.max((bin.w.max(bin.h) / 50) as f64);
@@ -106,13 +115,7 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
         if near.iter().any(|&i| x0 <= rows[i].x1 && x1 >= rows[i].x0) {
             continue;
         }
-        // 同一行谱被密集音符隔断的几截：比**相邻两端**的中心（斜、弯的谱行两截各自的中位数可以差过一格），
-        // 容半格加上两端间距的 2%（页面倾斜）
-        let joins = |r: &Row| {
-            let (a, b) = if r.x1 < x0 { (r.hits.iter().max_by_key(|h| h.x).unwrap().cy(), t[0].cy()) } else { (r.hits.iter().min_by_key(|h| h.x).unwrap().cy(), t[t.len() - 1].cy()) };
-            let gap = if r.x1 < x0 { x0 - r.x1 } else { r.x0.saturating_sub(x1) };
-            (a - b).abs() <= space * TRACK_STEP + gap as f64 * 0.02
-        };
+        let joins = |r: &Row| ends_meet(&r.hits, &t, space);
         if let Some(&i) = near.iter().filter(|&&i| joins(&rows[i])).min_by(|&&a, &&b| (rows[a].cy - cy).abs().total_cmp(&(rows[b].cy - cy).abs())) {
             {
                 let r = &mut rows[i];
@@ -123,6 +126,26 @@ pub fn find_staves(bin: &Binary) -> Option<(Unit, Vec<Staff>)> {
             }
         }
         rows.push(Row { hits: t, cy, x0, x1 });
+    }
+    // 收轨迹是长截在先，各截只与当时已立的行比：弯的谱行两头的长截隔得远、端点差过容限，各立一行，中间的短截随后补进来把口子填窄了，
+    // 两行却不再回头比。收完再两两接一遍，先接口子最窄的
+    loop {
+        let mut best: Option<(usize, usize, usize)> = None;
+        for i in 0..rows.len() {
+            for j in 0..rows.len() {
+                if i != j && rows[i].x1 < rows[j].x0 && ends_meet(&rows[i].hits, &rows[j].hits, space) {
+                    let gap = rows[j].x0 - rows[i].x1;
+                    if best.is_none_or(|b| gap < b.0) {
+                        best = Some((gap, i, j));
+                    }
+                }
+            }
+        }
+        let Some((_, i, j)) = best else { break };
+        let r = std::mem::replace(&mut rows[j], Row { hits: Vec::new(), cy: 0.0, x0: 0, x1: 0 });
+        rows[i].hits.extend(r.hits);
+        rows[i].x1 = r.x1;
+        rows.remove(j);
     }
 
     let need = MIN_COLS.max((cols as f64 * STAFF_SUPPORT) as usize);
