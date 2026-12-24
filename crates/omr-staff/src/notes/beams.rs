@@ -39,6 +39,12 @@ const STUB_THICK: f64 = 0.5;
 /// 杠横穿中间一根干时，干端最多越过杠这么多（相对线距）还算挂在这条杠上。
 const CROSS_OVER: f64 = 2.0;
 
+/// 干差一点没量到杠（[`grown`]）：干端往外断口最宽这么多、左右各容这么多、最多续这么长；续到的杠至少这么厚（相对线距）。
+const GROW_GAP: f64 = 0.4;
+const GROW_SIDE: f64 = 0.15;
+const GROW_MAX: f64 = 2.2;
+const GROW_THICK: f64 = 0.3;
+
 /// 连上的一条杠：(左干, 右干, 左端 (x, y), 右端 (x, y))，下标指按 x 排好的干。
 type Joined = (usize, usize, (i64, f64), (i64, f64));
 
@@ -156,6 +162,28 @@ fn probe<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, right: bool)
     probe_at(ink, c, sp, line, if right { d } else { -d })
 }
 
+/// 自由端往外续过的干：歪着扫的谱面上干逐行横移，量干的那一列早早出了干身，断口又接不上，干端停在杠的这一边，
+/// 探杠的窗口就够不着杠。从干端顺着左右一两列的实墨接着走（杠与杠之间的干也在里头），走到断开为止。
+/// 续得到的不一定是杠（弧、歌词字、上一行的力度），所以这里只给候选，由 [`tails`] 看它是不是真与别的干连成了杠再定。
+fn grown<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64) -> Option<super::Stem> {
+    let mut st = c.stem?;
+    let side = ((GROW_SIDE * sp).round() as i64).max(2);
+    let gap = (GROW_GAP * sp) as i64;
+    let (dir, tip) = if st.up { (-1, st.top) } else { (1, st.bottom) };
+    let (mut end, mut y, mut x) = (tip, tip, st.x);
+    while (y - end).abs() <= gap && ((y - tip).abs() as f64) < GROW_MAX * sp {
+        y += dir;
+        if let Some(nx) = [0, -1, 1, -2, 2].into_iter().map(|d| x + d).find(|&nx| (nx - st.x).abs() <= side && ink.at(nx, y) == INK) {
+            (end, x) = (y, nx);
+        }
+    }
+    if (end - tip).abs() < 2 {
+        return None;
+    }
+    *(if st.up { &mut st.top } else { &mut st.bottom }) = end;
+    Some(st)
+}
+
 /// 给一页各行谱的和弦记符杠层数与符尾数。整页的干一起找：跨谱表的连桁，杠两头的干分属上下两行谱。
 pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff], line: f64) {
     // (行, 行内下标, 线距)，按干的 x 排
@@ -164,8 +192,27 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         stemmed.extend((0..row.chords.len()).filter(|&i| row.chords[i].stem.is_some()).map(|i| (r, i, staves[r].space())));
     }
     stemmed.sort_by_key(|&(r, i, _)| rows[r].chords[i].stem.unwrap().x);
-    let left: Vec<(i64, Vec<f64>)> = stemmed.iter().map(|&(r, i, sp)| probe(ink, &rows[r].chords[i], sp, line, false)).collect();
-    let right: Vec<(i64, Vec<f64>)> = stemmed.iter().map(|&(r, i, sp)| probe(ink, &rows[r].chords[i], sp, line, true)).collect();
+    // 两侧都探不到杠的实心头音，干端往外续一截再探（与别的干连不成杠的，后面退回原样）
+    let mut short: Vec<Option<super::Stem>> = vec![None; stemmed.len()];
+    for (k, &(r, i, sp)) in stemmed.iter().enumerate() {
+        let c = &rows[r].chords[i];
+        if c.heads.iter().any(|h| h.kind != super::heads::HeadKind::Filled) || [false, true].iter().any(|&s| !probe(ink, c, sp, line, s).1.is_empty()) {
+            continue;
+        }
+        if let Some(st) = grown(ink, c, sp) {
+            short[k] = rows[r].chords[i].stem.replace(st);
+        }
+    }
+    let probe = |k: usize, right: bool, rows: &[RowNotes]| {
+        let (r, i, sp) = stemmed[k];
+        let (x, mut runs) = probe(ink, &rows[r].chords[i], sp, line, right);
+        if short[k].is_some() {
+            runs.retain(|&y| run_thick(ink, x, y) as f64 >= GROW_THICK * sp);
+        }
+        (x, runs)
+    };
+    let mut left: Vec<(i64, Vec<f64>)> = (0..stemmed.len()).map(|k| probe(k, false, rows)).collect();
+    let mut right: Vec<(i64, Vec<f64>)> = (0..stemmed.len()).map(|k| probe(k, true, rows)).collect();
     // 每根干：连到别的干的层（中心 y）、没连上的段
     let mut full: Vec<Vec<f64>> = vec![Vec::new(); stemmed.len()];
     let mut right_used: Vec<Vec<bool>> = right.iter().map(|r| vec![false; r.1.len()]).collect();
@@ -193,6 +240,15 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
                 crossed.push((a, b, (right[a].0, ya), (left[b].0, yb)));
                 break;
             }
+        }
+    }
+    // 续过的干没连成杠：退回量到的干端
+    for (k, st) in short.iter().enumerate().filter(|(k, _)| full[*k].is_empty()) {
+        if st.is_some() {
+            let (r, i, _) = stemmed[k];
+            rows[r].chords[i].stem = *st;
+            (left[k].1, right[k].1) = (Vec::new(), Vec::new());
+            (left_used[k], right_used[k]) = (Vec::new(), Vec::new());
         }
     }
     let mut through: Vec<(usize, usize)> = Vec::new();
