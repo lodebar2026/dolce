@@ -318,6 +318,140 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
     }
 }
 
+/// 印花了的杠（[`faded`]）：墨带半高、干端往外最远找这么多、往头的方向最多退这么多（相对线距）、最陡的斜率。
+const FADED_HALF: f64 = 0.35;
+const FADED_FAR: f64 = 3.0;
+const FADED_NEAR: f64 = 0.5;
+const FADED_SLOPE: f64 = 0.35;
+/// 墨带上有墨的列占比下限；有墨的列里同列上下两半都有墨的占比下限；中间最长的一段空白（相对线距）。
+const FADED_COVER: f64 = 0.5;
+const FADED_EDGE: f64 = 0.5;
+const FADED_HOLE: f64 = 2.0;
+/// 有墨的列里同列断成上下两截（两道边夹着白）的占比下限；不到这么多的要整条铺满（有墨的列占比下限）。
+const FADED_SPLIT: f64 = 0.25;
+const FADED_SOLID: f64 = 0.9;
+/// 干端到墨带之间那截有墨的行占比下限；带的外侧、两端之外有墨的列占比上限。
+const FADED_STEM: f64 = 0.3;
+const FADED_CLEAR: f64 = 0.15;
+/// 一组最多几根干。
+const FADED_NOTES: usize = 8;
+
+/// **印花了的杠**：影印本上有的杠只剩上下两道断续的细边、中间漏白，干也在谱表外断成一串点，照厚墨段一处都探不到，
+/// 整行八分都读成四分（Lord, Tune Our Hearts 的钢琴行）。[`tails`] 之后对没连上杠的实心头再找一遍，认的是杠与干的位置关系：
+/// - 一条直的稀疏墨带，左端齐在首干、右端齐在末干，两端之外那一截是空的（圆滑线的端点齐在头上，歌词、力度不跟干对齐）；
+/// - 带的上半、下半**在同一列上**都有墨（单独一道细线是房子线、延长线之类；上下两半各算各的占比不行——圆滑线斜穿墨带时
+///   前一段墨在上半、后一段在下半，两边都够数），朝外一侧干净（字的横画上下还有别的笔画）；
+/// - 要么两道边夹着白（同列断成两截），要么整条实心、从首干铺满到末干：贴着干端的圆滑线是一整道墨，没有夹白，
+///   弯出带外又铺不满；
+/// - 首末两根干从干端断续地伸到带上，中间的干同向、干端都在带的里侧。
+///
+/// 长的组先认，认下的只记一层：花成这样分不出第二层。
+///
+/// 没解的：干端伸进歌词行时，几个字的横画凑巧连成一道夹白的带，会误当成杠（永恒的主）。试过要求带的里侧也干净，分不开——
+/// 第二层杠、头本身就在里侧，真杠里侧有墨的列从零到九成都有。
+pub fn faded<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]) {
+    let mut group = rows.iter().flat_map(|r| &r.chords).map(|c| c.beam).max().unwrap_or(0);
+    for (row, staff) in rows.iter_mut().zip(staves) {
+        let sp = staff.space();
+        let mut order: Vec<usize> = (0..row.chords.len()).filter(|&i| row.chords[i].stem.is_some()).collect();
+        order.sort_by_key(|&i| row.chords[i].stem.unwrap().x);
+        for n in (2..=FADED_NOTES).rev() {
+            for w in order.windows(n) {
+                let stems: Vec<super::Stem> = w.iter().map(|&i| row.chords[i].stem.unwrap()).collect();
+                let plain = |i: usize| !row.chords[i].beamed && row.chords[i].heads.iter().all(|h| h.kind == super::heads::HeadKind::Filled);
+                if !w.iter().all(|&i| plain(i)) || stems.iter().any(|s| s.up != stems[0].up) || stems.windows(2).any(|p| (p[1].x - p[0].x) as f64 > SPAN_MAX * sp) {
+                    continue;
+                }
+                let Some((ya, yb)) = faded_band(ink, &stems, sp) else { continue };
+                group += 1;
+                let (xa, xb) = (stems[0].x, stems[n - 1].x);
+                for &i in w {
+                    let c = &mut row.chords[i];
+                    (c.tails, c.beamed, c.beam) = (1, true, group);
+                    let st = c.stem.as_mut().unwrap();
+                    let y = (ya + (yb - ya) * (st.x - xa) as f64 / (xb - xa) as f64).round() as i64;
+                    if st.up { st.top = y } else { st.bottom = y }
+                }
+            }
+        }
+    }
+}
+
+/// 首末两根干之间的稀疏墨带（[`faded`]）：两端的中心 y。
+fn faded_band<P: Probe + ?Sized>(ink: &P, stems: &[super::Stem], sp: f64) -> Option<(f64, f64)> {
+    let (a, b) = (stems[0], stems[stems.len() - 1]);
+    let out = if a.up { -1.0 } else { 1.0 };
+    let tip = |s: &super::Stem| if s.up { s.top } else { s.bottom } as f64;
+    let step = (0.12 * sp).max(1.0);
+    let half = (FADED_HALF * sp).round() as i64;
+    let len = b.x - a.x;
+    if (len as f64) < sp {
+        return None;
+    }
+    let has = |x: i64, y0: i64, y1: i64| (y0..=y1).any(|y| ink.at(x, y) == INK);
+    let runs = |x: i64, y0: i64, y1: i64| (y0..=y1).filter(|&y| ink.at(x, y) == INK && (y == y0 || ink.at(x, y - 1) != INK)).count();
+    // 干端断续伸到 `y`：那截有墨的行（容左右两列）
+    let reaches = |s: &super::Stem, y: f64| {
+        let (y0, y1) = (y.min(tip(s)) as i64 + half, y.max(tip(s)) as i64);
+        let (y0, y1) = if s.up { (y0, y1) } else { (y0 - half, y1 - half) };
+        let n = (y0..y1).filter(|&yy| (s.x - 2..=s.x + 2).any(|x| ink.at(x, yy) != BG)).count();
+        y1 <= y0 || n as f64 >= FADED_STEM * (y1 - y0) as f64
+    };
+    let spots = |s: &super::Stem| -> Vec<f64> {
+        let n = ((FADED_FAR + FADED_NEAR) * sp / step) as i64;
+        (0..=n).map(|k| tip(s) + out * (k as f64 * step - FADED_NEAR * sp)).filter(|&y| reaches(s, y)).collect()
+    };
+    let (sa, sb) = (spots(&a), spots(&b));
+    let share = |n: i64, d: i64| n as f64 / d.max(1) as f64;
+    // 两端之外那一截（离干半格到一格半）
+    let side = |x0: i64, x1: i64, y: i64| share((x0..=x1).filter(|&x| has(x, y - half, y + half)).count() as i64, x1 - x0 + 1);
+    let (near, far) = ((0.4 * sp) as i64, (1.4 * sp) as i64);
+    let mut best: Option<(f64, f64, f64)> = None;
+    for &ya in &sa {
+        if side(a.x - far, a.x - near, ya.round() as i64) > FADED_CLEAR {
+            continue;
+        }
+        for &yb in &sb {
+            if (yb - ya).abs() > FADED_SLOPE * len as f64 {
+                continue;
+            }
+            let at = |x: i64| ya + (yb - ya) * (x - a.x) as f64 / len as f64;
+            // 中间的干停在带的里侧
+            if stems.iter().any(|s| (tip(s) - at(s.x)) * out > FADED_NEAR * sp || (at(s.x) - tip(s)) * out > FADED_FAR * sp) {
+                continue;
+            }
+            if side(b.x + near, b.x + far, yb.round() as i64) > FADED_CLEAR {
+                continue;
+            }
+            let (mut both, mut split, mut any, mut outer, mut hole, mut worst) = (0, 0, 0, 0, 0, 0);
+            let (o0, o1) = ((half as f64 * 1.6) as i64, sp as i64);
+            for x in a.x + 2..=b.x - 2 {
+                let y = at(x).round() as i64;
+                let (u, l) = (has(x, y - half, y - 1), has(x, y + 1, y + half));
+                both += (u && l) as i64;
+                split += (runs(x, y - half, y + half) > 1) as i64;
+                let hit = u || l || has(x, y, y);
+                any += hit as i64;
+                hole = if hit { 0 } else { hole + 1 };
+                worst = worst.max(hole);
+                outer += if a.up { has(x, y - o1, y - o0) } else { has(x, y + o0, y + o1) } as i64;
+            }
+            let n = len - 3;
+            if share(any, n) < FADED_COVER || share(outer, n) > FADED_CLEAR || worst as f64 > FADED_HOLE * sp {
+                continue;
+            }
+            if share(both, any) < FADED_EDGE || (share(split, any) < FADED_SPLIT && share(any, n) < FADED_SOLID) {
+                continue;
+            }
+            let score = share(any, n) + share(both, n) - share(outer, n);
+            if best.is_none_or(|(s, _, _)| score > s) {
+                best = Some((score, ya, yb));
+            }
+        }
+    }
+    best.map(|(_, ya, yb)| (ya, yb))
+}
+
 /// 单独一个和弦（点原图补认）的符杠 / 符尾层数：没有别的干可连，干端左右两侧的厚墨层都算——杠连向左边的（一组的末音）也认得出。
 pub fn lone_tails<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64) -> u8 {
     if c.stem.is_none() {

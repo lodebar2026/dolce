@@ -621,6 +621,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         row.rests = rs;
     }
     beams::tails(&f.ink, &mut rows, &f.staves, f.unit.thick);
+    beams::faded(&f.ink, &mut rows, &f.staves);
     for row in rows.iter_mut() {
         for c in row.chords.iter_mut() {
             resolve::resolve_mixed_kinds(c);
