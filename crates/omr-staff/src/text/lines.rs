@@ -4,6 +4,7 @@
 //! 行是几何切出来的，不靠整页文字检测：密排的五段词与谱表贴在一起，检测模型把整个系统圈成一个框。
 use crate::attrs::DigitReader;
 use crate::frame::ink::{Blob, INK};
+use crate::notes::heads::HeadKind;
 use crate::notes::RowNotes;
 use crate::page::PageFrame;
 use dolce_omr_core::geom::median;
@@ -106,12 +107,21 @@ pub struct Band {
     pub lines: Vec<GeoLine>,
 }
 
+/// 字行里的实心头算音符要挂的干长（线距倍数，[`FalseHead::stem`]）。
+const NOTE_STEM: f64 = 2.5;
+/// 头连着干的块至少比同行最高的字高这么多倍。
+const NOTE_TALL: f64 = 1.3;
+/// 干断开、只剩一个头的块：宽、高不过这么多线距。
+const HEAD_BOX: (f64, f64) = (2.4, 1.4);
+
 /// 字行里的假符头：哪一行谱、头的位置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FalseHead {
     pub staff: usize,
     pub x: f64,
     pub y: f64,
+    /// 实心头挂着的干长（线距倍数）；空心头、没有干的记 0。
+    pub stem: f64,
 }
 
 /// 谱表外的字与弧（或松叶的一臂）碰在一起连成一块的，拆成两块：整块宽过 [`WIDE`]，从一头数过来连着 [`ARC_W`] 格以上每列都只有
@@ -213,7 +223,7 @@ fn excluded(f: &PageFrame, notes: &[RowNotes]) -> (HashSet<i32>, std::collection
                     }
                 }
                 for l in seen {
-                    maybe.entry(l).or_default().push(FalseHead { staff: si, x: hd.x, y: hd.y });
+                    maybe.entry(l).or_default().push(FalseHead { staff: si, x: hd.x, y: hd.y, stem: if hd.kind == HeadKind::Filled { c.stem.as_ref().map_or(0.0, |s| (s.bottom - s.top) as f64 / sp) } else { 0.0 } });
                 }
             }
         }
@@ -486,9 +496,16 @@ fn block_lines(f: &PageFrame, src: &SourceImage, cx: &mut Ctx, cand: &[(&Blob, f
             // 是挂干的音符（谱表下方加线音的长干插进紧贴的歌词行，晨曦破晓），不摘头。
             // 块仍留在行里送检：干常碰着字，把块剔出行连字一起抹掉（欢然颂主丢「圣」「恩」）
             let inside = |h: &FalseHead| (ra..=rz).contains(&(h.y - off(h.x)));
+            // 挂着正经长干的实心头也不是字：块比同行最高的字还高出一截（头连着干），或块只有一个头大小（干断开、另成一块）。
+            // 字读成的假头外框就是一个字大，「干」是字里的竖笔或误搭上的，两样都不占。谱行上方手写的简谱数字凑够一行时，
+            // 同一高度的加线音（男高音）不这样看会被整行摘光（天父世界）
+            let tall = mem.iter().filter(|b| body(b) && !cx.maybe.contains_key(&(b.id as i32))).map(|b| b.rect.h).fold(char_h, f64::max);
+            let note = |b: &Blob, h: &[FalseHead]| {
+                h.iter().any(|x| x.stem >= NOTE_STEM) && (b.rect.h >= tall * NOTE_TALL || (b.rect.h <= HEAD_BOX.1 * sp && (1.0..=HEAD_BOX.0).contains(&(b.rect.w / sp))))
+            };
             for b in &mem {
                 if let Some(h) = cx.maybe.get(&(b.id as i32)) {
-                    if h.iter().any(|x| inside(x)) {
+                    if h.iter().any(|x| inside(x)) && !note(b, h) {
                         cx.false_heads.extend(h.iter().copied());
                     }
                 }
