@@ -22,6 +22,9 @@ const SEED_SLACK: f64 = 0.1;
 const SEED_RUN: f64 = 1.6;
 /// 两个种子横向相隔不到这么多（相对线距）、音级差不过 1 的是同一处墨，留更满的。
 const SAME_X: f64 = 0.6;
+/// 量头的上下墨缘（[`rim_mid`]）：头心左右各看这么多格、往上往下最多走这么多格。
+const RIM_COLS: f64 = 0.25;
+const RIM_FAR: f64 = 0.9;
 /// 模板每格线距的采样数与半宽、半高（格数）：横向 ±0.94 格、纵向 ±0.62 格（再高会把和弦里上下相邻的头算进来）。
 const TPL_RES: f64 = 16.0;
 const TPL_HX: i64 = 15;
@@ -188,6 +191,21 @@ pub fn fullest(mut seeds: Vec<Head>, sp: f64) -> Vec<Head> {
     }
     kept.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.pos.cmp(&b.pos)));
     kept
+}
+
+/// 过 (x, y) 的一团墨按上下墨缘量，头心该在哪一行：中间几列各从 y 往上、往下走到墨尽，取中点的中位。
+/// 哪边走过 `RIM_FAR` 格还没到头（和弦里叠着的头、贴着的杠）的列不算，剩不到一半的列回 None。
+pub fn rim_mid(ink: &InkLayers, x: f64, y: f64, sp: f64) -> Option<f64> {
+    let (cx, cy, far) = (x.round() as i64, y.round() as i64, (RIM_FAR * sp).round() as i64);
+    let q = (RIM_COLS * sp).round() as i64;
+    let mids: Vec<f64> = (-q..=q)
+        .filter_map(|dx| {
+            let walk = |d: i64| (0..=far).take_while(|k| ink.at(cx + dx, cy + d * k) == INK).count() as i64;
+            let (u, d) = (walk(-1), walk(1));
+            (u > 0 && u <= far && d <= far).then_some(cy as f64 + (d - u) as f64 / 2.0)
+        })
+        .collect();
+    (mids.len() as i64 * 2 > 2 * q + 1).then(|| dolce_omr_core::geom::median(&mids, y))
 }
 
 /// 符头模板：`w × h` 格，每格是「此处是墨」的概率。

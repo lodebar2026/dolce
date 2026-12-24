@@ -436,6 +436,13 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
         }
         cands.extend(row);
     }
+    // 样本按墨的上下沿摆正再叠：头高过一格时相邻两级的种子框都撑得满，头又往右上斜，[`heads::fullest`] 留下的多是低一级偏左的，
+    // 样本成片偏低约一成线距，叠出来的模板跟着偏低，比一格高的头就被判低一级（天父世界、Remember Me 整行低一级）
+    for s in &mut samples {
+        if let Some(y) = heads::rim_mid(&solid, s.0, s.1, s.2) {
+            s.1 = y;
+        }
+    }
     // 模板：挂得上干的种子叠出来
     let tpl = Template::bootstrap(&solid, &samples).unwrap_or_else(Template::synthetic);
     SeedStage { solid, cands, bare, samples, tpl, row_k }
