@@ -487,6 +487,11 @@ fn hole_on_stem_side(holes: &hollow::Holes, h: &Head, st: &Stem, sp: f64, hw: f6
     })
 }
 
+/// 只有一个头的和弦，别的都空着（单独探杠尾用，见 [`beams::lone_tails`]）。
+fn lone_chord(h: &Head, stem: Option<Stem>) -> Chord {
+    Chord { x: h.x, heads: vec![h.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new(), grace_x: Vec::new(), grace_slur: false }
+}
+
 /// 一页各行谱的音符（与 `staves` 同序）。
 pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::attrs::DigitReader>) -> Vec<RowNotes> {
     let claims = Claims::new(f);
@@ -494,6 +499,15 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     let SeedStage { solid, mut cands, bare, samples, tpl, row_k } = seed_stage(f, attrs, &claims);
     // 量符头、找干用的尺子：小号行的跟着缩
     let sp_of = |si: usize| f.staves[si].space() * row_k[si];
+    // 种子框里墨的满度低于本页一成分位的（没有就空着），原地就过了门槛也照下面「救回来的」办，等空心头认完再收：差三度的两个空心头
+    // 夹着一条加线时，中间那团墨四角漏白、模板照样过门槛（新编 084、065）。干端有杠或尾的不算——空心头的干上没有这两样，
+    // 一并延后的话空心头几路先把淡印的八分头占成二分（奇妙的祝福、作基督门徒）
+    let thin: Vec<bool> = {
+        let mut v: Vec<f64> = cands.iter().map(|(h, _)| h.fill).collect();
+        v.sort_by(f64::total_cmp);
+        let low = v.get(v.len() / 10).copied().unwrap_or(0.0);
+        cands.iter().map(|(h, st)| h.fill < low && beams::lone_tails(&f.ink, &lone_chord(h, Some(*st)), sp_of(h.staff), f.unit.thick) == 0).collect()
+    };
     // 逐个打分，比本页中位数差得多的丢掉
     for (h, _) in cands.iter_mut() {
         let (s, x, y) = tpl.best_score(&solid, h.x, h.y, sp_of(h.staff), 1);
@@ -507,7 +521,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     // （二分和弦）之间，上头的下缘、谱线、下头的上缘叠成一团实墨，挪正了也像实心头（新编 065、180 把 F+A 二分认成 G 四分），先收了
     // 它，空心头几路就当那里已有头、不再认。两头压着加线时孔不完整，按孔判夹在中间不可靠
     let half = tpl.head_width() / 2.0;
-    let mut moved = vec![false; cands.len()];
+    let mut moved = thin;
     for (i, (h, st)) in cands.iter_mut().enumerate().filter(|(_, (h, _))| h.score < floor) {
         let sp = sp_of(h.staff);
         let ax = st.x as f64 + if st.up { -half * sp } else { half * sp };
@@ -911,7 +925,7 @@ pub fn head_near(f: &PageFrame, attrs: &[RowAttrs], si: usize, x: f64, y: f64) -
     let (score, hx, hy, pos) = best.filter(|b| b.0 >= floor)?;
     let head = Head { staff: si, x: hx, y: hy, pos, kind: heads::HeadKind::Filled, fill: 1.0, score, acc: None, cross: false, rid: None };
     let stem = stems::find_stem(&f.stem_ink(), &head, sp, f.unit.thick, None, &|_| false);
-    let chord = Chord { x: hx, heads: vec![head.clone()], stem, tails: 0, beamed: false, beam: 0, dots: 0, hooked: 0, arts: Vec::new(), tuplet: None, pinned: false, graces: Vec::new(), grace_x: Vec::new(), grace_slur: false };
+    let chord = lone_chord(&head, stem);
     let tails = beams::lone_tails(&f.ink, &chord, sp, f.unit.thick);
     Some((head, stem, tails))
 }
