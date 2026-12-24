@@ -122,3 +122,33 @@ pub fn page_share(f: &Layout, raw: &[Option<Key>], rows: &mut [RowAttrs]) {
         }
     }
 }
+
+/// **行首区右界跟着互证后的读数走**（位图）：调号、拍号由别的行补齐之后，自己少读了记号的行右界还停在读到的那几个后面，
+/// 剩下的升降号、拍号数字就落进找音的范围，圈成空心头、挂上干（主爱的大能 p1 三个升号只读到第一个）。
+/// 调号、拍号各行印在同一列：右界推到同系统里读全的行（没有就取全页读全的行）的右缘，按谱行左端对齐取中位。只往右推。
+/// 拍号要系统里至少半数的行自己读出数字才推：一行把全音符和弦读成拍号的，会带着别的行吃掉第一个音（我愿更忠心 p5）。
+/// `raw` 是互证前各行自己读到的调号。
+pub fn align_lead(f: &Layout, raw: &[Option<Key>], rows: &mut [RowAttrs]) {
+    let key_end = |r: &RowAttrs| r.time_col.map_or(r.lead_end, |c| c.before);
+    let mid = |v: Vec<f64>| (!v.is_empty()).then(|| dolce_omr_core::geom::median(&v, 0.0));
+    let old = rows.to_vec();
+    for sys in &f.systems {
+        for &i in sys.staves.iter().filter(|&&i| !f.staves[i].one_line) {
+            let Some(k) = old[i].key else { continue };
+            let left = f.staves[i].left;
+            let short = raw[i].is_none_or(|r| r.fifths.unsigned_abs() < k.fifths.unsigned_abs());
+            if short {
+                let full = |js: &mut dyn Iterator<Item = usize>| mid(js.filter(|&j| j != i && raw[j] == Some(k)).map(|j| key_end(&old[j]) - f.staves[j].left).collect());
+                if let Some(d) = full(&mut sys.staves.iter().copied()).or_else(|| full(&mut (0..old.len()))) {
+                    rows[i].lead_end = rows[i].lead_end.max(left + d);
+                }
+            }
+            if old[i].time.is_some() && old[i].time_col.is_none() {
+                let cols: Vec<f64> = sys.staves.iter().filter_map(|&j| Some(old[j].time_col?.right - f.staves[j].left)).collect();
+                if old[i].time_votes as usize * 2 >= sys.staves.len() && !cols.is_empty() {
+                    rows[i].lead_end = rows[i].lead_end.max(left + mid(cols).unwrap_or(0.0));
+                }
+            }
+        }
+    }
+}

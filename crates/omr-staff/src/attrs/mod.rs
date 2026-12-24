@@ -90,6 +90,7 @@ pub fn page_attrs(f: &PageFrame, ocr: Option<&dyn DigitReader>) -> Vec<RowAttrs>
     agree::veto_time(f, &mut rows);
     agree::system_agree(f, &mut rows);
     agree::page_share(f, &raw, &mut rows);
+    agree::align_lead(f, &raw, &mut rows);
     rows
 }
 
