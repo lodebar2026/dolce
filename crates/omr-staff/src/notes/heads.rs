@@ -110,19 +110,30 @@ pub(crate) fn band(f: &PageFrame, si: usize) -> (f64, f64) {
     (lo, hi)
 }
 
-/// 一行谱的种子。`ink` / `sum`：量满不满用的墨层（封过口的，见 [`InkLayers::sealed`]）与它的积分图。（`x_from` 之右：行首区的谱号、调号、拍号不进候选）。同一处墨在相邻音级上都撑得满的各出一个，不在这里取舍。
-pub fn seeds(f: &PageFrame, ink: &InkLayers, sum: &InkSum, si: usize, x_from: f64) -> Vec<Head> {
-    seeds_scaled(f, ink, sum, si, x_from, 1.0)
+/// 一行谱的实心头最远找到哪儿：越过与邻行的中点，直到邻行外侧那条线外半格。左手的和弦写在低音谱表上方、挨着高音谱表排时，
+/// 上面几个头过了中点，照中点切就从和弦上掉下来（等候我的王）。过了中点的头要有本行的加线一条条连过去作证，
+/// 见 [`super::seed_stage`]。
+pub(crate) fn reach(f: &PageFrame, si: usize) -> (f64, f64) {
+    let s = &f.staves[si];
+    let x = (s.left + s.right) / 2.0;
+    let (lo, hi) = band(f, si);
+    let lo = if si > 0 { lo.min(f.staves[si - 1].bottom(x) + 0.5 * s.space()) } else { lo };
+    let hi = if si + 1 < f.staves.len() { hi.max(f.staves[si + 1].top(x) - 0.5 * s.space()) } else { hi };
+    (lo, hi)
 }
 
-/// 同 [`seeds`]，种子框、可挪范围、实心块宽度上限都乘 `k`（倚音的小号符头，[`super::graces`]）。
-pub fn seeds_scaled(f: &PageFrame, ink: &InkLayers, sum: &InkSum, si: usize, x_from: f64, k: f64) -> Vec<Head> {
+/// 一行谱的种子。`ink` / `sum`：量满不满用的墨层（封过口的，见 [`InkLayers::sealed`]）与它的积分图。（`x_from` 之右：行首区的谱号、调号、拍号不进候选）。同一处墨在相邻音级上都撑得满的各出一个，不在这里取舍。
+pub fn seeds(f: &PageFrame, ink: &InkLayers, sum: &InkSum, si: usize, x_from: f64) -> Vec<Head> {
+    seeds_scaled(f, ink, sum, si, x_from, 1.0, band(f, si))
+}
+
+/// 同 [`seeds`]，种子框、可挪范围、实心块宽度上限都乘 `k`（倚音的小号符头，[`super::graces`]），只在纵向 `lo..hi` 里找。
+pub fn seeds_scaled(f: &PageFrame, ink: &InkLayers, sum: &InkSum, si: usize, x_from: f64, k: f64, (lo, hi): (f64, f64)) -> Vec<Head> {
     let s = &f.staves[si];
     let sp = s.space() * k;
     let (bw, bh) = (((SEED_W * sp).round() as i64).max(3), ((SEED_H * sp).round() as i64).max(3));
     let area = (bw * bh) as f64;
     let slack = ((SEED_SLACK * sp).round() as i64).max(1);
-    let (lo, hi) = band(f, si);
     let (xa, xb) = (x_from.ceil().max(0.0) as i64, (s.right.floor() as i64).min(f.ink.w as i64 - 1));
     let mut out: Vec<Head> = Vec::new();
     for p in POS_MIN..=POS_MAX {

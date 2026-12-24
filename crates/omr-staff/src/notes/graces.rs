@@ -106,7 +106,7 @@ const NEAR_HEAD: f64 = 0.9;
 pub fn raster(f: &crate::page::PageFrame, solid: &crate::frame::ink::InkLayers, sum: &super::heads::InkSum, claims: &super::resolve::Claims, si: usize, x_from: f64, row: &RowNotes) -> Vec<Grace> {
     let sp = f.staves[si].space();
     let ink = f.stem_ink();
-    let seeds: Vec<super::heads::Head> = super::heads::seeds_scaled(f, solid, sum, si, x_from, HEAD_K)
+    let seeds: Vec<super::heads::Head> = super::heads::seeds_scaled(f, solid, sum, si, x_from, HEAD_K, super::heads::band(f, si))
         .into_iter()
         .filter(|g| !row.chords.iter().any(|c| c.heads.iter().any(|h| (h.x - g.x).abs() < NEAR_HEAD * sp && (h.pos - g.pos).abs() <= 2)))
         .filter(|g| !row.rests.iter().any(|r| g.x >= r.rect.0 - sp * 0.2 && g.x <= r.rect.0 + r.rect.2 + sp * 0.2))

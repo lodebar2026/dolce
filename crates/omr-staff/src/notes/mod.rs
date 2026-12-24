@@ -247,7 +247,7 @@ struct CueSigns {
 fn cue_signs(f: &PageFrame, solid: &crate::frame::ink::InkLayers, sum: &InkSum, claims: &Claims, si: usize, from: f64) -> CueSigns {
     let count = |k: f64| {
         let sp = f.staves[si].space() * k;
-        let v = heads::seeds_scaled(f, solid, sum, si, from, k)
+        let v = heads::seeds_scaled(f, solid, sum, si, from, k, heads::band(f, si))
             .into_iter()
             .filter(|h| ledgers::ledger_ok(f, h, FILLED_HALF_W * sp))
             .filter(|h| stems::find_stem(&f.stem_ink(), h, sp, f.unit.thick, None, &|x| claims.bar_col(si, x)).is_some())
@@ -327,6 +327,8 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     let mut samples: Vec<(f64, f64, f64)> = Vec::new();
     let mut bare: Vec<Head> = Vec::new();
     let row_k = row_scales(f, &solid, &sum, claims, &|si| x_from(f, attrs, si));
+    let bands: Vec<(f64, f64)> = (0..f.staves.len()).map(|si| heads::band(f, si)).collect();
+    let at_home = |h: &Head| (bands[h.staff].0..=bands[h.staff].1).contains(&h.y);
     for si in 0..f.staves.len() {
         let sp = f.staves[si].space() * row_k[si];
         let bar = |x: i64| claims.bar_col(si, x);
@@ -340,7 +342,7 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
             })
         };
         // 谱表外的种子要加线作证；没凑齐的先记着（`true`），挂得上干的再看一次
-        let all: Vec<(Head, Option<Stem>, bool)> = heads::seeds_scaled(f, &solid, &sum, si, x_from(f, attrs, si), row_k[si])
+        let all: Vec<(Head, Option<Stem>, bool)> = heads::seeds_scaled(f, &solid, &sum, si, x_from(f, attrs, si), row_k[si], heads::reach(f, si))
             .into_iter()
             .map(|mut h| {
                 let mut doubt = false;
@@ -432,10 +434,18 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
         row.extend(stacked);
         // 小号行不进样本：头小，干、杠在它自己的尺子里偏粗
         if row_k[si] == 1.0 {
-            samples.extend(heads::fullest(row.iter().map(|(h, _)| h.clone()).collect(), sp).iter().map(|h| (h.x, h.y, sp)));
+            samples.extend(heads::fullest(row.iter().map(|(h, _)| h.clone()).filter(|h| at_home(h)).collect(), sp).iter().map(|h| (h.x, h.y, sp)));
         }
         cands.extend(row);
     }
+    // 过了两行中点的头（[`heads::reach`]）：同一处墨在它离得近的那一行也有候选的，归那一行
+    let home: Vec<(f64, f64)> = cands.iter().map(|(h, _)| h).chain(&bare).filter(|h| at_home(h)).map(|h| (h.x, h.y)).collect();
+    let stays = |h: &Head| {
+        let sp = f.staves[h.staff].space();
+        at_home(h) || !home.iter().any(|&(x, y)| (x - h.x).abs() < HEAD_W / 2.0 * sp && (y - h.y).abs() < sp / 2.0)
+    };
+    cands.retain(|(h, _)| stays(h));
+    bare.retain(stays);
     // 样本按墨的上下沿摆正再叠：头高过一格时相邻两级的种子框都撑得满，头又往右上斜，[`heads::fullest`] 留下的多是低一级偏左的，
     // 样本成片偏低约一成线距，叠出来的模板跟着偏低，比一格高的头就被判低一级（天父世界、Remember Me 整行低一级）
     for s in &mut samples {
