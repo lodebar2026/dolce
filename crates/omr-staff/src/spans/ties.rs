@@ -5,9 +5,10 @@
 use super::arcs::{Arc, ChordRef};
 use super::THIN;
 use crate::attrs::RowAttrs;
-use crate::frame::ink::{Probe, INK, LINE};
+use crate::frame::ink::{Probe, BG, INK, LINE};
 use crate::notes::{Chord, RowNotes};
 use crate::page::Layout;
+use dolce_omr_core::sheet::Staff;
 
 /// 两个头心相距的范围（相对线距）：再宽的弧看得见的列多，追踪自己接得上。
 const DX: (f64, f64) = (1.8, 7.0);
@@ -31,6 +32,12 @@ const LEG: f64 = 0.65;
 /// 这种小弧自成一块墨：从弧上连出去的墨不超出弧框这么多（相对线距）。
 /// 连着后一个头的轮廓，或没认出来的临时记号的一笔，一漫就是整个头、整个记号。
 const ALONE: f64 = 0.35;
+/// 弧顶压在谱线上、两尾并进谱线的：标成谱线的列比谱线带厚出这么多像素，厚出来的是弧的墨；
+/// 露在外头的弧顶是罩着弧中点的连续一段细墨，至少占全宽的这么多（断成几截、偏在一头的是线边毛糙，中间粗的是升号的横笔）。
+/// 倒过来弧顶埋进谱线、两尾露着的：两头各有一截连续的细墨朝弧顶爬出 [`TAIL`]（相对线距），贴着线走的毛糙爬不出来。
+const BULGE: f64 = 0.8;
+const CAP: f64 = 0.25;
+const TAIL: f64 = 0.15;
 /// 弧宽的下限（相对线距）。
 const MIN_W: f64 = 0.8;
 /// 两个音之间的弧至少占头心相距的这么多：延音线从一个头画到另一个头，更窄的是夹在中间的临时记号、字的一笔。
@@ -53,7 +60,8 @@ pub fn between(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], notes: &[RowNote
         // 一个头上下两侧各试一次，先成的算；`from`、`to`：两端的 x 各可以落在哪一段
         let mut seek = |min_w: f64, y: (f64, f64), from: (f64, f64), to: (f64, f64), (start, end): (Option<ChordRef>, Option<ChordRef>), flag: Option<bool>, thin: f64| {
             for above in [true, false].into_iter().filter(|&s| flag != Some(s)) {
-                let Some((p, q, mid)) = fit(ink, y, from, to, min_w.max(MIN_W * sp), above, thin, sp) else { continue };
+                let w = min_w.max(MIN_W * sp);
+                let Some((p, q, mid)) = fit(ink, None, y, from, to, w, above, thin, sp).or_else(|| fit(ink, (thin == THIN).then_some(st), y, from, to, w, above, thin, sp)) else { continue };
                 if thin == LEG && !alone(ink, p, q, mid, sp) {
                     continue;
                 }
@@ -114,26 +122,45 @@ pub fn between(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], notes: &[RowNote
 enum Seen {
     /// 细墨，交出它的纵向中点。
     Thin(f64),
+    /// 谱线上鼓出来的弧墨（见 [`BULGE`]），交出鼓出那一侧的墨边。
+    Bulge(f64),
     /// 谱线、符干这类盖住弧的，不作数。
     Hidden,
     Blank,
 }
 
-fn look(ink: &dyn Probe, x: i64, y: f64, tol: i64, thin: f64) -> Seen {
+/// 标成谱线的一段竖墨（过 (x, v)）比谱线带厚出来的弧墨：交出厚出那一侧的墨边；与弧该在的 `y` 不在线的同一侧的不算。
+fn bulge(ink: &dyn Probe, st: &Staff, x: i64, v: i64, y: f64) -> Option<f64> {
+    let k = (0..5).min_by(|&a, &b| (st.line_y(a, x as f64) - v as f64).abs().total_cmp(&(st.line_y(b, x as f64) - v as f64).abs()))?;
+    let run = |d: i64| (1..).take_while(|n| ink.at(x, v + d * n) != BG).last().unwrap_or(0);
+    let (a, b) = ((v - run(-1)) as f64, (v + run(1)) as f64);
+    let (yc, t) = (st.line_y(k, x as f64), st.thick[k]);
+    // 厚出来的那一侧：弧在线的上边就取上沿，下边取下沿，往里收半个笔画
+    let edge = if yc - a > b - yc { (a + 0.5).min(yc) } else { (b - 0.5).max(yc) };
+    (b - a + 1.0 >= t + BULGE && (edge - yc) * (y - yc) >= 0.0).then_some(edge)
+}
+
+fn look(ink: &dyn Probe, st: Option<&Staff>, x: i64, y: f64, tol: i64, thin: f64) -> Seen {
     let y0 = y.round() as i64;
     let near = (0..=tol).flat_map(|d| [y0 - d, y0 + d]);
-    let (mut hit, mut line) = (None, false);
+    let (mut hit, mut line) = (None, None);
     for v in near {
         match ink.at(x, v) {
             INK => {
                 hit = Some(v);
                 break;
             }
-            LINE => line = true,
+            LINE => line = line.or(Some(v)),
             _ => {}
         }
     }
-    let Some(v) = hit else { return if line { Seen::Hidden } else { Seen::Blank } };
+    let Some(v) = hit else {
+        return match (line, st) {
+            (Some(v), Some(st)) => bulge(ink, st, x, v, y).map_or(Seen::Hidden, Seen::Bulge),
+            (Some(_), None) => Seen::Hidden,
+            _ => Seen::Blank,
+        };
+    };
     let run = |d: i64| (1..).take_while(|k| ink.at(x, v + d * k) == INK).count() as i64;
     let (up, down) = (run(-1), run(1));
     if (up + down + 1) as f64 > thin {
@@ -145,7 +172,9 @@ fn look(ink: &dyn Probe, x: i64, y: f64, tol: i64, thin: f64) -> Seen {
 type Point = (f64, f64);
 
 /// 高在 `y` 的两个头之间朝 `above` 那侧拱的弧，左右两端的 x 落在 `from`、`to` 里：最合的一条的两端与弧顶的 y。
-fn fit(ink: &dyn Probe, y: (f64, f64), from: (f64, f64), to: (f64, f64), min_w: f64, above: bool, thin: f64, sp: f64) -> Option<(Point, Point, f64)> {
+/// 给了 `st` 的连谱线上的鼓包一起看。
+#[allow(clippy::too_many_arguments)]
+fn fit(ink: &dyn Probe, st: Option<&Staff>, y: (f64, f64), from: (f64, f64), to: (f64, f64), min_w: f64, above: bool, thin: f64, sp: f64) -> Option<(Point, Point, f64)> {
     let out = if above { -1.0 } else { 1.0 };
     let tol = (0.08 * sp).round().max(1.0) as i64;
     let steps = |r: (f64, f64)| {
@@ -167,12 +196,15 @@ fn fit(ink: &dyn Probe, y: (f64, f64), from: (f64, f64), to: (f64, f64), min_w: 
                 let t = (x - x0) / (x1 - x0);
                 y.0 + (y.1 - y.0) * t + out * (ey + arch * 4.0 * t * (1.0 - t))
             };
-            let (mut blank, mut off) = (0usize, 0.0);
+            let (mut blank, mut off, mut bulged) = (0usize, 0.0, false);
+            let mut bare: Vec<Point> = Vec::new();
             let mut halves: [Vec<Point>; 2] = Default::default();
             for x in x0 as i64..=x1 as i64 {
                 let y = at(x as f64);
-                match look(ink, x, y, tol, thin * sp) {
-                    Seen::Thin(m) => {
+                let seen = look(ink, st, x, y, tol, thin * sp);
+                match seen {
+                    Seen::Thin(m) | Seen::Bulge(m) => {
+                        if matches!(seen, Seen::Bulge(_)) { bulged = true } else { bare.push((x as f64, m)) }
                         off += (m - y).abs();
                         halves[((x as f64) > (x0 + x1) / 2.0) as usize].push((x as f64, m));
                     }
@@ -188,6 +220,9 @@ fn fit(ink: &dyn Probe, y: (f64, f64), from: (f64, f64), to: (f64, f64), min_w: 
             if hits < HIT * (hits + blank as f64) || hits < SEEN * width || halves.iter().any(|v| (v.len() as f64) < HALF * sp) {
                 continue;
             }
+            if bulged && !st.is_some_and(|st| capped(&bare, st, x0, x1)) && !tailed(&bare, x0, x1, out, sp) {
+                continue;
+            }
             if climb(&halves[0]) * out < RISE * sp || -climb(&halves[1]) * out < RISE * sp {
                 continue;
             }
@@ -198,6 +233,32 @@ fn fit(ink: &dyn Probe, y: (f64, f64), from: (f64, f64), to: (f64, f64), min_w: 
         }
     }
     best.map(|b| b.1)
+}
+
+/// 露在谱线外头的细墨 `bare` 里，有没有罩着弧中点的连续一段（见 [`CAP`]）。
+/// 弧顶要离开线心：正坐在线心上的一段是谱线自己印粗了、没标成谱线。
+fn capped(bare: &[Point], st: &Staff, x0: f64, x1: f64) -> bool {
+    let (c, need) = (((x0 + x1) / 2.0).floor(), CAP * (x1 - x0 + 1.0));
+    let reach = |d: f64| (0..).take_while(|&k| bare.iter().any(|p| p.0 == c + d * k as f64)).count() as f64;
+    let (l, r) = (reach(-1.0), reach(1.0));
+    let top: Vec<f64> = bare.iter().filter(|p| p.0 > c - l && p.0 < c + r).map(|p| (0..5).map(|k| (st.line_y(k, p.0) - p.1).abs()).fold(f64::MAX, f64::min)).collect();
+    l + r - 1.0 >= need && l.min(r) >= 0.25 * need && top.iter().sum::<f64>() >= BULGE * top.len() as f64
+}
+
+/// 露在谱线外头的细墨 `bare` 是不是两头各一截朝弧顶爬的尾巴（见 [`TAIL`]）。
+fn tailed(bare: &[Point], x0: f64, x1: f64, out: f64, sp: f64) -> bool {
+    let tail = |pts: &mut dyn Iterator<Item = &Point>, end: f64| {
+        let mut run: Vec<Point> = Vec::new();
+        for p in pts {
+            if (p.0 - run.last().map_or(end, |q| q.0)).abs() > if run.is_empty() { HALF * sp } else { 1.0 } {
+                break;
+            }
+            run.push(*p);
+        }
+        // 从弧端往弧顶数的，落差照这个方向算
+        run.len() as f64 >= HALF * sp && (run[run.len() - 1].1 - run[0].1) * out >= TAIL * sp && climb(&run) * out >= TAIL * sp
+    };
+    tail(&mut bare.iter(), x0) && tail(&mut bare.iter().rev(), x1)
 }
 
 /// 两端 `p`、`q`、顶高 `mid` 的弧，它的墨是不是自成一块（见 [`ALONE`]；谱线隔开的不算连着）。
@@ -238,7 +299,6 @@ fn climb(v: &[Point]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::ink::BG;
 
     /// 线距 10 的一块空谱面：两个头心在 (0,50)、(40,50)，上方画一条从 x=6 到 34、顶在 y=38 的细弧。
     struct Page {
@@ -265,7 +325,7 @@ mod tests {
     }
 
     fn find(p: &Page, above: bool) -> Option<(Point, Point, f64)> {
-        fit(p, (50.0, 50.0), (4.0, 16.0), (27.0, 36.0), 16.0, above, THIN, 10.0)
+        fit(p, None, (50.0, 50.0), (4.0, 16.0), (27.0, 36.0), 16.0, above, THIN, 10.0)
     }
 
     #[test]
@@ -282,6 +342,22 @@ mod tests {
     fn rejects_flat_or_half() {
         assert!(find(&Page { arch: 0.0, line: None, to: 34 }, true).is_none());
         assert!(find(&Page { arch: 5.0, line: None, to: 18 }, true).is_none());
+    }
+
+    #[test]
+    fn exposed_part_of_buried_arc() {
+        let st = Staff { ys: [30.0, 40.0, 50.0, 60.0, 70.0], thick: [2.0; 5], curve: None, left: 0.0, right: 60.0, one_line: false };
+        let run = |a: i64, b: i64, y: &dyn Fn(f64) -> f64| (a..=b).map(|x| (x as f64, y(x as f64))).collect::<Vec<Point>>();
+        // 弧顶露在线上方、罩着中点；坐在线心上的、偏在一头的不是
+        assert!(capped(&run(14, 26, &|_| 38.0), &st, 6.0, 34.0));
+        assert!(!capped(&run(14, 26, &|_| 40.0), &st, 6.0, 34.0));
+        assert!(!capped(&run(6, 18, &|_| 38.0), &st, 6.0, 34.0));
+        // 两尾各自朝弧顶爬；平着走的、只有一头的不是
+        let (l, r) = (run(6, 10, &|x| 50.0 - x), run(30, 34, &|x| 10.0 + x));
+        let flat = [run(6, 10, &|_| 44.0), run(30, 34, &|_| 44.0)].concat();
+        assert!(tailed(&[l.clone(), r].concat(), 6.0, 34.0, -1.0, 10.0));
+        assert!(!tailed(&flat, 6.0, 34.0, -1.0, 10.0));
+        assert!(!tailed(&l, 6.0, 34.0, -1.0, 10.0));
     }
 
     #[test]
