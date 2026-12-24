@@ -4,12 +4,12 @@
 //!   中音谱号正好撑满谱表且左边两根竖笔），不比模板。
 //! - 调号按**位置自证**：谱号定了，第 i 个升号 / 降号该在哪条线、哪个间是定的；单元挨个往右接，位置对得上、形状不矛盾的才算。
 //! - 拍号：上下两个数字正好各占半个谱表，数字交给 OCR；C / ¢ 骑在中线上。
-use super::units::{carve_after_line, clip_rows, crop_top, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
+use super::units::{carve_after_line, clip_rows, crop_bottom, crop_top, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
 use super::{DigitReader, RowAttrs, TimeCol};
 use crate::page::PageFrame;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::ocr::surface::Gray;
-use dolce_omr_core::sheet::music::{Clef, Key, Time, TimeSymbol};
+use dolce_omr_core::sheet::music::{Clef, ClefSign, Key, Time, TimeSymbol};
 use dolce_omr_core::sheet::Staff;
 
 /// 行首区找单元的范围（相对谱行左端，格）。
@@ -202,6 +202,27 @@ fn cut_clef(f: &PageFrame, s: &Staff, c: &Unit) -> Option<Unit> {
     split_at(f, s, c, cut as f64).map(|(l, _)| l)
 }
 
+/// 不带 8 的高音谱号下端最低到这个音级位置。
+const TREBLE_BOTTOM_MAX: f64 = 12.0;
+
+/// 粘块里刻出来的一块，下沿探过不带 8 的高音谱号该有的，要看是不是真带 8。先要求腰（第二线上下半格）横穿三笔以上，
+/// 那是螺旋的两边夹着竖笔，没有就不是高音谱号，回 None。8 的那一段（谱号尾端以下）居中的半个宽度里有墨的原样留着；
+/// 没有墨的是没断干净的系统线（贴着左缘）把下沿拖低了，裁回谱号自己的下端。
+fn settle_tail(f: &PageFrame, s: &Staff, c: Unit) -> Option<Unit> {
+    if c.bottom <= TREBLE_BOTTOM_MAX {
+        return Some(c);
+    }
+    if [5.5, 6.5].iter().all(|&p| crossings(f, &c, s.y_of(c.rect.cx(), p)) < 3) {
+        return None;
+    }
+    let (xa, xb) = ((c.rect.x + c.rect.w * 0.25) as i64, (c.rect.right() - c.rect.w * 0.25) as i64);
+    let (ya, yb) = (s.y_of(c.rect.cx(), 12.6) as i64, (c.rect.bottom() as i64).min(f.ink.h as i64));
+    if (ya..yb).any(|y| (xa..xb).any(|x| c.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]))) {
+        return Some(c);
+    }
+    crop_bottom(f, s, &c, TREBLE_BOTTOM_MAX)
+}
+
 /// 高音谱号的上端最高到这个音级位置；探得更高的是上面粘着别的东西。
 const CLEF_TOP_MAX: f64 = -5.3;
 /// 高音谱号上端通常在这个音级位置（首线上方一格半）。
@@ -252,15 +273,17 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
         let u = if u.h(sp) > 10.5 && u.rect.right() > s.left + sp * 1.0 {
             // 先在整条谱表带里刻；判不出再只在谱表以内刻（括号下端的弯钩伸在末线下面，会把低音谱号的下沿拉低）
             let full = carve_after_line(f, s, u, sp * 3.4, -6.0, 14.0).filter(|c| c.rect.x >= s.left - sp * 1.5);
-            // 刻出来的下沿不可靠（括号钩、花括号都在这一带）：只收不带 8 的高音谱号
+            // 刻出来的下沿不可靠（括号钩、花括号都在这一带）：下沿探过不带 8 的高音谱号的，要腰上横穿得到三笔（螺旋夹着竖笔）才收
             // 也不收太窄的（高音谱号宽约是高的 0.38）：末行括号的下钩连着下面的墨，刻出来 0.9 格宽、7 格高，按位置像高音谱号（新编 236、164 末行低音谱表读成 G）
-            let treble = |c: &Unit| clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::TREBLE && c.bottom <= 12.0) && c.w(sp) >= c.h(sp) * 0.25;
+            let treble = |c: &Unit| clef_shape(f, c, sp).is_some_and(|k| k.0.sign == ClefSign::G) && c.w(sp) >= c.h(sp) * 0.25;
             let bass = |c: &Unit| clef_shape(f, c, sp).is_some_and(|k| k.0 == Clef::BASS);
-            let within = carve_after_line(f, s, u, sp * 3.4, -1.5, 7.85).filter(|c| c.rect.x >= s.left - sp * 1.5);
-            let hit = full.clone().filter(treble).or_else(|| within.clone().filter(bass)).map(|c| (c, i + 1));
+            // 整条谱表带里下沿正停在末线的下边缘：那是没去净的末线，不是谱号的下端，刻到末线上方为止
+            let floor = if full.as_ref().is_some_and(|c| (7.8..=8.6).contains(&c.bottom)) { 7.5 } else { 7.85 };
+            let within = carve_after_line(f, s, u, sp * 3.4, -1.5, floor).filter(|c| c.rect.x >= s.left - sp * 1.5);
+            let hit = full.clone().and_then(|c| settle_tail(f, s, c)).filter(treble).or_else(|| within.clone().filter(bass)).map(|c| (c, i + 1));
             // 刻出来的带着粘在谱号右边的调号：在谱号右缘切断；太窄的是低音谱号的卷被括号吞了，紧跟着的后半截并回来
             let hit = hit
-                .or_else(|| full.as_ref().and_then(|c| cut_clef(f, s, c)).filter(treble).or_else(|| within.as_ref().and_then(|c| cut_clef(f, s, c)).filter(bass)).map(|c| (c, i + 1)))
+                .or_else(|| full.as_ref().and_then(|c| cut_clef(f, s, c)).and_then(|c| if c.top < CLEF_TOP_MAX { crop_top(f, s, &c, TREBLE_TOP) } else { Some(c) }).and_then(|c| settle_tail(f, s, c)).filter(treble).or_else(|| within.as_ref().and_then(|c| cut_clef(f, s, c)).filter(bass)).map(|c| (c, i + 1)))
                 .or_else(|| {
                     let (c, (j, v)) = (within.as_ref()?, us.iter().enumerate().skip(i + 1).find(|(_, v)| v.h(sp) >= 2.0)?);
                     let near = c.w(sp) < 1.9 && v.rect.x - c.rect.right() <= sp * 0.4 && v.rect.y < c.rect.bottom() && v.rect.bottom() > c.rect.y;
@@ -349,7 +372,7 @@ pub fn read_clef(f: &PageFrame, s: &Staff, us: &[Unit]) -> Option<ClefHit> {
             }
         }
         // 高音谱号比它该有的宽（宽约为高的 0.38）：右边粘着第一个调号记号，调号从谱号本身的右缘起找
-        if clef.sign == dolce_omr_core::sheet::music::ClefSign::G && u.rect.w > u.rect.h.min(sp * 7.6) * 0.43 {
+        if clef.sign == ClefSign::G && u.rect.w > u.rect.h.min(sp * 7.6) * 0.43 {
             right = u.rect.x + u.rect.h.min(sp * 7.6) * 0.38;
         }
         return Some(ClefHit { clef, sure, rect: u.rect, right, used });

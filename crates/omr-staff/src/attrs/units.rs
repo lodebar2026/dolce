@@ -174,9 +174,18 @@ pub fn clip_rows(f: &PageFrame, s: &Staff, u: &Unit, y_seed: f64, gap: i64) -> O
 
 /// 单元在音级位置 `pos` 以上的部分裁掉，外框按剩下的墨重算。
 pub fn crop_top(f: &PageFrame, s: &Staff, u: &Unit, pos: f64) -> Option<Unit> {
-    let y0 = s.y_of(u.rect.cx(), pos).round().max(0.0) as usize;
+    crop_rows(f, s, u, s.y_of(u.rect.cx(), pos).round().max(0.0) as usize, u.rect.bottom().ceil() as usize)
+}
+
+/// 单元在音级位置 `pos` 以下的部分裁掉，外框按剩下的墨重算。
+pub fn crop_bottom(f: &PageFrame, s: &Staff, u: &Unit, pos: f64) -> Option<Unit> {
+    crop_rows(f, s, u, u.rect.y.floor().max(0.0) as usize, s.y_of(u.rect.cx(), pos).round().max(0.0) as usize)
+}
+
+/// 单元只留 [y0, y1) 这些行，外框按剩下的墨重算。
+fn crop_rows(f: &PageFrame, s: &Staff, u: &Unit, y0: usize, y1: usize) -> Option<Unit> {
     let (mut a, mut b, mut t, mut d, mut n) = (usize::MAX, 0, usize::MAX, 0, 0usize);
-    for y in y0..(u.rect.bottom().ceil() as usize).min(f.ink.h) {
+    for y in y0..y1.min(f.ink.h) {
         for x in u.rect.x.floor().max(0.0) as usize..(u.rect.right().ceil() as usize).min(f.ink.w) {
             if u.ids.contains(&f.labels[y * f.ink.w + x]) {
                 (a, b, t, d, n) = (a.min(x), b.max(x), t.min(y), d.max(y), n + 1);
@@ -303,6 +312,9 @@ pub fn strokes(f: &PageFrame, x0: i64, x1: i64, y0: i64, y1: i64, min_len: i64, 
     done
 }
 
+/// 系统线、括号竖笔右侧的毛边最宽这么多格。
+const LINE_FRINGE: f64 = 0.25;
+
 /// 谱号与系统线、括号连成一大块时，把谱号**刻出来**：这一大块在谱行左端一带的列里，纵向墨段长过 `long` 的是系统线 / 括号的竖笔；
 /// 取最右那根竖笔之后的列，在谱表带（音级位置 [pos0, pos1]）里量上下沿。刻不出东西回 None。
 pub fn carve_after_line(f: &PageFrame, s: &Staff, u: &Unit, long: f64, pos0: f64, pos1: f64) -> Option<Unit> {
@@ -315,13 +327,18 @@ pub fn carve_after_line(f: &PageFrame, s: &Staff, u: &Unit, long: f64, pos0: f64
             start = x + 1;
         }
     }
+    // 竖笔右侧的毛边（上下通高、只有一两列墨点）切不干净，会把上下沿撑到窗口两头：上下沿只在让开毛边之后的列里量。
+    // 谱号的最高、最低点都在中段，左缘这一窄条不含它们
+    let clear = if start > xa { start + (sp * LINE_FRINGE).round() as i64 } else { start };
     let (mut top, mut bot, mut x0, mut x1, mut n) = (i64::MAX, i64::MIN, i64::MAX, i64::MIN, 0.0);
     for x in start..=xb {
         let (ya, yb) = (s.y_of(x as f64, pos0).round() as i64, (s.y_of(x as f64, pos1).round() as i64).min(f.ink.h as i64 - 1));
         for y in ya.max(0)..=yb {
             if u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]) {
-                top = top.min(y);
-                bot = bot.max(y);
+                if x >= clear {
+                    top = top.min(y);
+                    bot = bot.max(y);
+                }
                 x0 = x0.min(x);
                 x1 = x1.max(x);
                 n += 1.0;
