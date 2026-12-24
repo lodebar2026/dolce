@@ -7,7 +7,7 @@ use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::{Dir, NoteType};
 use dolce_omr_core::text::chars::{han_count, latin_count, script_of, Script};
 use dolce_omr_core::text::lyrics::{syllables, LyricRow};
-use dolce_omr_core::text::{chords, words, Ch};
+use dolce_omr_core::text::{chars, chords, words, Ch};
 
 /// 第一行歌词离谱表不过这么多格（下面还有谱行的带里，离上面谱表比离下面近的也收、两行谱的系统里两行之间的不限：低音多的谱行下歌词离谱表七格开外，新编 176；
 /// 副歌的歌词夹在高低音谱表正中，新编 294）；
@@ -143,6 +143,20 @@ fn strip_bar_numbers(f: &Layout, b: &Band, l: &GeoLine) -> Option<GeoLine> {
     Some(GeoLine { y0, y1, segs })
 }
 
+/// 成行的和弦：整行都是和弦记号、且有两个以上的那些行的上下沿。单独一个字母（碎墨读成的 A、E）不算，
+/// 但与这样的一行同高的（同一行和弦按字高切成了两行）跟着算，由调用处比高度。
+fn chord_rows(lines: &[GeoLine]) -> Vec<(f64, f64)> {
+    lines
+        .iter()
+        .filter(|l| {
+            let t = unspaced(&line_chars(l).iter().map(|c| c.ch).collect::<String>());
+            let (cov, n) = chords::coverage(&t);
+            n >= 2 && chords::is_chord_coverage(cov, n) && chords::is_annotation_line(&t)
+        })
+        .map(|l| (l.y0, l.y1))
+        .collect()
+}
+
 /// 页码：三位以内的纯数字。
 fn is_page_no(t: &str) -> bool {
     let t = t.trim();
@@ -269,28 +283,44 @@ fn part_in(text: &str) -> Option<(usize, String)> {
 }
 
 /// 整行都是音乐术语 / 力度 / 跳转记号（不是歌词）。
+///
+/// OCR 路线上记号行里常混进碎渣：旁边的符头、重音、弧头读成单个字母、标点或一两笔的汉字（「rit. D」「unis. mf 一 1」），
+/// 斜体的力度又常与后面的词粘成一个（「mfa little faster」）。所以单字母与碎渣不作数，粘在词头的力度先剥掉；
+/// 但其余的词仍要个个是术语或术语里的助词，且至少有一个真术语（助词单独凑成的「to the end」是歌词）。
 fn is_term_line(text: &str) -> bool {
     if part_in(text).is_some() || han_count(text) == 0 && words::sing_direction(text) {
         return true;
     }
-    if han_count(text) > 0 || text.chars().count() > 32 || !words::has_staff_term(text) && words::dynamic(text).is_none() && words::jump(text).is_none() {
+    if text.chars().any(|c| chars::is_han(c) && !DEBRIS.contains(c)) || text.chars().count() > 40 {
         return false;
     }
-    let words: Vec<&str> = text
-        .split(|c: char| c.is_whitespace() || c == '.' || c == ',' || c == ';' || c == ':' || c == '(' || c == ')')
-        .filter(|w| !w.is_empty())
-        .collect();
-    !words.is_empty()
-        && words.iter().all(|w| {
-            words::has_staff_term(w)
-                || words::dynamic(w).is_some()
-                || words::jump(w).is_some()
-                || w.chars().all(|c| c.is_ascii_digit())
-                || matches!(
-                    w.to_lowercase().as_str(),
-                    "a" | "al" | "dal" | "da" | "con" | "e" | "ed" | "et" | "ma" | "non" | "troppo" | "in" | "del" | "alla" | "col" | "senza" | "more" | "less" | "very" | "with" | "and" | "or" | "s" | "t" | "b"
-                )
-        })
+    let sure = |w: &str| words::has_staff_term(w) || words::dynamic(w).is_some() || words::jump(w).is_some();
+    let bare = |w: &str| w.chars().filter(|c| c.is_alphabetic() && !DEBRIS.contains(*c)).count() <= 1;
+    let known = |w: &str| {
+        sure(w)
+            || bare(w)
+            || matches!(
+                w.to_lowercase().as_str(),
+                "al" | "dal" | "da" | "con" | "ed" | "et" | "ma" | "non" | "troppo" | "in" | "del" | "alla" | "col" | "senza" | "more" | "less" | "very" | "with" | "and" | "or"
+                    | "to" | "the" | "end" | "little" | "bit" | "slight" | "slightly" | "alfine" | "apoco" | "melody" | "section" | "time" | "only" | "2nd" | "1st" | "3rd"
+            )
+    };
+    let list: Vec<&str> = text.split(|c: char| c.is_whitespace() || ".,;:()/-–".contains(c)).filter(|w| !w.is_empty()).collect();
+    // 一整行的术语（「a tempo」）与单个词都算；光有单字母的 f、p 时要整行就是它
+    let real = words::has_staff_term(text) || words::jump(text).is_some() || words::dynamic(text).is_some() || list.iter().any(|w| w.len() >= 2 && words::dynamic(w).is_some());
+    real && list.iter().all(|w| known(w) || glued_dynamic(w).is_some_and(|r| known(r)))
+}
+
+/// 力度与后面的词粘成一个（「mfQuicken」「mfa」）：剥掉力度剩下的。只认两个字母以上的力度——单字母的 f、p 是太多词的词头。
+fn glued_dynamic(w: &str) -> Option<&str> {
+    ["ppp", "fff", "pp", "ff", "mp", "mf", "sf"].iter().find_map(|d| w.strip_prefix(d)).filter(|r| !r.is_empty())
+}
+
+/// 歌词行里的一段整段是术语（行尾的「a tempo」、行头的「(unis.)」）。歌词排得疏的谱面上一个词就是一段，
+/// 与英文词同形的（`dim`、`solo`）要带着缩写点或连着别的术语才算；带连字符的是词的一截（「sim-」）。
+fn term_segment(text: &str) -> bool {
+    let t = text.trim();
+    han_count(t) == 0 && !t.ends_with('-') && words::has_term(t) && is_term_line(t) && (t.contains('.') || t.contains(' '))
 }
 
 /// 像歌词的一行：两个以上汉字，或以拉丁字母为主的一串词。
@@ -312,7 +342,7 @@ fn short_word(text: &str) -> bool {
 /// 整行只有一个汉字，后面至多一个句读：行首延续上一行的「人.」；碎墨常读成的那几个不算。
 fn single_han(text: &str) -> bool {
     let mut cs = text.trim().chars();
-    cs.next().is_some_and(|c| dolce_omr_core::text::chars::is_han(c) && !DEBRIS.contains(c)) && cs.next().is_none_or(|c| ".,;:!?，。；：！？、".contains(c)) && cs.next().is_none()
+    cs.next().is_some_and(|c| chars::is_han(c) && !DEBRIS.contains(c)) && cs.next().is_none_or(|c| ".,;:!?，。；：！？、".contains(c)) && cs.next().is_none()
 }
 
 /// 一行只有一个带连字符的拉丁音节（花腔开头的「Glo-」）：连字符说明它是词的一截，不是碎墨、记号。
@@ -682,6 +712,7 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
         // 页脚：从版权声明那行起往下都是（版权、复印说明、网址、页码），不当歌词与记号
         let footer = lines.iter().position(|l| dolce_omr_core::text::header::is_rights(&line_chars(l).iter().map(|c| c.ch).collect::<String>())).filter(|_| b.below.is_none());
         let over_at = over_lyrics(f, b, &lines, notes);
+        let chord_rows = chord_rows(&lines);
         for (li, l) in lines[..footer.unwrap_or(lines.len())].iter().enumerate() {
             if over_at.contains(&li) {
                 if std::env::var("OMR_TEXT_DEBUG").is_ok() {
@@ -712,7 +743,8 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             let (x0, x1) = (l.segs.iter().map(|s| s.rect.x).fold(f64::MAX, f64::min), l.segs.iter().map(|s| s.rect.right()).fold(f64::MIN, f64::max));
             let across = |a0: f64, a1: f64| a1.min(x1) - a0.max(x0) > XOVER * (a1 - a0).min(x1 - x0);
             // 和弦行优先：贴着下面那行谱、整行是和弦记号
-            let chord_zone = d_below.is_some_and(|d| d <= CHORD_REACH && d_above.is_none_or(|a| d < a));
+            // 成行的和弦（见 [`chord_rows`]）不比远近：和弦总印在所管那行谱的上方，行距匀的谱面上它正落在两行谱的正中，差零点几格就归反
+            let chord_zone = d_below.is_some_and(|d| d <= CHORD_REACH && (d_above.is_none_or(|a| d < a) || chord_rows.iter().any(|&(y0, y1)| l.y1.min(y1) - l.y0.max(y0) > 0.5 * l.h())));
             let chord_line = chord_zone && chords::is_annotation_line(&unspaced(&text));
             // 单独一个音节常只有小写矮字母，不够一行歌词的高
             let tall = b.above.is_some_and(|a| l.h() >= LYRIC_MIN_H * f.staves[a].space()) || !exact && syllable_bit(&text);
@@ -778,6 +810,10 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                             jumps.push(Mark { x: s.rect.x, rect: s.rect, dir: Dir::Words { text: s.text().trim().to_string(), above: false, jump: Some(j) } });
                             continue;
                         }
+                        if !exact && term_segment(&s.text()) {
+                            jumps.push(Mark { x: s.rect.x, rect: s.rect, dir: Dir::Words { text: s.text().trim().to_string(), above: false, jump: None } });
+                            continue;
+                        }
                         if let (Some(p), Some(n)) = (lyric_chars.last(), s.chars.first()) {
                             let sep = Ch { ch: ' ', x0: p.x1, x1: n.x0 };
                             lyric_chars.push(sep);
@@ -817,7 +853,7 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             let apart = matches!((b.above, b.below), (Some(a), Some(z)) if !f.systems.iter().any(|s| s.staves.contains(&a) && s.staves.contains(&z)));
             let jumps = exact && apart && l.segs.iter().any(|s| words::jump(s.text().trim()).is_some());
             let to_below = match (d_above, d_below) {
-                (Some(a), Some(z)) => z < a || (jumps && z <= JUMP_BELOW * a),
+                (Some(a), Some(z)) => z < a || chord_line || (jumps && z <= JUMP_BELOW * a),
                 (None, _) => true,
                 _ => false,
             };
@@ -894,6 +930,9 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
         }
     }
     fold_bilingual(f, &mut rows);
+    if !exact {
+        fix_thou(&mut rows);
+    }
     if std::env::var("OMR_TEXT_DEBUG").is_ok() {
         for (i, r) in rows.iter().enumerate() {
             for m in r.marks.iter().filter(|m| matches!(m.dir, Dir::Dynamics(_))) {
@@ -922,9 +961,41 @@ fn fold_bilingual(f: &Layout, rows: &mut [RowText]) {
     }
 }
 
+/// 歌词里误读成「称 / 稱」的「祢」改回来（[`chars::misread_thou`]）。整页孤零零一处的不动：
+/// 称呼神的字一页里总要出现好几回，读对的「祢」与待改的合起来不到两处的，多半真是词表没收到的「称」。
+fn fix_thou(rows: &mut [RowText]) {
+    let chars_of = |l: &LyricLine| l.row.syls.iter().flat_map(|s| s.text.chars()).collect::<Vec<char>>();
+    let seen: usize = rows.iter().flat_map(|r| r.lyrics.iter()).map(chars_of).map(|t| t.iter().filter(|&&c| c == '祢').count() + chars::misread_thou(&t).len()).sum();
+    if seen < 2 {
+        return;
+    }
+    for l in rows.iter_mut().flat_map(|r| r.lyrics.iter_mut()) {
+        let mut all = chars_of(l);
+        for i in chars::misread_thou(&all) {
+            all[i] = '祢';
+        }
+        let mut it = all.into_iter();
+        for s in l.row.syls.iter_mut() {
+            s.text = it.by_ref().take(s.text.chars().count()).collect();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 术语行与歌词行() {
+        for t in ["rit. D", "unis. mf 一 1", "mfa little faster", "rit. poco a poco alfine", "slightly slower", "TB unis. mf", "gradually slowing"] {
+            assert!(is_term_line(t), "{t}");
+        }
+        for t in ["to the end", "cross, face the cross. a tempo", "fount of", "Lord,", "a tempo He breaks the bread.", "(台)真 正 愛"] {
+            assert!(!is_term_line(t), "{t}");
+        }
+        assert!(term_segment("a tempo") && term_segment("(unis.)"));
+        assert!(!term_segment("sim-") && !term_segment("dim") && !term_segment("the cross."));
+    }
 
     fn chars(t: &str) -> Vec<Ch> {
         t.chars().enumerate().map(|(i, c)| Ch { ch: c, x0: i as f64 * 10.0, x1: i as f64 * 10.0 + 8.0 }).collect()

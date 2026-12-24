@@ -10,10 +10,11 @@ static BRACKET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\[【][^\]】]*
 /// 中文段落名，带不带圆括号都算（基督更美副歌行首下方印的「（副歌）」）。
 static CN_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[(（]?\s*(副歌|主歌|前奏|间奏|尾奏|尾声|过门|引子|结束)\s*[)）]?").unwrap());
 /// 单个和弦记号：根音大写 + 可选升降号（前置后置都认）+ 性质 + 扩展音数字 + sus/add + 转位低音。
-/// 括号里的变化音与加音（`Gm7(b5)`、`E7(#5)`、`Eb(2)`）是和弦的一部分，别的数字不收（房号、遍数）。
+/// 大写的 `Maj` 也认（`DMaj7`），它的 j 常被读成竖线（`GMa|9`）。
+/// 括号里的变化音与加音（`Gm7(b5)`、`E7(#5)`、`Eb(2)`、`D(add2)`）是和弦的一部分，别的数字不收（房号、遍数）。
 /// 数字只收和弦里有的（2 4 5 6 7 9 11 13 69，0 是读成零的减号圈）：「Em3」「G#31」的 3 是和弦底下三连音的数字粘进来的（青年诗歌 200、198）。
 static TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[#♯b♭]?[A-G][#♯b♭]?(?:maj|min|dim|aug|sus|add|m|M)?(?:13|11|69|[0245679])?(?:sus\d*|add\d*)?(?:\((?:[#♯b♭](?:5|9|11|13)|[249])\))?(?:/[#♯b♭]?[A-G][#♯b♭]?)?").unwrap());
+    LazyLock::new(|| Regex::new(r"^[#♯b♭]?[A-G][#♯b♭]?(?:[Mm]a[j|]|min|dim|aug|sus|add|m|M)?(?:13|11|69|[0245679])?(?:sus\d*|add\d*)?(?:\((?:[#♯b♭](?:5|9|11|13)|(?:add)?[249])\))?(?:/[#♯b♭]?[A-G][#♯b♭]?)?").unwrap());
 /// 跳转记号：字母恰好都是合法根音，切词前先抹掉。
 pub static JUMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)D\s*[.,·]\s*[CS]\s*[.,·]?(?:\s*al\s*[.,·]?\s*(?:Fine|Coda))?|\bFine\b|\bTo\s*Coda\b").unwrap());
 /// 调号 `1=C` 与拍号 `4/4`（连同左邻的裸根音）。
@@ -141,6 +142,7 @@ pub fn normalize(tok: &str) -> String {
     let s: String = tok.chars().filter(|c| !c.is_whitespace()).map(|c| match c {
         '♯' => '#',
         '♭' => 'b',
+        '|' => 'j',
         c => c,
     }).collect();
     let cs: Vec<char> = s.chars().collect();
@@ -256,6 +258,8 @@ mod tests {
         assert_eq!(normalize("CM"), "Cm");
         assert_eq!(normalize("C♯SUS4"), "C#sus4");
         assert_eq!(normalize("Cmaj7"), "Cmaj7");
+        assert_eq!(normalize("GMa|9"), "Gmaj9");
+        assert!(is_annotation_line("DMaj7GMaj9Em9A7") && is_annotation_line("D(add2)Bm7GF#m"));
         let p = parse("F#m7/C#").unwrap();
         assert_eq!((p.root, p.root_alter, p.kind.as_str(), p.bass), (3, 1, "m7", Some((0, 1))));
         assert_eq!(kind_xml("m7"), "minor-seventh");

@@ -74,14 +74,22 @@ pub fn page_credits(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> 
     (out, tempo)
 }
 
-/// 一行是不是速度记号：等号前（去掉开括号与空格）至多一个字，或就是一个速度术语（「Moderato♩=80」的音符常读丢），
-/// 等号后是速度（后面可以接速度术语）。有术语的先交术语一条。
+/// 一行是不是速度记号：等号前（去掉开括号与空格）至多一个字，或是一句速度提示（「Moderato♩=80」的音符常读丢；
+/// 「With building excitement! ♩=92」「虔誠溫柔♩=84」不必是认得的术语——后面跟着节拍器就说明了它是什么），
+/// 等号后是速度（后面可以接速度术语）。有提示的先交提示一条。
 fn tempo_mark(t: &str) -> Vec<Dir> {
     let Some(eq) = t.find(['=', '＝']) else { return Vec::new() };
     let pre = t[..eq].trim().trim_start_matches(['(', '（']).trim();
-    // 音符字形读成的那一个字隔着空白跟在术语后面
-    let term = pre.rsplit_once([' ', '(']).filter(|(_, note)| note.chars().count() <= 1).map_or(pre, |(a, _)| a).trim();
-    let term = Some(term).filter(|w| pre.chars().count() > 1 && w.chars().all(|c| c.is_ascii_alphabetic()) && words::has_staff_term(w));
+    // 音符字形读成的那一个字：隔着空白、标点，或紧跟在汉字后面
+    let term = match pre.char_indices().next_back() {
+        Some((i, note)) if i > 0 && !dolce_omr_core::text::chars::is_han(note) && pre[..i].ends_with(|c: char| !c.is_ascii_alphanumeric()) => pre[..i].trim_end_matches([' ', '(', '（']),
+        _ => pre,
+    };
+    let hint = |w: &str| {
+        let (h, l) = (han_count(w), latin_count(w));
+        !w.chars().any(|c| c.is_ascii_digit()) && w.chars().count() <= 40 && (h == 0 && l >= 3 || l == 0 && (2..=12).contains(&h))
+    };
+    let term = Some(term).filter(|w| pre.chars().count() > 1 && hint(w));
     if pre.chars().count() > 1 && term.is_none() {
         return Vec::new();
     }
@@ -114,4 +122,19 @@ pub fn first_index(f: &crate::page::Layout) -> usize {
 /// 同 `classify` 量和弦区的口径：简谱行与它上面的和弦行都不是页眉。
 pub fn band_lift(f: &crate::page::Layout, staff: usize) -> f64 {
     f.bands.iter().filter(|k| k.anchor == staff && k.y1 <= 0.0).map(|k| k.y0).fold(0.0, f64::min)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 节拍器前的速度提示() {
+        let words = |t: &str| tempo_mark(t).into_iter().map(|d| if let Dir::Words { text, .. } = d { text } else { "♩".into() }).collect::<Vec<_>>();
+        assert_eq!(words("With building excitement! J=92"), ["With building excitement!", "♩"]);
+        assert_eq!(words("虔誠溫柔J=84"), ["虔誠溫柔", "♩"]);
+        assert_eq!(words("Moderato=80"), ["Moderato", "♩"]);
+        assert_eq!(words("(J=72)"), ["♩"]);
+        assert!(words("Op. 12 No=80").is_empty());
+    }
 }

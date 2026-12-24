@@ -11,7 +11,7 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| {
 /// 五线谱谱面上另有的表情词：缩写（`espr.`、`Ped.`）、弦乐指明弦的 `sul G`，与英文副词（诗歌本、合唱谱的「Gently」「Freely」）。
 /// 英文副词也是常见的歌词词，只在五线谱路线（文字带分得出谱表上下的记号行）连同 [`TERM`] 一起用（[`has_staff_term`]）。
 static EXPR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
+    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
 });
 /// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」），与间奏（谱上也有印作「Interelude」的）。
 static PART: LazyLock<Regex> = LazyLock::new(|| {

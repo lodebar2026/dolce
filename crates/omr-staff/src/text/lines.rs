@@ -42,6 +42,13 @@ const TALL: f64 = 1.7;
 /// 一截里的深谷：投影不到峰的这个比例、离两头都有字高的这么多倍。
 const VALLEY: f64 = 0.12;
 const VALLEY_EDGE: f64 = 0.45;
+/// 高过一个字高这么多倍的一截装不下一行字，里头的谷放宽到两侧峰里较矮那个的这个比例就切：英文降部与下一行汉字的顶
+/// 整行地相互探进去，谷底不空（祂是耶和華中英两行并成一条）。
+const TWO_LINES: f64 = 1.5;
+const VALLEY_SOFT: f64 = 0.35;
+/// 这样切开的两截里各至少有这么多个字身块：不然是把孤零零一两个大字劈成了上下部件（「高」成「豆」「刀」）。
+/// 按截高卡不行：英文行矮，中英两行正是一高一矮。
+const TWO_BODIES: usize = 3;
 /// 相邻两截投影合起来不过字高的这么多倍，是一个字的上下部件、并成一行。
 const ONE_CHAR: f64 = 1.15;
 /// 字的上下部件：横向落在字身块左右之内，两头各容字高的这么多倍。
@@ -443,7 +450,11 @@ fn block_lines(f: &PageFrame, src: &SourceImage, cx: &mut Ctx, cand: &[(&Blob, f
         if z - a > 2 * edge + 2 && (z - a + 1) as f64 > one_h * ONE_CHAR {
             let peak = prof[a..=z].iter().cloned().fold(0.0, f64::max);
             let cut = (a + edge..=z - edge).min_by(|&p, &q| prof[p].total_cmp(&prof[q])).unwrap();
-            if prof[cut] < peak * VALLEY {
+            let top = |a: usize, z: usize| prof[a..=z].iter().cloned().fold(0.0, f64::max);
+            // 中心落在这一截里的字身块
+            let bodies = |a: usize, z: usize| cand.iter().filter(|(b, _)| body(b) && (a as f64..z as f64).contains(&(b.rect.y + b.rect.h / 2.0 - off(b.cx) - y0))).count();
+            let two = (z - a + 1) as f64 > one_h * TWO_LINES && bodies(a, cut) >= TWO_BODIES && bodies(cut, z) >= TWO_BODIES && prof[cut] < top(a, cut).min(top(cut, z)) * VALLEY_SOFT;
+            if prof[cut] < peak * VALLEY || two {
                 stack.push((a, cut - 1));
                 stack.push((cut + 1, z));
                 continue;
