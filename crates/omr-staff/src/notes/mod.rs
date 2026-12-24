@@ -288,6 +288,35 @@ fn x_from(f: &PageFrame, attrs: &[RowAttrs], si: usize) -> f64 {
     attrs.get(si).map_or(f.staves[si].left, |a| a.lead_end.max(f.staves[si].left))
 }
 
+/// 头心到干的距离与本行中位距相差不过这么多格，算照常贴着干。升降号的竖笔上也撑得出种子，那里种子心离「干」近得多。
+const GAP_TOL: f64 = 0.1;
+
+/// 加线没凑齐、却挂得上干的种子：头心量偏了几像素，加线就数不着。照干重定头心再查一遍加线，凑齐才收。
+/// - 差二度错开的两个头连成一块墨，种子心偏到两头之间（同颂主恩 p2 的 B3+C4）：干的另一侧要有差一级的种子。
+/// - 单个头印得毛、加线短，只差几像素：头心到干要照常（见 [`GAP_TOL`]）。
+///
+/// 两条都不满足的不收：临时升号的竖笔当得了干、横笔撑得满种子框，不设这道限就成了假头。
+/// 试过不留的：改认「只在头一侧露出短截」的加线，没有收益。
+fn recentred(f: &PageFrame, h: &Head, st: Stem, all: &[(Head, Option<Stem>, bool)], gap: Option<f64>, sp: f64) -> Option<Head> {
+    // 离谱表近一级的头已有加线作证、争的又是同一处墨：这一颗只是它的边，不收（否则 D4 被抢成 C4）
+    let out = |p: i32| (p - 4).abs();
+    if all.iter().any(|(g, _, d)| !d && heads::same_ink(g, h, sp) && out(g.pos) < out(h.pos)) {
+        return None;
+    }
+    let stem = st.x as f64;
+    let side = if st.up { -HEAD_W / 2.0 * sp } else { HEAD_W / 2.0 * sp };
+    let usual = gap.is_some_and(|g| ((h.x - stem).abs() - g).abs() <= GAP_TOL * sp);
+    let second = || all.iter().any(|(g, _, _)| (g.pos - h.pos).abs() == 1 && (g.x - stem) * side < 0.0 && (g.x - stem).abs() <= HEAD_W * sp);
+    if !usual && !second() {
+        return None;
+    }
+    let mut h = h.clone();
+    if (stem + side - h.x).abs() <= HEAD_W / 2.0 * sp {
+        h.x = stem + side;
+    }
+    ledgers::ledger_ok(f, &h, FILLED_HALF_W * sp).then_some(h)
+}
+
 fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     // 实心头在封过口的墨层上找：扫描件的头里常夹着几像素的白缝，种子框、模板都按「满不满」量
     let solid = f.ink.sealed((hollow::SLIT_AREA * f.unit.space * f.unit.space).round() as usize);
@@ -301,24 +330,37 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     for si in 0..f.staves.len() {
         let sp = f.staves[si].space() * row_k[si];
         let bar = |x: i64| claims.bar_col(si, x);
-        let seeds: Vec<(Head, Option<Stem>)> = heads::seeds_scaled(f, &solid, &sum, si, x_from(f, attrs, si), row_k[si])
+        let find = |h: &Head| {
+            let ink = f.stem_ink();
+            // 头印花了、中间漏着白点的：从头心往外量缘走到白点就停，贴着头缘的干落在窗外。种子本来就是在封好小孔的墨层上找的，
+            // 挂不上干时按那一层再量一次缘（哈利路亚主复活第 7 小节整行的头都这样丢）
+            stems::find_stem(&ink, h, sp, f.unit.thick, None, &bar).or_else(|| {
+                let edges = stems::head_edges(&solid, h, sp);
+                (edges != stems::head_edges(&ink, h, sp)).then(|| stems::find_stem(&ink, h, sp, f.unit.thick, Some(edges), &bar))?
+            })
+        };
+        // 谱表外的种子要加线作证；没凑齐的先记着（`true`），挂得上干的再看一次
+        let all: Vec<(Head, Option<Stem>, bool)> = heads::seeds_scaled(f, &solid, &sum, si, x_from(f, attrs, si), row_k[si])
             .into_iter()
-            .filter_map(|mut h| {
+            .map(|mut h| {
+                let mut doubt = false;
                 if !ledgers::ledger_ok(f, &h, FILLED_HALF_W * sp) {
-                    h.pos = ledgers::ledger_walk(f, &h, FILLED_HALF_W * sp, false)?;
+                    match ledgers::ledger_walk(f, &h, FILLED_HALF_W * sp, false) {
+                        Some(p) => h.pos = p,
+                        None => doubt = true,
+                    }
                 }
-                Some(h)
+                let st = find(&h);
+                (h, st, doubt)
             })
-            .map(|h| {
-                let ink = f.stem_ink();
-                // 头印花了、中间漏着白点的：从头心往外量缘走到白点就停，贴着头缘的干落在窗外。种子本来就是在封好小孔的墨层上找的，
-                // 挂不上干时按那一层再量一次缘（哈利路亚主复活第 7 小节整行的头都这样丢）
-                let st = stems::find_stem(&ink, &h, sp, f.unit.thick, None, &bar).or_else(|| {
-                    let edges = stems::head_edges(&solid, &h, sp);
-                    (edges != stems::head_edges(&ink, &h, sp)).then(|| stems::find_stem(&ink, &h, sp, f.unit.thick, Some(edges), &bar))?
-                });
-                (h, st)
-            })
+            .collect();
+        // 本行有加线作证（或在谱表内）的头，头心到干的中位距
+        let mut gaps: Vec<f64> = all.iter().filter(|(_, _, d)| !d).filter_map(|(h, st, _)| Some((h.x - st.as_ref()?.x as f64).abs())).collect();
+        gaps.sort_by(f64::total_cmp);
+        let gap = gaps.get(gaps.len() / 2).copied();
+        let seeds: Vec<(Head, Option<Stem>)> = all
+            .iter()
+            .filter_map(|(h, st, doubt)| if *doubt { recentred(f, h, (*st)?, &all, gap, sp).map(|h| (h, *st)) } else { Some((h.clone(), *st)) })
             .collect();
         // 挂不上干的：差二度的邻头已挂上干、两根干印在同一列的，在那一列找反方向的短干（见 `stems::second_stem`）
         let mut row: Vec<(Head, Stem)> = seeds.iter().filter_map(|(h, st)| st.map(|st| (h.clone(), st))).collect();
