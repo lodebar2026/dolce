@@ -28,6 +28,9 @@ const MIN_TURNS: usize = 5;
 const JOIN_DX: f64 = 0.3;
 const JOIN_GAP: f64 = 0.6;
 
+/// 干离波纹列的外框不到这么远（相对线距）算落在波纹上。
+const ON_WAVE: f64 = 0.15;
+
 /// 描出的一行：行号、墨段中点。
 type Row = (i64, f64);
 
@@ -93,9 +96,19 @@ pub fn arpeggios(f: &PageFrame, rows: &mut [RowNotes]) {
     }
     for c in joined(cols, f.unit.space).iter().filter(|c| c.turns >= MIN_TURNS) {
         for (si, row) in rows.iter_mut().enumerate() {
+            drop_on_wave(row, f.staves[si].space(), c.rect);
             attach_arpeggio(row, f.staves[si].space(), c.rect);
         }
     }
+}
+
+/// 波纹与谱线围出的小格像空心头的孔、波纹自己像干：干落在波纹列里、头全在列的竖向范围内的和弦是波纹，摘掉——
+/// 不摘的话琶音线还会挂到它上面，轮不到右边真的和弦。
+fn drop_on_wave(row: &mut RowNotes, sp: f64, r: Rect) {
+    row.chords.retain(|c| {
+        let on = c.stem.is_some_and(|st| (r.x - ON_WAVE * sp..=r.right() + ON_WAVE * sp).contains(&(st.x as f64)));
+        !(on && c.heads.iter().all(|h| (r.y..=r.bottom()).contains(&h.y)))
+    });
 }
 
 /// 描出的一截波纹：外框、转折点数。

@@ -3,6 +3,9 @@
 #[path = "common/mod.rs"]
 mod common;
 use common::*;
+use dolce_omr_core::ocr::cache::CachedOcr;
+use dolce_omr_core::ocr::native::NativeInfer;
+use dolce_omr_core::ocr::{Ocr, OcrCache};
 use dolce_omr_staff::frame::ink::{INK, LINE};
 use dolce_omr_staff::notes::heads::HeadKind;
 use dolce_omr_staff::page::{frame_page, recognize_page};
@@ -37,11 +40,15 @@ impl Canvas {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let page_no: usize = a[3].parse().unwrap();
+    // 拍号、文字行里的假头要读了字才摘得掉：不带 OCR 的图上会多出一批实际没有的头
+    let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/redist/ocr"));
+    let dict = std::fs::read_to_string(dir.join("ppocrv6_dict.txt")).unwrap();
+    let ocr = CachedOcr::new(Some(Ocr::new(Box::new(NativeInfer::new(&dir, 1, 4)), &dict)), OcrCache::memory());
     for_sources(&a[1], &a[2], |_k, pn, _snap, src| {
         if page_no != 0 && pn != page_no {
             return;
         }
-        let (Some(page), Some(f)) = (recognize_page(src, None), frame_page(src, None)) else { return };
+        let (Some(page), Some(f)) = (recognize_page(src, Some(&ocr)), frame_page(src, Some(&ocr))) else { return };
         let (w, h) = (f.ink.w as i64, f.ink.h as i64);
         let mut cv = Canvas { w, h, px: vec![255; (w * h * 3) as usize] };
         for y in 0..h {

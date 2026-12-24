@@ -19,6 +19,8 @@ const HEAD_HALF: f64 = 0.6;
 /// 粘成一块的两个记号：块最宽（相对线距）；切口离块两边至少多远（最窄的降号、还原号约半格多宽）。
 const PAIR_W: f64 = 2.6;
 const PAIR_EDGE: f64 = 0.45;
+/// 记号被认成音时，头心、干端可以探出记号墨块这么多（相对线距）。
+const ACC_HEAD_SLACK: f64 = 0.25;
 /// 贴着头的记号：头左缘以左至少这么宽（相对线距）才切下来认。
 const FUSED_W: f64 = 0.45;
 const FUSED_REACH: f64 = 1.6;
@@ -91,6 +93,7 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
         }
     }
     cands.extend(units_in(f, s, x_from, s.right, POS_MIN as f64, POS_MAX as f64).into_iter().filter(|u| u.ids.len() > 1));
+    drop_acc_heads(f, row, &cands, sp);
     // 已经认成记号的墨块不再进后面的候选
     let mut used: Vec<i32> = Vec::new();
     let mut placed: Vec<(usize, dolce_omr_core::image::Rect)> = Vec::new();
@@ -169,6 +172,27 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
     attach_acc_stacked(row, &mut placed, loose, sp);
     stacked_fused(f, s, row, &mut placed, &used, sp);
     whole_beside(row, &placed, sp);
+}
+
+/// 记号自己被认成了音：升号的两道横笔、降号的肚子、还原号的方孔像头，竖笔像干。一整块墨按形状就是升降还原号
+/// （[`acc_kind`]：尺寸合、竖笔的根数与位置合），和弦的头与干又全在这块墨里，摘掉和弦，这块墨留给下面当记号认。
+/// 真的音落进来的是短干带两条符尾的十六分：符尾围出方孔，外形像还原号。它的实心头整个摆在干一侧（[`super::HEAD_BESIDE`]），
+/// 升降号的横笔、肚子凑成的实心头都骑在竖笔上。空心的不看这一条：降号的肚子本来就在竖笔一侧。
+fn drop_acc_heads(f: &PageFrame, row: &mut RowNotes, cands: &[Unit], sp: f64) {
+    let m = ACC_HEAD_SLACK * sp;
+    let accs: Vec<_> = cands.iter().filter(|u| acc_kind(f, u, sp).is_some()).map(|u| u.rect).collect();
+    row.chords.retain(|c| {
+        let Some(st) = c.stem else { return true };
+        if c.heads.iter().any(|h| h.kind == super::heads::HeadKind::Filled && (h.x - st.x as f64).abs() >= super::HEAD_BESIDE * sp) {
+            return true;
+        }
+        let inside = |x: f64, y: f64, r: &dolce_omr_core::image::Rect| (r.x - m..=r.right() + m).contains(&x) && (r.y - m..=r.bottom() + m).contains(&y);
+        let hit = accs.iter().find(|r| c.heads.iter().all(|h| inside(h.x, h.y, r)) && inside(st.x as f64, st.top as f64, r) && inside(st.x as f64, st.bottom as f64, r));
+        if let (Some(r), true) = (hit, std::env::var_os("OMR_DBG").is_some()) {
+            eprintln!("记号认成音 x{:.0} y{:.0} {:.0}x{:.0} 头 {}", r.x, r.y, r.w, r.h, c.heads.len());
+        }
+        hit.is_none()
+    });
 }
 
 /// 形状端正的附点：各点的中心与宽高（相对线距）。

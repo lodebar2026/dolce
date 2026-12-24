@@ -21,6 +21,7 @@ use crate::page::PageFrame;
 use heads::{Head, HeadKind, InkSum, Template};
 use ledgers::FILLED_HALF_W;
 use resolve::Claims;
+use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::NoteType;
 use serde::{Deserialize, Serialize};
 use stems::Stem;
@@ -651,6 +652,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of, &row_k)) {
         row.rests = rs;
     }
+    drop_misread(f, &mut rows);
     beams::tails(&f.ink, &mut rows, &f.staves, f.unit.thick);
     beams::faded(&f.ink, &mut rows, &f.staves);
     for row in rows.iter_mut() {
@@ -679,6 +681,47 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     }
     rows
 }
+
+/// 别的记号整个被认成了音的和弦，摘掉：
+/// - 弯折笔画的休止（四分及更短）：下弯的圈像空心头、中段像干。头与干全落在认出的休止框里，头心又骑在干上。
+///   头摆在干一侧（离干半个头宽）的倒是真音：短干的二分音符整个一块墨，高矮宽窄都像四分休止，那个休止是假的，去掉休止；
+/// - 贯通两行谱的小节线：「干」从这行首线起、到下一行末线止，两端各合谱线。旁边排得挤，小节线的那一笔存疑、没占住列（[`Claims`]），
+///   线旁的空白就成了空心头的孔。跨谱表的真干一端在头上、一端在杠上，不会两端都正合两行谱的边线；
+///   上下两行各一根干恰好对齐、接成一条的（新编 301）两端也合，但头是实心的，故只摘全是空心头的。
+fn drop_misread(f: &PageFrame, rows: &mut [RowNotes]) {
+    let dbg = std::env::var_os("OMR_DBG").is_some();
+    for (si, row) in rows.iter_mut().enumerate() {
+        let sp = f.staves[si].space();
+        let m = MISREAD_SLACK * sp;
+        let inside = |r: &Rect, x: f64, y: f64| x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom();
+        let within = |r: &rests::Rest, c: &Chord| {
+            let b = Rect::new(r.rect.0 - m, r.rect.1 - m, r.rect.2 + 2.0 * m, r.rect.3 + 2.0 * m);
+            r.rect.3 >= r.rect.2 && c.stem.is_some_and(|st| inside(&b, st.x as f64, st.top as f64) && inside(&b, st.x as f64, st.bottom as f64)) && c.heads.iter().all(|h| inside(&b, h.x, h.y))
+        };
+        let beside = |c: &Chord| c.stem.is_some_and(|st| c.heads.iter().all(|h| (h.x - st.x as f64).abs() >= HEAD_BESIDE * sp));
+        let chords = &row.chords;
+        row.rests.retain(|r| !chords.iter().any(|c| beside(c) && within(r, c)));
+        let rests = &row.rests;
+        row.chords.retain(|c| {
+            let Some(st) = c.stem else { return true };
+            let (x, top, bot) = (st.x as f64, st.top as f64, st.bottom as f64);
+            let on_rest = rests.iter().any(|r| within(r, c));
+            let edge = |v: f64, e: f64| (v - e).abs() <= BAR_END * sp;
+            let hollow = c.heads.iter().all(|h| h.kind != HeadKind::Filled);
+            let bar = hollow && [si.wrapping_sub(1), si].iter().any(|&u| f.staves.get(u).zip(f.staves.get(u + 1)).is_some_and(|(a, b)| edge(top, a.top(x)) && edge(bot, b.bottom(x))));
+            if dbg && (on_rest || bar) {
+                eprintln!("{}认成音 x{x:.0} y{top:.0}~{bot:.0} 头 {}", if bar { "小节线" } else { "休止" }, c.heads.len());
+            }
+            !on_rest && !bar
+        });
+    }
+}
+
+/// [`drop_misread`]：头心、干端可以探出休止框多少；小节线两端离谱行边线多远以内（相对线距）。
+const MISREAD_SLACK: f64 = 0.15;
+const BAR_END: f64 = 1.3;
+/// [`drop_misread`]、`marks::drop_acc_heads`：头心离干这么远（相对线距）是摆在干一侧的真头。真头离干半个头宽（六成格以上），休止的弯圈骑在中段上，不到四成。
+const HEAD_BESIDE: f64 = 0.5;
 
 /// 和弦里差二度、在干两侧错开的两个实心头斜着碰在一起：外侧那个头的模板窗口一角压着邻头的墨（加线上下各一条时更显），
 /// 分够不上门槛先被丢了（破碎 G3+♭B3+C4 的 ♭B3）。够不上门槛的候选，同一根干上已留下差二度、横向错开（不争同一处墨）的邻头时，

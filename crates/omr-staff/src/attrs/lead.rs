@@ -861,6 +861,15 @@ pub fn read_key_after(f: &PageFrame, row: usize, clef: Clef, start: f64) -> (i8,
     (k.fifths, k.right)
 }
 
+/// 小节线（右缘 `x`）后面 `gap` 格以内打头的是不是一个升降号或还原号（只看打头这一个，不管成不成调号串：
+/// 预告区里新调号与还原号谁先谁后各家不同，串不一定读得通）。
+pub fn sign_after(f: &PageFrame, row: usize, x: f64, gap: f64) -> bool {
+    let s = &f.staves[row];
+    let sp = s.space();
+    let us = units_in(f, s, x + 0.5, x + sp * 10.0, -6.0, 16.0);
+    us.iter().filter(|u| u.h(sp) >= 1.0 && u.bottom >= -1.0 && u.top <= 9.0).min_by(|a, b| a.rect.x.total_cmp(&b.rect.x)).is_some_and(|u| u.rect.x - x <= gap && acc_sized(u, sp) && acc_kind(f, u, sp).is_some())
+}
+
 /// 行中小节线后的调号串。
 pub struct MidKey {
     /// 打头的还原号个数（清掉旧调）。

@@ -104,8 +104,14 @@ const HEAD_HALF: f64 = 0.6;
 const MID_TIME_GAP: f64 = 3.0;
 /// 同系统别的行在同一处读到切换：两处 x 差不过这么多格（同一根贯穿的小节线）。
 const MID_SAME_X: f64 = 1.5;
+/// 拍号列的左缘比小节线左缘再往左让这么多格：认成头的数字左半，头心可以压在小节线左缘上；真音的头心离小节线至少半个多头宽。
+const MID_TIME_LAP: f64 = 0.5;
 /// 行中换谱号离小节线不过这么多格（谱号在小节线左边量右缘、在右边量左缘）。
 const MID_CLEF_GAP: f64 = 1.5;
+/// 行末预告区（最后一条小节线到谱行右缘）最多这么宽（格）：还原号串、新调号、拍号排满也就这些，再宽的是漏了收尾小节线的一小节。
+const TAIL_MAX: f64 = 10.0;
+/// 预告区至少这么宽（格）：再窄的只是谱线过了终止线一点。
+const TAIL_MIN: f64 = 0.8;
 
 /// 行中换拍号常见的那些：分子 2、3、4、6、9、12，以二分音符为一拍的只配 2~4 拍。行中的读数噪声多（小节线后的休止、和弦列
 /// 也能被 OCR 读出两个「数」），读出 5、7 拍、7/2 这类少见的拍号多半是误读，要三行以上且过半的行都读到才收（當預備耶和華的路 5/4 与 3/4 交替）。
@@ -127,6 +133,50 @@ struct MidCand {
     ahead: bool,
 }
 
+/// 行末预告区里误认的头、休止摘掉：最后一条小节线之后还有一小截谱行，印的是下一行的还原号、调号、拍号
+/// （♭ 的肚子、♮ 的方孔、数字的圈都像空心头，整列常带着「干」）。谱行到小节线为止才算完，后面没有收尾小节线的一截里不会有音。
+///
+/// 收尾小节线也可能只是漏了，所以要看那一截打头的是什么：紧跟小节线的是升降号、还原号或拍号，且同系统至少两行、过半的行都这样
+/// ——预告是整个系统一起印的；真音前的临时记号各行不会一齐出现。单行系统没有旁证，不动。
+fn drop_tails(f: &PageFrame, rows: &[RowAttrs], notes: &mut [crate::notes::RowNotes], ocr: Option<&dyn DigitReader>) {
+    let dbg = std::env::var("OMR_DBG").is_ok();
+    for sys in &f.systems {
+        // 各行最后一条小节线右缘；后面的谱行长短像预告区的才算
+        let last = |i: usize| f.bars[i].iter().filter(|b| b.x > rows[i].lead_end + f.staves[i].space()).map(|b| b.x1).fold(f64::MIN, f64::max);
+        let fits = |i: usize, x: f64| (TAIL_MIN..=TAIL_MAX).contains(&((f.staves[i].right - x) / f.staves[i].space()));
+        let Some(col) = sys.staves.iter().map(|&i| (i, last(i))).filter(|&(i, x)| fits(i, x)).map(|t| t.1).max_by(f64::total_cmp) else { continue };
+        let tails: Vec<(usize, f64, bool)> = sys
+            .staves
+            .iter()
+            .filter_map(|&i| {
+                let sp = f.staves[i].space();
+                // 紧挨着数字的小节线这一行可能没认出来：照别的行的位置看
+                let x = if (last(i) - col).abs() <= sp * MID_SAME_X { last(i) } else { col };
+                if last(i) > x || !fits(i, x) {
+                    return None;
+                }
+                let sign = lead::sign_after(f, i, x, sp * MID_KEY_GAP) || lead::read_time_hit_between(f, i, x - sp * 0.2, x + sp * MID_TIME_GAP, ocr).is_some();
+                Some((i, x, sign))
+            })
+            .collect();
+        let signs = tails.iter().filter(|t| t.2).count();
+        if dbg && signs > 0 {
+            eprintln!("行末预告区 {tails:?}：{signs}/{} 行", sys.staves.len());
+        }
+        if signs < 2 || signs * 2 <= sys.staves.len() {
+            continue;
+        }
+        for (i, x, _) in tails {
+            let n = &mut notes[i];
+            for ch in n.chords.iter_mut() {
+                ch.heads.retain(|h| h.x < x);
+            }
+            n.chords.retain(|ch| !ch.heads.is_empty());
+            n.rests.retain(|r| r.x < x);
+        }
+    }
+}
+
 /// **行中切换**（位图）：认完音符后补一趟，小节线后紧跟的还原号串 + 调号串、拍号。判据同矢量路 `vector::notes::page_attrs`：
 /// - 小节线后面本行要还有音、休止或小节线（行末的提示调号、拍号下一行行首自己读）；
 /// - 调号串打头离小节线不过 `MID_KEY_GAP` 格，右缘离后面第一个音至少 `MID_KEY_CLEAR` 格（读进了第一个音的临时记号的过不了）；
@@ -138,8 +188,11 @@ struct MidCand {
 /// - 换谱号：小节线左边贴着（管下一小节起）或右边紧跟的缩小谱号（`lead::mid_clef`），各行自己的事，不要别的行作证；
 ///   谱号墨上认出的头、休止摘掉。行末小节线前的预告谱号也记上（落在最后一条小节线之后，排谱时不归这一行），下一系统行首读数与它相同时不照前后改。
 ///
+/// - 行末的预告区（最后一条小节线之后还有一截谱行）：见 [`drop_tails`]。
+///
 /// 只记 `changes`，行首读数不动。
 pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::notes::RowNotes], ocr: Option<&dyn DigitReader>) {
+    drop_tails(f, rows, notes, ocr);
     let mut cands: Vec<Vec<MidCand>> = vec![Vec::new(); f.staves.len()];
     let mut clefs: Vec<Vec<(f64, Clef, Rect)>> = vec![Vec::new(); f.staves.len()];
     for (si, row) in rows.iter().enumerate() {
@@ -184,7 +237,8 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
             // 行中的拍号只有常见的（`common_time`）两行读到就收，少见的要过半的行都读到（见下）：小节线后撑着谱表的四分休止，OCR 读得出两个「数」（我愿更忠心 p3 读成 7/2）。
             // 按休止排除不行：真拍号整列也常被认成一个四分休止（宽高都差不多），只是宽些
             let time = if end > from { lead::read_time_hit_between(f, si, from - sp * 0.2, end, ocr) } else { None }
-                .map(|(t, r)| (t, from, r));
+                // 列的左缘取小节线左缘：竖笔贴着数字时「小节线」常连着数字的左半一起记，从右缘起算就漏掉落在它上头的头；再让出 [`MID_TIME_LAP`]
+                .map(|(t, r)| (t, if key_ok { from } else { b.x0 - MID_TIME_LAP * sp }, r));
             if key_ok || time.is_some() {
                 // 数字常被认成假头，光看「小节线后面有音」分不出预告，要看数字列后面
                 let ahead = time.is_some_and(|(_, _, r)| !music.iter().copied().chain(bars.iter().map(|b| b.x0)).any(|x| x > r));
@@ -216,7 +270,7 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                 }
                 for &j in live.iter().filter(|&&j| !same(j)) {
                     if let Some(b) = f.bars[j].iter().filter(|b| (b.x - c.bar).abs() <= near).min_by(|a, b| (a.x - c.bar).abs().total_cmp(&(b.x - c.bar).abs())) {
-                        fill.push((j, MidCand { bar: b.x, key: None, naturals: 0, time: Some((t, b.x1, b.x + r - c.bar)), ahead: c.ahead }));
+                        fill.push((j, MidCand { bar: b.x, key: None, naturals: 0, time: Some((t, b.x0 - MID_TIME_LAP * f.staves[j].space(), b.x + r - c.bar)), ahead: c.ahead }));
                     }
                 }
             }
