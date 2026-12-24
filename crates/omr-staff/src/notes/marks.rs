@@ -48,6 +48,17 @@ const DOT_NEAR_HEAD: f64 = 1.4;
 /// 两个点的中心横竖都差不到这么多（相对线距）是同一个点：有的导出软件把一个附点画两遍（Guitar Pro 转曲 PDF 两个重合的路径对象），
 /// 不能数成双附点；双附点的两点左右隔半格以上。
 const DOT_SAME: f64 = 0.2;
+/// 本页端正的附点至少这么多个，才拿来作尺子找不端正的（[`worn_dots`]）。
+const WORN_MIN_SEEN: usize = 3;
+/// 不端正的附点：离头的距离与本页附点最多差多少（相对线距）；宽是本页附点的几倍；可比本页附点高出多少（线两旁各剩一截线粗，相对线距）；
+/// 占包围盒的比例；块心离间心最多多远（半格为 1，竖长的块偏向所粘的那条线）。
+const WORN_DX: f64 = 0.2;
+const WORN_W: (f64, f64) = (0.7, 1.4);
+const WORN_TALL: f64 = 0.45;
+const WORN_FILL: f64 = 0.45;
+const WORN_OFF: f64 = 0.6;
+/// 头心横距不到这么多（相对线距）的头在同一列，共用一列附点。
+const DOT_COLUMN: f64 = 0.5;
 /// 休止的点：点心在休止右缘之右多远（相对线距）。
 const REST_DOT_DX: (f64, f64) = (0.1, 1.3);
 /// 休止的点：点心可在休止框上下各出这么多（相对线距）。点落在间心，二分休止只有半个间高、贴在线上，
@@ -158,24 +169,105 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
     attach_acc_stacked(row, &mut placed, loose, sp);
     stacked_fused(f, s, row, &mut placed, &used, sp);
     whole_beside(row, &placed, sp);
-    // 附点
-    let dots = f.blobs.iter().filter_map(|b| {
+}
+
+/// 形状端正的附点：各点的中心与宽高（相对线距）。
+fn clean_dots(f: &PageFrame, si: usize, x_from: f64) -> Vec<Dot> {
+    let s = &f.staves[si];
+    let sp = s.space();
+    let (lo, hi) = band(f, si);
+    let mut out = Vec::new();
+    for b in &f.blobs {
         let (w, h) = (b.rect.w / sp, b.rect.h / sp);
         let (cx, cy) = (b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0);
         if cx < x_from || cx > s.right || cy < lo || cy >= hi || w < DOT_SIZE.0 || w > DOT_SIZE.1 || h < DOT_SIZE.0 || h > DOT_SIZE.1 {
-            return None;
+            continue;
         }
         // 线距十几像素的扫描件上点只有四到七像素大，圆点会印扁一像素：端正落在谱表间心的容这一像素。
         // 不看位置、凡扁或竖长的小块都容试过：新编成批把字的笔画、碎屑认成附点
         let pos = s.pos(cx, cy);
-        let centred = (0.0..=8.0).contains(&pos) && (pos - (((pos - 1.0) / 2.0).round() * 2.0 + 1.0)).abs() <= DOT_CENTRED;
+        let centred = (0.0..=8.0).contains(&pos) && (pos - space_of(pos)).abs() <= DOT_CENTRED;
         let flat = if centred { (w - 1.0 / sp) / h } else { w / h };
         if w / h < DOT_ASPECT.0 || flat > DOT_ASPECT.1 || (b.area as f64) < DOT_FILL * b.rect.w * b.rect.h {
-            return None;
+            continue;
         }
-        Some((cx, cy))
-    });
-    attach_dots(&f.layout, si, row, dots);
+        out.push(Dot { x: cx, y: cy, w, h });
+    }
+    out
+}
+
+struct Dot {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// 离这个位置最近的间。
+fn space_of(pos: f64) -> f64 {
+    ((pos - 1.0) / 2.0).round() * 2.0 + 1.0
+}
+
+/// 一页的附点：先收形状端正的；再拿本页端正的点作尺子（离头多远、多大），补上印得不端正的（[`worn_dots`]）。
+pub fn page_dots(f: &PageFrame, from_of: impl Fn(usize) -> f64, rows: &mut [RowNotes]) {
+    let clean: Vec<Vec<Dot>> = (0..rows.len()).map(|si| clean_dots(f, si, from_of(si))).collect();
+    let mut seen: Vec<(f64, f64, f64)> = Vec::new();
+    for (si, (row, dots)) in rows.iter().zip(&clean).enumerate() {
+        let s = &f.staves[si];
+        for d in dots {
+            let pos = s.pos(d.x, d.y);
+            if (pos - space_of(pos)).abs() > DOT_CENTRED {
+                continue;
+            }
+            let near = row.chords.iter().flat_map(|c| &c.heads).filter(|h| (pos - h.pos as f64).abs() <= DOT_NEAR_HEAD).map(|h| (d.x - h.x) / s.space()).filter(|dx| (DOT_DX.0..=DOT_DX.1).contains(dx)).min_by(f64::total_cmp);
+            seen.extend(near.map(|dx| (dx, d.w, d.h)));
+        }
+    }
+    let median = |k: fn(&(f64, f64, f64)) -> f64| {
+        let mut v: Vec<f64> = seen.iter().map(k).collect();
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let ruler = (seen.len() >= WORN_MIN_SEEN).then(|| (median(|d| d.0), median(|d| d.1), median(|d| d.2)));
+    for (si, (row, dots)) in rows.iter_mut().zip(&clean).enumerate() {
+        let at: Vec<(f64, f64)> = dots.iter().map(|d| (d.x, d.y)).collect();
+        attach_dots(&f.layout, si, row, at.iter().copied());
+        let Some(ruler) = ruler else { continue };
+        let worn = worn_dots(f, si, row, ruler);
+        if !worn.is_empty() {
+            for r in row.rests.iter_mut() {
+                r.dots = 0;
+            }
+            attach_dots(&f.layout, si, row, at.into_iter().chain(worn));
+        }
+    }
+}
+
+/// 印得不端正的附点（出中心，竖向归到间心）：网点印刷的淡点占不满包围盒，压着谱线的点带着去线剩下的一截、成竖长块。
+/// 单看形状和碎屑分不开，但一份谱上附点离头的距离、大小都是定的：没有附点的头右边，正好在本页附点的位置上
+/// （[`WORN_DX`]）、与本页附点一般宽、盖着该有点的那个间心的才算。
+fn worn_dots(f: &PageFrame, si: usize, row: &RowNotes, (dx, w0, h0): (f64, f64, f64)) -> Vec<(f64, f64)> {
+    let s = &f.staves[si];
+    let sp = s.space();
+    let mut out = Vec::new();
+    for b in &f.blobs {
+        let (w, h) = (b.rect.w / sp, b.rect.h / sp);
+        if w < w0 * WORN_W.0 || w > w0 * WORN_W.1 || h < h0 * WORN_W.0 || h > h0 + WORN_TALL || (b.area as f64) < WORN_FILL * b.rect.w * b.rect.h {
+            continue;
+        }
+        let x = b.rect.x + b.rect.w / 2.0;
+        let (top, bottom) = (s.pos(x, b.rect.y), s.pos(x, b.rect.y + b.rect.h));
+        let hit = row.chords.iter().filter(|c| c.dots == 0).flat_map(|c| &c.heads).find_map(|hd| {
+            let space = if hd.pos.rem_euclid(2) == 0 { hd.pos - 1 } else { hd.pos };
+            let c = space as f64;
+            let covers = top < c && c < bottom && ((top + bottom) / 2.0 - c).abs() <= WORN_OFF;
+            (covers && ((x - hd.x) / sp - dx).abs() <= WORN_DX).then_some(c - (top + bottom) / 2.0)
+        });
+        if let Some(off) = hit {
+            out.push((x, b.rect.y + b.rect.h / 2.0 + off * sp / 2.0));
+        }
+    }
+    out
 }
 
 /// 和弦前错开排的两个记号挨得太紧、粘成一块（降号肚子碰着右边升号的下横）：块有记号高、宽过一个记号而不到两个半，
@@ -432,12 +524,14 @@ fn whole_beside(row: &mut RowNotes, placed: &[(usize, dolce_omr_core::image::Rec
 }
 
 /// 附点（各点的中心）挂到和弦与休止上：点落在间里——头在线上时点在上面（偶尔下面）那个间，头在间里时点与头同高；
-/// 一个和弦里各头的点上下排成一列，点数 = 同一个间里横排着几个（重合的点只算一个）。反复记号的两点（紧挨着带反复点的小节线）不算。两种证据共用。
+/// 一个和弦里各头的点上下排成一列，点数 = 同一个间里横排着几个（重合的点只算一个）。反复记号的两点（紧挨着带反复点的小节线）不算。
+/// 同一拍点上两个声部各成和弦、共用一列点，点归谁见 [`share_dots`]。两种证据共用。
 pub fn attach_dots(f: &crate::page::Layout, si: usize, row: &mut RowNotes, dots: impl Iterator<Item = (f64, f64)>) {
     let s = &f.staves[si];
     let sp = s.space();
     let repeat = |x: f64| f.bars.get(si).is_some_and(|bs| bs.iter().any(|b| (b.repeat_left && b.x > x && b.x - x < REPEAT_NEAR * sp) || (b.repeat_right && b.x < x && x - b.x < REPEAT_NEAR * sp)));
-    let mut chord_dots: Vec<Vec<i32>> = vec![Vec::new(); row.chords.len()];
+    // 每列（以最近的头的 x 为准）收到的点所在的间
+    let mut columns: Vec<(f64, Vec<i32>)> = Vec::new();
     let mut seen: Vec<(f64, f64)> = Vec::new();
     for (cx, cy) in dots {
         if repeat(cx) || seen.iter().any(|&(x, y)| (x - cx).abs() < DOT_SAME * sp && (y - cy).abs() < DOT_SAME * sp) {
@@ -445,22 +539,18 @@ pub fn attach_dots(f: &crate::page::Layout, si: usize, row: &mut RowNotes, dots:
         }
         seen.push((cx, cy));
         let pos = s.pos(cx, cy);
-        let space = ((pos - 1.0) / 2.0).round() * 2.0 + 1.0;
+        let space = space_of(pos);
         if (pos - space).abs() > DOT_IN_SPACE {
             continue;
         }
         // 最近的头
-        let mut best: Option<(f64, usize)> = None;
-        for (ci, c) in row.chords.iter().enumerate() {
-            for hd in &c.heads {
-                let dx = (cx - hd.x) / sp;
-                if dx >= DOT_DX.0 && dx <= DOT_DX.1 && (pos - hd.pos as f64).abs() <= DOT_NEAR_HEAD && best.is_none_or(|b| dx < b.0) {
-                    best = Some((dx, ci));
-                }
+        let near = row.chords.iter().flat_map(|c| &c.heads).filter(|hd| (pos - hd.pos as f64).abs() <= DOT_NEAR_HEAD).map(|hd| (cx - hd.x) / sp).filter(|dx| (DOT_DX.0..=DOT_DX.1).contains(dx)).min_by(f64::total_cmp);
+        if let Some(dx) = near {
+            let x = cx - dx * sp;
+            match columns.iter_mut().find(|(o, _)| (o - x).abs() < DOT_COLUMN * sp) {
+                Some((_, v)) => v.push(space as i32),
+                None => columns.push((x, vec![space as i32])),
             }
-        }
-        if let Some((_, ci)) = best {
-            chord_dots[ci].push(space as i32);
             continue;
         }
         if let Some(r) = row.rests.iter_mut().find(|r| {
@@ -470,7 +560,67 @@ pub fn attach_dots(f: &crate::page::Layout, si: usize, row: &mut RowNotes, dots:
             r.dots = (r.dots + 1).min(2);
         }
     }
-    for (c, ds) in row.chords.iter_mut().zip(chord_dots) {
-        c.dots = ds.iter().map(|d| ds.iter().filter(|e| *e == d).count()).max().unwrap_or(0).min(2) as u8;
+    for c in row.chords.iter_mut() {
+        c.dots = 0;
+    }
+    for (x, spaces) in columns {
+        let heads: Vec<(usize, i32)> = row.chords.iter().enumerate().flat_map(|(ci, c)| c.heads.iter().filter(|h| (h.x - x).abs() < DOT_COLUMN * sp).map(move |h| (ci, h.pos))).collect();
+        for (space, i) in share_dots(&heads.iter().map(|h| h.1).collect::<Vec<_>>(), &spaces) {
+            let n = spaces.iter().filter(|s| **s == space).count().min(2) as u8;
+            // 两声部共用一个头：同时值的两个音都附点；时值不同的归长的那个
+            let shared: Vec<usize> = heads.iter().filter(|h| h.1 == heads[i].1).map(|h| h.0).collect();
+            let longest = shared.iter().map(|&ci| row.chords[ci].ntype()).min_by_key(|&t| t as u8);
+            for ci in shared {
+                if Some(row.chords[ci].ntype()) == longest {
+                    row.chords[ci].dots = row.chords[ci].dots.max(n);
+                }
+            }
+        }
+    }
+}
+
+/// 一列点（各在哪个间）归同一拍点上的哪些头（音级），出（间，头的下标）。先各归各位：间里的头要同高的点，线上的头要上面那个间的点；
+/// 余下的点给还没有点的头（线上的头点在下面那个间：两声部的低声部、密集和弦让位）；再余下的归最近的头。
+/// 原先每个点只归横向最近的头，两声部的头同在一列时点全落到先列出的那个和弦。
+fn share_dots(heads: &[i32], spaces: &[i32]) -> Vec<(i32, usize)> {
+    let mut left: Vec<i32> = spaces.to_vec();
+    left.sort_unstable();
+    left.dedup();
+    let mut out: Vec<(i32, usize)> = Vec::new();
+    let want = |p: i32| if p.rem_euclid(2) == 0 { p - 1 } else { p };
+    left.retain(|&d| match heads.iter().position(|&p| want(p) == d) {
+        Some(i) => {
+            out.push((d, i));
+            false
+        }
+        None => true,
+    });
+    for d in left {
+        let near = |i: &usize| (heads[*i] - d).abs() <= 1;
+        let free = (0..heads.len()).filter(near).find(|&i| !out.iter().any(|o| heads[o.1] == heads[i]));
+        if let Some(i) = free.or_else(|| (0..heads.len()).min_by_key(|&i| (heads[i] - d).abs())) {
+            out.push((d, i));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 附点分给同拍点的头() {
+        // 头在间上（奇数位）点就在同一间；头在线上（偶数位）点在上一间
+        assert_eq!(share_dots(&[3], &[3]), [(3, 0)]);
+        assert_eq!(share_dots(&[4], &[3]), [(3, 0)]);
+        // 两声部各一个点：各归各的头
+        let mut two = share_dots(&[1, 6], &[1, 5]);
+        two.sort_unstable();
+        assert_eq!(two, [(1, 0), (5, 1)]);
+        // 下方声部的点写在线下那一间：上面的头已有自己的点，这个点归另一个
+        let mut low = share_dots(&[3, 6], &[3, 7]);
+        low.sort_unstable();
+        assert_eq!(low, [(3, 0), (7, 1)]);
     }
 }

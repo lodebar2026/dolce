@@ -664,6 +664,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     for (si, row) in rows.iter_mut().enumerate() {
         marks::marks(f, si, from_of(si), row);
     }
+    marks::page_dots(f, from_of, &mut rows);
     artics::artics(f, &mut rows);
     arpeggio::arpeggios(f, &mut rows);
     tuplets::tuplets(f, &mut rows, ocr);
