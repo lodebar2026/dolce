@@ -2,7 +2,8 @@
 //! 圆点、短横、左开口的楔），位置相对它挂的那个和弦（或休止）；尺寸一律按本行线距归一。
 //! 单音震音（[`attach_tremolo`]）目前只有矢量路按字形认出斜道后挂。
 //!
-//! 琶音线见 [`super::arpeggio`]。位图路的震音没做；干端那一侧的断奏点、保持线不认；谱表里压着线（被线切碎）的记号认不出。
+//! 琶音线见 [`super::arpeggio`]。位图路的震音没做；干端那一侧的断奏点、保持线只认印在谱表外、左右没有字的（见 [`bare`]）；
+//! 谱表里压着线（被线切碎）的保持线、重音认不出，断奏点见 [`dripping`]。
 //! 倚音见 [`super::graces`]。
 use super::RowNotes;
 use crate::frame::ink::Blob;
@@ -103,6 +104,22 @@ fn column(f: &PageFrame, b: &Blob, x: i64) -> Option<(i64, i64)> {
 
 fn is_dot(b: &Blob, sp: f64, max: f64) -> bool {
     dotted(b, sp, max, DOT_FILL)
+}
+
+/// 印在谱表里的断奏点，去谱线后上下挂着一截线的残墨：细的那一截（不到最宽一行的一半）削掉再看是不是圆点。
+/// 削过的只有真比笔画宽的才算点：宽不过两条谱线的，是干、符尾断在谱线间的一小段。
+fn dripping(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, b: &Blob) -> bool {
+    let sp = s.space();
+    if b.rect.w > STACC_MAX * sp || b.rect.h > 2.0 * STACC_MAX * sp || b.rect.bottom() < s.top(b.cx) || b.rect.y > s.bottom(b.cx) {
+        return false;
+    }
+    let (x0, x1) = (b.rect.x as usize, (b.rect.right() as usize).min(f.ink.w - 1));
+    let rows: Vec<usize> = (b.rect.y as usize..(b.rect.bottom() as usize).min(f.ink.h)).map(|y| (x0..=x1).filter(|&x| f.labels[y * f.ink.w + x] == b.id as i32).count()).collect();
+    let Some(&wide) = rows.iter().max() else { return false };
+    let thick = |&n: &usize| 2 * n >= wide;
+    let (Some(i), Some(j)) = (rows.iter().position(thick), rows.iter().rposition(thick)) else { return false };
+    let (w, h, area) = (b.rect.w / sp, (j - i + 1) as f64 / sp, rows[i..=j].iter().sum::<usize>() as f64);
+    b.rect.w > 2.0 * f.unit.thick && w >= DOT_SIZE.0 && h >= DOT_SIZE.0 && h <= STACC_MAX && w / h >= DOT_ASPECT.0 && w / h <= DOT_ASPECT.1 && area >= DOT_FILL * b.rect.w * (j - i + 1) as f64
 }
 
 fn dotted(b: &Blob, sp: f64, max: f64, fill: f64) -> bool {
@@ -237,6 +254,25 @@ fn attach_breath(f: &PageFrame, row: &mut RowNotes, s: &dolce_omr_core::sheet::S
     true
 }
 
+/// 干端一侧的断奏点、保持线：印在谱表外，左右这么远（相对线距）、同高处没有字（歌词的连字线、句点、虚线的一段都有邻字或邻段）。
+const BARE_DX: f64 = 2.0;
+
+fn bare(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, b: &Blob) -> bool {
+    let (sp, r) = (s.space(), b.rect);
+    if r.bottom() > s.top(b.cx) && r.y < s.bottom(b.cx) {
+        return false;
+    }
+    !f.blobs.iter().any(|d| {
+        let dx = (d.rect.x - r.right()).max(r.x - d.rect.right());
+        d.id != b.id && dx <= BARE_DX * sp && d.rect.w.max(d.rect.h) <= 4.0 * sp && d.rect.y < r.bottom() + LONE * sp && d.rect.bottom() > r.y - LONE * sp && d.rect.h.max(d.rect.w) >= DOT_SIZE.0 * sp && !crossing(s, d)
+    })
+}
+
+/// 够着谱表的墨（符头、符干、符杠），不是字。
+fn crossing(s: &dolce_omr_core::sheet::Staff, d: &Blob) -> bool {
+    d.rect.bottom() >= s.top(d.cx) && d.rect.y <= s.bottom(d.cx)
+}
+
 /// 四周没有别的碎墨（低音下面的歌词够得着重音的范围，字的一笔也有左开口的）。
 fn lone(f: &PageFrame, b: &Blob, sp: f64) -> bool {
     let r = b.rect;
@@ -273,7 +309,7 @@ pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
             }
             let (w, h) = (b.rect.w / sp, b.rect.h / sp);
             let fill = b.area as f64 / (b.rect.w * b.rect.h).max(1.0);
-            let (kind, dx_max, gap_max) = if is_dot(b, sp, STACC_MAX) {
+            let (kind, dx_max, gap_max) = if is_dot(b, sp, STACC_MAX) || dripping(f, s, b) {
                 // 附点（在某个头右边、与它差不多高）不当断奏
                 let pos = s.pos(b.cx, b.cy);
                 if heads.iter().any(|&(hx, hp)| (b.cx - hx) / sp >= AUG_DX.0 && (b.cx - hx) / sp <= AUG_DX.1 && (pos - hp).abs() <= AUG_POS) {
@@ -300,7 +336,8 @@ pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
             } else {
                 continue;
             };
-            attach_art(row, sp, kind, b.cx, b.cy, b.rect, dx_max, gap_max, false);
+            let stem_side = matches!(kind, Art::Accent | Art::Staccatissimo) || bare(f, s, b);
+            attach_art(row, sp, kind, b.cx, b.cy, b.rect, dx_max, gap_max, if stem_side { Reach::Both } else { Reach::HeadSide });
         }
     }
 }
@@ -366,9 +403,18 @@ pub fn attach_fermata(f: &crate::page::Layout, rows: &mut [RowNotes], r: dolce_o
     true
 }
 
+/// 贴头记号怎么找它的和弦：只认头那一侧、两侧都认（位图路），或矢量路的放宽（见 [`attach_art`]）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    HeadSide,
+    Both,
+    Exact,
+}
+
 /// 贴头记号（断奏点、保持线、重音、装饰音）挂到和弦外沿（头缘或干端）之外最近的和弦。
-/// 位图路断奏点、保持线只认贴着头那一侧的（干端一侧的小点多是别的东西：符尾末梢、邻行的附点）；重音、断奏楔形状自己就站得住，两侧都收。
-/// `exact`（矢量路，字形身份与外框都确定）放宽几处，都是排版软件的摆法：
+/// `reach` 收哪几侧：位图路的断奏点、保持线缺省只认贴着头那一侧的（[`Reach::HeadSide`]；干端一侧的小点多是别的东西：符尾末梢、
+/// 邻行的附点），重音、断奏楔形状自己就站得住，两侧都收（[`Reach::Both`]）。
+/// [`Reach::Exact`]（矢量路，字形身份与外框都确定）放宽几处，都是排版软件的摆法：
 /// - 也收干端一侧的：断奏楔等统一摆在谱表外时，干朝上的音记号落在干端；离干端上限多放 [`EXACT_STEM_GAP`]（中间隔着谱线、符杠）；
 /// - 横向取到各头心与干的最近者（二度和弦有头错到干另一边），再多放 [`EXACT_DX_SLACK`]（楔对着干、偏头心大半格的也有）；
 /// - 上方 / 下方按头心分（装饰音压着干端、符尾，框心低过干端）；离外沿下限放到 [`EXACT_GAP_MIN`]（贴头印的楔外框底与按半格估的头顶差一两个单位），
@@ -377,24 +423,25 @@ pub fn attach_fermata(f: &crate::page::Layout, rows: &mut [RowNotes], r: dolce_o
 ///
 /// `dx_max` / `gap_max`：横向最远、离外沿最远（相对线距）。两种证据共用。
 #[allow(clippy::too_many_arguments)]
-pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: dolce_omr_core::image::Rect, dx_max: f64, gap_max: f64, exact: bool) -> bool {
+pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: dolce_omr_core::image::Rect, dx_max: f64, gap_max: f64, reach: Reach) -> bool {
+    let exact = reach == Reach::Exact;
     let orn = matches!(kind, Art::Trill | Art::Mordent | Art::InvertedMordent);
     let dx_lim = (dx_max + if exact { EXACT_DX_SLACK } else { 0.0 }) * sp;
     let hit = row
         .chords
         .iter_mut()
-        // 二度和弦两个头错在干两边，和弦心不在任何一个头上：照各头量
-        .filter(|c| if exact || kind == Art::Staccatissimo { exact_dx(c, cx) } else { (c.x - cx).abs() } <= dx_lim)
+        // 二度和弦两个头错在干两边，和弦心不在任何一个头上：照各头与干量
+        .filter(|c| exact_dx(c, cx) <= dx_lim)
         .filter_map(|c| {
             let top = (c.heads[0].y - 0.5 * sp).min(c.stem.map_or(f64::MAX, |st| st.top as f64));
             let bot = (c.heads.last().unwrap().y + 0.5 * sp).max(c.stem.map_or(f64::MIN, |st| st.bottom as f64));
             let above = if exact { cy < c.heads[0].y } else { cy < top };
             let on_stem = c.stem.is_some_and(|st| st.up == above);
-            if !matches!(kind, Art::Accent | Art::Staccatissimo) && on_stem && !exact {
+            if on_stem && reach == Reach::HeadSide {
                 return None;
             }
-            let x = if above { c.heads[0].x } else { c.heads.last().unwrap().x };
-            let dx = if exact { exact_dx(c, cx) } else { (x - cx).abs() };
+            // 头那一侧的对着头；干端那一侧的有的对着干、有的对着头
+            let dx = if exact || on_stem { exact_dx(c, cx) } else { c.heads.iter().map(|h| (h.x - cx).abs()).fold(f64::MAX, f64::min) };
             if dx > dx_lim {
                 return None;
             }

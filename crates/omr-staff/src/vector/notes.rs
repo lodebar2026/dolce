@@ -1,14 +1,14 @@
 //! 矢量页的**结构信息与音符候选**：字形身份直接给出「这一块是什么」（谱号、升降号、拍号数字、符头、休止、符尾、附点、奏法），
 //! 其后的位置规则——行首次序（谱号 → 调号 → 拍号）、调号位置自证、挂干、成和弦、数杠、挂临时记号与附点、贴头奏法——走与位图同一份
 //! （`attrs::lead` 的常数与 `Clef::key_pos`、`notes::stems::find_stem`、`notes::build_rows`、`notes::beams::tails`、
-//! `notes::marks::{attach_acc, attach_dots}`、`notes::artics::{attach_fermata, attach_art, attach_tremolo}`）。
+//! `notes::marks::{attach_acc, attach_dots}`、`notes::artics::{attach_fermata, Reach, attach_art, attach_tremolo}`）。
 //!
 //! 矢量的几何是精确的：头心就是字形框的中心，头缘就是字形框的左右缘，不用模板打分、不用拆粘连。
 use super::glyphs::VSym;
 use super::VecInk;
 use crate::attrs::lead::{Acc, KEY_GAP, KEY_GAP_FIRST, KEY_POS_TOL};
 use crate::attrs::{Change, RowAttrs};
-use crate::notes::artics::{art_reach, attach_arpeggio, attach_art, attach_fermata, attach_tremolo};
+use crate::notes::artics::{art_reach, attach_arpeggio, Reach, attach_art, attach_fermata, attach_tremolo};
 use crate::notes::heads::{Head, HeadKind, POS_MAX, POS_MIN};
 use crate::notes::marks::{attach_acc, attach_acc_stacked, attach_dots};
 use crate::notes::resolve::Claims;
@@ -512,7 +512,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
                 _ => continue,
             };
             let (dx, gap) = art_reach(kind);
-            if !attach_art(row, sp, kind, s.cx(), s.cy(), s.rect, dx, gap, true) {
+            if !attach_art(row, sp, kind, s.cx(), s.cy(), s.rect, dx, gap, Reach::Exact) {
                 stray_arts.push((si, kind, s));
             }
         }
@@ -548,7 +548,7 @@ pub fn page_notes(f: &Layout, ink: &VecInk, attrs: &[RowAttrs], syms: &[VSym]) -
         let above = s.cy() < f.staves[si].ys[2];
         let Some(&other) = (if above { k.checked_sub(1) } else { Some(k + 1) }).and_then(|j| sys.staves.get(j)) else { continue };
         let (dx, gap) = art_reach(kind);
-        attach_art(&mut rows[other], f.staves[other].space(), kind, s.cx(), s.cy(), s.rect, dx, gap, true);
+        attach_art(&mut rows[other], f.staves[other].space(), kind, s.cx(), s.cy(), s.rect, dx, gap, Reach::Exact);
     }
     // 连音：文字层里的「3」（正文字体）或音乐字体的 tuplet3，按位图同一份成组规则找正对着的三个和弦
     let threes: Vec<dolce_omr_core::image::Rect> = vp_threes(ink.vp).into_iter().chain(syms.iter().filter(|s| s.name == "tuplet3").map(|s| s.rect)).collect();
