@@ -905,11 +905,28 @@ impl Asm {
     }
 }
 
+/// 一段歌词算作简体的，只在简体用的字至少这么多个。
+const SIMPLE_VERSE: usize = 4;
+
 /// 歌词通篇是繁体时，读成简体字形的零星几个字换回繁体（判据见 [`hanvariant::mostly_traditional`]）。
+/// 繁简两行对照的谱（一段繁体、一段简体），简体那几段本来就是简体：
+/// 一段里只在简体用的字有好几个、又明显多过只在繁体用的字，就不动它（只唱一两句的段，字少，凑巧读错一个不作数）。
 fn restore_traditional(score: &mut Score) {
-    let mut lyrics: Vec<&mut String> = score.parts.iter_mut().flat_map(|p| &mut p.measures).flat_map(|m| &mut m.events).flat_map(|e| &mut e.lyrics).map(|l| &mut l.text).collect();
-    if hanvariant::mostly_traditional(lyrics.iter().flat_map(|t| t.chars())) {
-        for t in &mut lyrics {
+    let mut verses: Vec<Vec<&mut String>> = Vec::new();
+    for p in &mut score.parts {
+        let mut of: std::collections::BTreeMap<i64, Vec<&mut String>> = std::collections::BTreeMap::new();
+        for l in p.measures.iter_mut().flat_map(|m| &mut m.events).flat_map(|e| &mut e.lyrics) {
+            of.entry(i64::from(l.number)).or_default().push(&mut l.text);
+        }
+        verses.extend(of.into_values());
+    }
+    verses.retain(|v| {
+        let chars = || v.iter().flat_map(|t| t.chars());
+        let simp = chars().filter(|&c| hanvariant::traditional_of(c).is_some()).count();
+        simp < SIMPLE_VERSE || simp <= 2 * chars().filter(|&c| hanvariant::simplified_of(c).is_some()).count()
+    });
+    if hanvariant::mostly_traditional(verses.iter().flatten().flat_map(|t| t.chars())) {
+        for t in verses.iter_mut().flatten() {
             **t = t.chars().map(|c| hanvariant::traditional_of(c).unwrap_or(c)).collect();
         }
     }

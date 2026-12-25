@@ -31,6 +31,11 @@ const UNDER: f64 = 1.0;
 /// 谱上方的一行词归下面那行谱：上面那行有音的音节不过这么多成（碰巧对上的），下面那行至少这么多成（漏认的除外）。
 const OVER_IDLE: f64 = 0.2;
 const OVER_SUNG: f64 = 0.6;
+/// 上面那行也有音时（器乐助奏、独唱行与合唱行同时走），两行谱比着看：词与下面那行一音不落地对上、与上面那行只对上零散几个，
+/// 仍归下面那行。音节少的凑巧对得上，不看。
+const OVER_FULL: f64 = 0.9;
+const OVER_PART: f64 = 0.65;
+const OVER_ENOUGH: usize = 5;
 /// 和弦记号离下面那行谱的首线不过这么多格（混排谱的和弦印在简谱行上方），且比离上面那行谱近。
 const CHORD_REACH: f64 = 9.0;
 /// 一页至少读出这么多个和弦记号才算有和弦。
@@ -249,7 +254,11 @@ fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> V
     };
     let up = (k > 0 || cand.iter().any(|&i| shared(&lines[i]))).then_some(b.above).flatten();
     let theirs = |l: &GeoLine| {
-        notes.get(z).is_some_and(|r| fit(r, l) >= OVER_SUNG) && up.and_then(|a| notes.get(a)).map_or_else(|| !stacked(l), |r| fit(r, l) <= OVER_IDLE)
+        let own = notes.get(z).map_or(0.0, |r| fit(r, l));
+        own >= OVER_SUNG && up.and_then(|a| notes.get(a)).map_or_else(|| !stacked(l), |r| {
+            let above = fit(r, l);
+            above <= OVER_IDLE || own >= OVER_FULL && above <= OVER_PART && syllables(&line_chars(l)).syls.len() >= OVER_ENOUGH
+        })
     };
     let sung = |l: &GeoLine| {
         let chars = line_chars(l);
@@ -302,12 +311,17 @@ fn is_term_line(text: &str) -> bool {
             || matches!(
                 w.to_lowercase().as_str(),
                 "al" | "dal" | "da" | "con" | "ed" | "et" | "ma" | "non" | "troppo" | "in" | "del" | "alla" | "col" | "senza" | "more" | "less" | "very" | "with" | "and" | "or"
-                    | "to" | "the" | "end" | "for" | "all" | "great" | "voice" | "voices" | "alto" | "soprano" | "tenor" | "bass" | "men" | "women" | "little" | "bit" | "slight" | "slightly" | "alfine" | "apoco" | "melody" | "section" | "time" | "only" | "2nd" | "1st" | "3rd"
+                    | "to" | "the" | "end" | "for" | "all" | "great" | "voice" | "voices" | "alto" | "soprano" | "tenor" | "bass" | "men" | "women" | "little" | "bit" | "slight" | "slightly" | "alfine" | "apoco" | "melody" | "section" | "time" | "only" | "2nd" | "1st" | "3rd" | "second" | "first"
+                    | "repeat" | "group" | "intensity" | "notes" | "cue" | "out" | "ahead" | "moving" | "bring" | "tempp"
             )
     };
+    // 斜体的词头一笔常读丢（「oco rit」）、词间的窄空白读丢（「pocorit」）：补上一个字母、或切成两截，是术语的也算
+    let term = |w: &str| words::has_term(w) && w.len() >= 3;
+    let worn = |w: &str| w.is_ascii() && (w.eq_ignore_ascii_case("oco") || (3..w.len().saturating_sub(2)).any(|k| (term(&w[..k]) || w[..k].eq_ignore_ascii_case("oco")) && term(&w[k..])));
+    let known = |w: &str| known(w) || worn(w);
     let list: Vec<&str> = text.split(|c: char| c.is_whitespace() || ".,;:()/-–".contains(c)).filter(|w| !w.is_empty()).collect();
     // 一整行的术语（「a tempo」）与单个词都算；光有单字母的 f、p 时要整行就是它
-    let real = words::has_staff_term(text) || words::jump(text).is_some() || words::dynamic(text).is_some() || list.iter().any(|w| w.len() >= 2 && words::dynamic(w).is_some());
+    let real = words::has_staff_term(text) || list.iter().any(|w| w.len() > 3 && worn(w)) || words::jump(text).is_some() || words::dynamic(text).is_some() || list.iter().any(|w| w.len() >= 2 && words::dynamic(w).is_some());
     real && list.iter().all(|w| known(w) || glued_dynamic(w).is_some_and(|r| known(r)))
 }
 
@@ -604,7 +618,12 @@ fn degree_tail(w: &str) -> Option<(usize, bool)> {
     let roman = |c: char| "IVⅠⅡⅢⅣⅤⅥⅦ".contains(c);
     let n = cs.iter().rev().take_while(|&&c| roman(c) || "l1L|/".contains(c)).count();
     let sure = cs[cs.len() - n..].iter().any(|&c| roman(c));
-    (1..=4.min(n)).rev().map(|k| cs.len() - k).find(|&k| k == 0 && sure || k > 0 && chords::is_whole_chord(&cs[..k].iter().collect::<String>())).map(|k| (k, sure))
+    let tail = (1..=4.min(n)).rev().map(|k| cs.len() - k).find(|&k| k == 0 && sure || k > 0 && chords::is_whole_chord(&cs[..k].iter().collect::<String>())).map(|k| (k, sure));
+    // 级数上的小字也抄了一遍后缀的（「DsusVsuse」＝ Dsus4 旁写 Vsus4）：和弦后头的级数字母起，全是级数的
+    tail.or_else(|| {
+        let k = (2..cs.len()).find(|&k| roman(cs[k]))?;
+        (cs.len() - k <= 6 && chords::is_whole_chord(&cs[..k].iter().collect::<String>())).then_some((k, true))
+    })
 }
 
 /// OCR 读的一行先修两处字面：

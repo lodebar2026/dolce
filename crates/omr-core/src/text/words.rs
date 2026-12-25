@@ -11,7 +11,7 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| {
 /// 五线谱谱面上另有的表情词：缩写（`espr.`、`Ped.`）、弦乐指明弦的 `sul G`，与英文副词（诗歌本、合唱谱的「Gently」「Freely」）。
 /// 英文副词也是常见的歌词词，只在五线谱路线（文字带分得出谱表上下的记号行）连同 [`TERM`] 一起用（[`has_staff_term`]）。
 static EXPR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger|quicken|cappella|driving|section|rehearsal|jubilation)\b|\b(?:bring out|moving ahead|solo voice|great expression)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
+    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger|quicken|cappella|driving|section|rehearsal|jubilation|intempo)\b|\b(?:bring out|cue notes?|optional repeat|with intensity|second (?:time|group)|a tempp|moving ahead|solo voice|great expression)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
 });
 /// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」），与间奏（谱上也有印作「Interelude」的）。
 static PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -80,9 +80,10 @@ pub fn tempo_phrase(text: &str) -> bool {
         && t.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w.len() >= 4)
 }
 
-/// 演唱提示里读错的序数改回来（「Ist verse」→「1st verse」）。
+/// 指示里读错的改回来：序数（「Ist verse」→「1st verse」），斜体词头那一笔读丢的「oco」（→「poco」）。
 pub fn fix_ordinal(text: &str) -> String {
-    FIRST.replace_all(text, "1st$1").into_owned()
+    static WORN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\boco ?(rit|a|cresc|dim)").unwrap());
+    WORN.replace_all(&FIRST.replace_all(text, "1st$1"), "poco $1").into_owned()
 }
 
 /// 整串是合唱声部的缩写标签（`S.A.`、`TB`、`S. A. T. B.`）：两个以上不重复的声部字母，或一个带点的字母。
