@@ -16,6 +16,10 @@ pub(crate) const ACC_POS_TOL: f64 = 0.8;
 /// 记号右缘到头左缘（头心往左 `HEAD_HALF` 格）的空隙范围（相对线距）：和弦的几个记号错开排，远的隔着两三格。
 const ACC_GAP: (f64, f64) = (-0.4, 3.0);
 const HEAD_HALF: f64 = 0.6;
+/// 错开的二度、并排的两个声部，两列头横距不过这么多格。
+const ACC_SIDE: f64 = 1.5;
+/// 加线上切记号：一列墨不厚过谱线这么多倍的算只有加线。
+const LEDGER_SLIM: f64 = 1.5;
 /// 粘成一块的两个记号：块最宽（相对线距）；切口离块两边至少多远（最窄的降号、还原号约半格多宽）。
 const PAIR_W: f64 = 2.6;
 const PAIR_EDGE: f64 = 0.45;
@@ -30,6 +34,10 @@ const ACC_SEAM: i64 = 2;
 /// 记号竖笔头上掠过的弧：竖向多厚以内（相对线距）、占到条宽的几成。
 const ARC_THIN: f64 = 0.4;
 const ARC_SPAN: f64 = 0.5;
+/// 裂开的降号：竖笔最宽、竖笔与肚子之间最宽的缝、两者下沿最多差（相对线距）。
+const TORN_STEM: f64 = 0.35;
+const TORN_GAP: f64 = 0.3;
+const TORN_FOOT: f64 = 0.25;
 /// 头的半高（相对线距）。
 const HEAD_HALF_H: f64 = 0.5;
 /// 记号块并进了前一个音的块、右边又不碰自己的头：块右缘到头左缘最多隔这么多（相对线距），记号贴着头排。
@@ -92,7 +100,10 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
             cands.push(u);
         }
     }
-    cands.extend(units_in(f, s, x_from, s.right, POS_MIN as f64, POS_MAX as f64).into_iter().filter(|u| u.ids.len() > 1));
+    let units = units_in(f, s, x_from, s.right, POS_MIN as f64, POS_MAX as f64);
+    let torn = torn_flats(f, s, &units, sp);
+    cands.extend(units.into_iter().filter(|u| u.ids.len() > 1));
+    cands.extend(torn);
     drop_acc_heads(f, row, &cands, sp);
     // 已经认成记号的墨块不再进后面的候选
     let mut used: Vec<i32> = Vec::new();
@@ -104,13 +115,13 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
             continue;
         }
         // 含着头的单元是音符自己；只有排得太挤、记号贴上了头时，从各个头左缘往左切一条下来当记号认
-        let mut edges: Vec<(f64, f64, usize)> = row
+        let mut edges: Vec<(f64, f64, usize, bool)> = row
             .chords
             .iter()
             .enumerate()
             .flat_map(|(ci, c)| c.heads.iter().map(move |h| (ci, h)))
             .filter(|(_, h)| h.x >= r.x && h.x <= r.right() && h.y >= r.y && h.y <= r.bottom())
-            .map(|(ci, h)| (h.x - HEAD_HALF * sp, h.y, ci))
+            .map(|(ci, h)| (h.x - HEAD_HALF * sp, h.y, ci, on_ledger(h.pos)))
             .collect();
         // 块里含着头的，块右缘外紧挨着（[`FUSED_NEXT`] 格内）的别的头也试：记号经谱线上的一截墨连到前一个音的干上、并进前一组的块里，
         // 右边却不碰自己的头
@@ -120,18 +131,18 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
                 .iter()
                 .enumerate()
                 .flat_map(|(ci, c)| c.heads.iter().map(move |h| (ci, h)))
-                .map(|(ci, h)| (h.x - HEAD_HALF * sp, h.y, ci))
-                .filter(|&(e, hy, _)| e > r.right() && e - r.right() <= FUSED_NEXT * sp && hy >= r.y && hy <= r.bottom())
+                .map(|(ci, h)| (h.x - HEAD_HALF * sp, h.y, ci, on_ledger(h.pos)))
+                .filter(|&(e, hy, _, _)| e > r.right() && e - r.right() <= FUSED_NEXT * sp && hy >= r.y && hy <= r.bottom())
                 .collect::<Vec<_>>();
             edges.extend(next);
         }
         let parts: Vec<(Unit, Acc)> = if !edges.is_empty() {
             edges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
             let mut got: Vec<(Unit, Acc)> = Vec::new();
-            for &(e, hy, ci) in &edges {
+            for &(e, hy, ci, ledger) in &edges {
                 // 别的和弦的干（前一个音朝上的干常被记号的横笔碰上）
                 let stems: Vec<i64> = row.chords.iter().enumerate().filter(|&(cj, _)| cj != ci).filter_map(|(_, c)| c.stem).filter(|st| (st.top as f64) <= hy && (st.bottom as f64) >= hy).map(|st| st.x).collect();
-                if let Some(p) = fused_acc(f, s, &u, e, hy, &stems, sp) {
+                if let Some(p) = fused_acc(f, s, &u, e, hy, &stems, ledger, sp) {
                     // 和弦里几个头切出的是同一条
                     if !got.iter().any(|g| g.0.rect.x == p.0.rect.x && g.0.rect.y == p.0.rect.y) {
                         got.push(p);
@@ -294,6 +305,24 @@ fn worn_dots(f: &PageFrame, si: usize, row: &RowNotes, (dx, w0, h0): (f64, f64, 
     out
 }
 
+/// 竖笔与肚子横着裂开、各成一块的降号：一根细竖笔（记号那么高、不宽过 [`TORN_STEM`]），右边隔着不到 [`TORN_GAP`] 紧跟着一块
+/// 约一格高的墨、下沿与竖笔齐平（差不过 [`TORN_FOOT`]）。并起来还要读得出是降号才算。
+fn torn_flats(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, units: &[Unit], sp: f64) -> Vec<Unit> {
+    let mut out = Vec::new();
+    for a in units.iter().filter(|a| (1.6..=3.0).contains(&a.h(sp)) && a.w(sp) <= TORN_STEM) {
+        let bowl = units.iter().find(|b| {
+            let gap = (b.rect.x - a.rect.right()) / sp;
+            (0.0..=TORN_GAP).contains(&gap) && (0.6..=1.4).contains(&b.h(sp)) && (0.3..=0.9).contains(&b.w(sp)) && (b.rect.bottom() - a.rect.bottom()).abs() <= TORN_FOOT * sp
+        });
+        let Some(b) = bowl else { continue };
+        let u = merged(s, a, b);
+        if acc_kind(f, &u, sp) == Some(Acc::Flat) {
+            out.push(u);
+        }
+    }
+    out
+}
+
 /// 和弦前错开排的两个记号挨得太紧、粘成一块（降号肚子碰着右边升号的下横）：块有记号高、宽过一个记号而不到两个半，
 /// 在中段（离两边各 [`PAIR_EDGE`] 格以上）取墨最少的一列切开，两半各自像个记号、认得出才算。
 fn split_pair(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64) -> Option<Vec<(Unit, Acc)>> {
@@ -309,12 +338,17 @@ fn split_pair(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64
     Some(vec![(a, ka), (b, kb)])
 }
 
+/// 头在上下加线上（音级 0 是第一线、8 是第五线）。
+fn on_ledger(pos: i32) -> bool {
+    !(-1..=9).contains(&pos)
+}
+
 /// 记号贴上了头（还原号右竖笔碰着和弦最低的头、升号右竖笔碰着一串十六分的末一个头）：和头连成一块，块里含着头。
 /// 从头左缘 `edge` 往左找在头那一高（头心 `hy` 上下 [`FUSED_BAND`] 格）没有本块墨的列——与前一个音之间的空当
 /// （整列空不了：上方常有杠横过去），两者之间切一条下来、竖向只留连着头那一高的一段（甩掉杠），像个记号、认得出才算。
 /// 往左最多找 [`FUSED_REACH`] 格（找不着空当是记号与前面也连着，或者根本不是记号）；条至少 [`FUSED_W`] 格宽（窄了是头左边伸出的干、杠头之类）。
 /// 前一个音朝上的干横过这一高、记号的横笔又碰着它的（一串十六分里的升号），照空当切不出来时那根干（`stems`）就当空当：条从干右边起。
-fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f64, hy: f64, stems: &[i64], sp: f64) -> Option<(Unit, Acc)> {
+fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f64, hy: f64, stems: &[i64], ledger: bool, sp: f64) -> Option<(Unit, Acc)> {
     // 头左缘往右取整：宁可带进头的一丝边，别切掉记号贴头的那一笔（取墨最少的一列会落在还原号两笔之间）
     let right = (edge.ceil() as i64).min(u.rect.right().ceil() as i64);
     let reach = (right as f64 - FUSED_REACH * sp).floor() as i64;
@@ -355,8 +389,20 @@ fn fused_acc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, edge: f6
     }
     // 别的和弦的干（`stems`，横过头那一高的）：照空当切不出记号时，条从空当以右最靠右的那根干右边起再切一次。
     // 试过一律从干右边起切：干穿过记号（记号竖笔被认成别的和弦的干）的，记号被切掉一半，合唱谱丢了六处原本认得的记号
-    let wall = stems.iter().copied().filter(|&x| x >= gap.unwrap_or(reach) - thick && x + thick < right).max()?;
-    strip(wall + thick)
+    let wall = stems.iter().copied().filter(|&x| x >= gap.unwrap_or(reach) - thick && x + thick < right).max();
+    if let Some(got) = wall.and_then(|w| strip(w + thick)) {
+        return Some(got);
+    }
+    // 加线上的头：记号两边都被加线连着（左边是前一个音的加线，右边是自己头的），这一高没有一列是空的。
+    // 只剩一条加线那么厚的墨的列就当空当，记号从两截加线之间切出来
+    if !ledger {
+        return None;
+    }
+    let slim = (f.unit.thick * LEDGER_SLIM).ceil() as usize;
+    let bare = |x: i64| x < 0 || (ya..=yb).filter(|&y| u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize])).count() <= slim;
+    let end = (reach..right).rev().find(|&x| !bare(x))?;
+    let start = (reach..end).rev().find(|&x| bare(x))? + 1;
+    strip_to(start, end + 1)
 }
 
 /// 弧从记号竖笔头上掠过、与竖笔粘着的，切下来的条一端多出一截斜的薄墨。从条的左缘或右缘往里数，连着几列在这一端都只有
@@ -391,19 +437,20 @@ fn shave_arc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64)
 
 /// 一个临时记号（外框 `r`、指着的音级 `pos`）挂到它右边紧挨着、音级对得上的头。两种证据共用；挂上了回那个和弦的下标。
 pub fn attach_acc(row: &mut RowNotes, r: dolce_omr_core::image::Rect, pos: f64, kind: Acc, sp: f64) -> Option<usize> {
-    let mut best: Option<(f64, usize, usize)> = None;
-    for (ci, c) in row.chords.iter().enumerate() {
-        for (hi, h) in c.heads.iter().enumerate() {
-            let gap = (h.x - HEAD_HALF * sp - r.right()) / sp;
-            // 先挑音级对得最准的（挨着的二度两个头都在容差里），再挑近的
-            let off = (h.pos as f64 - pos).abs();
-            let key = (off > 0.5) as u8 as f64 * 100.0 + gap;
-            if off <= ACC_POS_TOL && gap >= ACC_GAP.0 && gap <= ACC_GAP.1 && best.is_none_or(|b| key < b.0) {
-                best = Some((key, ci, hi));
-            }
-        }
-    }
-    let (_, ci, hi) = best?;
+    let fits: Vec<(f64, f64, usize, usize)> = row
+        .chords
+        .iter()
+        .enumerate()
+        .flat_map(|(ci, c)| c.heads.iter().enumerate().map(move |(hi, h)| (ci, hi, h)))
+        .map(|(ci, hi, h)| ((h.x - HEAD_HALF * sp - r.right()) / sp, (h.pos as f64 - pos).abs(), ci, hi))
+        .filter(|&(gap, off, _, _)| off <= ACC_POS_TOL && gap >= ACC_GAP.0 && gap <= ACC_GAP.1)
+        .collect();
+    // 先挑近的；与最近的只差一个头宽（错开的二度、并排的两个声部，两个头都在容差里）的几个里再挑音级对得最准的。
+    // 音级不许越过近的去挑：加线区音级量偏大半级，密排的十六分里记号会越过自己的头挂到下一个音上
+    let near = fits.iter().map(|f| f.0).reduce(f64::min)?;
+    let key = |f: &(f64, f64, usize, usize)| (f.1 > 0.5) as u8 as f64 * 100.0 + f.0;
+    let best = fits.iter().filter(|f| f.0 <= near + ACC_SIDE).min_by(|a, b| key(a).total_cmp(&key(b)));
+    let &(_, _, ci, hi) = best?;
     let h = &mut row.chords[ci].heads[hi];
     if h.acc.is_none() {
         h.acc = Some(kind.alter());
@@ -486,7 +533,7 @@ fn stacked_fused(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, row: &mut RowN
                 continue;
             }
             let u = single(s, dolce_omr_core::image::Rect::new(b.rect.x, top, b.rect.w, bot - top), id, b.area as f64);
-            let Some((p, kind)) = fused_acc(f, s, &u, (x + 1) as f64, hy, &[], sp) else { continue };
+            let Some((p, kind)) = fused_acc(f, s, &u, (x + 1) as f64, hy, &[], false, sp) else { continue };
             if (acc_pos(&p, kind) - hpos).abs() > ACC_POS_TOL {
                 continue;
             }

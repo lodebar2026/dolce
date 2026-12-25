@@ -105,14 +105,21 @@ pub fn units_in_but(f: &PageFrame, s: &Staff, x0: f64, x1: f64, pos0: f64, pos1:
 /// 单元在某一列上的墨：自己那几块的像素（谱线存疑像素夹在自己的墨中间时也算——竖笔穿线处本来就是墨，这里只为不在毛边上断开）。
 /// 回 (最上墨行, 最下墨行, 最长纵向墨段长)；这一列没有它的墨回 None。
 pub fn column(f: &PageFrame, u: &Unit, x: i64) -> Option<(i64, i64, i64)> {
+    column_wide(f, u, x, 0, 2, false)
+}
+
+/// 同 [`column`]，但墨在左右 `side` 列以内就算这一列有（斜一两列的竖笔），夹在自己的墨中间的谱线像素可以有 `across` 行厚；
+/// `worn`：中间那几行就是空着（细竖笔磨断了）也接上。
+fn column_wide(f: &PageFrame, u: &Unit, x: i64, side: i64, across: i64, worn: bool) -> Option<(i64, i64, i64)> {
     if x < 0 || x as usize >= f.ink.w {
         return None;
     }
     let (y0, y1) = (u.rect.y.floor() as i64, (u.rect.bottom().ceil() as i64).min(f.ink.h as i64 - 1));
-    let mine = |y: i64| y >= 0 && u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]);
+    let (xa, xb) = ((x - side).max(0), (x + side).min(f.ink.w as i64 - 1));
+    let mine = |y: i64| y >= 0 && y < f.ink.h as i64 && (xa..=xb).any(|x| u.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]));
     let (mut top, mut bot, mut best, mut run) = (None, 0, 0, 0);
     for y in y0..=y1 {
-        if mine(y) || (run > 0 && f.ink.at(x, y) != BG && (y + 1..=y + 2).any(mine)) {
+        if mine(y) || (run > 0 && (worn || f.ink.at(x, y) != BG) && (y + 1..=y + across).any(mine)) {
             top.get_or_insert(y);
             bot = y;
             run += 1;
@@ -197,10 +204,21 @@ fn crop_rows(f: &PageFrame, s: &Staff, u: &Unit, y0: usize, y1: usize) -> Option
 
 /// 单元里的通高竖笔：纵向墨段不短于单元高的 `frac` 的那些列，相邻列并成一根。回每根的 (左列, 右列, 上端, 下端)。
 pub fn stems(f: &PageFrame, u: &Unit, frac: f64) -> Vec<(i64, i64, i64, i64)> {
+    stems_by(u, frac, |x| column(f, u, x))
+}
+
+/// 同 [`stems`]，竖笔可以斜：每列连左右各 `side` 列一起看，穿过谱线的地方按谱线标记带的厚度（线厚加上下毛边）跨过去；
+/// `worn` 时这么宽的空行不论在哪里都跨。
+pub fn stems_leaning(f: &PageFrame, u: &Unit, frac: f64, side: i64, worn: bool) -> Vec<(i64, i64, i64, i64)> {
+    let across = 2 * ((f.unit.thick / 2.0).ceil() as i64 + 1) + 1;
+    stems_by(u, frac, |x| column_wide(f, u, x, side, across, worn))
+}
+
+fn stems_by(u: &Unit, frac: f64, column: impl Fn(i64) -> Option<(i64, i64, i64)>) -> Vec<(i64, i64, i64, i64)> {
     let need = (u.rect.h * frac).max(2.0) as i64;
     let mut out: Vec<(i64, i64, i64, i64)> = Vec::new();
     for x in u.rect.x.floor() as i64..u.rect.right().ceil() as i64 {
-        let Some((t, b, run)) = column(f, u, x) else { continue };
+        let Some((t, b, run)) = column(x) else { continue };
         if run < need {
             continue;
         }

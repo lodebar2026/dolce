@@ -4,7 +4,7 @@
 //!   中音谱号正好撑满谱表且左边两根竖笔），不比模板。
 //! - 调号按**位置自证**：谱号定了，第 i 个升号 / 降号该在哪条线、哪个间是定的；单元挨个往右接，位置对得上、形状不矛盾的才算。
 //! - 拍号：上下两个数字正好各占半个谱表，数字交给 OCR；C / ¢ 骑在中线上。
-use super::units::{carve_after_line, clip_rows, crop_bottom, crop_top, ink_in, merged, single, split_at, stems, strokes, units_in, Unit};
+use super::units::{carve_after_line, clip_rows, crop_bottom, crop_top, ink_in, merged, single, split_at, stems, stems_leaning, strokes, units_in, Unit};
 use super::{DigitReader, RowAttrs, TimeCol};
 use crate::page::PageFrame;
 use dolce_omr_core::image::Rect;
@@ -50,16 +50,28 @@ pub fn acc_sized(u: &Unit, sp: f64) -> bool {
     (1.6..=3.7).contains(&h) && (0.35..=1.45).contains(&w) && w <= h * 0.7
 }
 
+/// 记号的竖笔往一边斜、起毛，每列连左右各这么多（相对线距，不足一像素的不看）一起看：升号两根竖笔的间隔有半格上下，合不到一起。
+const STROKE_LEAN: f64 = 0.06;
+
 /// 按竖笔认升降还原号：两根近乎通高的竖笔是升号；两根错开（左边那根顶着上沿、右边那根踩着下沿）是还原号；
 /// 只有左边一根通高竖笔、右下挂着肚子是降号。看不出回 None。
 pub fn acc_kind(f: &PageFrame, u: &Unit, sp: f64) -> Option<Acc> {
     if !acc_sized(u, sp) {
         return None;
     }
+    // 直着看不出的，再容竖笔斜着看一次：扫描件上细竖笔歪一两列、在谱线上断开，没有一列够长
+    acc_by(f, u, sp, |frac| stems(f, u, frac)).or_else(|| {
+        let side = (sp * STROKE_LEAN) as i64;
+        // 还看不出的，竖笔中间磨断的空行也接上再看。一上来就接，干净页上叠着的碎墨会凑出升号
+        (side > 0).then(|| [false, true].into_iter().find_map(|worn| acc_by(f, u, sp, |frac| stems_leaning(f, u, frac, side, worn)))).flatten()
+    })
+}
+
+fn acc_by(f: &PageFrame, u: &Unit, sp: f64, stems: impl Fn(f64) -> Vec<(i64, i64, i64, i64)>) -> Option<Acc> {
     let (x0, x1) = (u.rect.x, u.rect.right());
     let (y0, y1, h) = (u.rect.y, u.rect.bottom(), u.rect.h);
     // 近乎通高的竖笔：升号两根（各占高的八成多），降号一根（顶天立地）；降号肚子、还原号的竖笔都不到七成
-    let tall = stems(f, u, 0.72);
+    let tall = stems(0.72);
     if tall.len() >= 2 && ((tall[tall.len() - 1].0 - tall[0].1) as f64) >= sp * 0.15 {
         // 还原号的两笔长的也过七成：它是错开的——左笔顶着上沿、够不着下沿，右笔踩着下沿、够不着上沿（升号反过来：左笔低、右笔高，且差得少）
         let (a, b) = (tall[0], tall[tall.len() - 1]);
@@ -82,7 +94,7 @@ pub fn acc_kind(f: &PageFrame, u: &Unit, sp: f64) -> Option<Acc> {
         }
     }
     // 还原号：两根错开的竖笔，左笔顶着上沿、下端离下沿远，右笔相反；两边没有探出去的横杠
-    let st = stems(f, u, 0.5);
+    let st = stems(0.5);
     if st.len() < 2 {
         return None;
     }
@@ -848,7 +860,9 @@ fn past_bar(f: &PageFrame, s: &Staff, u: &Unit, start: f64) -> Option<Unit> {
 fn key_units_or_strokes(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from: usize, start: f64) -> (i8, bool, f64) {
     let k = read_key(f, s, clef, us, from, start);
     let (n2, r2) = read_key_strokes(f, s, clef, start);
-    if n2.unsigned_abs() > k.fifths.unsigned_abs() {
+    // 按竖笔数成降号的，那一段里有整个认得出的升号：是第一个音的临时升号，左竖笔加右下的横笔像一根带肚子的竖笔
+    let sharp = |u: &Unit| u.rect.x >= start && u.rect.x < r2 && acc_kind(f, u, s.space()) == Some(Acc::Sharp);
+    if n2.unsigned_abs() > k.fifths.unsigned_abs() && !(n2 < 0 && us[from.min(us.len())..].iter().any(sharp)) {
         (n2, true, r2)
     } else {
         (k.fifths, k.sure, k.right)
