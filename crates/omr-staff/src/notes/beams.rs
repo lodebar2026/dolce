@@ -18,6 +18,13 @@ const FLAG_PROBE: f64 = 0.26;
 /// 根部纵向只有 0.2 格出头，仍比谱线厚得多。
 const THICK: (f64, f64) = (0.18, 1.0);
 const OVER_LINE: f64 = 1.25;
+/// 粘成一段的双杠（[`fat_from`]）：厚到本页单道杠的这么多倍、且不薄于这么多（相对线距），上限再放到这么多（相对线距）；
+/// 拆开的两道各离段中心这么多（占段厚）。本页单道杠的厚度取已连上的杠段的这个分位，至少要这么多段。
+const FAT_TIMES: f64 = 1.75;
+const FAT: (f64, f64) = (1.0, 1.5);
+const FAT_OFF: f64 = 0.3;
+const FAT_SINGLE: f64 = 0.25;
+const FAT_COUNT: usize = 8;
 /// 自由端外多探这么多（另加最陡的杠在探测列上比干那一列高出的那截 `SLOPE_MAX`×`PROBE`：陡短杠把墨段顶出窗口，整段不收）、往头的方向最多探这么多（相对线距）；离最近的头留这么多。
 const BEYOND: f64 = 0.3;
 const REACH: f64 = 3.2;
@@ -44,6 +51,10 @@ const GROW_GAP: f64 = 0.4;
 const GROW_SIDE: f64 = 0.15;
 const GROW_MAX: f64 = 2.2;
 const GROW_THICK: f64 = 0.3;
+/// 杠追到离干那一列这么近就算贴着干（相对线距，至少一像素，见 [`attached`]）。
+const ATTACH_SLACK: f64 = 0.15;
+/// 照已连成的杠续干（[`pulled_to`]）：干端离杠最远这么多（相对线距）。
+const PULL_MAX: f64 = 1.5;
 
 /// 连上的一条杠：(左干, 右干, 左端 (x, y), 右端 (x, y))，下标指按 x 排好的干。
 type Joined = (usize, usize, (i64, f64), (i64, f64));
@@ -53,7 +64,11 @@ type Joined = (usize, usize, (i64, f64), (i64, f64));
 /// 墨段还得**贴着干**（[`attached`]）。行末小节线与谱线交叉处常胖出一像素，
 /// 探测列正落在小节线左缘时，那一像素上下夹着谱线的存疑墨也够得上厚度下限，横向却只靠谱线连到干，不是杠
 /// （破碎 m64、m89、m97 系统末一组十六分多数一层读成三十二分）。杠、断杠、符尾都从干上长出来，实墨连得到干。
-fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, line: f64, stem_x: i64) -> Vec<f64> {
+///
+/// 厚到 `fat` 像素的当两道粘死的杠，拆成两层（见 [`fat_from`]）；不拆给 `f64::MAX`。
+#[allow(clippy::too_many_arguments)]
+fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, line: f64, stem_x: i64, fat: f64) -> Vec<f64> {
+    let max_t = if fat < f64::MAX { FAT.1 } else { THICK.1 } * sp;
     let min_t = (THICK.0 * sp).max(OVER_LINE * line + 1.0);
     let mut out = Vec::new();
     let mut y = y0;
@@ -63,20 +78,42 @@ fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, lin
             continue;
         }
         let (mut a, mut b) = (y, y);
-        while ink.at(x, a - 1) != BG && y - a < (THICK.1 * sp) as i64 + 2 {
+        while ink.at(x, a - 1) != BG && y - a < max_t as i64 + 2 {
             a -= 1;
         }
-        while ink.at(x, b + 1) != BG && b - a < (THICK.1 * sp) as i64 + 2 {
+        while ink.at(x, b + 1) != BG && b - a < max_t as i64 + 2 {
             b += 1;
         }
         let t = (b - a + 1) as f64;
         let has_ink = (a..=b).any(|yy| ink.at(x, yy) == INK);
-        if has_ink && t >= min_t && t <= THICK.1 * sp && a >= y0 && b <= y1 && attached(ink, x, (a, b), stem_x) {
-            out.push((a + b) as f64 / 2.0);
+        if has_ink && t >= min_t && t <= max_t && (t <= THICK.1 * sp || t >= fat) && a >= y0 && b <= y1 && attached(ink, x, (a, b), stem_x, ((ATTACH_SLACK * sp) as i64).max(1)) {
+            let mid = (a + b) as f64 / 2.0;
+            if t >= fat {
+                out.extend([mid - FAT_OFF * t, mid + FAT_OFF * t]);
+            } else {
+                out.push(mid);
+            }
         }
         y = b + 1;
     }
     out
+}
+
+/// 本页的双杠粘死成一段时，厚到几像素算两道：网点印刷、影印糊的谱上两道杠中间那条白缝满是碎墨，竖着量是一整段，
+/// 只记得到一层，再厚一点还过不了厚度上限、整段丢掉（當那天使歌聲消失的钢琴十六分成片读成八分、四分）。
+/// 尺子是本页已连上的杠段厚度的低分位（单道杠），本页杠段不够多时不拆。
+fn fat_from<P: Probe + ?Sized>(ink: &P, stemmed: &[(usize, usize, f64)], sides: [(&[(i64, Vec<f64>)], &[Vec<bool>]); 2]) -> f64 {
+    let mut t: Vec<f64> = Vec::new();
+    for (runs, used) in sides {
+        for ((&(_, _, sp), (x, ys)), us) in stemmed.iter().zip(runs).zip(used) {
+            t.extend(ys.iter().zip(us).filter(|(_, u)| **u).map(|(&y, _)| run_thick(ink, *x, y) as f64 / sp));
+        }
+    }
+    if t.len() < FAT_COUNT {
+        return f64::MAX;
+    }
+    t.sort_by(f64::total_cmp);
+    (t[(t.len() as f64 * FAT_SINGLE) as usize] * FAT_TIMES).max(FAT.0)
 }
 
 /// 墨段 [a, b]（列 `x`）贴着干（`stem_x`）：两条任一成立。
@@ -85,15 +122,16 @@ fn thick_runs<P: Probe + ?Sized>(ink: &P, x: i64, y0: i64, y1: i64, sp: f64, lin
 ///   且追到的墨中心离起点竖向偏不过杠的最陡斜率（[`SLOPE_MAX`]）乘列数。斜杠靠这一条：在探测列与干之间升降过一个杠厚，
 ///   没有一行横贯（只要横贯，矢量扬琴谱的斜杠成片丢层）；只追到干旁一列，是因为矢量页的干细过一像素，按格心取样时干那一列常取不到墨。
 ///   偏移上限挡的是陡的细弧横过干：竖着量也够厚，逐列又追得过去（破碎 m48）。
+/// 追到离干那一列 `slack` 以内就算：干那一列是按头缘那几行定的，歪着的干到了杠那头会偏出一两像素，那一列在杠上已经没有墨。
 /// 只隔着谱线（存疑墨）相连的，两条都在那里断开。
-fn attached<P: Probe + ?Sized>(ink: &P, x: i64, (a, b): (i64, i64), stem_x: i64) -> bool {
+fn attached<P: Probe + ?Sized>(ink: &P, x: i64, (a, b): (i64, i64), stem_x: i64, slack: i64) -> bool {
     if (a..=b).any(|yy| (stem_x.min(x)..=stem_x.max(x)).all(|xx| ink.at(xx, yy) == INK)) {
         return true;
     }
     let mut cur: Vec<i64> = (a..=b).filter(|&yy| ink.at(x, yy) == INK).collect();
     let step = if stem_x < x { -1 } else { 1 };
     let mut xx = x;
-    while (xx - stem_x).abs() > 1 && !cur.is_empty() {
+    while (xx - stem_x).abs() > slack && !cur.is_empty() {
         xx += step;
         let (lo, hi) = (cur[0] - 1, cur[cur.len() - 1] + 1);
         cur = (lo..=hi).filter(|&yy| ink.at(xx, yy) == INK && cur.iter().any(|&c| (c - yy).abs() <= 1)).collect();
@@ -125,8 +163,15 @@ fn connected<P: Probe + ?Sized>(ink: &P, (xa, ya): (i64, f64), (xb, yb): (i64, f
     })
 }
 
+/// 从 (xa, ya) 到 (xb, yb) 的直线上有墨的列占几成。
+fn solid_share<P: Probe + ?Sized>(ink: &P, (xa, ya): (i64, f64), (xb, yb): (i64, f64)) -> f64 {
+    let n = (xb - xa).max(1);
+    let hit = (0..=n).filter(|&k| ink.at(xa + k, (ya + (yb - ya) * k as f64 / n as f64).round() as i64) != BG).count();
+    hit as f64 / (n + 1) as f64
+}
+
 /// 一根干自由端一侧的厚墨段（从干端往头的方向排）。
-fn probe_at<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, d: i64) -> (i64, Vec<f64>) {
+fn probe_at<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, d: i64, fat: f64) -> (i64, Vec<f64>) {
     let st = c.stem.unwrap();
     let x = st.x + d;
     let (beyond, reach, clear) = (((BEYOND + SLOPE_MAX * PROBE) * sp) as i64, (REACH * sp) as i64, (HEAD_CLEAR * sp) as i64);
@@ -142,7 +187,7 @@ fn probe_at<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, d: i64) -
     };
     // 从干端起一层挨一层
     let tip = if st.up { st.top } else { st.bottom } as f64;
-    let mut runs = thick_runs(ink, x, y0, y1, sp, line, st.x);
+    let mut runs = thick_runs(ink, x, y0, y1, sp, line, st.x, fat);
     runs.sort_by(|a, b| (a - tip).abs().total_cmp(&(b - tip).abs()));
     let mut prev = tip;
     let mut keep = 0;
@@ -157,9 +202,9 @@ fn probe_at<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, d: i64) -
     (x, runs)
 }
 
-fn probe<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, right: bool) -> (i64, Vec<f64>) {
+fn probe<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64, right: bool, fat: f64) -> (i64, Vec<f64>) {
     let d = (PROBE * sp).round() as i64;
-    probe_at(ink, c, sp, line, if right { d } else { -d })
+    probe_at(ink, c, sp, line, if right { d } else { -d }, fat)
 }
 
 /// 自由端往外续过的干：歪着扫的谱面上干逐行横移，量干的那一列早早出了干身，断口又接不上，干端停在杠的这一边，
@@ -184,36 +229,17 @@ fn grown<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64) -> Option<super::Stem> 
     Some(st)
 }
 
-/// 给一页各行谱的和弦记符杠层数与符尾数。整页的干一起找：跨谱表的连桁，杠两头的干分属上下两行谱。
-pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff], line: f64) {
-    // (行, 行内下标, 线距)，按干的 x 排
-    let mut stemmed: Vec<(usize, usize, f64)> = Vec::new();
-    for (r, row) in rows.iter().enumerate() {
-        stemmed.extend((0..row.chords.len()).filter(|&i| row.chords[i].stem.is_some()).map(|i| (r, i, staves[r].space())));
-    }
-    stemmed.sort_by_key(|&(r, i, _)| rows[r].chords[i].stem.unwrap().x);
-    // 两侧都探不到杠的实心头音，干端往外续一截再探（与别的干连不成杠的，后面退回原样）
-    let mut short: Vec<Option<super::Stem>> = vec![None; stemmed.len()];
-    for (k, &(r, i, sp)) in stemmed.iter().enumerate() {
-        let c = &rows[r].chords[i];
-        if c.heads.iter().any(|h| h.kind != super::heads::HeadKind::Filled) || [false, true].iter().any(|&s| !probe(ink, c, sp, line, s).1.is_empty()) {
-            continue;
-        }
-        if let Some(st) = grown(ink, c, sp) {
-            short[k] = rows[r].chords[i].stem.replace(st);
-        }
-    }
-    let probe = |k: usize, right: bool, rows: &[RowNotes]| {
-        let (r, i, sp) = stemmed[k];
-        let (x, mut runs) = probe(ink, &rows[r].chords[i], sp, line, right);
-        if short[k].is_some() {
-            runs.retain(|&y| run_thick(ink, x, y) as f64 >= GROW_THICK * sp);
-        }
-        (x, runs)
-    };
-    let mut left: Vec<(i64, Vec<f64>)> = (0..stemmed.len()).map(|k| probe(k, false, rows)).collect();
-    let mut right: Vec<(i64, Vec<f64>)> = (0..stemmed.len()).map(|k| probe(k, true, rows)).collect();
-    // 每根干：连到别的干的层（中心 y）、没连上的段
+/// 各干两侧的厚墨段两两相连的结果（下标同按 x 排好的干）。
+struct Links {
+    /// 每根干连到别的干的层（中心 y）。
+    full: Vec<Vec<f64>>,
+    left_used: Vec<Vec<bool>>,
+    right_used: Vec<Vec<bool>>,
+    crossed: Vec<Joined>,
+}
+
+/// 每根干右侧的厚墨段往右找头一根左侧同一条直线上也有厚墨段的干，连上的是杠。
+fn link<P: Probe + ?Sized>(ink: &P, stemmed: &[(usize, usize, f64)], left: &[(i64, Vec<f64>)], right: &[(i64, Vec<f64>)]) -> Links {
     let mut full: Vec<Vec<f64>> = vec![Vec::new(); stemmed.len()];
     let mut right_used: Vec<Vec<bool>> = right.iter().map(|r| vec![false; r.1.len()]).collect();
     let mut left_used: Vec<Vec<bool>> = left.iter().map(|l| vec![false; l.1.len()]).collect();
@@ -227,8 +253,15 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
                     break;
                 }
                 // 那头这一层已有别的杠连着：这头又一层斜着摸过去（半截副杠的端头离那头的主杠不远）不算
-                let mut to = (0..left[b].1.len()).filter(|&ib| !left_used[b][ib] && connected(ink, (right[a].0, ya), (left[b].0, left[b].1[ib]), sp)).peekable();
-                let Some(&first) = to.peek() else { continue };
+                let to: Vec<usize> = (0..left[b].1.len()).filter(|&ib| !left_used[b][ib] && connected(ink, (right[a].0, ya), (left[b].0, left[b].1[ib]), sp)).collect();
+                if to.is_empty() {
+                    continue;
+                }
+                // 这头外层没探到时，里层斜着也摸得到那头的外层（只穿过两道杠之间一条窄白）：取沿途墨最满的那条
+                let full_of = |ib: usize| solid_share(ink, (right[a].0, ya), (left[b].0, left[b].1[ib]));
+                let best = to.iter().map(|&ib| full_of(ib)).fold(0.0, f64::max);
+                let mut to = to.into_iter().filter(|&ib| full_of(ib) >= best - 0.05).peekable();
+                let first = *to.peek().unwrap();
                 // 连得上几段的，先要与这头差不多厚的：弧从那头的杠上方掠过，两段墨挨着，斜线从哪段都摸得到
                 let ta = run_thick(ink, right[a].0, ya) as f64;
                 let ib = to.find(|&ib| run_thick(ink, left[b].0, left[b].1[ib]) as f64 >= STUB_THICK * ta).unwrap_or(first);
@@ -242,6 +275,171 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             }
         }
     }
+    Links { full, left_used, right_used, crossed }
+}
+
+/// 干端离杠还差一截（干印断、印淡，断口全白，[`grown`] 无墨可追）的干，照已连成的杠续到杠上：
+/// - 杠从首干铺到末干，中间一根同行同向、一层杠都没连上的干停在杠跟前（差不过 [`PULL_MAX`]），干两旁那个高度都有杠的墨；
+/// - 一头比另一头多一层更靠外的杠，那层从这头一路铺到那头干旁，那根干只到里面那层。
+///
+/// 干端到杠之间不能另有宽墨（隔着别的头的，杠是别的声部的）。回 (干, 续过的干)。
+fn pulled_to<P: Probe + ?Sized>(ink: &P, rows: &[RowNotes], stemmed: &[(usize, usize, f64)], left: &[(i64, Vec<f64>)], right: &[(i64, Vec<f64>)], links: &Links) -> Vec<(usize, super::Stem)> {
+    let mut out: Vec<(usize, super::Stem)> = Vec::new();
+    let stem = |k: usize| rows[stemmed[k].0].chords[stemmed[k].1].stem.unwrap();
+    let solid = |k: usize| rows[stemmed[k].0].chords[stemmed[k].1].heads.iter().all(|h| h.kind == super::heads::HeadKind::Filled);
+    // 干 k 往外续到高度 y 的那层杠；够得着的回真。`sides`：那层杠该在干的哪几侧
+    let mut pull = |k: usize, y: f64, sides: &[i64]| {
+        let (sp, mut st) = (stemmed[k].2, stem(k));
+        if let Some((_, o)) = out.iter().find(|(m, _)| *m == k) {
+            st = *o;
+        }
+        let tip = if st.up { st.top } else { st.bottom };
+        let short = if st.up { tip as f64 - y } else { y - tip as f64 };
+        let tol = (PATH_TOL * sp).round() as i64;
+        let d = (PROBE * sp).round() as i64;
+        let y = y.round() as i64;
+        if short <= 0.0 || short > PULL_MAX * sp || !sides.iter().all(|s| (-tol..=tol).any(|dy| ink.at(st.x + s * d, y + dy) == INK)) {
+            return;
+        }
+        // 干端与杠之间（两头各让开半道杠）
+        let half = (0.3 * sp) as i64;
+        let (a, b) = (y.min(tip) + half, y.max(tip) - half);
+        let cap = (0.8 * sp) as i64;
+        if sides.len() > 1 && (a..=b).any(|yy| ink.at(st.x, yy) == INK && super::stems::width_at(ink, st.x, yy, cap) > cap) {
+            return;
+        }
+        *(if st.up { &mut st.top } else { &mut st.bottom }) = y;
+        match out.iter_mut().find(|(m, _)| *m == k) {
+            Some((_, o)) => *o = st,
+            None => out.push((k, st)),
+        }
+    };
+    // 中间的干：由里到外一层层续，里面那层够着了，外面那层从里面那层量起
+    let mut mid: Vec<(usize, f64)> = Vec::new();
+    for &(a, b, (xa, ya), (xb, yb)) in &links.crossed {
+        let up = stem(a).up;
+        if stem(b).up != up {
+            continue;
+        }
+        for m in a + 1..b {
+            if stemmed[m].0 == stemmed[a].0 && stemmed[m].0 == stemmed[b].0 && links.full[m].is_empty() && solid(m) && stem(m).up == up {
+                mid.push((m, ya + (yb - ya) * (stem(m).x - xa) as f64 / (xb - xa).max(1) as f64));
+            }
+        }
+    }
+    let out_y = |&(m, y): &(usize, f64)| if stem(m).up { -y } else { y };
+    mid.sort_by(|a, b| a.0.cmp(&b.0).then(out_y(a).total_cmp(&out_y(b))));
+    mid.iter().for_each(|&(m, y)| pull(m, y, &[-1, 1]));
+    for &(a, b, (xa, ya), (xb, yb)) in &links.crossed {
+        let up = stem(a).up;
+        if stem(b).up != up {
+            continue;
+        }
+        let sp = stemmed[a].2;
+        let dir = if up { -1.0 } else { 1.0 };
+        let outer = |y: f64, y0: f64| (SAME_LAYER * sp..=NEXT_AT * sp).contains(&((y - y0) * dir));
+        // 斜率照连上的那层
+        for (_, &y) in right[a].1.iter().enumerate().filter(|&(ia, &y)| !links.right_used[a][ia] && outer(y, ya)) {
+            let to = y + yb - ya;
+            if connected(ink, (xa, y), (xb, to), sp) {
+                pull(b, to, &[-1]);
+            }
+        }
+        for (_, &y) in left[b].1.iter().enumerate().filter(|&(ib, &y)| !links.left_used[b][ib] && outer(y, yb)) {
+            let to = y + ya - yb;
+            if connected(ink, (xa, to), (xb, y), sp) {
+                pull(a, to, &[1]);
+            }
+        }
+    }
+    out
+}
+
+/// 给一页各行谱的和弦记符杠层数与符尾数。整页的干一起找：跨谱表的连桁，杠两头的干分属上下两行谱。
+pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff], line: f64) {
+    // (行, 行内下标, 线距)，按干的 x 排
+    let mut stemmed: Vec<(usize, usize, f64)> = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        stemmed.extend((0..row.chords.len()).filter(|&i| row.chords[i].stem.is_some()).map(|i| (r, i, staves[r].space())));
+    }
+    stemmed.sort_by_key(|&(r, i, _)| rows[r].chords[i].stem.unwrap().x);
+    // 两侧都探不到杠的实心头音，干端往外续一截再探（与别的干连不成杠的，后面退回原样）
+    let mut short: Vec<Option<super::Stem>> = vec![None; stemmed.len()];
+    for (k, &(r, i, sp)) in stemmed.iter().enumerate() {
+        let c = &rows[r].chords[i];
+        if c.heads.iter().any(|h| h.kind != super::heads::HeadKind::Filled) || [false, true].iter().any(|&s| !probe(ink, c, sp, line, s, f64::MAX).1.is_empty()) {
+            continue;
+        }
+        if let Some(st) = grown(ink, c, sp) {
+            short[k] = rows[r].chords[i].stem.replace(st);
+        }
+    }
+    let fat = std::cell::Cell::new(f64::MAX);
+    // 不拆的（[左, 右]）
+    let whole = std::cell::RefCell::new(vec![[false; 2]; stemmed.len()]);
+    let probe = |k: usize, right: bool, rows: &[RowNotes]| {
+        let (r, i, sp) = stemmed[k];
+        let (x, mut runs) = probe(ink, &rows[r].chords[i], sp, line, right, if fat.get() < f64::MAX && !whole.borrow()[k][right as usize] { fat.get() * sp } else { f64::MAX });
+        if short[k].is_some() {
+            runs.retain(|&y| run_thick(ink, x, y) as f64 >= GROW_THICK * sp);
+        }
+        (x, runs)
+    };
+    let mut left: Vec<(i64, Vec<f64>)> = (0..stemmed.len()).map(|k| probe(k, false, rows)).collect();
+    let mut right: Vec<(i64, Vec<f64>)> = (0..stemmed.len()).map(|k| probe(k, true, rows)).collect();
+    let mut links = link(ink, &stemmed, &left, &right);
+    // 知道了本页单道杠有多厚，粘死的双杠拆成两层再连一遍
+    fat.set(fat_from(ink, &stemmed, [(&left, &links.left_used), (&right, &links.right_used)]));
+    if fat.get() < f64::MAX {
+        for k in 0..stemmed.len() {
+            (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
+        }
+        links = link(ink, &stemmed, &left, &right);
+        // 双杠两头一样厚：拆出来的两层没有都连到别的干上的是单道杠压着谱线、擦着弧，退回一层；对面那一头跟着落单，再看一遍
+        loop {
+            let mut back: Vec<(usize, usize)> = Vec::new();
+            for k in 0..stemmed.len() {
+                for (s, (x, ys), used) in [(0, &left[k], &links.left_used[k]), (1, &right[k], &links.right_used[k])] {
+                    let split = ys.iter().any(|&y| run_thick(ink, *x, y) as f64 >= fat.get() * stemmed[k].2);
+                    if split && !whole.borrow()[k][s] && used.iter().any(|u| !u) {
+                        back.push((k, s));
+                    }
+                }
+            }
+            if back.is_empty() {
+                break;
+            }
+            for (k, s) in back {
+                whole.borrow_mut()[k][s] = true;
+                *(if s == 0 { &mut left[k] } else { &mut right[k] }) = probe(k, s == 1, rows);
+            }
+            links = link(ink, &stemmed, &left, &right);
+        }
+    }
+    // 已连成的杠作证，停在杠跟前的干续到杠上，再连一遍（续过去仍没多连上一层的退回原样）
+    let pulled = pulled_to(ink, rows, &stemmed, &left, &right, &links);
+    if !pulled.is_empty() {
+        let before: Vec<(usize, super::Stem, usize)> = pulled
+            .into_iter()
+            .map(|(k, st)| {
+                let (r, i, _) = stemmed[k];
+                (k, rows[r].chords[i].stem.replace(st).unwrap(), links.full[k].len())
+            })
+            .collect();
+        let mut again = |k: usize, rows: &[RowNotes]| (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
+        before.iter().for_each(|&(k, _, _)| again(k, rows));
+        links = link(ink, &stemmed, &left, &right);
+        let back: Vec<_> = before.into_iter().filter(|&(k, _, n)| links.full[k].len() <= n).collect();
+        if !back.is_empty() {
+            for &(k, st, _) in &back {
+                let (r, i, _) = stemmed[k];
+                rows[r].chords[i].stem = Some(st);
+                (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
+            }
+            links = link(ink, &stemmed, &left, &right);
+        }
+    }
+    let Links { mut full, mut left_used, mut right_used, crossed } = links;
     // 续过的干没连成杠：退回量到的干端
     for (k, st) in short.iter().enumerate().filter(|(k, _)| full[*k].is_empty()) {
         if st.is_some() {
@@ -252,14 +450,17 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
         }
     }
     let mut through: Vec<(usize, usize)> = Vec::new();
+    // 一层都没连上的干；杠有几层就记几层
+    let bare: Vec<bool> = full.iter().map(|f| f.is_empty()).collect();
+    let tips: Vec<super::Stem> = stemmed.iter().map(|&(r, i, _)| rows[r].chords[i].stem.unwrap()).collect();
     // 杠从中间一根同行干的干身上穿过去（干端越过杠没多远、干端探不到杠：干顶粘着连音数字之类）：这根干也挂在这条杠上
     for &(a, b, (xa, ya), (xb, yb)) in &crossed {
         for m in a + 1..b {
             let (r, i, sp) = stemmed[m];
-            if r != stemmed[a].0 || r != stemmed[b].0 || !full[m].is_empty() {
+            if r != stemmed[a].0 || r != stemmed[b].0 || !bare[m] {
                 continue;
             }
-            let st = rows[r].chords[i].stem.unwrap();
+            let st = tips[m];
             let y = ya + (yb - ya) * (st.x - xa) as f64 / (xb - xa).max(1) as f64;
             let over = if st.up { y - st.top as f64 } else { st.bottom as f64 - y };
             // 干左右两侧紧挨着都有杠的墨（连通只是借这根干的墨连过去的不算）
@@ -271,10 +472,12 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
                 through.push((a, m));
                 // 干停在杠上：越过去的那截是别的墨，截掉
                 let s = rows[r].chords[i].stem.as_mut().unwrap();
+                let first = full[m].len() == 1;
+                let y = y.round() as i64;
                 if s.up {
-                    s.top = y.round() as i64;
+                    s.top = if first { y } else { s.top.min(y) };
                 } else {
-                    s.bottom = y.round() as i64;
+                    s.bottom = if first { y } else { s.bottom.max(y) };
                 }
             }
         }
@@ -315,6 +518,10 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             // 没有符杠：右侧的厚墨段是符尾；PROBE 处变细漏掉时再贴近干根部探一次，并确认外侧仍有实墨
             // 符尾只往干右边伸；左侧探列同一高度也有墨的是横穿干端的一笔（干端插进歌词行碰着字的横画，欢然颂主「圣」），
             // 不算符尾。左侧只看有没有墨、不要求厚墨段：字的横画在干左边常连着竖笔，墨段长得过不了厚度上限
+            // （符尾不拆层：没有同组的干作证，厚的多半是贴着干的别的墨）
+            if fat.get() < f64::MAX {
+                right[k].1 = self::probe(ink, c, sp, line, true, f64::MAX).1;
+            }
             let tol = (PATH_TOL * sp).round() as i64;
             let crossed = |y: f64| (-tol..=tol).any(|dy| ink.at(left[k].0, y.round() as i64 + dy) == INK);
             let mut n = right[k].1.iter().filter(|&&y| !crossed(y)).count();
@@ -322,7 +529,7 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
                 let d_near = (FLAG_PROBE * sp).round().max(2.0) as i64;
                 let x_far = right[k].0;
                 let tol = (0.3 * sp).round() as i64;
-                let near = probe_at(ink, c, sp, line, d_near).1;
+                let near = probe_at(ink, c, sp, line, d_near, f64::MAX).1;
                 n = near.into_iter().filter(|&y| (-tol..=tol).any(|dy| ink.at(x_far, y.round() as i64 + dy) == crate::frame::ink::INK)).count();
             }
             c.tails = n.min(4) as u8;
@@ -385,12 +592,13 @@ const IN_BEAM_HALF: f64 = 0.3;
 const IN_BEAM_THICK: f64 = 0.25;
 const IN_BEAM_COVER: f64 = 0.9;
 
-/// 符杠的墨里认出的头摘掉。网点印的斜杠横纹深浅不匀，局部一团够得上实心头、网眼又像空心头的孔，
-/// 干也现成（杠上每根干的梢都在那儿），头型模板分不开。看它在不在杠上：两根同向的干，头落在两个自由端的连线附近，
-/// 过头心与这条连线平行的一条墨从这根干一路铺到那根干。真的符头两旁是空的，铺不满。
-pub fn in_beam<P: Probe + ?Sized>(ink: &P, all: &mut Vec<(super::Head, Option<super::Stem>)>, staves: &[Staff]) {
-    let tip = |s: &super::Stem| if s.up { s.top } else { s.bottom } as f64;
-    // 根上有头的干
+/// 干的自由端。
+fn tip(s: &super::Stem) -> f64 {
+    if s.up { s.top as f64 } else { s.bottom as f64 }
+}
+
+/// 根上有头的干（行，干），按行、x 排。
+pub(super) fn rooted(all: &[(super::Head, Option<super::Stem>)], staves: &[Staff]) -> Vec<(usize, super::Stem)> {
     let mut stems: Vec<(usize, super::Stem)> = all
         .iter()
         .filter_map(|(h, st)| {
@@ -399,10 +607,75 @@ pub fn in_beam<P: Probe + ?Sized>(ink: &P, all: &mut Vec<(super::Head, Option<su
         })
         .collect();
     stems.sort_by_key(|(si, s)| (*si, s.x));
+    stems
+}
+
+/// 与两根干的干端连线平行、纵向差 `off` 的那条线上，有没有一条墨从这根干一路铺到那根干。
+fn laid<P: Probe + ?Sized>(ink: &P, a: &super::Stem, b: &super::Stem, off: f64, sp: f64) -> bool {
+    let half = (IN_BEAM_HALF * sp).round() as i64;
+    let thick = ((IN_BEAM_THICK * sp).round() as usize).max(2);
+    let slope = (tip(b) - tip(a)) / (b.x - a.x).max(1) as f64;
+    let (x0, x1) = (a.x + 2, b.x - 2);
+    let hit = (x0..=x1)
+        .filter(|&x| {
+            let y = (tip(a) + slope * (x - a.x) as f64 + off).round() as i64;
+            (y - half..=y + half).filter(|&y| ink.at(x, y) == INK).count() >= thick
+        })
+        .count();
+    hit as f64 >= IN_BEAM_COVER * (x1 - x0 + 1) as f64
+}
+
+/// 干整根没印出来的实心头，照杠补一根：同行左右各一根同向、根上有头的干，两根干的干端附近各有一段厚墨、沿直线一路铺满（杠），
+/// 头的正经那一侧（朝上在右缘、朝下在左缘）落在两根干之间，头心离杠有一根干的长短，那一列上还留着几点墨。
+/// 干端量得不准（印断的干），故杠的两头从干旁的厚墨段取，不拿干端连线当杠。`stems`：[`rooted`] 排好的。
+pub fn under_beam<P: Probe + ?Sized>(ink: &P, stems: &[(usize, super::Stem)], h: &super::Head, edges: (i64, i64), sp: f64, line: f64) -> Option<super::Stem> {
+    let row: Vec<&super::Stem> = stems.iter().filter(|(si, _)| *si == h.staff).map(|(_, s)| s).collect();
+    let d = (PROBE * sp).round() as i64;
+    let runs = |s: &super::Stem, x: i64| {
+        let (y, r) = (tip(s) as i64, (FIRST_AT * sp) as i64);
+        thick_runs(ink, x, y - r, y + r, sp, line, s.x, f64::MAX)
+    };
+    [true, false].into_iter().find_map(|up| {
+        let x = if up { edges.1 } else { edges.0 };
+        let side = |s: &&&super::Stem| s.up == up && (s.x - x).abs() as f64 > IN_BEAM_SPAN.0 * sp;
+        let a = row.iter().filter(side).filter(|s| s.x < x).next_back()?;
+        let b = row.iter().filter(side).find(|s| s.x > x)?;
+        let (xa, xb) = (a.x + d, b.x - d);
+        let w = (xb - xa).max(1) as f64;
+        if w > UNDER_SPAN * sp {
+            return None;
+        }
+        let (ya, yb) = (runs(a, xa), runs(b, xb));
+        // 头心离杠多远；几道杠取最外一道
+        let long = |y: f64| if up { h.y - y } else { y - h.y };
+        let y = ya
+            .iter()
+            .flat_map(|&p| yb.iter().map(move |&q| (p, q)))
+            .filter(|&(p, q)| (q - p).abs() <= SLOPE_MAX * w && solid_share(ink, (xa, p), (xb, q)) >= IN_BEAM_COVER)
+            .map(|(p, q)| p + (q - p) * (x - xa) as f64 / w)
+            .filter(|&y| (IN_BEAM_STEM * sp..=UNDER_FAR * sp).contains(&long(y)))
+            .max_by(|&p, &q| long(p).total_cmp(&long(q)))?;
+        let (y, cy) = (y.round() as i64, h.y.round() as i64);
+        let (from, to) = (y.min(cy) + (0.5 * sp) as i64, y.max(cy) - (0.6 * sp) as i64);
+        let trace = (from..=to).filter(|&yy| (-1..=1).any(|dx| ink.at(x + dx, yy) == INK)).count() as f64;
+        (trace >= UNDER_TRACE * (to - from + 1) as f64).then(|| super::Stem { x, top: if up { y } else { cy }, bottom: if up { cy } else { y }, up })
+    })
+}
+
+/// [`under_beam`]：头心离杠最远这么多（相对线距）。
+const UNDER_FAR: f64 = 6.0;
+/// [`under_beam`]：左右两根干最远隔这么多。
+const UNDER_SPAN: f64 = 9.0;
+/// [`under_beam`]：干那一列上头与杠之间有墨的行至少占这么多（干多在与谱线相交处留着几点）；网点印的杂墨被认成的头那一列几乎全空。
+const UNDER_TRACE: f64 = 0.25;
+
+/// 符杠的墨里认出的头摘掉。网点印的斜杠横纹深浅不匀，局部一团够得上实心头、网眼又像空心头的孔，
+/// 干也现成（杠上每根干的梢都在那儿），头型模板分不开。看它在不在杠上：两根同向的干，头落在两个自由端的连线附近，
+/// 过头心与这条连线平行的一条墨从这根干一路铺到那根干。真的符头两旁是空的，铺不满。
+pub fn in_beam<P: Probe + ?Sized>(ink: &P, all: &mut Vec<(super::Head, Option<super::Stem>)>, staves: &[Staff]) {
+    let stems = rooted(all, staves);
     all.retain(|(h, _)| {
         let sp = staves[h.staff].space();
-        let half = (IN_BEAM_HALF * sp).round() as i64;
-        let thick = ((IN_BEAM_THICK * sp).round() as usize).max(2);
         let on = |a: &super::Stem, b: &super::Stem| {
             let len = (b.x - a.x) as f64;
             let slope = (tip(b) - tip(a)) / len;
@@ -415,14 +688,7 @@ pub fn in_beam<P: Probe + ?Sized>(ink: &P, all: &mut Vec<(super::Head, Option<su
             if inward < -IN_BEAM_AT.0 * sp || inward > IN_BEAM_AT.1 * sp {
                 return false;
             }
-            let (x0, x1) = (a.x + 2, b.x - 2);
-            let hit = (x0..=x1)
-                .filter(|&x| {
-                    let y = (tip(a) + slope * (x - a.x) as f64 + off).round() as i64;
-                    (y - half..=y + half).filter(|&y| ink.at(x, y) == INK).count() >= thick
-                })
-                .count();
-            hit as f64 >= IN_BEAM_COVER * (x1 - x0 + 1) as f64
+            laid(ink, a, b, off, sp)
         };
         !stems.iter().enumerate().any(|(i, (si, a))| *si == h.staff && stems[i + 1..].iter().take_while(|(sj, b)| sj == si && (b.x - a.x) as f64 <= IN_BEAM_SPAN.1 * sp).any(|(_, b)| on(a, b)))
     });
@@ -567,8 +833,8 @@ pub fn lone_tails<P: Probe + ?Sized>(ink: &P, c: &Chord, sp: f64, line: f64) -> 
     if c.stem.is_none() {
         return 0;
     }
-    let mut ys = probe(ink, c, sp, line, false).1;
-    ys.extend(probe(ink, c, sp, line, true).1);
+    let mut ys = probe(ink, c, sp, line, false, f64::MAX).1;
+    ys.extend(probe(ink, c, sp, line, true, f64::MAX).1);
     ys.sort_by(f64::total_cmp);
     ys.dedup_by(|a, b| (*a - *b).abs() < SAME_LAYER * sp);
     ys.len().min(4) as u8

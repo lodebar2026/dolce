@@ -608,6 +608,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     all.extend(late);
     // 干印成一串短截的清晰实心头：别的几路都认完，没占着那团墨的才收
     let mut dashed: Vec<(Head, Stem)> = Vec::new();
+    let rooted = beams::rooted(&all, &f.staves);
     for mut h in bare {
         let sp = sp_of(h.staff);
         (h.score, h.x, h.y) = tpl.best_score(&solid, h.x, h.y, sp, 1);
@@ -621,7 +622,10 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
             continue;
         }
         let edges = ((h.x - half * sp).round() as i64, (h.x + half * sp).round() as i64);
-        if let Some(st) = stems::broken_stem(&f.stem_ink(), &h, sp, f.unit.thick, edges, &|x| claims.bar_col(h.staff, x)) {
+        let broken = stems::broken_stem(&f.stem_ink(), &h, sp, f.unit.thick, edges, &|x| claims.bar_col(h.staff, x));
+        // 连零星几截都接不上的：杠作证补一根，头本身要认得牢（分不低于本页中位数一半的宽限）
+        let sure = h.score >= floor + TPL_DROP / 2.0;
+        if let Some(st) = broken.or_else(|| sure.then(|| beams::under_beam(&f.ink, &rooted, &h, edges, sp, f.unit.thick)).flatten()) {
             dashed.push((h, st));
         }
     }
@@ -701,6 +705,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
 /// 别的记号整个被认成了音的和弦，摘掉：
 /// - 弯折笔画的休止（四分及更短）：下弯的圈像空心头、中段像干。头与干全落在认出的休止框里，头心又骑在干上。
 ///   头摆在干一侧（离干半个头宽）的倒是真音：短干的二分音符整个一块墨，高矮宽窄都像四分休止，那个休止是假的，去掉休止；
+/// - 反过来，带圆点的休止（八分及更短）框里有别的和弦的头，或有它的干穿过大半个框，而那个和弦又伸出框外：
+///   是头带着旗、头挨着残墨被认成了休止，去掉休止；
 /// - 贯通两行谱的小节线：「干」从这行首线起、到下一行末线止，两端各合谱线。旁边排得挤，小节线的那一笔存疑、没占住列（[`Claims`]），
 ///   线旁的空白就成了空心头的孔。跨谱表的真干一端在头上、一端在杠上，不会两端都正合两行谱的边线；
 ///   上下两行各一根干恰好对齐、接成一条的（新编 301）两端也合，但头是实心的，故只摘全是空心头的。
@@ -717,6 +723,14 @@ fn drop_misread(f: &PageFrame, rows: &mut [RowNotes]) {
         let beside = |c: &Chord| c.stem.is_some_and(|st| c.heads.iter().all(|h| (h.x - st.x as f64).abs() >= HEAD_BESIDE * sp));
         let chords = &row.chords;
         row.rests.retain(|r| !chords.iter().any(|c| beside(c) && within(r, c)));
+        let crossed = |r: &rests::Rest, c: &Chord| {
+            let Some(st) = c.stem else { return false };
+            let b = Rect::new(r.rect.0, r.rect.1, r.rect.2, r.rect.3);
+            let over = (st.bottom as f64).min(b.bottom()) - (st.top as f64).max(b.y);
+            let runs = st.x as f64 >= b.x && st.x as f64 <= b.right() && over >= REST_CROSS * b.h;
+            runs || c.heads.iter().any(|h| inside(&b, h.x, h.y))
+        };
+        row.rests.retain(|r| !matches!(r.ntype, NoteType::Eighth | NoteType::N16th | NoteType::N32nd) || !chords.iter().any(|c| crossed(r, c) && !within(r, c)));
         let rests = &row.rests;
         row.chords.retain(|c| {
             let Some(st) = c.stem else { return true };
@@ -736,6 +750,8 @@ fn drop_misread(f: &PageFrame, rows: &mut [RowNotes]) {
 /// [`drop_misread`]：头心、干端可以探出休止框多少；小节线两端离谱行边线多远以内（相对线距）。
 const MISREAD_SLACK: f64 = 0.15;
 const BAR_END: f64 = 1.3;
+/// [`drop_misread`]：干穿过休止框的高度占框高多少算「穿过」。
+const REST_CROSS: f64 = 0.5;
 /// [`drop_misread`]、`marks::drop_acc_heads`：头心离干这么远（相对线距）是摆在干一侧的真头。真头离干半个头宽（六成格以上），休止的弯圈骑在中段上，不到四成。
 const HEAD_BESIDE: f64 = 0.5;
 

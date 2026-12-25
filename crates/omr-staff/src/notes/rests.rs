@@ -58,9 +58,27 @@ const WAIST_END: f64 = 0.4;
 const WAIST_LEAN: f64 = 0.25;
 /// 四分休止的轮廓每折一次左右至少走这么多（相对线距，见 [`zigzag`]）。
 const ZIG: f64 = 0.2;
+/// 带圆点的休止（八分及更短）最宽这么多（相对线距）：粗印的圆点大，整块比四分休止宽。
+const FLAG_W: f64 = 1.7;
+/// 与斜笔分家的圆点（[`split_flags`]）：边长的范围、斜笔那一截的左缘离圆点右缘多远（往左、往右）、
+/// 顶与圆点顶的高差、斜笔从顶到底至少往左走多少（相对线距）。
+const LONE_DOT: (f64, f64) = (0.4, 0.95);
+const LONE_DX: (f64, f64) = (0.2, 0.7);
+const LONE_DY: f64 = 0.6;
+const LONE_LEAN: f64 = 0.15;
 /// 八分休止的圆点：边长这么多（相对线距）的实心方框，落在块的上部左侧。
 const DOT_SIDE: f64 = 0.4;
 const DOT_FILL: f64 = 0.9;
+/// 与本页已认出的休止比字形（[`same_shape`]）：线距差不过多少（比例）的行之间比、最多拿几个样子；
+/// 墨差开多少（相对线距）之内算盖住、圆点对上之后再挪多少找最合的；粗比、细比各要盖住的比例。
+const SAME_SP: f64 = 0.06;
+const SAME_MAX: usize = 6;
+const SAME_TOL: f64 = 0.06;
+const SAME_SHIFT: f64 = 0.12;
+const SAME_ROUGH: f64 = 0.55;
+const SAME: f64 = 0.85;
+/// 圆点里淡印的白心、描边印成的圈：两边都不过这么长的孔填上再找圆点（相对线距；升降还原号的孔有一格上下高，不受影响）。
+const DOT_HOLE: f64 = 0.45;
 /// 八分休止底下那段细笔：块高最底下这么多比例的各行，墨不宽过这么多（相对线距）。
 const TAIL_PART: f64 = 0.3;
 const TAIL_W: f64 = 0.45;
@@ -277,6 +295,18 @@ impl Mask {
         any
     }
 
+    /// 两边都不长过 `max` 像素的孔填上。
+    fn plugged(&self, max: usize) -> Mask {
+        let data: Vec<u8> = self.d.iter().map(|&v| v as u8).collect();
+        let mut d = self.d.clone();
+        for_each_hole(&data, self.w, self.h, max * max, |o| {
+            if o.x1 - o.x0 < max && o.y1 - o.y0 < max {
+                o.px.iter().for_each(|&i| d[i] = true);
+            }
+        });
+        Mask { w: self.w, h: self.h, d }
+    }
+
     /// 第 `y` 行的各段墨（左右端，含）。
     fn row_runs(&self, y: usize) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
@@ -326,6 +356,13 @@ pub fn page_rests(f: &PageFrame, x_from: impl Fn(usize) -> f64, row_k: &[f64]) -
             (out, narrow)
         })
         .unzip();
+    let same = same_shape(f, &x_from, row_k, &rows);
+    for (row, more) in rows.iter_mut().zip(same) {
+        if !more.is_empty() {
+            row.extend(more);
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+        }
+    }
     let size = |r: &Rest| {
         let sp = f.staves[r.staff].space() * row_k[r.staff];
         (r.rect.2 / sp, r.rect.3 / sp)
@@ -399,13 +436,14 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
         } else { curvy(&m, sp, bw, bh).or_else(|| line_closed(s, &m, r, sp))
         };
         // 斜笔断在谱线上、尾巴另成一块的：顺着接下去再认，只收带圆点的
-        if ntype.is_none() && bh > BLOCK_H.1 {
-            if let Some((t, u)) = tailed(f, &m, r, sp) {
+        if ntype.is_none() && bh > DOT_SIDE {
+            if let Some((t, u)) = tailed(f, &m, r, sp).filter(|(_, u)| (pos - 4.0).abs() <= CENTER_TOL || lone(f, *u, sp)) {
                 out.push(Rest { staff: si, x: u.cx(), y: u.cy(), ntype: t, rect: (u.x, u.y, u.w, u.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
                 continue;
             }
         }
-        if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd) || (*t == NoteType::Quarter && zigzag(&m, sp) && alone(f, &ids, r, sp))) {
+        // 谱表外带圈的是歌词里的字、手写的简谱数字（4、6），圈只在谱表里才当圆点里漏的白心
+        if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || (matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd) && !m.has_hole(hole_min(sp))) || (*t == NoteType::Quarter && zigzag(&m, sp) && alone(f, &ids, r, sp))) {
             let dst = if bh <= BLOCK_H.1 && bw < BLOCK_W.0 {
                 if !square_corners(&m, ntype == NoteType::Whole) {
                     continue;
@@ -417,6 +455,7 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
             dst.push(Rest { staff: si, x: cx, y: cy, ntype, rect: (r.x, r.y, r.w, r.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
         }
     }
+    out.extend(split_flags(f, si, x_from, sp, &out));
     // 单独认出的那块，从半个环那头并过来又认成一个高的：去掉
     let holds = |o: &(f64, f64, f64, f64), i: &Rect| o.0 <= i.x && o.1 <= i.y && o.0 + o.2 >= i.right() && o.1 + o.3 >= i.bottom() && (o.2 > i.w || o.3 > i.h);
     out.retain(|r| !split.iter().any(|i| holds(&r.rect, i)));
@@ -467,6 +506,153 @@ pub(super) fn rest_on_ring(f: &PageFrame, b: &crate::frame::ink::Blob, sp: f64) 
     let own = Mask::of(f, &[b.id as i32], u, 2);
     let t = curvy(&own, sp, u.w / sp, u.h / sp)?;
     (t != NoteType::Quarter).then_some((t, u))
+}
+
+/// 本页已认出的一个带圆点的休止的字形：外框里的墨（1）、空白（0）与谱线（2，看不出有没有墨）。
+struct Shape {
+    ntype: NoteType,
+    w: i64,
+    h: i64,
+    d: Vec<u8>,
+    /// 圆点的左上角在框里的位置（[`corner`]），对位用。
+    at: (i64, i64),
+}
+
+/// 一块墨左上角的圆点：最左一列与从那一列起 [`DOT_SIDE`] 宽的范围里最高的一行（右边斜笔的顶高低不定，不用它对位）。
+fn corner(ink: impl Fn(i64, i64) -> bool, r: (i64, i64, i64, i64), sp: f64) -> Option<(i64, i64)> {
+    let (x0, y0, x1, y1) = r;
+    let left = (x0..x1).find(|&x| (y0..y1).any(|y| ink(x, y)))?;
+    let to = (left + (DOT_SIDE * sp).round() as i64).min(x1);
+    (y0..y1).find(|&y| (left..to).any(|x| ink(x, y))).map(|y| (left, y))
+}
+
+/// 与本页已认出的带圆点的休止**同形**的补认：同一页印的是同一个字形，去线、断墨的样子各处不同，逐条量笔画的判据有的过有的不过。
+/// 拿认出的几个作样子，圆点对圆点挪着比（谱线上的像素两边都不算），互相盖得住 [`SAME`]、下半截的斜笔也盖得住才收。
+fn same_shape(f: &PageFrame, x_from: &impl Fn(usize) -> f64, row_k: &[f64], rows: &[Vec<Rest>]) -> Vec<Vec<Rest>> {
+    let (w, h) = (f.ink.w as i64, f.ink.h as i64);
+    let at = |x: i64, y: i64| -> u8 {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            return 0;
+        }
+        let i = (y * w + x) as usize;
+        if f.ink.tri[i] == LINE { 2 } else { u8::from(f.labels[i] != 0) }
+    };
+    let taken = |own: &[Rest], r: &Rect| own.iter().any(|o| r.x < o.rect.0 + o.rect.2 && o.rect.0 < r.right() && r.y < o.rect.1 + o.rect.3 && o.rect.1 < r.bottom());
+    let mut out: Vec<Vec<Rest>> = vec![Vec::new(); rows.len()];
+    for (si, row) in rows.iter().enumerate() {
+        let s = &f.staves[si];
+        let sp = s.space() * row_k[si];
+        // 样子取印得一样大、离得近的几行里的，近的在前；印在谱表里的才算数
+        let mut from: Vec<(usize, &Rest)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| (f.staves[*j].space() * row_k[*j] / sp - 1.0).abs() <= SAME_SP)
+            .flat_map(|(j, v)| v.iter().map(move |r| (j.abs_diff(si), r)))
+            .filter(|(_, r)| matches!(r.ntype, NoteType::Eighth | NoteType::N16th) && (f.staves[r.staff].pos(r.x, r.y) - 4.0).abs() <= CENTER_TOL)
+            .collect();
+        from.sort_by_key(|(d, _)| *d);
+        let shapes: Vec<Shape> = from
+            .iter()
+            .take(SAME_MAX)
+            .filter_map(|(_, r)| {
+                let (x0, y0, sw, sh) = (r.rect.0 as i64, r.rect.1 as i64, r.rect.2 as i64, r.rect.3 as i64);
+                let d: Vec<u8> = (0..sw * sh).map(|i| at(x0 + i % sw, y0 + i / sw)).collect();
+                let c = corner(|x, y| d[(y * sw + x) as usize] == 1, (0, 0, sw, sh), sp)?;
+                Some(Shape { ntype: r.ntype, w: sw, h: sh, d, at: c })
+            })
+            .collect();
+        if shapes.is_empty() {
+            continue;
+        }
+        let (lo, hi) = band(f, si);
+        let tol = ((SAME_TOL * sp).round() as i64).max(1);
+        let shift = ((SAME_SHIFT * sp).round() as i64).max(1);
+        // (x, y) 周围 tol 之内有没有墨；碰着谱线的算有（看不出）
+        let near = |v: &dyn Fn(i64, i64) -> u8, x: i64, y: i64| (-tol..=tol).any(|j| (-tol..=tol).any(|i| v(x + i, y + j) != 0));
+        let score = |sh: &Shape, ox: i64, oy: i64| -> f64 {
+            let own = |x: i64, y: i64| if x < 0 || y < 0 || x >= sh.w || y >= sh.h { 0 } else { sh.d[(y * sh.w + x) as usize] };
+            let page = |x: i64, y: i64| at(ox + x, oy + y);
+            let share = |a: &dyn Fn(i64, i64) -> u8, b: &dyn Fn(i64, i64) -> u8, y0: i64, y1: i64, pad: i64| {
+                let (mut n, mut hit) = (0u32, 0u32);
+                for y in y0..y1 {
+                    for x in -pad..sh.w + pad {
+                        if a(x, y) == 1 && b(x, y) != 2 {
+                            n += 1;
+                            hit += u32::from(near(b, x, y));
+                        }
+                    }
+                }
+                if n == 0 { 0.0 } else { hit as f64 / n as f64 }
+            };
+            share(&own, &page, 0, sh.h, 0).min(share(&page, &own, -tol, sh.h + tol, tol)).min(share(&own, &page, sh.h / 2, sh.h, 0))
+        };
+        for b in f.blobs.iter().filter(|b| b.cx >= x_from(si) && b.cx <= s.right && b.cy >= lo && b.cy < hi) {
+            let r = b.rect;
+            if r.w < DOT_SIDE * sp || r.h < DOT_SIDE * sp || r.w > FLAG_W * sp || r.h > H_8TH.1 * sp || taken(row, &r) || taken(&out[si], &r) {
+                continue;
+            }
+            let id = b.id as i32;
+            let Some(c) = corner(|x, y| f.labels[(y * w + x) as usize] == id, (r.x as i64, r.y as i64, r.right() as i64, r.bottom() as i64), sp) else { continue };
+            let best = shapes
+                .iter()
+                .filter(|sh| score(sh, c.0 - sh.at.0, c.1 - sh.at.1) >= SAME_ROUGH)
+                .flat_map(|sh| (-shift..=shift).flat_map(move |dy| (-shift..=shift).map(move |dx| (sh, c.0 - sh.at.0 + dx, c.1 - sh.at.1 + dy))))
+                .map(|(sh, x, y)| (score(sh, x, y), sh, x, y))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((v, sh, x, y)) = best else { continue };
+            let u = Rect::new(x as f64, y as f64, sh.w as f64, sh.h as f64);
+            let pos = s.pos(u.cx(), u.cy());
+            if v < SAME || pos < POS_MIN as f64 || pos > POS_MAX as f64 || taken(row, &u) || taken(&out[si], &u) || !lone(f, u, sp) {
+                continue;
+            }
+            out[si].push(Rest { staff: si, x: u.cx(), y: u.cy(), ntype: sh.ntype, rect: (u.x, u.y, u.w, u.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
+        }
+    }
+    out
+}
+
+/// 圆点与斜笔分了家的休止：两者在底下相连的那一横正好压着谱线，去线后圆点、斜笔各成一块，哪块都不够宽，
+/// 同页同样的字形高低差一点就认得出、认不出。从一个实心的小圆块起，右边找顶差不多高、往下伸得更低的细笔并起来，
+/// 不够长的再顺着往下接（[`tailed`]），合起来带圆点、斜笔确实往左下走的才收（残干是竖直的）。`own`：已经认出的，不重复收。
+fn split_flags(f: &PageFrame, si: usize, x_from: f64, sp: f64, own: &[Rest]) -> Vec<Rest> {
+    let s = &f.staves[si];
+    let (lo, hi) = band(f, si);
+    let taken = |r: &Rect| own.iter().any(|o| r.x < o.rect.0 + o.rect.2 && o.rect.0 < r.right() && r.y < o.rect.1 + o.rect.3 && o.rect.1 < r.bottom());
+    let side = |v: f64| (LONE_DOT.0 * sp..=LONE_DOT.1 * sp).contains(&v);
+    let slit = ((sp * SLIT).round() as usize).max(2);
+    let mut out = Vec::new();
+    for b in f.blobs.iter().filter(|b| b.cx >= x_from && b.cx <= s.right && b.cy >= lo && b.cy < hi && side(b.rect.w) && side(b.rect.h)) {
+        let pos = s.pos(b.cx, b.cy);
+        if pos < POS_MIN as f64 || pos > POS_MAX as f64 || taken(&b.rect) {
+            continue;
+        }
+        let found = f.blobs.iter().filter(|o| o.id != b.id && !taken(&o.rect)).find_map(|o| {
+            let dx = o.rect.x - b.rect.right();
+            if o.rect.w > LONE_DOT.1 * sp || dx < -LONE_DX.0 * sp || dx > LONE_DX.1 * sp || (o.rect.y - b.rect.y).abs() > LONE_DY * sp || o.rect.right() <= b.rect.right() {
+                return None;
+            }
+            let (y0, y1) = (b.rect.y.min(o.rect.y), b.rect.bottom().max(o.rect.bottom()));
+            let x0 = b.rect.x.min(o.rect.x);
+            let r = Rect::new(x0, y0, o.rect.right() - x0, y1 - y0);
+            if r.w > FLAG_W * sp || r.w < CURVY_W.0 * sp {
+                return None;
+            }
+            let m = Mask::of(f, &[b.id as i32, o.id as i32], r, slit);
+            let whole = curvy(&m, sp, r.w / sp, r.h / sp).filter(|t| *t != NoteType::Quarter).map(|t| (t, r));
+            let (t, u) = whole.or_else(|| tailed(f, &m, r, sp))?;
+            // 谱表外常是歌词的偏旁、手写的简谱数字；谱表里磨断的谱线是一串挨着的残段
+            if !lone(f, u, sp) {
+                return None;
+            }
+            // 斜笔的顶在块的右缘、底在左边
+            let foot = (0..f.ink.w).filter(|&x| x as f64 >= u.x && (x as f64) < u.right() && f.labels[(u.bottom() as usize - 1) * f.ink.w + x] != 0).max()? as f64;
+            (u.right() - 1.0 - foot >= LONE_LEAN * sp).then_some((t, u))
+        });
+        if let Some((t, u)) = found {
+            out.push(Rest { staff: si, x: u.cx(), y: u.cy(), ntype: t, rect: (u.x, u.y, u.w, u.h), dots: 0, arts: Vec::new(), measures: 0, rid: None, pinned: false, tuplet: None });
+        }
+    }
+    out
 }
 
 /// 带圆点的休止断成上下几截：细斜笔穿过谱线那几行只有谱线粗细、被当成线，淡印的还再断一截，尾巴成了另外的小碎块。
@@ -613,6 +799,12 @@ fn alone(f: &PageFrame, ids: &[i32], r: Rect, sp: f64) -> bool {
     })
 }
 
+/// 框 `r` 四周（[`ALONE`] 之内）没有别的墨块伸进来，框里的墨都算自己的（几块并成的休止用；同 [`alone`]）。
+fn lone(f: &PageFrame, r: Rect, sp: f64) -> bool {
+    let inside: Vec<i32> = f.blobs.iter().filter(|o| o.cx >= r.x && o.cx <= r.right() && o.cy >= r.y && o.cy <= r.bottom()).map(|o| o.id as i32).collect();
+    alone(f, &inside, r, sp)
+}
+
 /// 块不贴线那一沿（全休止吊着、是下沿；二分休止坐着、是上沿）的两个角都满墨（见 [`CORNER`]）。
 fn square_corners(m: &Mask, hanging: bool) -> bool {
     let (cw, ch) = (((m.w as f64 * CORNER.0).round() as usize).max(1), ((m.h as f64 * CORNER.1).round() as usize).max(1));
@@ -661,16 +853,26 @@ fn zigzag(m: &Mask, sp: f64) -> bool {
     })
 }
 
+/// 孔至少这么多像素才算孔。
+fn hole_min(sp: f64) -> usize {
+    ((sp * sp * 0.03) as usize).max(3)
+}
+
 /// 四分及更短的休止：弯折笔画，没有孔、没有长竖笔。
 fn curvy(m: &Mask, sp: f64, bw: f64, bh: f64) -> Option<NoteType> {
-    if bw > CURVY_W.1 || bh < H_8TH.0 {
+    if bw > FLAG_W || bh < H_8TH.0 {
         return None;
     }
-    if m.max_vrun(((VRUN_THIN * sp).round() as usize).max(2)) as f64 > VRUN_MAX * m.h as f64 || m.has_hole(((sp * sp * 0.03) as usize).max(3)) {
+    let hole = hole_min(sp);
+    if m.max_vrun(((VRUN_THIN * sp).round() as usize).max(2)) as f64 > VRUN_MAX * m.h as f64 {
         return None;
     }
-    if flagged(m, sp) {
+    let solid = m.plugged((DOT_HOLE * sp).round() as usize);
+    if !solid.has_hole(hole) && flagged(&solid, sp) {
         return Some(flag_type(bh));
+    }
+    if bw > CURVY_W.1 || m.has_hole(hole) {
+        return None;
     }
     // 里面有符头那么大的实心团的是断了干的音符（两个头靠残干连着）。带圆点的不查：圆点坐在粗谱线上时连钩带线能凑满这个框；
     // 粗体字形的四分休止也够得上这个框：中段那一笔按 [`waist`] 分，底下的钩按 [`zigzag`] 分
@@ -697,7 +899,7 @@ fn flag_type(bh: f64) -> NoteType {
 /// 照带圆点的休止认。只放宽带圆点的一种——空心头抹掉谱线也开口，但上部左侧没有实心圆点。
 fn line_closed(s: &Staff, m: &Mask, r: Rect, sp: f64) -> Option<NoteType> {
     let (bw, bh) = (r.w / sp, r.h / sp);
-    let hole = ((sp * sp * 0.03) as usize).max(3);
+    let hole = hole_min(sp);
     if bw > CURVY_W.1 || bh < H_8TH.0 || !m.has_hole(hole) {
         return None;
     }
