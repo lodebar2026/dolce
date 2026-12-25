@@ -166,6 +166,7 @@ fn crossings(f: &PageFrame, u: &Unit, y: f64) -> usize {
 
 /// **行中换谱号**：小节线前后缩小了的谱号（约行首的七成）。按单元上下沿与笔画认，`clef_shape` 照常尺寸的也收：
 /// - 高音：上端在首线上下、下端在末线下方一格上下，腰上（第二线上下半格）横穿三笔以上——螺旋与竖笔；带符尾的单音只穿两笔；
+///   （螺旋糊住一半的，有一处穿得出四笔也算：和弦穿不出四笔）；
 ///   上半截（首线到第三线之间）也得有一处横穿两笔（顶上的圈）——带干的空心和弦腰上同样穿三笔，往上却只剩一根干；
 /// - 低音：上端贴首线、下端在第三四间到第五线下，右边第四线上下各一点。
 /// 回 (谱号, 用到的墨的外框)。
@@ -174,7 +175,7 @@ pub fn mid_clef(f: &PageFrame, s: &Staff, us: &[Unit], i: usize) -> Option<(Clef
     let u = &us[i];
     let (w, h) = (u.w(sp), u.h(sp));
     let waist = |p: f64| crossings(f, u, s.y_of(u.rect.cx(), p));
-    if (4.0..=6.6).contains(&h) && (1.4..=3.0).contains(&w) && (-3.2..=0.8).contains(&u.top) && (8.6..=11.6).contains(&u.bottom) && waist(5.5) >= 3 && waist(6.5) >= 3 && [0.5, 1.5, 2.5].iter().any(|&p| waist(p) >= 2) {
+    if (4.0..=6.6).contains(&h) && (1.4..=3.0).contains(&w) && (-3.2..=0.8).contains(&u.top) && (8.6..=11.6).contains(&u.bottom) && (waist(5.5).min(waist(6.5)) >= 3 || waist(5.5).max(waist(6.5)) >= 4) && [0.5, 1.5, 2.5].iter().any(|&p| waist(p) >= 2) {
         return Some((Clef::TREBLE, u.rect));
     }
     if (1.9..=3.6).contains(&h) && (1.2..=2.8).contains(&w) && (-1.0..=1.0).contains(&u.top) && (3.8..=7.0).contains(&u.bottom) {
@@ -183,8 +184,36 @@ pub fn mid_clef(f: &PageFrame, s: &Staff, us: &[Unit], i: usize) -> Option<(Clef
             let right = a.rect.right().max(b.rect.right());
             return Some((Clef::BASS, Rect::new(u.rect.x, u.rect.y, right - u.rect.x, u.rect.h)));
         }
+        if let Some(right) = bass_dots(f, s, u) {
+            return Some((Clef::BASS, Rect::new(u.rect.x, u.rect.y, right - u.rect.x, u.rect.h)));
+        }
     }
     None
+}
+
+/// 低音谱号右边的两点，单看墨块认不出的（粘着谱号身子，或去线后剩得太碎）逐行看像素：第四线上下各有一行，
+/// 最右一段墨窄、与身子断开，两段左右对齐，那一列在两点之外再没有墨（不是干、小节线）。回两点的右缘。
+fn bass_dots(f: &PageFrame, s: &Staff, u: &Unit) -> Option<f64> {
+    let sp = s.space();
+    let (x0, x1) = (u.rect.x as i64, (u.rect.right() + sp * 0.8) as i64);
+    let ink = |x: i64, y: i64| f.ink.at(x, y) == crate::frame::ink::INK;
+    let dot = |p: f64| {
+        let yc = s.y_of(u.rect.right(), p);
+        let r = sp * 0.2;
+        ((yc - r).round() as i64..=(yc + r).round() as i64).find_map(|y| {
+            let b = (x0..=x1).rev().find(|&x| ink(x, y))?;
+            let a = (x0..=b).rev().find(|&x| !ink(x, y))? + 1;
+            let w = (b - a + 1) as f64;
+            (w >= sp * 0.2 && w <= sp * 0.65 && a as f64 >= u.rect.x + u.rect.w * 0.6 && (x0..a).any(|x| ink(x, y))).then_some((a, b))
+        })
+    };
+    let (a, b) = (dot(1.0)?, dot(3.0)?);
+    if (a.0 + a.1 - b.0 - b.1).abs() as f64 > sp * 0.6 {
+        return None;
+    }
+    let mid = (a.0 + a.1 + b.0 + b.1) / 4;
+    let clear = |p0: f64, p1: f64| (s.y_of(mid as f64, p0) as i64..=s.y_of(mid as f64, p1) as i64).all(|y| !ink(mid, y));
+    (clear(-1.6, -0.3) && clear(4.3, 5.7)).then_some(a.1.max(b.1) as f64)
 }
 
 /// 认出的谱号。
@@ -540,17 +569,17 @@ pub fn read_key(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from: usize, 
 const FLAT_STEP: f64 = 1.75;
 
 /// 调号按**竖笔**读：降号一根竖笔、肚子挂在右下（指着的位置是竖笔下端往上半格）；升号两根并排的竖笔（中心是指着的位置）。
-/// 几个记号的墨连成一片、肚子与下一个的竖笔粘着时，按单元读不出来，竖笔照样数得清。回 (升降数, 右缘)。
-pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8, f64) {
+/// 几个记号的墨连成一片、肚子与下一个的竖笔粘着时，按单元读不出来，竖笔照样数得清。回 (升降数, 左缘, 右缘)。
+pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8, f64, f64) {
     let sp = s.space();
     let (x0, x1) = (start.round() as i64, (start + sp * 10.0).round() as i64);
     let xm = (start + sp * 5.0).min(s.right);
     let (y0, y1) = (s.y_of(xm, -5.0).round() as i64, s.y_of(xm, 13.0).round() as i64);
     let st = strokes(f, x0, x1, y0, y1, (sp * 1.5) as i64, (sp * 3.3) as i64, (sp * 0.5).ceil() as i64);
-    let mut best = (0i8, start);
+    let mut best = (0i8, f64::MAX, start);
     // 降号
     {
-        let (mut n, mut right) = (0usize, start);
+        let (mut n, mut left_x, mut right) = (0usize, f64::MAX, start);
         // 串里上一根竖笔；它之后有没有跳过对不上的
         let (mut last, mut skipped): (Option<f64>, bool) = (None, false);
         // 上一个降号的肚子占的范围 (右缘, 上, 下)
@@ -594,15 +623,16 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
             (last, skipped) = (Some(k.cx()), false);
             bowl = Some((k.x1 + sp as i64, k.bottom - (sp * 1.6) as i64, k.bottom + (sp * 0.2) as i64));
             n += 1;
+            left_x = left_x.min(k.x0 as f64);
             right = k.x1 as f64 + sp * 0.8;
         }
         if n > 0 {
-            best = (-(n as i8), right);
+            best = (-(n as i8), left_x, right);
         }
     }
     // 升号：两根一对
     {
-        let (mut n, mut right) = (0usize, start);
+        let (mut n, mut left_x, mut right) = (0usize, f64::MAX, start);
         let mut i = 0;
         while i + 1 < st.len() && n < 7 {
             let (a, b) = (st[i], st[i + 1]);
@@ -623,11 +653,12 @@ pub fn read_key_strokes(f: &PageFrame, s: &Staff, clef: Clef, start: f64) -> (i8
                 break;
             }
             n += 1;
+            left_x = left_x.min(a.x0 as f64);
             right = b.x1 as f64 + sp * 0.3;
             i += 2;
         }
         if n > best.0.unsigned_abs() as usize {
-            best = (n as i8, right);
+            best = (n as i8, left_x, right);
         }
         if std::env::var("OMR_KEY_DEBUG").is_ok() {
             eprintln!("调号竖笔读 降{} 升{} 竖笔{}", if best.0 < 0 { -best.0 } else { 0 }, n, st.len());
@@ -859,7 +890,7 @@ fn past_bar(f: &PageFrame, s: &Staff, u: &Unit, start: f64) -> Option<Unit> {
 /// 调号按单元读、按竖笔读，取数出来多的那份（墨连成片时单元读不全，竖笔照样数得清）。回 (升降数, 串收得干净, 右缘)。
 fn key_units_or_strokes(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from: usize, start: f64) -> (i8, bool, f64) {
     let k = read_key(f, s, clef, us, from, start);
-    let (n2, r2) = read_key_strokes(f, s, clef, start);
+    let (n2, _, r2) = read_key_strokes(f, s, clef, start);
     // 按竖笔数成降号的，那一段里有整个认得出的升号：是第一个音的临时升号，左竖笔加右下的横笔像一根带肚子的竖笔
     let sharp = |u: &Unit| u.rect.x >= start && u.rect.x < r2 && acc_kind(f, u, s.space()) == Some(Acc::Sharp);
     if n2.unsigned_abs() > k.fifths.unsigned_abs() && !(n2 < 0 && us[from.min(us.len())..].iter().any(sharp)) {
@@ -884,10 +915,15 @@ pub fn sign_after(f: &PageFrame, row: usize, x: f64, gap: f64) -> bool {
     us.iter().filter(|u| u.h(sp) >= 1.0 && u.bottom >= -1.0 && u.top <= 9.0).min_by(|a, b| a.rect.x.total_cmp(&b.rect.x)).is_some_and(|u| u.rect.x - x <= gap && acc_sized(u, sp) && acc_kind(f, u, sp).is_some())
 }
 
+/// 小节线一笔最宽这么多格（扫描件的粗细起伏算在内；终止线的粗笔也在这以下）。
+const BAR_STROKE_W: f64 = 0.7;
+
 /// 行中小节线后的调号串。
 pub struct MidKey {
     /// 打头的还原号个数（清掉旧调）。
     pub naturals: usize,
+    /// 小节线右缘（双纵线取右一笔的）。
+    pub start: f64,
     /// 串里第一个像升降还原号的单元的左缘（没有是 `f64::MAX`）。
     pub left: f64,
     pub fifths: i8,
@@ -902,15 +938,22 @@ pub fn read_mid_key(f: &PageFrame, row: usize, clef: Clef, start: f64, stop: f64
     let mut us = units_in(f, s, start - sp * 0.3, start + sp * 10.0, -6.0, 16.0);
     // 窗口左边伸进小节线一点，双纵线的右一笔、从前一小节探过来的杠也被取进来，排在还原号前头，串就从它们上断了；
     // 不沾谱表的（上一行谱的歌词、力度）夹在串中间的同理（同 [`read_key`]）
-    us.retain(|u| !(u.w(sp) < 0.3 && u.h(sp) > 6.0) && u.rect.x >= start - sp * 0.5 && u.bottom >= -3.0 && u.top <= 9.5);
+    us.retain(|u| u.rect.x >= start - sp * 0.5 && u.bottom >= -3.0 && u.top <= 9.5);
+    // 双纵线的右一笔：细而通贯谱表上下（升降还原号没有这么高的），串与离小节线的距离都从它右缘起算
+    let line = |u: &Unit| u.w(sp) < BAR_STROKE_W && u.top <= 0.6 && u.bottom >= 7.4;
+    let start = us.iter().take_while(|u| line(u)).map(|u| u.rect.right()).fold(start, f64::max);
+    us.retain(|u| !line(u));
     // 像素里还原号的墨比给的起点宽一点，开头的还原号单元先跳过
     let from = us.iter().take_while(|u| acc_kind(f, u, sp) == Some(Acc::Natural)).count();
     let left = us.iter().find(|u| acc_sized(u, sp)).map_or(f64::MAX, |u| u.rect.x);
+    let bar = start;
     let start = us[..from].iter().map(|u| u.rect.right()).fold(start, f64::max);
     let k = read_key(f, s, clef, &us, from, start);
-    let (n2, r2) = read_key_strokes(f, s, clef, start);
+    let (n2, l2, r2) = read_key_strokes(f, s, clef, start);
     let (fifths, right) = if n2.unsigned_abs() > k.fifths.unsigned_abs() && r2 < stop { (n2, r2) } else { (k.fifths, k.right) };
-    MidKey { naturals: from, left, fifths, right }
+    // 记号的竖笔粘着弧、断成碎块的，没有一个单元像升降号，左缘照竖笔的；只有一根的不算（音的干、拍号的竖笔也对得上）
+    let left = if n2.unsigned_abs() >= 2 && fifths == n2 { left.min(l2) } else { left };
+    MidKey { naturals: from, start: bar, left, fifths, right }
 }
 
 /// x 落在一个撑满谱表、拍号宽的单元里：上下两个数字竖笔对齐连成一笔的拍号（4/4 两个「4」的竖笔），

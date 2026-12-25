@@ -311,11 +311,18 @@ fn edges(page: &Page, rows: &[usize], notes: &[RowNotes], last_sys: bool) -> (Ve
                 n.chords.iter().any(|c| c.x > bl.x) || n.rests.iter().any(|r| r.x > bl.x)
             })
         });
-    // 单独一根粗线不成样式（行末收尾的线扫出来常偏粗）：全曲最后一条当终止线，其余当普通线
+    // 单独一根粗线不成样式（行末收尾的线扫出来常偏粗）：全曲最后一条当终止线，后面紧跟着换调号的是粘住的双纵线（换调处照例印双纵线），其余当普通线
+    let rekeyed = |x: f64| rows.iter().any(|&i| page.attrs[i].changes.iter().any(|c| c.attrs.key.is_some() && (c.x - x).abs() <= f.unit.space * BOUND_XTOL));
     let nb = bs.len();
     for (j, b) in bs.iter_mut().enumerate() {
         if b.style == BarStyle::Heavy {
-            b.style = if last_sys && j + 1 == nb && !open { BarStyle::LightHeavy } else { BarStyle::Regular };
+            b.style = if last_sys && j + 1 == nb && !open {
+                BarStyle::LightHeavy
+            } else if rekeyed(b.x) {
+                BarStyle::LightLight
+            } else {
+                BarStyle::Regular
+            };
         }
     }
     (bs, open, lead_rep)

@@ -83,7 +83,7 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
     let sp = s.space();
     let all: Vec<VSeg> = segs
         .iter()
-        .map(|v| own_part(ink, v, s, sp, above, below).unwrap_or(*v))
+        .flat_map(|v| own_parts(ink, v, s, sp, above, below))
         .filter(|v| {
             let x = v.cx();
             // 谱行左端那根是系统线（框架层另认），不是小节线
@@ -222,7 +222,7 @@ fn glued_to_time<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, above: Op
         n as f64 / (sp * sp)
     };
     segs.iter()
-        .map(|v| own_part(ink, v, s, sp, above, below).unwrap_or(*v))
+        .flat_map(|v| own_parts(ink, v, s, sp, above, below))
         .filter(|v| v.cx() >= s.left + sp * START_ZONE && v.cx() <= s.right - sp && v.cols as f64 <= sp * MAX_WIDTH && spans_staff(v, s, sp, above, below))
         .filter(|v| {
             let (l, r) = attached_sides(ink, v, s, sp);
@@ -441,7 +441,7 @@ fn head_sides<P: Probe + ?Sized>(ink: &P, v: &VSeg, sp: f64, near: i64) -> [(boo
     })
 }
 
-/// 长竖段横跨过这么多格就按本行那一截重量（见 [`own_part`]）；细笔本身只有 0.1~0.2 格。
+/// 长竖段横跨过这么多格就按本行那一截重量（见 [`own_parts`]）；细笔本身只有 0.1~0.2 格。
 const SKEW_COLS: f64 = 0.4;
 /// 淡小节线（见 [`faint_bars`]）：每行墨占比至少、各行平均至少、两侧半格处至多。
 const FAINT_ROW: f64 = 0.6;
@@ -493,38 +493,42 @@ fn lean<P: Probe + ?Sized>(ink: &P, bars: &[Vec<Barline>], staves: &[Staff], g: 
 /// 贯穿两行以上的竖笔歪着走，整段横跨的列远宽过笔画本身（You Are 首页大谱表的小节线跨 15 列、笔宽 4 列），
 /// 拿整段的宽与中心去判，不是嫌宽就是位置偏出去。横跨过 [`SKEW_COLS`] 格的长竖段改取落在本行谱表里的那一截：
 /// 逐行（谱线那几行不算）量笔画左右缘取中位；上下端收到首末线——两端确实伸进邻行的才收，别的照原样由端点判据裁。
-fn own_part<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64, above: Option<&Staff>, below: Option<&Staff>) -> Option<VSeg> {
+/// 双纵线、终止线歪着走时两笔的列叠在一起，取竖段时并成了一根：多半的行里是两段墨的，拆回两笔。
+/// 用不着改取的回原样一根。
+fn own_parts<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64, above: Option<&Staff>, below: Option<&Staff>) -> Vec<VSeg> {
     if ink.exact() || (v.cols as f64) <= sp * SKEW_COLS || (v.len() as f64) < sp * 6.0 {
-        return None;
+        return vec![*v];
     }
     let (top, bot) = (s.top(v.cx()).round() as i64, s.bottom(v.cx()).round() as i64);
     if v.y0 as i64 > top + (sp * REACH_TOL) as i64 || (v.y1 as i64) < bot - (sp * REACH_TOL) as i64 {
-        return None;
+        return vec![*v];
     }
     let is_ink = |x: i64, y: i64| ink.at(x, y) == crate::frame::ink::INK;
-    let (mut ls, mut rs) = (Vec::new(), Vec::new());
+    // 各行的墨段；一段的、两段的分开攒
+    let mut rows: [Vec<Vec<(i64, i64)>>; 2] = Default::default();
     for y in top..=bot {
-        // 这一行里最左的一段墨；一行里有两段的（双纵线、旁边贴着别的）不算
-        let xs: Vec<i64> = (v.x0 as i64..=v.x1 as i64).filter(|&x| is_ink(x, y)).collect();
-        if let (Some(&a), Some(&b)) = (xs.first(), xs.last()) {
-            if (b - a) as usize + 1 == xs.len() {
-                ls.push(a as f64);
-                rs.push(b as f64);
+        let mut runs: Vec<(i64, i64)> = Vec::new();
+        for x in (v.x0 as i64..=v.x1 as i64).filter(|&x| is_ink(x, y)) {
+            match runs.last_mut() {
+                Some(r) if r.1 + 1 == x => r.1 = x,
+                _ => runs.push((x, x)),
             }
         }
+        if let n @ 1..=2 = runs.len() {
+            rows[n - 1].push(runs);
+        }
     }
-    if (ls.len() as i64) * 2 < bot - top {
-        return None;
-    }
-    let (l, r) = (dolce_omr_core::geom::median(&ls, 0.0).round() as usize, dolce_omr_core::geom::median(&rs, 0.0).round() as usize);
+    let Some(rows) = rows.iter().find(|r| r.len() as i64 * 2 >= bot - top) else { return vec![*v] };
+    let mid = |f: &dyn Fn(&Vec<(i64, i64)>) -> i64| dolce_omr_core::geom::median(&rows.iter().map(|r| f(r) as f64).collect::<Vec<_>>(), 0.0).round() as usize;
+    let strokes: Vec<(usize, usize)> = (0..rows[0].len()).map(|i| (mid(&|r| r[i].0), mid(&|r| r[i].1))).map(|(l, r)| (l, r.max(l))).collect();
     // 笔画本身就有这么宽（终止线的粗笔）、不是歪出来的：照原样，免得粗细比量小了
-    if (r.max(l) - l + 1) * 2 > v.cols {
-        return None;
+    if matches!(strokes[..], [(l, r)] if (r - l + 1) * 2 > v.cols) {
+        return vec![*v];
     }
     // 只伸出谱表、没通到邻行的是高音的干（天父世界第 1 小节倚音后的 B♭5），端头照原样留给端点判据
     let y0 = if above.is_some_and(|a| v.y0 as f64 <= a.bottom(v.cx()) + sp * END_TOL) { top.max(0) as usize } else { v.y0 };
     let y1 = if below.is_some_and(|b| v.y1 as f64 >= b.top(v.cx()) - sp * END_TOL) { bot.max(0) as usize } else { v.y1 };
-    Some(VSeg { x0: l, x1: r.max(l), y0, y1, cols: r.max(l) - l + 1 })
+    strokes.into_iter().map(|(l, r)| VSeg { x0: l, x1: r, y0, y1, cols: r - l + 1 }).collect()
 }
 
 /// 印得很淡的小节线（一两列宽、断成虚点）标准图上连不成竖段，一整个系统一根都没有（奇妙的祝福首页）。松阈值图上逐列量：

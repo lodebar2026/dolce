@@ -175,9 +175,18 @@ fn bounds(page: &Page, rows: &[usize]) -> (Vec<Bound>, bool) {
         }
         let c = &all[i..j];
         if c.len() * 2 >= rows.len() {
-            // 样式取各行里最多的那种非普通样式（过半的行是普通线才算普通）
+            // 样式取各行里最多的那种非普通样式（过半的行是普通线才算普通）。单独一根粗线是两笔粘住没分开的读法，
+            // 有别的行读出两笔就听它的，不与它争票；没有反复点作证的细粗、粗细要过半的行都是——紧跟在线后面的拍号数字也读得成一笔粗线
             let special: Vec<BarStyle> = c.iter().map(|e| e.1).filter(|s| *s != BarStyle::Regular).collect();
-            let style = if special.len() * 2 >= c.len() { most(&special) } else { BarStyle::Regular };
+            let two: Vec<BarStyle> = special.iter().copied().filter(|s| *s != BarStyle::Heavy).collect();
+            let kind = if two.is_empty() { &special } else { &two };
+            let style = match special.len() * 2 {
+                n if n < c.len() => BarStyle::Regular,
+                n => match most(kind) {
+                    BarStyle::LightHeavy | BarStyle::HeavyLight if n == c.len() && !c.iter().any(|e| e.2 || e.3) => BarStyle::Regular,
+                    s => s,
+                },
+            };
             // 反复点要过半的行都有；线的粗细已经是反复的样子（结束细粗、开始粗细）时有一行看清了点就够：点常粘着弧、数字
             let dots = |n: usize, shape: BarStyle| n * 2 > c.len() || (n > 0 && style == shape);
             let rep_end = dots(c.iter().filter(|e| e.2).count(), BarStyle::LightHeavy);

@@ -106,7 +106,7 @@ const MID_TIME_GAP: f64 = 3.0;
 const MID_SAME_X: f64 = 1.5;
 /// 拍号列的左缘比小节线左缘再往左让这么多格：认成头的数字左半，头心可以压在小节线左缘上；真音的头心离小节线至少半个多头宽。
 const MID_TIME_LAP: f64 = 0.5;
-/// 行中换谱号离小节线不过这么多格（谱号在小节线左边量右缘、在右边量左缘）。
+/// 换谱号右缘离后面的小节线不过这么多格的，算贴着小节线，管下一小节起；调号认谱号时，小节线右边这么近的换谱号也算在内。
 const MID_CLEF_GAP: f64 = 1.5;
 /// 行末预告区（最后一条小节线到谱行右缘）最多这么宽（格）：还原号串、新调号、拍号排满也就这些，再宽的是漏了收尾小节线的一小节。
 const TAIL_MAX: f64 = 10.0;
@@ -127,6 +127,10 @@ struct MidCand {
     key: Option<Key>,
     /// 打头的还原号个数
     naturals: usize,
+    /// 串上压着误认的头、休止（或是照别的行补的）：要别的行读到一样的才收，收下时把串里头的头、休止摘掉。
+    veiled: bool,
+    /// 调号串的左右缘。
+    span: (f64, f64),
     /// 拍号与拍号列的 [左, 右]
     time: Option<(Time, f64, f64)>,
     /// 行末的预告拍号（数字列后面再没有音与小节线）：下一行行首自己读，这里不记切换，只把数字从音里认领走
@@ -185,7 +189,7 @@ fn drop_tails(f: &PageFrame, rows: &[RowAttrs], notes: &mut [crate::notes::RowNo
 /// - 位图上单个小节线后的升降号常是第一个音的临时记号、拍号的两个数字也可能是 OCR 把别的墨读成了数，所以要**同系统别的行同一根小节线后也读到**
 ///   （调号各行可以不同——移调乐器——只要也读到切换；拍号要读数相同）。只有一行的系统：调号要有还原号串打头或升降过一个，拍号不收。
 ///
-/// - 换谱号：小节线左边贴着（管下一小节起）或右边紧跟的缩小谱号（`lead::mid_clef`），各行自己的事，不要别的行作证；
+/// - 换谱号：整行里的缩小谱号（`lead::mid_clef`），贴着小节线左边的管下一小节起，小节中间的从它自己起；各行自己的事，不要别的行作证；
 ///   谱号墨上认出的头、休止摘掉。行末小节线前的预告谱号也记上（落在最后一条小节线之后，排谱时不归这一行），下一系统行首读数与它相同时不照前后改。
 ///
 /// - 行末的预告区（最后一条小节线之后还有一截谱行）：见 [`drop_tails`]。
@@ -206,24 +210,11 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
         let mut music: Vec<f64> = n.chords.iter().flat_map(|c| c.heads.iter().map(|h| h.x - sp * HEAD_HALF)).chain(n.rests.iter().map(|r| r.rect.0)).collect();
         music.sort_by(f64::total_cmp);
         let bars = &f.bars[si];
+        clefs[si] = row_clefs(f, st, bars, row.lead_end + sp);
         // 调号的位置跟着谱号走：行中换过谱号的，后面的调号串按新谱号读
-        let mut clef = clef;
+        let clef0 = clef;
         for b in bars.iter().filter(|b| b.x > row.lead_end + sp) {
-            // 换谱号：贴着小节线左边（管下一小节起），或紧跟在小节线后
-            // 两边分开取单元，横跨小节线的墨块（连着小节线的弧、杠）不要：小节线这一笔会把两边的东西并成一大块
-            let across = |r: &Rect| r.x <= b.x && r.right() >= b.x;
-            for us in [units::units_in_but(f, st, b.x0 - sp * (MID_CLEF_GAP + 3.0), b.x0 - 0.5, -6.0, 16.0, across), units::units_in_but(f, st, b.x1 + 0.5, b.x1 + sp * (MID_CLEF_GAP + 3.0), -6.0, 16.0, across)] {
-                for i in 0..us.len() {
-                    let Some((c, r)) = lead::mid_clef(f, st, &us, i) else { continue };
-                    if r.right() <= b.x0 + sp * 0.2 && r.right() >= b.x0 - sp * MID_CLEF_GAP {
-                        clefs[si].push((b.x + 0.4, c, r));
-                        clef = c;
-                    } else if r.x >= b.x1 - sp * 0.2 && r.x <= b.x1 + sp * MID_CLEF_GAP {
-                        clefs[si].push((r.x, c, r));
-                        clef = c;
-                    }
-                }
-            }
+            let clef = clefs[si].iter().rev().find(|c| c.0 <= b.x + sp * MID_CLEF_GAP).map_or(clef0, |c| c.1);
             let start = b.x1;
             let next_bar = bars.iter().map(|b2| b2.x0).filter(|&x| x > start + sp * 2.0).fold(f64::MAX, f64::min);
             let first = music.iter().copied().find(|&x| x > start).unwrap_or(f64::MAX);
@@ -231,7 +222,21 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                 continue;
             }
             let k = lead::read_mid_key(f, si, clef, start, first.min(next_bar));
-            let key_ok = (k.fifths != 0 || k.naturals > 0) && k.left - start <= sp * MID_KEY_GAP && first.min(next_bar) - k.right >= sp * MID_KEY_CLEAR;
+            // 只有还原号的是清掉原调，个数得与原调的升降数相称：只有一个的是头一个音的临时还原号，除非原调就一个升降号
+            let was = cands[si].iter().rev().find_map(|c: &MidCand| c.key).or(row.key).map_or(0, |k| k.fifths);
+            let fits = |k: &lead::MidKey, first: f64| (k.fifths != 0 || k.naturals > 1 || (k.naturals == 1 && was.abs() == 1)) && k.left - k.start <= sp * MID_KEY_GAP && first.min(next_bar) - k.right >= sp * MID_KEY_CLEAR;
+            let mut key_ok = fits(&k, first);
+            let mut k = k;
+            // 降号的肚子、并排几笔还原号常被认成空心头、休止，压在串上，离音的距离就过不了。落在串里头的不算，从串后头的第一个音量起；
+            // 真的音列也可能碰巧读出几个记号，所以至少两个记号、且要别的行读到一样的才收（见下 `veiled`）
+            let mut veiled = false;
+            if !key_ok {
+                let k2 = lead::read_mid_key(f, si, clef, start, next_bar);
+                let after = music.iter().copied().find(|&x| x > k2.right).unwrap_or(f64::MAX);
+                if k2.naturals + k2.fifths.unsigned_abs() as usize >= 2 && fits(&k2, after) {
+                    (key_ok, veiled, k) = (true, true, k2);
+                }
+            }
             let from = if key_ok { k.right } else { start };
             let end = (from + sp * MID_TIME_GAP).min(next_bar);
             // 行中的拍号只有常见的（`common_time`）两行读到就收，少见的要过半的行都读到（见下）：小节线后撑着谱表的四分休止，OCR 读得出两个「数」（我愿更忠心 p3 读成 7/2）。
@@ -242,7 +247,7 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
             if key_ok || time.is_some() {
                 // 数字常被认成假头，光看「小节线后面有音」分不出预告，要看数字列后面
                 let ahead = time.is_some_and(|(_, _, r)| !music.iter().copied().chain(bars.iter().map(|b| b.x0)).any(|x| x > r));
-                cands[si].push(MidCand { bar: b.x, key: key_ok.then_some(Key { fifths: k.fifths }), naturals: k.naturals, time, ahead });
+                cands[si].push(MidCand { bar: b.x, key: key_ok.then_some(Key { fifths: k.fifths }), naturals: k.naturals, veiled, span: (k.left, k.right), time, ahead });
             }
         }
     }
@@ -270,7 +275,7 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                 }
                 for &j in live.iter().filter(|&&j| !same(j)) {
                     if let Some(b) = f.bars[j].iter().filter(|b| (b.x - c.bar).abs() <= near).min_by(|a, b| (a.x - c.bar).abs().total_cmp(&(b.x - c.bar).abs())) {
-                        fill.push((j, MidCand { bar: b.x, key: None, naturals: 0, time: Some((t, b.x0 - MID_TIME_LAP * f.staves[j].space(), b.x + r - c.bar)), ahead: c.ahead }));
+                        fill.push((j, MidCand { bar: b.x, key: None, naturals: 0, veiled: false, span: (0.0, 0.0), time: Some((t, b.x0 - MID_TIME_LAP * f.staves[j].space(), b.x + r - c.bar)), ahead: c.ahead }));
                     }
                 }
             }
@@ -285,14 +290,18 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                 None => cands[j].push(c),
             }
         }
+        fill_keys(f, rows, &live, &mut cands);
         for &si in &sys.staves {
             let sp = f.staves[si].space();
             let mut changes: Vec<Change> = Vec::new();
             for c in &cands[si] {
                 let others = || live.iter().filter(|&&j| j != si).flat_map(|&j| cands[j].iter()).filter(|o| (o.bar - c.bar).abs() <= sp * MID_SAME_X);
                 if let Some(k) = c.key {
-                    let ok = if alone { k.fifths.abs() > 1 || c.naturals > 0 } else { others().any(|o| o.key.is_some()) };
+                    let ok = if alone { k.fifths.abs() > 1 || c.naturals > 0 } else { others().any(|o| o.key.is_some_and(|q| !c.veiled || q == k)) };
                     if ok {
+                        if c.veiled {
+                            drop_music(&mut notes[si], c.span.0, c.span.1);
+                        }
                         changes.push(Change { x: c.bar + 0.5, attrs: Attrs { clef: None, key: Some(k), time: None, staff: 0, onset: None } });
                     }
                 }
@@ -302,12 +311,7 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
                             changes.push(Change { x: c.bar + 0.6, attrs: Attrs { clef: None, key: None, time: Some(t), staff: 0, onset: None } });
                         }
                         // 拍号列里的头、休止是数字（整列常被认成一个四分休止）认出来的
-                        let n = &mut notes[si];
-                        for ch in n.chords.iter_mut() {
-                            ch.heads.retain(|h| h.x < l || h.x > r);
-                        }
-                        n.chords.retain(|ch| !ch.heads.is_empty());
-                        n.rests.retain(|x| x.x < l || x.x > r);
+                        drop_music(&mut notes[si], l, r);
                     }
                 }
             }
@@ -333,6 +337,68 @@ pub fn mid_changes(f: &PageFrame, rows: &mut [RowAttrs], notes: &mut [crate::not
             }
             changes.sort_by(|a, b| a.x.total_cmp(&b.x));
             rows[si].changes = changes;
+        }
+    }
+}
+
+/// 一行里 `from` 往右的换谱号：(起作用的 x, 谱号, 墨框)，从左到右。贴着小节线左边的管下一小节起，别处的从自己左缘起。
+/// 逐小节取单元：小节线那一笔、横跨它的墨块（连着小节线的弧、杠）会把两边的东西并成一大块。
+fn row_clefs(f: &PageFrame, st: &dolce_omr_core::sheet::Staff, bars: &[crate::frame::bars::Barline], from: f64) -> Vec<(f64, Clef, Rect)> {
+    let sp = st.space();
+    let mut out = Vec::new();
+    let mut x0 = from;
+    let ends = bars.iter().filter(|b| b.x > from).map(|b| (b.x0 - 0.5, b.x1 + 0.5, Some(b.x))).chain([(st.right, f64::MAX, None)]);
+    for (x1, next, bar) in ends {
+        if x1 > x0 {
+            let us = units::units_in_but(f, st, x0, x1, -6.0, 16.0, |r| r.x < x0 - 0.5 || r.right() > x1 + 0.5);
+            for i in 0..us.len() {
+                let Some((c, r)) = lead::mid_clef(f, st, &us, i) else { continue };
+                let at = bar.filter(|_| r.right() >= x1 - sp * MID_CLEF_GAP).map_or(r.x, |b| b + 0.4);
+                out.push((at, c, r));
+            }
+        }
+        x0 = next;
+    }
+    out
+}
+
+/// 摘掉中心落在 [l, r] 里的头与休止（数字、升降号认出来的）。
+fn drop_music(n: &mut crate::notes::RowNotes, l: f64, r: f64) {
+    for ch in n.chords.iter_mut() {
+        ch.heads.retain(|h| h.x < l || h.x > r);
+    }
+    n.chords.retain(|ch| !ch.heads.is_empty());
+    n.rests.retain(|x| x.x < l || x.x > r);
+}
+
+/// 换调管整个系统：一半以上的行（至少两行）在同一条小节线后读到同一个调号，没读到、读少了的行照补。
+/// 移调乐器自成一调，行首调号与读到的行不同的不补。
+fn fill_keys(f: &PageFrame, rows: &[RowAttrs], live: &[usize], cands: &mut [Vec<MidCand>]) {
+    let near = |i: usize| f.staves[i].space() * MID_SAME_X;
+    let find = |cands: &[Vec<MidCand>], i: usize, bar: f64| cands[i].iter().position(|o| (o.bar - bar).abs() <= near(i));
+    let mut fill: Vec<(usize, MidCand)> = Vec::new();
+    for (n, &i) in live.iter().enumerate() {
+        for c in cands[i].iter().filter(|c| c.key.is_some()) {
+            let same = |j: usize| find(cands, j, c.bar).is_some_and(|o| cands[j][o].key == c.key);
+            let got = live.iter().filter(|&&j| same(j)).count();
+            if got < 2 || got * 2 < live.len() || live[..n].iter().any(|&j| same(j)) {
+                continue;
+            }
+            for &j in live.iter().filter(|&&j| !same(j) && rows[j].key == rows[i].key) {
+                if let Some(b) = f.bars[j].iter().filter(|b| (b.x - c.bar).abs() <= near(j)).min_by(|a, b| (a.x - c.bar).abs().total_cmp(&(b.x - c.bar).abs())) {
+                    let d = b.x - c.bar;
+                    fill.push((j, MidCand { bar: b.x, key: c.key, naturals: c.naturals, veiled: true, span: (c.span.0 + d, c.span.1 + d), time: None, ahead: false }));
+                }
+            }
+        }
+    }
+    for (j, c) in fill {
+        match find(cands, j, c.bar) {
+            Some(o) => {
+                let o = &mut cands[j][o];
+                (o.key, o.naturals, o.veiled, o.span) = (c.key, c.naturals, true, c.span);
+            }
+            None => cands[j].push(c),
         }
     }
 }
