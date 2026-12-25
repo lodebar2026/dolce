@@ -437,6 +437,13 @@ fn wall(img: &Binary, x: i64, y: i64, dx: i64, dy: i64, half: i64, depth: i64, c
     if best == (0, 0) { capped } else { best }
 }
 
+/// 只剩半个的孔，孔心离它压着的那条线多远以内归线（音级）。
+const HALF_HOLE: f64 = 0.62;
+/// 孔矮过多少格算只剩半个：整孔高约 0.7~0.9 格，劈开后一半不过 0.4~0.5。
+const HALF_HOLE_H: f64 = 0.6;
+/// 查加线时按孔宽估头缘用的壁厚（相对线距）：与 [`super::ledgers::ledger_pos`] 量加线的起点一致。
+const LEDGER_WALL: f64 = 0.2;
+
 /// 一行谱的空心头与全音符（各带找到的干；全音符没有）。`scale`：本页符头比常见的大多少（[`super::head_scale`]），
 /// 孔、外圈、环壁、全音符墨块的尺寸上限照它放大——上限是照常见字体定的，头大的字体整页的孔都会超。
 /// `beside`：已认出的实心头（与干），两声部同音一实一空并排时认空心头用（见 [`BESIDE_DX`]）；不需要时给空。
@@ -502,6 +509,14 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             if let Some(p) = walk(cx, hw as f64 / 2.0 + 0.25 * sp) {
                 (pos, at, walked) = (p, p as f64, true);
             }
+        }
+        let off_grid = (at - pos as f64).abs() > GRID_TOL;
+        if off_grid {
+            // 压线的头，孔被线劈成两半、漏开的那半没成孔：剩下的是个矮孔，孔心偏到线的一侧半级上下，归线。
+            // 高的是整孔，只是印偏了，归近的一级。是不是头留给下面的环壁、外圈去判
+            let line = (at / 2.0).round() * 2.0;
+            pos = if h < HALF_HOLE_H && (at - line).abs() <= HALF_HOLE { line } else { at.round() } as i32;
+            at = pos as f64;
         }
         if (at - pos as f64).abs() > GRID_TOL || !(POS_MIN..=POS_MAX).contains(&pos) {
             trace(hole, format!("孔心音级 {at:.2} 不在格点上（图{which}）"));
@@ -687,8 +702,11 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 walked = true;
             }
         }
-        if !walked && !ledger_ok(f, &head, half_w) {
-            trace(hole, format!("位 {pos} 在谱表外、没有加线"));
+        // 左右壁量的是正中几行，压在线上的头正中就是加线，伸出头外的那截被数进了壁里，头显得宽、外面再没有加线。
+        // 两侧都量到了细横墨（`measured`）的，按孔宽加常见的壁厚估头缘再查一遍
+        let snug = half_w.min(hw as f64 / 2.0 + LEDGER_WALL * sp);
+        if !walked && !ledger_ok(f, &head, half_w) && !(measured.is_some() && ledger_ok(f, &head, snug)) {
+            trace(hole, format!("位 {pos}（孔心 {raw:.2}，量到加线后 {measured:.2?}）在谱表外、没有加线（壁 左{} 右{}）", left.1, right.1));
             continue;
         }
         if whole_beside {
@@ -734,15 +752,21 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             }) => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，干 {} 不贴厚的一侧孔缘", st.x)),
             // 竖着补缝补出的孔：干得贴着该在的那侧（朝上在右、朝下在左），头这端越过头心的那截里得有同列别的头（和弦）。
             // 弧线与谱线、竖笔围出的小白，竖笔立在反侧，或从上下两头都穿过去
-            Some(st) if which == 4 && !stem_fits(holes, beside, hole, &head, &st, sp, scale) => trace(hole, format!("位 {pos} 竖补的孔，干 {st:?} 不在该在的一侧或两头穿出")),
+            // 孔心偏开格点的同样严：弧、临时号与干围出的小白孔心落在哪都有
+            Some(st) if (which == 4 || off_grid) && !stem_fits(holes, beside, hole, &head, &st, sp, scale) => trace(hole, format!("位 {pos} 竖补的或偏开格点的孔，干 {st:?} 不在该在的一侧或两头穿出")),
+            // 孔心偏开格点、又落在某个实心头那根干的尾端：干与符尾、谱线之间夹出的空当。
+            // （试过再按头框里墨的占比剔磨花的实心头：小字号的真空心头占 0.72~0.88，磨花的占 0.78~0.91，分不开）
+            Some(st) if off_grid && at_filled_tail(beside, &head, &st, sp, f.unit.thick) => trace(hole, format!("位 {pos} 偏开格点的孔，在实心头的干 {} 的尾端", st.x)),
             Some(st) => {
-                trace(hole, format!("二分，位 {pos}，图{which}，干 {st:?}"));
+                trace(hole, format!("二分，位 {pos}，图{which}，干 {st:?}{}", if off_grid { format!("，孔心偏在 {raw:.2}") } else { String::new() }));
                 out.push((head, Some(st)))
             }
             // 竖着补缝补出的孔只认带干的
             None if which == 4 => trace(hole, format!("位 {pos} 竖补的孔没有干")),
             None if second => trace(hole, format!("位 {pos} 与二度错开的实心头相贴，没有干")),
             None if chord_second.is_some() => trace(hole, format!("位 {pos} 与二度错开的空心头相贴，没有干")),
+            // 偏开格点又没有干：弧与谱线夹出的小白也凑得成孤立的环
+            None if off_grid => trace(hole, format!("位 {pos} 偏开格点的孔没有干")),
             // 加线照实际印着的数出来的（外推落空）、又没有干：两样证据都缺，字和记号的圈旁边也凑得出细横墨
             None if walked => trace(hole, format!("位 {pos} 加线外推落空，没有干")),
             None => {
@@ -785,6 +809,23 @@ fn filled_stem_at(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64,
         let bst = (*bst)?;
         let near = b.staff == si && b.kind == HeadKind::Filled && (b.pos - pos).abs() <= 1 && (BESIDE_DX.0 * sp..=BESIDE_DX.1 * sp).contains(&(b.x - cx).abs());
         (near && bst.up == st.up && (bst.x - st.x).abs() <= tol).then_some(bst.x)
+    })
+}
+
+/// 孔 `head` 是不是落在某个实心头的干或符尾上。两种样子：
+/// `st` 就是那个实心头已挂的干而朝向相反（孔在尾端）；或 `st` 的一头正落在同列一个实心头里、那个头自己挂的是另一根
+/// （两声部同音各出一干，孔是其中一根干与它的符尾夹出来的）。
+/// 与实心头同挂一根同向干的不剔——和弦里别的空心头读成了实心头的时候多，剔了丢真头。
+fn at_filled_tail(beside: &[(Head, Option<Stem>)], head: &Head, st: &Stem, sp: f64, thick: f64) -> bool {
+    let tol = (thick.ceil() as i64).max(1);
+    beside.iter().any(|(b, bst)| {
+        let Some(o) = bst else { return false };
+        if b.staff != head.staff || b.kind != HeadKind::Filled {
+            return false;
+        }
+        let same = (o.x - st.x).abs() <= tol && o.top < st.bottom && st.top < o.bottom;
+        let ends_in = [st.top, st.bottom].iter().any(|&y| (y as f64 - b.y).abs() <= 0.6 * sp);
+        if same { o.up != st.up } else { (b.x - head.x).abs() <= 0.6 * sp && ends_in }
     })
 }
 

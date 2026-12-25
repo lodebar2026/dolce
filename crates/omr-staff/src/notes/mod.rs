@@ -872,6 +872,9 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
         }
     }
     for row in rows.iter_mut() {
+        if !exact {
+            split_voices(&mut row.chords, |si| f.staves[si].space());
+        }
         for c in row.chords.iter_mut() {
             c.heads.sort_by(|a, b| a.pos.cmp(&b.pos).then(a.x.total_cmp(&b.x)));
             c.heads.dedup_by(|a, b| a.pos == b.pos && (a.x - b.x).abs() < 1.0);
@@ -885,6 +888,62 @@ pub fn build_rows<P: crate::frame::ink::Probe + ?Sized>(f: &crate::page::Layout,
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     rows
+}
+
+/// 上下两声部的头紧挨着、干落在同一列，一实一空被并成一个和弦的，按声部拆开（一根干上只有一种头型，混着的到
+/// [`resolve::resolve_mixed_kinds`] 只留得下一种，另一声部整个丢掉）：
+/// - 实心头另有自己那根反向的干（`unison_stem` 给它配的第二根干，其实是另一声部空心头的）：把它从空心头这根干上摘掉。
+///   干朝哪边看空心头摆在干的哪一侧（在右的朝下），实心头得整个在空心头的另一头；
+/// - 两种头分在一列干的左右两侧，左边的（干朝上）不低于右边的（干朝下），那一列上下又都伸出头外一根干长：是接成一条的两根干，从中间分。
+fn split_voices(chords: &mut Vec<Chord>, sp_of: impl Fn(usize) -> f64) {
+    let kinds = |c: &Chord| -> (Vec<Head>, Vec<Head>) { c.heads.iter().cloned().partition(|h| h.kind == HeadKind::Filled) };
+    let ys = |hs: &[Head]| hs.iter().fold((f64::MAX, f64::MIN), |(a, b), h| (a.min(h.y), b.max(h.y)));
+    for i in 0..chords.len() {
+        let Some(st) = chords[i].stem else { continue };
+        let (filled, open) = kinds(&chords[i]);
+        if filled.is_empty() || open.is_empty() {
+            continue;
+        }
+        let sp = sp_of(filled[0].staff);
+        let x = st.x as f64;
+        let side = |hs: &[Head], right: bool| hs.iter().all(|h| (h.x - x) * (if right { 1.0 } else { -1.0 }) >= HEAD_BESIDE * sp);
+        let ((ft, fb), (ot, ob)) = (ys(&filled), ys(&open));
+        let half = (HEAD_BESIDE * sp).round() as i64;
+        let down = side(&open, true);
+        if (down || side(&open, false)) && (if down { fb < ot } else { ft > ob }) {
+            let twin = |h: &Head| chords.iter().enumerate().any(|(j, o)| j != i && o.stem.is_some_and(|s| s.up == down) && o.heads.iter().any(|g| g.staff == h.staff && g.x == h.x && g.y == h.y));
+            if filled.iter().all(twin) {
+                let c = &mut chords[i];
+                let s = c.stem.as_mut().unwrap();
+                if down {
+                    s.top = s.top.max(ot.round() as i64 - half);
+                } else {
+                    s.bottom = s.bottom.min(ob.round() as i64 + half);
+                }
+                s.up = !down;
+                c.heads = open;
+                continue;
+            }
+        }
+        let (upper, lower) = if side(&filled, false) && side(&open, true) {
+            (filled, open)
+        } else if side(&open, false) && side(&filled, true) {
+            (open, filled)
+        } else {
+            continue;
+        };
+        let ((ut, ub), (lt, lb)) = (ys(&upper), ys(&lower));
+        let long = stems::MIN_LEN * sp;
+        if ub <= lt && ut - st.top as f64 >= long && st.bottom as f64 - lb >= long {
+            let mut low = chords[i].clone();
+            low.heads = lower;
+            low.stem = Some(Stem { top: lt.round() as i64 - half, up: false, ..st });
+            let c = &mut chords[i];
+            c.heads = upper;
+            c.stem = Some(Stem { bottom: ub.round() as i64 + half, up: true, ..st });
+            chords.push(low);
+        }
+    }
 }
 
 /// 上声部朝下的干与下声部朝上的干背靠背立在同一列、首尾相接（Guitar Pro 导出的谱：下声部一串十六分杠在上头、上声部紧接的八分杠在下头），
