@@ -29,6 +29,10 @@ const BLOCK_PEER: f64 = 0.1;
 const CORNER: (f64, f64) = (0.25, 0.35);
 const CORNER_FILL: f64 = 0.6;
 const BLOCK_H: (f64, f64) = (0.35, 0.8);
+/// 厚印的块状休止高到这么多（相对线距）：不贴线那一沿离下一条线近了，凑不够 [`BLOCK_OFF`]，按两沿哪个离线更近分
+/// （至少差 [`BLOCK_LEAN`]，半格为 1），另要四角直、四周空（[`square_corners`]、[`alone`]）——短符杠碎块、半个符头也有这么高。
+const BLOCK_THICK: f64 = 1.0;
+const BLOCK_LEAN: f64 = 0.1;
 const BLOCK_FILL: f64 = 0.8;
 /// 块状休止贴线的那一沿离线心最远多少、另一沿离最近的线至少多少（半格为 1）。
 const BLOCK_ON: f64 = 0.35;
@@ -389,7 +393,11 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
                 continue;
             }
         }
-        let ntype = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx).or_else(|| ragged_block(s, &m, r.y, sp, cx).filter(|_| alone(f, &ids, r, sp))) } else { curvy(&m, sp, bw, bh).or_else(|| line_closed(s, &m, r, sp)) };
+        let ntype = if bh <= BLOCK_THICK {
+            let exact = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx) } else { None };
+            exact.or_else(|| ragged_block(s, &m, r.y, sp, cx).or_else(|| thick_block(s, &m, r.y, bw, cx)).filter(|_| alone(f, &ids, r, sp)))
+        } else { curvy(&m, sp, bw, bh).or_else(|| line_closed(s, &m, r, sp))
+        };
         // 斜笔断在谱线上、尾巴另成一块的：顺着接下去再认，只收带圆点的
         if ntype.is_none() && bh > BLOCK_H.1 {
             if let Some((t, u)) = tailed(f, &m, r, sp) {
@@ -464,6 +472,7 @@ pub(super) fn rest_on_ring(f: &PageFrame, b: &crate::frame::ink::Blob, sp: f64) 
 /// 带圆点的休止断成上下几截：细斜笔穿过谱线那几行只有谱线粗细、被当成线，淡印的还再断一截，尾巴成了另外的小碎块。
 /// 从块 `r`（像素 `m`）最底下一行的墨往下找窄碎块（不宽过 [`TAIL_W`]，竖向隔缝 [`TAIL_GAP`]、横向落在 [`TAIL_DX`] 之内），
 /// 圆点漏墨拖出的腿比斜笔的断口还低时，碎块的顶在块底以上（不高过 [`TAIL_GAP`]），拿断口上面那几行里最靠右的墨去对；
+/// 接的只是斜笔那一段墨，不拿整行的首尾：圆点的底与斜笔同在最底一行时，照首尾补满会在两者之间围出假孔。
 /// 一截截接上，隔着的几行照两头的墨斜着补满，合起来是带圆点的休止才收。[`bridged`] 只看同一行里的缝，接不上这种。
 fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)> {
     let top = r.y as i64;
@@ -472,25 +481,37 @@ fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)>
     let mut best = None;
     let mut bottom = r.bottom() as i64 - 1;
     let mut used: Vec<u32> = Vec::new();
-    // 从第 `y` 行往下接的那段墨：碎块的顶低于块底时就是最底下一行，否则取断口上面几行里右端最靠右的一行
+    // 顶在第 `y` 行的碎块往上能接的墨段（行、左右端）：断口上面 reach 行里，最底下一行的最右一段，与右端最靠右的那一段
+    // （圆点漏墨拖出的腿比斜笔的断口低时，最底下那行是腿，接的是斜笔）
     let reach = (TAIL_GAP * sp) as i64;
-    let from = |px: &[(i64, i64)], bottom: i64, y: i64| {
-        if y > bottom {
-            return span(px, bottom);
-        }
-        (y - reach..y).map(|v| span(px, v)).filter(|v| v.0 <= v.1).max_by_key(|v| v.1).unwrap_or((i64::MAX, i64::MIN))
+    let anchors = |px: &[(i64, i64)], y: i64| -> Vec<(i64, i64, i64)> {
+        let runs: Vec<(i64, i64, i64)> = (y - reach - 1..y)
+            .rev()
+            .filter_map(|v| {
+                let mut xs: Vec<i64> = px.iter().filter(|p| p.1 == v).map(|p| p.0).collect();
+                xs.sort_unstable();
+                let end = *xs.last()?;
+                let start = xs.iter().rev().zip(0..).take_while(|(&x, k)| x == end - k).last().map_or(end, |(&x, _)| x);
+                Some((v, start, end))
+            })
+            .collect();
+        let far = runs.iter().rev().max_by_key(|r| r.2).copied();
+        runs.first().copied().into_iter().chain(far).collect()
+    };
+    let hold = |px: &[(i64, i64)], o: &Rect| {
+        let right = o.right() - 1.0;
+        anchors(px, o.y as i64).into_iter().find(|a| right >= a.1 as f64 - TAIL_DX.0 * sp && right <= a.2 as f64 + TAIL_DX.1 * sp)
     };
     loop {
         let next = f
             .blobs
             .iter()
             .filter(|o| {
-                let (gap, right) = (o.rect.y - bottom as f64 - 1.0, o.rect.right() - 1.0);
+                let gap = o.rect.y - bottom as f64 - 1.0;
                 if o.rect.w > TAIL_W * sp || gap.abs() > TAIL_GAP * sp || o.rect.bottom() - 1.0 <= bottom as f64 || used.contains(&(o.id as u32)) {
                     return false;
                 }
-                let (xa, xb) = from(&px, bottom, o.rect.y as i64);
-                xa <= xb && right >= xa as f64 - TAIL_DX.0 * sp && right <= xb as f64 + TAIL_DX.1 * sp
+                hold(&px, &o.rect).is_some()
             })
             .min_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
         let Some(o) = next else { return best };
@@ -500,10 +521,10 @@ fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)>
             .filter(|&(x, y)| f.labels[y as usize * f.ink.w + x as usize] == id)
             .collect();
         used.push(o.id as u32);
-        let (xa, xb) = span(&px, bottom);
+        let Some((ya, xa, xb)) = hold(&px, &o.rect) else { return best };
         let (na, nb) = span(&add, oy);
-        for y in bottom + 1..oy {
-            let t = (y - bottom) as f64 / (oy - bottom) as f64;
+        for y in ya + 1..oy {
+            let t = (y - ya) as f64 / (oy - ya) as f64;
             let at = |a: i64, b: i64| (a as f64 + (b - a) as f64 * t).round() as i64;
             px.extend((at(xa, na)..=at(xb, nb)).map(|x| (x, y)));
         }
@@ -541,6 +562,27 @@ fn block(s: &dolce_omr_core::sheet::Staff, m: &Mask, y: f64, bw: f64, cx: f64) -
     } else {
         None
     }
+}
+
+/// 厚印的块状休止（见 [`BLOCK_THICK`]）：满墨、四角直。两沿各看离**往外**最近的谱线还差多少：粗谱线与块连成一团时，
+/// 块框把那条线也框了进去，沿已经越过线心，算贴着（越过的不多过半条线粗加 [`BLOCK_ON`]）；贴线的一沿之外，另一沿离线远就行。
+fn thick_block(s: &Staff, m: &Mask, y: f64, bw: f64, cx: f64) -> Option<NoteType> {
+    if bw < BLOCK_W.0 || m.fill(0, 0, m.w, m.h) < BLOCK_FILL || !square_corners(m, true) || !square_corners(m, false) {
+        return None;
+    }
+    // `out`：往外的方向（上沿 -1、下沿 1）
+    let gap = |yy: f64, out: f64| {
+        let p = s.pos(cx, yy);
+        let k = (p / 2.0).round().clamp(0.0, 4.0);
+        let short = (k * 2.0 - p) * out;
+        let over = s.thick[k as usize] / s.space() + BLOCK_ON;
+        if (-over..=0.0).contains(&short) { 0.0 } else { short.abs() }
+    };
+    let (top, bottom) = (gap(y, -1.0), gap(y + m.h as f64, 1.0));
+    if top.min(bottom) > BLOCK_ON || (top - bottom).abs() < BLOCK_LEAN {
+        return None;
+    }
+    Some(if top < bottom { NoteType::Whole } else { NoteType::Half })
 }
 
 /// 边沿印成锯齿的块状休止（[`Mask::trimmed`]）：削掉锯齿后仍有休止那么大、满墨、贴线，两角是直的。
@@ -595,7 +637,8 @@ fn waist(m: &Mask, sp: f64, hw: usize, hh: usize) -> bool {
     mid(top / 2) - mid(0) >= WAIST_LEAN * top as f64 / 2.0
 }
 
-/// 轮廓是不是四分休止那样来回折的一笔：顶上往右下斜（左右两沿都往右走），折回左边，再往右，各至少 [`ZIG`]。
+/// 轮廓是不是四分休止那样来回折的一笔：顶上往右下斜（左右两沿都往右走），折回左边，再往右，各至少 [`ZIG`]；
+/// 顶上左沿只要走一半（粗印的顶端本来就宽，左沿往右走得少；符头朝上那半的左沿是往左走的）。
 /// 断了干的音符不合：残干是竖直的；符头朝上那半的左沿往左走。
 fn zigzag(m: &Mask, sp: f64) -> bool {
     let edge: Vec<(f64, f64)> = (0..m.h)
@@ -607,7 +650,7 @@ fn zigzag(m: &Mask, sp: f64) -> bool {
     let t = ZIG * sp;
     // 第一折在上半
     let Some(a) = (0..edge.len() / 2).rev().max_by(|&i, &j| edge[i].1.total_cmp(&edge[j].1)) else { return false };
-    if edge[a].1 - edge[0].1 < t || edge[..=a].iter().map(|e| e.0).fold(0.0, f64::max) - edge[0].0 < t {
+    if edge[a].1 - edge[0].1 < t || edge[..=a].iter().map(|e| e.0).fold(0.0, f64::max) - edge[0].0 < t / 2.0 {
         return false;
     }
     // 折回去再往右：右沿降下至少 t 之后又升起至少 t

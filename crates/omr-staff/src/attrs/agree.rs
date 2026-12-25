@@ -125,7 +125,9 @@ pub fn page_share(f: &Layout, raw: &[Option<Key>], rows: &mut [RowAttrs]) {
 
 /// **行首区右界跟着互证后的读数走**（位图）：调号、拍号由别的行补齐之后，自己少读了记号的行右界还停在读到的那几个后面，
 /// 剩下的升降号、拍号数字就落进找音的范围，圈成空心头、挂上干（主爱的大能 p1 三个升号只读到第一个）。
-/// 调号、拍号各行印在同一列：右界推到同系统里读全的行（没有就取全页读全的行）的右缘，按谱行左端对齐取中位。只往右推。
+/// 调号、拍号各行印在同一列：右界推到同系统里读全的行（没有就取全页读全的行）的右缘，按谱行左端对齐取中位。
+/// 反过来，自己多读了记号、互证后改少的行（行首的八分休止读成降号，作基督 p2）右界退回来：调号改成没有的退到谱号右缘，
+/// 不然那个休止连着被当成行首区；读出了拍号的不退（拍号在调号之后，右界由拍号定）。
 /// 拍号要系统里至少半数的行自己读出数字才推：一行把全音符和弦读成拍号的，会带着别的行吃掉第一个音（我愿更忠心 p5）。
 /// `raw` 是互证前各行自己读到的调号。
 pub fn align_lead(f: &Layout, raw: &[Option<Key>], rows: &mut [RowAttrs]) {
@@ -142,6 +144,10 @@ pub fn align_lead(f: &Layout, raw: &[Option<Key>], rows: &mut [RowAttrs]) {
                 if let Some(d) = full(&mut sys.staves.iter().copied()).or_else(|| full(&mut (0..old.len()))) {
                     rows[i].lead_end = rows[i].lead_end.max(left + d);
                 }
+            }
+            let over = raw[i].is_some_and(|r| r.fifths != 0) && k.fifths == 0;
+            if let (true, None, Some(c)) = (over, old[i].time_col, old[i].clef_box) {
+                rows[i].lead_end = c.right().max(left);
             }
             if old[i].time.is_some() && old[i].time_col.is_none() {
                 let cols: Vec<f64> = sys.staves.iter().filter_map(|&j| Some(old[j].time_col?.right - f.staves[j].left)).collect();
