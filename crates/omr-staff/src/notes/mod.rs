@@ -673,7 +673,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         row.rests = rs;
     }
     drop_misread(f, &mut rows);
-    beams::tails(&f.ink, &mut rows, &f.staves, f.unit.thick);
+    worn_filled(f, &holes, &mut rows);
+    beams::tails(&f.ink.sealed((beams::SPECK_AREA * f.unit.space * f.unit.space).round() as usize), &mut rows, &f.staves, f.unit.thick);
     beams::faded(&f.ink, &mut rows, &f.staves);
     for row in rows.iter_mut() {
         for c in row.chords.iter_mut() {
@@ -746,6 +747,35 @@ fn drop_misread(f: &PageFrame, rows: &mut [RowNotes]) {
         });
     }
 }
+
+/// 磨花的实心头被认成空心：影印件实心头里洗出白点、白缝，够得上内腔的下限就成了孔。同一页印的空心头内腔大小相当，
+/// 带干空心头的孔（被谱线劈开的两截相加）小到本页上四分位的 [`WORN_HOLE`] 以下的是白点，改回实心。
+/// 取上四分位不取中位：磨花重的页上白点能占到小一半。够不上 [`WORN_MIN`] 个头的页不判；头框里找不到孔的（开口内腔那几路）不动；
+/// 同一根干上另有内腔够大的空心头也不动（一根干上的头同一种，小孔是残墨填的）。
+fn worn_filled(f: &PageFrame, holes: &hollow::Holes, rows: &mut [RowNotes]) {
+    let area = |h: &Head| {
+        let sp = f.staves[h.staff].space();
+        let inside = |b: &(i64, i64, i64, i64)| (h.x - b.0 as f64 - b.2 as f64 / 2.0).abs() < 0.6 * sp && (h.y - b.1 as f64 - b.3 as f64 / 2.0).abs() < 0.45 * sp;
+        holes.list.iter().filter(|(b, _, _)| inside(b)).map(|h| h.1).sum::<i64>() as f64 / (sp * sp)
+    };
+    let half = |c: &Chord| c.stem.is_some();
+    let mut all: Vec<f64> = rows.iter().flat_map(|r| &r.chords).filter(|c| half(c)).flat_map(|c| &c.heads).filter(|h| h.kind == HeadKind::Half).map(area).filter(|&a| a > 0.0).collect();
+    if all.len() < WORN_MIN {
+        return;
+    }
+    all.sort_by(f64::total_cmp);
+    let least = WORN_HOLE * all[all.len() * 3 / 4];
+    for c in rows.iter_mut().flat_map(|r| &mut r.chords).filter(|c| half(c)) {
+        let (worn, whole): (Vec<usize>, Vec<usize>) = (0..c.heads.len()).filter(|&i| c.heads[i].kind == HeadKind::Half).partition(|&i| (f64::MIN_POSITIVE..least).contains(&area(&c.heads[i])));
+        if whole.is_empty() {
+            worn.into_iter().for_each(|i| c.heads[i].kind = HeadKind::Filled);
+        }
+    }
+}
+
+/// [`worn_filled`]：孔不到本页上四分位的几成算白点（环粗、压线的小字号真空心头有小到三四成的）；至少多少个有孔的空心头才统计。
+const WORN_HOLE: f64 = 0.3;
+const WORN_MIN: usize = 8;
 
 /// [`drop_misread`]：头心、干端可以探出休止框多少；小节线两端离谱行边线多远以内（相对线距）。
 const MISREAD_SLACK: f64 = 0.15;

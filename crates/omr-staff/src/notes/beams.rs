@@ -14,6 +14,9 @@ use dolce_omr_core::sheet::Staff;
 /// 弯出去的符尾到 `PROBE` 处可能已变细，无符杠时再贴近干根部（`FLAG_PROBE`）探一次，并要求 `PROBE` 处仍有实墨。
 const PROBE: f64 = 0.35;
 const FLAG_PROBE: f64 = 0.26;
+/// 探杠前先把杠身上的碎孔填掉（面积上限，单位线距²）：网点印刷的杠满是针眼，竖着量一段断成几段。
+/// 上限压得比两道杠之间被两根干围死的那条白缝小得多（放到 0.12 就有被碎墨截短的白缝连带填掉，两层并成一层）。
+pub const SPECK_AREA: f64 = 0.06;
 /// 厚墨段的纵向厚度范围（相对线距）。下限另不低于谱线线宽的 `OVER_LINE` 倍多一像素：朝下的干上斜着扫上去的符尾，
 /// 根部纵向只有 0.2 格出头，仍比谱线厚得多。
 const THICK: (f64, f64) = (0.18, 1.0);
@@ -55,6 +58,11 @@ const GROW_THICK: f64 = 0.3;
 const ATTACH_SLACK: f64 = 0.15;
 /// 照已连成的杠续干（[`pulled_to`]）：干端离杠最远这么多（相对线距）。
 const PULL_MAX: f64 = 1.5;
+/// 逐步往邻干传，最多传几趟（一条杠上的干数）。
+const PULL_ROUNDS: usize = 8;
+/// 里层杠外面那条两头都够不着的杠（[`beyond_both`]）：沿途有实墨的列占比下限、厚度与里层之比的范围。
+const TWIN_COVER: f64 = 0.9;
+const TWIN_THICK: (f64, f64) = (0.6, 1.5);
 
 /// 连上的一条杠：(左干, 右干, 左端 (x, y), 右端 (x, y))，下标指按 x 排好的干。
 type Joined = (usize, usize, (i64, f64), (i64, f64));
@@ -279,8 +287,9 @@ fn link<P: Probe + ?Sized>(ink: &P, stemmed: &[(usize, usize, f64)], left: &[(i6
 }
 
 /// 干端离杠还差一截（干印断、印淡，断口全白，[`grown`] 无墨可追）的干，照已连成的杠续到杠上：
-/// - 杠从首干铺到末干，中间一根同行同向、一层杠都没连上的干停在杠跟前（差不过 [`PULL_MAX`]），干两旁那个高度都有杠的墨；
-/// - 一头比另一头多一层更靠外的杠，那层从这头一路铺到那头干旁，那根干只到里面那层。
+/// - 杠从首干铺到末干，中间一根同行同向的干停在杠跟前（差不过 [`PULL_MAX`]；一层杠都没连上，或只到里面那层），干两旁那个高度都有杠的墨；
+/// - 一头比另一头多一层更靠外的杠，那层从这头一路铺到那头干旁，那根干只到里面那层；
+/// - 两头都只到里面那层，外面另有一条与它平行、一样厚的杠（[`beyond_both`]）：干掉墨成了虚线，两根都停在里层。
 ///
 /// 干端到杠之间不能另有宽墨（隔着别的头的，杠是别的声部的）。回 (干, 续过的干)。
 fn pulled_to<P: Probe + ?Sized>(ink: &P, rows: &[RowNotes], stemmed: &[(usize, usize, f64)], left: &[(i64, Vec<f64>)], right: &[(i64, Vec<f64>)], links: &Links) -> Vec<(usize, super::Stem)> {
@@ -322,8 +331,14 @@ fn pulled_to<P: Probe + ?Sized>(ink: &P, rows: &[RowNotes], stemmed: &[(usize, u
             continue;
         }
         for m in a + 1..b {
-            if stemmed[m].0 == stemmed[a].0 && stemmed[m].0 == stemmed[b].0 && links.full[m].is_empty() && solid(m) && stem(m).up == up {
-                mid.push((m, ya + (yb - ya) * (stem(m).x - xa) as f64 / (xb - xa).max(1) as f64));
+            if stemmed[m].0 == stemmed[a].0 && stemmed[m].0 == stemmed[b].0 && solid(m) && stem(m).up == up {
+                let y = ya + (yb - ya) * (stem(m).x - xa) as f64 / (xb - xa).max(1) as f64;
+                // 已连上里层的，这一条得在最外那层之外、不过一个杠距
+                let sp = stemmed[m].2;
+                let gap = |&v: &f64| if up { v - y } else { y - v };
+                if links.full[m].is_empty() || (SAME_LAYER * sp..=NEXT_AT * sp).contains(&links.full[m].iter().map(gap).fold(f64::MAX, f64::min)) {
+                    mid.push((m, y));
+                }
             }
         }
     }
@@ -351,8 +366,46 @@ fn pulled_to<P: Probe + ?Sized>(ink: &P, rows: &[RowNotes], stemmed: &[(usize, u
                 pull(a, to, &[1]);
             }
         }
+        // 两头都没有更外的一层
+        let none = |ys: &[f64], y0: f64| !ys.iter().any(|&y| (y - y0) * dir > SAME_LAYER * sp);
+        if solid(a) && solid(b) && none(&right[a].1, ya) && none(&left[b].1, yb) {
+            if let Some(off) = beyond_both(ink, (xa, ya), (xb, yb), dir, sp) {
+                pull(a, ya + off, &[1]);
+                pull(b, yb + off, &[-1]);
+            }
+        }
     }
     out
+}
+
+/// 连上的那层杠（两端给定）往外（`dir`）一个杠距处，是否另有一条与它平行、差不多厚的杠；回两层中心差多少。
+/// 弧是弯的、谱线薄、歌词与别的声部的头不会沿一条直线铺满，都过不了「逐列有实墨、沿途厚度与里层相当」。
+fn beyond_both<P: Probe + ?Sized>(ink: &P, (xa, ya): (i64, f64), (xb, yb): (i64, f64), dir: f64, sp: f64) -> Option<f64> {
+    let n = xb - xa;
+    if (n as f64) < sp {
+        return None;
+    }
+    let at = |x: i64| ya + (yb - ya) * (x - xa) as f64 / n as f64;
+    let thick = |off: f64| {
+        let mut t: Vec<i64> = (0..=SAMPLES as i64).map(|k| xa + n * k / SAMPLES as i64).map(|x| run_thick(ink, x, at(x) + off)).collect();
+        t.sort();
+        // 沿途最薄的也得够厚：取四分位，容一两处断墨、压着谱线
+        (t[t.len() / 4] as f64, t[t.len() / 2] as f64)
+    };
+    let inner = thick(0.0).1;
+    let cover = |off: f64| (xa..=xb).filter(|&x| ink.at(x, (at(x) + off).round() as i64) == INK).count() as f64 / (n + 1) as f64;
+    let (lo, hi) = ((SAME_LAYER * sp).ceil() as i64, (NEXT_AT * sp) as i64);
+    // 两层之间得有白缝，否则是同一条厚杠
+    let gap = (lo.min(inner as i64 / 2)..=hi).find(|&k| cover(k as f64 * dir) < 0.5)?;
+    (gap.max(lo)..=hi)
+        .map(|k| k as f64 * dir)
+        .map(|off| (cover(off), off))
+        .filter(|&(c, off)| {
+            let (q, m) = thick(off);
+            c >= TWIN_COVER && q >= TWIN_THICK.0 * inner && m <= TWIN_THICK.1 * inner
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, off)| off)
 }
 
 /// 给一页各行谱的和弦记符杠层数与符尾数。整页的干一起找：跨谱表的连桁，杠两头的干分属上下两行谱。
@@ -416,9 +469,22 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
             links = link(ink, &stemmed, &left, &right);
         }
     }
-    // 已连成的杠作证，停在杠跟前的干续到杠上，再连一遍（续过去仍没多连上一层的退回原样）
-    let pulled = pulled_to(ink, rows, &stemmed, &left, &right, &links);
-    if !pulled.is_empty() {
+    if std::env::var_os("OMR_BEAM_DEBUG").is_some() {
+        for (k, &(r, i, sp)) in stemmed.iter().enumerate() {
+            let c = &rows[r].chords[i];
+            let st = c.stem.unwrap();
+            let t = |x: i64, ys: &[f64]| ys.iter().map(|&y| format!("{y:.0}/{:.2}", run_thick(ink, x, y) as f64 / sp)).collect::<Vec<_>>();
+            eprintln!("干 行{r} x{} {}..{} {} 左{:?} 右{:?} 连{:.0?} sp{sp:.1} fat{:.2}", st.x, st.top, st.bottom, if st.up { "上" } else { "下" }, t(left[k].0, &left[k].1), t(right[k].0, &right[k].1), links.full[k], fat.get());
+        }
+    }
+    // 已连成的杠作证，停在杠跟前的干续到杠上，再连一遍（续过去仍没多连上一层的退回原样）；
+    // 一根续上了，它的邻干又有了凭据，一趟趟传下去，到没有一根多连上为止
+    let mut given_up: Vec<usize> = Vec::new();
+    for _ in 0..PULL_ROUNDS {
+        let pulled: Vec<_> = pulled_to(ink, rows, &stemmed, &left, &right, &links).into_iter().filter(|(k, _)| !given_up.contains(k)).collect();
+        if pulled.is_empty() {
+            break;
+        }
         let before: Vec<(usize, super::Stem, usize)> = pulled
             .into_iter()
             .map(|(k, st)| {
@@ -426,17 +492,23 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
                 (k, rows[r].chords[i].stem.replace(st).unwrap(), links.full[k].len())
             })
             .collect();
-        let mut again = |k: usize, rows: &[RowNotes]| (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
-        before.iter().for_each(|&(k, _, _)| again(k, rows));
+        let tried = before.len();
+        for &(k, _, _) in &before {
+            (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
+        }
         links = link(ink, &stemmed, &left, &right);
         let back: Vec<_> = before.into_iter().filter(|&(k, _, n)| links.full[k].len() <= n).collect();
+        for &(k, st, _) in &back {
+            let (r, i, _) = stemmed[k];
+            rows[r].chords[i].stem = Some(st);
+            (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
+            given_up.push(k);
+        }
         if !back.is_empty() {
-            for &(k, st, _) in &back {
-                let (r, i, _) = stemmed[k];
-                rows[r].chords[i].stem = Some(st);
-                (left[k], right[k]) = (probe(k, false, rows), probe(k, true, rows));
-            }
             links = link(ink, &stemmed, &left, &right);
+        }
+        if back.len() == tried {
+            break;
         }
     }
     let Links { mut full, mut left_used, mut right_used, crossed } = links;
