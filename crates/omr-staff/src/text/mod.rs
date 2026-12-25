@@ -137,7 +137,7 @@ fn held_syllable(f: &PageFrame, l: &mut lines::GeoLine) {
 /// 两个系统之间的字按远近归，常归到上面那个系统去。
 fn follow_signs(f: &PageFrame, signs: &signs::Signs, rows: &mut [RowText]) {
     use dolce_omr_core::sheet::score::Dir;
-    for (staff, s) in signs.marks.iter().filter(|(_, m)| !matches!(m.dir, Dir::Harmony(_))) {
+    for (staff, s) in signs.marks.iter().filter(|(_, m)| !matches!(m.dir, Dir::Harmony(_) | Dir::Dynamics(_))) {
         let near = SIGN_NEAR * f.staves[*staff].space();
         for i in (0..rows.len()).filter(|i| i != staff) {
             let (go, stay) = std::mem::take(&mut rows[i].marks).into_iter().partition(|m| {
@@ -160,7 +160,8 @@ const SIGN_NEAR: f64 = 2.5;
 
 pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Option<&dyn DigitReader>) -> PageText {
     let Some(ocr) = ocr else { return PageText { rows: (0..f.staves.len()).map(|_| RowText::default()).collect(), ..Default::default() } };
-    let signs = signs::find(f, src, ocr);
+    let mut signs = signs::find(f, src, ocr);
+    signs::dynamics(f, src, notes, ocr, &mut signs);
     let (mut bands, false_heads) = lines::page_bands(f, src, notes, &signs.used, ocr);
     bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
     let octaves = octaves::take(&f.staves, &f.ink, &mut bands);

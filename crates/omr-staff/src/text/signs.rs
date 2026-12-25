@@ -7,11 +7,12 @@ use super::classify::Mark;
 use super::lines::read_seg;
 use crate::attrs::DigitReader;
 use crate::frame::ink::Blob;
+use crate::notes::RowNotes;
 use crate::page::PageFrame;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::Dir;
 use dolce_omr_core::source::raster::SourceImage;
-use dolce_omr_core::text::{chars, chords};
+use dolce_omr_core::text::{chars, chords, words};
 use std::collections::HashSet;
 
 /// 离下面那行谱不过这么多格（和弦上面还印着排练号、跳转文字）。
@@ -43,6 +44,15 @@ const TURN: f64 = 0.92;
 const DOT: (f64, f64) = (0.12, 0.7);
 const DOT_TOL: f64 = 0.35;
 
+/// 搭在首线上的力度（[`dynamics`]）：尾巴伸过首线多少（格，负的是还差一点）、它自己的高、合起来的宽、身子最高到首线上几格、
+/// 同伴字母的高与左右空当。
+const TOUCH_DOWN: (f64, f64) = (-0.25, 1.3);
+const TOUCH_H: (f64, f64) = (1.4, 3.8);
+const TOUCH_W: (f64, f64) = (1.6, 6.0);
+const TOUCH_UP: f64 = 3.6;
+const TOUCH_LETTER: f64 = 0.6;
+const TOUCH_GAP: f64 = 0.5;
+
 #[derive(Clone, Debug, Default)]
 pub struct Signs {
     /// 用掉的墨块。
@@ -70,6 +80,48 @@ pub fn find(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> Signs {
         }
     }
     out
+}
+
+/// 下伸笔搭在首线上的力度（`mp`、`mf`）：排得挤的谱面上力度就压着下面那行谱的首线，切字行那边把碰着谱表的墨一律当音符、
+/// 不送检，这样的力度整个漏掉。逐块看：身子在首线上方、只有尾巴碰着谱表、没认成符头的，连同左右紧挨着、与它齐高的字母
+/// 一起读，读出来整个是两个字母以上的力度才算（单个 p 与挂短干的符头、临时号分不开）。
+pub fn dynamics(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn DigitReader, out: &mut Signs) {
+    let label = |x: f64, y: f64| f.labels.get(y.max(0.0) as usize * f.ink.w + x.max(0.0) as usize).copied().unwrap_or(0);
+    let headed: HashSet<i32> = notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).map(|h| label(h.x, h.y)).collect();
+    let braced = |k: usize| f.systems.iter().flat_map(|s| s.braces.iter().filter_map(|&u| s.staves.get(u).zip(s.staves.get(u + 1)))).find(|(_, z)| **z == k).map(|(a, _)| *a);
+    for (k, s) in f.staves.iter().enumerate() {
+        let sp = s.space();
+        let top = |b: &Blob| s.top(b.cx.clamp(s.left, s.right));
+        let free = |b: &Blob| !headed.contains(&(b.id as i32)) && b.cx > s.left && b.cx < s.right && b.rect.h <= TOUCH_H.1 * sp && b.rect.w <= TOUCH_W.1 * sp;
+        // 身子在首线上方的墨，由左到右
+        let mut near: Vec<&Blob> = f.blobs.iter().filter(|b| free(b) && b.rect.y > top(b) - TOUCH_UP * sp && b.cy < top(b) && b.rect.h >= TOUCH_LETTER * sp).collect();
+        near.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        for b in &near {
+            let down = (b.rect.bottom() - top(b)) / sp;
+            if !(TOUCH_DOWN.0..=TOUCH_DOWN.1).contains(&down) || b.rect.h < TOUCH_H.0 * sp || out.used.contains(&(b.id as i32)) {
+                continue;
+            }
+            let mut group = vec![*b];
+            let mut u = b.rect;
+            while let Some(d) = near.iter().find(|d| {
+                let over = u.bottom().min(d.rect.bottom()) - u.y.max(d.rect.y);
+                !group.iter().any(|g| g.id == d.id) && !out.used.contains(&(d.id as i32)) && over >= 0.5 * d.rect.h.min(u.h) && d.rect.x <= u.right() + TOUCH_GAP * sp && d.rect.right() >= u.x - TOUCH_GAP * sp
+            }) {
+                group.push(d);
+                u = union(&group).unwrap_or(u);
+            }
+            if u.w < TOUCH_W.0 * sp || u.w > TOUCH_W.1 * sp {
+                continue;
+            }
+            // 首线横穿字母的下半截会读花（「mpp」「m」）：再只读首线以上那一截
+            let clear = Rect::new(u.x, u.y, u.w, (top(b) - s.thick[0] - u.y).max(1.0));
+            let long = |r: Rect| read(f, src, ocr, &group, r).and_then(|t| words::dynamic(&t)).filter(|d| d.len() >= 2);
+            let Some(d) = long(u).or_else(|| long(clear)) else { continue };
+            out.used.extend(group.iter().map(|b| b.id as i32));
+            // 大谱表两行之间的归上面那行，与切字行那边同
+            out.marks.push((braced(k).unwrap_or(k), Mark { x: u.cx(), rect: u, dir: Dir::Dynamics(d.to_string()) }));
+        }
+    }
 }
 
 /// 墨块所在处下面最近的谱行；压着谱表的、下面太远的没有。

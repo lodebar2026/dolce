@@ -441,8 +441,32 @@ fn split_mixed(seg: &Seg, chord_ok: bool) -> Vec<Seg> {
     let Some(lead) = (0..n).find(|&i| cs[i].ch.is_alphanumeric()) else { return vec![seg.clone()] };
     // 打头的小节号（「51 cresc.」）不要
     let no = cs[lead..].iter().take_while(|c| c.ch.is_ascii_digit()).count();
-    if (1..=3).contains(&no) && cs.get(lead + no).is_some_and(|c| c.ch == ' ') && words::leads_direction(text(lead + no, n).trim()) {
-        return split_mixed(&part(lead + no, n), chord_ok);
+    if (1..=3).contains(&no) && cs.get(lead + no).is_some_and(|c| c.ch == ' ') {
+        let rest = text(lead + no, n);
+        let head: String = rest.trim_start().chars().take_while(|c| c.is_ascii_lowercase()).collect();
+        let after = rest.trim_start()[head.len()..].trim_end().to_string();
+        if words::leads_direction(rest.trim()) {
+            return split_mixed(&part(lead + no, n), chord_ok);
+        }
+        // 小节号后面是力度（「57 f With great rejoicing」「36 f>」）：单独一个 p 与挂短干的符头分不开，不这样取
+        if words::dynamic(&head).is_some() && head != "p" && (after.is_empty() || after == ">" || after.starts_with(' ')) {
+            let at = (lead + no..n).find(|&i| cs[i].ch != ' ').unwrap_or(lead + no);
+            let mut out = vec![part(at, at + head.len())];
+            if after.chars().any(char::is_alphanumeric) {
+                out.extend(split_mixed(&part(at + head.len(), n), false));
+            }
+            return out;
+        }
+    }
+    // 只有一串字母、它整个是力度，其余是数字与标点：旁边的符头、延长线读出来的杂墨（「mf 15.」「23mf」「-mp-」）不要。
+    // 单字母的不这样取，杂墨里读出来的太多
+    let mut runs = cs.split(|c| !c.ch.is_alphabetic()).filter(|r| !r.is_empty());
+    if let (Some(run), None) = (runs.next(), runs.next()) {
+        let word: String = run.iter().map(|c| c.ch).collect();
+        if run.len() >= 2 && run.len() < n && words::dynamic(&word).is_some() {
+            let a = cs.iter().position(|c| c.ch.is_alphabetic()).unwrap_or(0);
+            return vec![part(a, a + run.len())];
+        }
     }
     // 打头的力度（长的先试）：后面隔着别的字符，或直接接着术语
     for len in (1..=3.min(n - lead)).rev() {
@@ -459,12 +483,24 @@ fn split_mixed(seg: &Seg, chord_ok: bool) -> Vec<Seg> {
             return [part(lead, end)].into_iter().chain(again).collect();
         }
     }
-    // 收尾的力度：前面隔着空白或缩写点，前面那截是指示
+    // 夹在当中、两边隔着空白或渐变的虚线（「rit.---mp a tempo」）：两边都是指示
+    for a in 1..n {
+        let len = cs[a..].iter().take_while(|c| c.ch.is_ascii_lowercase()).count();
+        let edge = |c: char| " -.)".contains(c);
+        if !(2..=3).contains(&len) || !edge(cs[a - 1].ch) || !cs.get(a + len).is_some_and(|c| edge(c.ch)) || words::dynamic(&text(a, a + len)).is_none() {
+            continue;
+        }
+        let (front, rest) = (text(0, a), text(a + len, n));
+        if words::leads_direction(front.trim()) && words::leads_direction(rest.trim_matches(|c: char| " -.".contains(c))) {
+            return [part(0, dashless(cs, a)), part(a, a + len)].into_iter().chain(split_mixed(&part(a + len, n), false)).collect();
+        }
+    }
+    // 收尾的力度：前面隔着空白、缩写点、渐变的虚线或右括号，前面那截是指示或声部名
     let run = cs.iter().rev().take_while(|c| c.ch.is_ascii_lowercase()).count();
-    if (1..=3).contains(&run) && n > run + 1 && matches!(cs[n - run - 1].ch, ' ' | '.') && words::dynamic(&text(n - run, n)).is_some() {
+    if (1..=3).contains(&run) && n > run + 1 && (matches!(cs[n - run - 1].ch, ' ' | '.') || run >= 2 && matches!(cs[n - run - 1].ch, '-' | ')')) && words::dynamic(&text(n - run, n)).is_some() {
         let front = text(0, n - run);
-        if words::leads_direction(front.trim()) {
-            return vec![part(0, n - run), part(n - run, n)];
+        if words::leads_direction(front.trim()) || run >= 2 && part_in(front.trim()).is_some() {
+            return vec![part(0, dashless(cs, n - run)), part(n - run, n)];
         }
     }
     // 和弦接着术语（「C dim」「G sus」一类后缀不算；「A Solo」「B unis.」的字母是段落号或声部名，也不算）
@@ -477,6 +513,11 @@ fn split_mixed(seg: &Seg, chord_ok: bool) -> Vec<Seg> {
         }
     }
     vec![seg.clone()]
+}
+
+/// 头 `n` 个字去掉末尾的空白与虚线（「rit.---」的虚线不是字）后剩几个。
+fn dashless(cs: &[Ch], n: usize) -> usize {
+    cs[..n].iter().rposition(|c| c.ch != ' ' && c.ch != '-').map_or(n, |i| i + 1)
 }
 
 fn marks_in(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
@@ -1029,6 +1070,14 @@ mod tests {
         assert_eq!(cut("mf-fa tempo", false), ["mf", "f", "a tempo"]);
         assert_eq!(cut("SA unis. mf", false), ["SA unis.", "mf"]);
         assert_eq!(cut("Gm7(b5)poco rit.", true), ["Gm7(b5)", "poco rit."]);
+        assert_eq!(cut("rit.---mp", false), ["rit.", "mp"]);
+        assert_eq!(cut("rit.---mp a tempo", false), ["rit.", "mp", "a tempo"]);
+        assert_eq!(cut("mf 15.", false), ["mf"]);
+        assert_eq!(cut("23mf", false), ["mf"]);
+        assert_eq!(cut("p 15", false), ["p 15"]);
+        assert_eq!(cut("36 f>", false), ["f"]);
+        assert_eq!(cut("57 f With great rejoicing", false), ["f", "With great rejoicing"]);
+        assert_eq!(cut("15 p", false), ["15 p"]);
         assert_eq!(cut("C dim", true), ["C dim"]);
         assert_eq!(cut("from the fall", false), ["from the fall"]);
         assert_eq!(cut("poco rit.", false), ["poco rit."]);
