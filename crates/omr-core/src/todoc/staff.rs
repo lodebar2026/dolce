@@ -473,6 +473,7 @@ impl Builder {
                 Art::Tenuto => Some("tenuto"),
                 Art::Staccatissimo => Some("staccatissimo"),
                 Art::Accent => Some("accent"),
+                Art::Breath => Some("breath-mark"),
                 _ => None,
             })
             .map(str::to_owned)

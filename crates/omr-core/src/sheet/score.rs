@@ -90,6 +90,8 @@ pub enum Art {
     Mordent,
     InvertedMordent,
     Arpeggiate,
+    /// 换气记号（逗号），记在换气前的那个音上。
+    Breath,
     /// 单音震音，带斜线道数（1–4）。
     Tremolo(u8),
     /// 双音震音（两个和弦之间悬着几道杠）的起头 / 收尾那个，带道数（1–4）；两个和弦各占印的时值的一半（`tuplet` 记 2:1、不印括号）。

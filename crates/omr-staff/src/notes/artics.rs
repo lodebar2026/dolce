@@ -2,7 +2,7 @@
 //! 圆点、短横、左开口的楔），位置相对它挂的那个和弦（或休止）；尺寸一律按本行线距归一。
 //! 单音震音（[`attach_tremolo`]）目前只有矢量路按字形认出斜道后挂。
 //!
-//! 琶音线见 [`super::arpeggio`]。位图路的震音、换气记号没做；干端那一侧的断奏点、保持线不认；谱表里压着线（被线切碎）的记号认不出。
+//! 琶音线见 [`super::arpeggio`]。位图路的震音没做；干端那一侧的断奏点、保持线不认；谱表里压着线（被线切碎）的记号认不出。
 //! 倚音见 [`super::graces`]。
 use super::RowNotes;
 use crate::frame::ink::Blob;
@@ -59,6 +59,33 @@ const SPIKE_OFF: f64 = 0.2;
 /// 重音、断奏楔是孤零零的一块；四周这么近（相对线距）还有别的碎墨（不比 [`LONE_BIT`] 格大、又不是点）的是字的一笔。
 const LONE: f64 = 0.4;
 const LONE_BIT: f64 = 2.5;
+/// 换气记号（逗号）：宽、高范围（相对线距）、高宽比范围（上限挡手写的「1」）；头是上半截的一粒圆点，尾巴往左下收细：
+/// 上半截最宽的一行占外框宽的多少以上、最下一行窄到外框宽的多少以下。
+const BREATH_W: (f64, f64) = (0.4, 1.0);
+const BREATH_H: (f64, f64) = (0.65, 1.9);
+const BREATH_ASPECT: (f64, f64) = (1.25, 2.4);
+const BREATH_HEAD: f64 = 0.75;
+const BREATH_TAIL: f64 = 0.6;
+/// 尾巴从头的右侧甩下来，小号的只剩一截细丝，尾尖最多在头心右边这么远（相对外框宽）。
+const BREATH_LEAN: f64 = 0.3;
+/// 头是实心的圆（占满外接方的 π/4）：从顶上量一个头宽见方，墨至少占这么多（和弦名的「7」、手写简谱的「7」「3」顶上只是一横笔）。
+const BREATH_ROUND: f64 = 0.65;
+/// 换气记号印在谱表上沿外，框底离首线最多这么远、最多压进谱表这么多（相对线距）；单行两个声部的下声部印在谱表下沿外，只收紧贴着的
+/// （再往下是歌词，词后的逗号同一个样子）。
+const BREATH_FAR: f64 = 2.5;
+const BREATH_IN: f64 = 0.6;
+const BREATH_BELOW: f64 = 0.8;
+/// 正对着音头（横向差不过这么多，相对线距）的是断奏楔，换气记号印在两个音之间。
+const BREATH_OVER: f64 = 0.4;
+/// 逗号左右这么远（相对线距）、同高处有字大小的墨块的，是一行字里的标点。
+const BREATH_TEXT: f64 = 1.5;
+/// 再远一些、左右有与它一般高（高度比在这个范围里）的墨块的，是音符上方手写的一排简谱数字。
+const BREATH_ROW: f64 = 4.0;
+const BREATH_PEER: (f64, f64) = (1.0, 1.6);
+/// 方块字的一块：宽、高都有逗号高的这么多倍。
+const BREATH_WORD: f64 = 1.2;
+/// 头右边不过这么远（相对线距）、与头差不多高的，是粘长了的附点；逗号离音头比附点远。
+const BREATH_AUG: f64 = 1.8;
 /// 附点的位置（与 [`super::marks`] 同）：在头右边这么远、音级差不过这么多的点是附点，不当断奏。
 const AUG_DX: (f64, f64) = (0.7, 2.6);
 const AUG_POS: f64 = 1.4;
@@ -143,6 +170,73 @@ fn spike(f: &PageFrame, b: &Blob, sp: f64) -> Option<bool> {
     ok.then_some(down)
 }
 
+/// 换气记号的逗号：圆头在上、尾巴往左下收细的一块。
+fn comma(f: &PageFrame, b: &Blob, sp: f64) -> bool {
+    let (w, h) = (b.rect.w / sp, b.rect.h / sp);
+    if w < BREATH_W.0 || w > BREATH_W.1 || h < BREATH_H.0 || h > BREATH_H.1 || h < BREATH_ASPECT.0 * w || h > BREATH_ASPECT.1 * w {
+        return false;
+    }
+    let (x0, x1) = (b.rect.x as usize, (b.rect.right() as usize).min(f.ink.w - 1));
+    let rows: Vec<(f64, f64, f64)> = (b.rect.y as usize..(b.rect.bottom() as usize).min(f.ink.h))
+        .filter_map(|y| {
+            let xs: Vec<usize> = (x0..=x1).filter(|&x| f.labels[y * f.ink.w + x] == b.id as i32).collect();
+            Some((*xs.first()? as f64, *xs.last()? as f64, xs.len() as f64))
+        })
+        .collect();
+    if rows.len() < 4 {
+        return false;
+    }
+    let half = rows.len() / 2;
+    let Some(head) = rows[..half].iter().max_by(|p, q| p.2.total_cmp(&q.2)) else { return false };
+    let tail = &rows[rows.len() - (rows.len() / 6).max(1)..];
+    let tail_w = tail.iter().map(|r| r.2).fold(0.0, f64::max);
+    let mid = |r: &(f64, f64, f64)| (r.0 + r.1) / 2.0;
+    let low = rows[half..].iter().map(|r| r.2).sum::<f64>() / (rows.len() - half) as f64;
+    let disc = (head.2 as usize).min(rows.len());
+    if rows[..disc].iter().map(|r| r.2).sum::<f64>() < BREATH_ROUND * head.2 * disc as f64 {
+        return false;
+    }
+    // 头是实心的，不是两笔
+    head.2 >= BREATH_HEAD * b.rect.w && head.2 >= head.1 - head.0 && tail_w <= BREATH_TAIL * b.rect.w && low < head.2 * BREATH_HEAD && mid(tail.last().unwrap()) <= mid(head) + BREATH_LEAN * b.rect.w
+}
+
+/// 换气记号挂到它左边最近的那个音（两个声部同起的，记在朝着它那一边的）。
+fn attach_breath(f: &PageFrame, row: &mut RowNotes, s: &dolce_omr_core::sheet::Staff, b: &Blob) -> bool {
+    let sp = s.space();
+    let (up, down) = (s.top(b.cx) - b.rect.bottom(), b.rect.y - s.bottom(b.cx));
+    let above = up >= -BREATH_IN * sp && up <= BREATH_FAR * sp;
+    let below = down >= 0.0 && down <= BREATH_BELOW * sp;
+    // 正对着音头的是断奏楔；换气记号印在两个音之间
+    let over = row.chords.iter().any(|c| (c.x - b.cx).abs() < BREATH_OVER * sp);
+    let pos = s.pos(b.cx, b.cy);
+    let aug = row.chords.iter().flat_map(|c| &c.heads).any(|h| b.cx > h.x && b.cx - h.x <= BREATH_AUG * sp && (pos - h.pos as f64).abs() <= AUG_POS);
+    if !above && !below || aug || !comma(f, b, sp) || spike(f, b, sp).is_some() || over || !lone(f, b, sp) {
+        return false;
+    }
+    let outside = |d: &Blob| d.rect.bottom() < s.top(d.cx) || d.rect.y > s.bottom(d.cx);
+    let level = |d: &Blob| d.rect.w <= 4.0 * sp && d.rect.y < b.rect.bottom() && d.rect.bottom() > b.rect.y && outside(d);
+    let text = |d: &Blob| {
+        let dx = (d.rect.x - b.rect.right()).max(b.rect.x - d.rect.right());
+        let near = d.rect.h >= b.rect.h && dx <= BREATH_TEXT * sp;
+        let peer = d.rect.h >= BREATH_PEER.0 * b.rect.h && d.rect.h <= BREATH_PEER.1 * b.rect.h;
+        // 字距排得疏的歌词（中文配着英文的谱）：离得远一些，一个方块字的大小，逗号在字的上下沿之间（印在歌词与谱表之间的换气记号比字低）
+        let word = d.rect.w.min(d.rect.h) >= BREATH_WORD * b.rect.h && (d.rect.y..=d.rect.bottom()).contains(&b.cy);
+        d.rect.h <= 4.0 * sp && (near || (peer || word) && dx <= BREATH_ROW * sp) && level(d)
+    };
+    // 几段词上下排，逗号也排成一列
+    let stacked = |d: &Blob| (d.cx - b.cx).abs() <= BREATH_OVER * sp && (d.cy - b.cy).abs() <= BREATH_ROW * sp && outside(d) && comma(f, d, sp);
+    if f.blobs.iter().any(|d| d.id != b.id && (text(d) || stacked(d))) {
+        return false;
+    }
+    let left = row.chords.iter().filter(|c| c.x < b.cx - 0.3 * sp).map(|c| c.x).fold(f64::MIN, f64::max);
+    let c = row.chords.iter_mut().filter(|c| c.x < b.cx - 0.3 * sp && left - c.x <= 0.8 * sp).min_by_key(|c| (c.stem.is_some_and(|st| st.up != above), ((left - c.x) * 100.0) as i64));
+    let Some(c) = c else { return false };
+    if !c.arts.contains(&Art::Breath) {
+        c.arts.push(Art::Breath);
+    }
+    true
+}
+
 /// 四周没有别的碎墨（低音下面的歌词够得着重音的范围，字的一笔也有左开口的）。
 fn lone(f: &PageFrame, b: &Blob, sp: f64) -> bool {
     let r = b.rect;
@@ -174,6 +268,9 @@ pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
         let heads: Vec<(f64, f64)> = row.chords.iter().flat_map(|c| c.heads.iter().map(|h| (h.x, h.pos as f64))).collect();
         let (zone_top, zone_bot) = (s.top(s.left) - 9.0 * sp, s.bottom(s.left) + 9.0 * sp);
         for b in f.blobs.iter().filter(|b| b.cx >= s.left && b.cx <= s.right && b.cy >= zone_top && b.cy <= zone_bot && !used.contains(&b.id)) {
+            if attach_breath(f, row, s, b) {
+                continue;
+            }
             let (w, h) = (b.rect.w / sp, b.rect.h / sp);
             let fill = b.area as f64 / (b.rect.w * b.rect.h).max(1.0);
             let (kind, dx_max, gap_max) = if is_dot(b, sp, STACC_MAX) {
