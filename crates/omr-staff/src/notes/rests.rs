@@ -49,6 +49,11 @@ const VRUN_THIN: f64 = 0.25;
 const VRUN_THIN_SHARE: f64 = 0.5;
 /// 四分休止占包围盒的比例范围。
 const QUARTER_FILL: (f64, f64) = (0.25, 0.65);
+/// 四分休止中段的实心团上下各至少伸出去这么多（相对线距），上头那一笔每下一行至少往右这么多（见 [`waist`]）。
+const WAIST_END: f64 = 0.4;
+const WAIST_LEAN: f64 = 0.25;
+/// 四分休止的轮廓每折一次左右至少走这么多（相对线距，见 [`zigzag`]）。
+const ZIG: f64 = 0.2;
 /// 八分休止的圆点：边长这么多（相对线距）的实心方框，落在块的上部左侧。
 const DOT_SIDE: f64 = 0.4;
 const DOT_FILL: f64 = 0.9;
@@ -66,11 +71,17 @@ const BORE_W: (f64, f64) = (0.3, 1.1);
 /// 尾巴右缘在上一截末行左端以左、右端以右各不过这么多（斜笔往左下走，所以左边放得宽）。
 const TAIL_GAP: f64 = 0.4;
 const TAIL_DX: (f64, f64) = (0.3, 0.15);
+/// 锯齿边的块状休止四周多远之内要空（线距倍数），与多小的碎点不算（占块外框面积的比例）。
+const ALONE: f64 = 0.5;
+const ALONE_BIT: f64 = 0.15;
+/// 打击乐谱号连同它前面的空占行首多宽（线距倍数）。
+const PERC_CLEF: f64 = 2.5;
 /// 圆点与斜笔之间隔着白的行至少这么多（相对线距）。
 const GAP_ROWS: f64 = 0.1;
 /// 夹在两块墨之间、横向不长过这么多（相对线距）的存疑像素算把两块连着。
 const SLIT: f64 = 0.15;
-/// 块心离中线不过这么多（半格为 1）：块状与四分休止在谱表里；带圆点的形状特征强，另一声部的常挪到谱表外，放到符头的音级范围。
+/// 块心离中线不过这么多（半格为 1）：块状的在谱表里；带圆点的与折线轮廓齐全、四周又空的四分（[`zigzag`]、[`alone`]，不查空会收进歌词的偏旁）形状特征强，
+/// 另一声部的常挪到谱表外，放到符头的音级范围。
 const CENTER_TOL: f64 = 4.0;
 
 /// 一个休止候选。
@@ -205,6 +216,30 @@ impl Mask {
         n as f64 / ((x1 - x0) * (y1 - y0)).max(1) as f64
     }
 
+    /// 削掉锯齿边：四边上墨不到一半的行、列一圈圈去掉，回剩下的部分与上沿去掉了几行。
+    /// 传真式二值化的扫描件，横平竖直的边印成一像素一跳的锯齿，扁方块的填充率只剩六七成。
+    fn trimmed(&self) -> Option<(Mask, usize)> {
+        let (mut x0, mut y0, mut x1, mut y1) = (0, 0, self.w, self.h);
+        loop {
+            if x1 < x0 + 2 || y1 < y0 + 2 {
+                return None;
+            }
+            let thin = |f: f64| f < 0.5;
+            if thin(self.fill(x0, y0, x1, y0 + 1)) {
+                y0 += 1;
+            } else if thin(self.fill(x0, y1 - 1, x1, y1)) {
+                y1 -= 1;
+            } else if thin(self.fill(x0, y0, x0 + 1, y1)) {
+                x0 += 1;
+            } else if thin(self.fill(x1 - 1, y0, x1, y1)) {
+                x1 -= 1;
+            } else {
+                let d = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| self.d[y * self.w + x]).collect();
+                return Some((Mask { w: x1 - x0, h: y1 - y0, d }, y0));
+            }
+        }
+    }
+
     /// 最长的纵向竖笔：一列里连着的墨算一段，段里多半行（[`VRUN_THIN_SHARE`]）这一点所在的横向墨段不宽过 `thin` 像素才算竖笔
     /// （竖笔是细的，穿过符头那几行变宽不打断它；粗印的四分休止斜着的粗笔在某一列上也能连成块高的八成以上，但那些行都宽，新编 064）。
     /// 逐行要求细、宽行就打断试过：挂着头的干被头截成几段，合唱谱净涨。
@@ -308,12 +343,11 @@ pub fn page_rests(f: &PageFrame, x_from: impl Fn(usize) -> f64, row_k: &[f64]) -
 /// 一行谱的休止候选（`x_from` 之右），按 x 排（`k`：这一行的符号比正文小多少，尺寸照它缩，音级照实际线距）；另返回偏窄待定的块状休止（见 [`page_rests`]）。
 fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>) {
     let s = &f.staves[si];
-    if s.one_line {
-        return (vec![], vec![]);
-    }
     let sp = s.space() * k;
     let (lo, hi) = band(f, si);
     let (mut out, mut narrow) = (Vec::new(), Vec::new());
+    // 一线谱（打击乐）的谱号是贴着行首的竖框或两道粗杠，没有别的判据认它：让开
+    let x_from = if s.one_line { x_from.max(s.left + PERC_CLEF * sp) } else { x_from };
     let slit = ((sp * SLIT).round() as usize).max(2);
     // 从并起来的墨里单独认出的那些块（见下）
     let mut split: Vec<Rect> = Vec::new();
@@ -355,7 +389,7 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
                 continue;
             }
         }
-        let ntype = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx) } else { curvy(&m, sp, bw, bh) };
+        let ntype = if bh <= BLOCK_H.1 { block(s, &m, r.y, bw, cx).or_else(|| ragged_block(s, &m, r.y, sp, cx).filter(|_| alone(f, &ids, r, sp))) } else { curvy(&m, sp, bw, bh).or_else(|| line_closed(s, &m, r, sp)) };
         // 斜笔断在谱线上、尾巴另成一块的：顺着接下去再认，只收带圆点的
         if ntype.is_none() && bh > BLOCK_H.1 {
             if let Some((t, u)) = tailed(f, &m, r, sp) {
@@ -363,7 +397,7 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
                 continue;
             }
         }
-        if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd)) {
+        if let Some(ntype) = ntype.filter(|t| (pos - 4.0).abs() <= CENTER_TOL || matches!(t, NoteType::Eighth | NoteType::N16th | NoteType::N32nd) || (*t == NoteType::Quarter && zigzag(&m, sp) && alone(f, &ids, r, sp))) {
             let dst = if bh <= BLOCK_H.1 && bw < BLOCK_W.0 {
                 if !square_corners(&m, ntype == NoteType::Whole) {
                     continue;
@@ -429,6 +463,7 @@ pub(super) fn rest_on_ring(f: &PageFrame, b: &crate::frame::ink::Blob, sp: f64) 
 
 /// 带圆点的休止断成上下几截：细斜笔穿过谱线那几行只有谱线粗细、被当成线，淡印的还再断一截，尾巴成了另外的小碎块。
 /// 从块 `r`（像素 `m`）最底下一行的墨往下找窄碎块（不宽过 [`TAIL_W`]，竖向隔缝 [`TAIL_GAP`]、横向落在 [`TAIL_DX`] 之内），
+/// 圆点漏墨拖出的腿比斜笔的断口还低时，碎块的顶在块底以上（不高过 [`TAIL_GAP`]），拿断口上面那几行里最靠右的墨去对；
 /// 一截截接上，隔着的几行照两头的墨斜着补满，合起来是带圆点的休止才收。[`bridged`] 只看同一行里的缝，接不上这种。
 fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)> {
     let top = r.y as i64;
@@ -436,14 +471,26 @@ fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)>
     let span = |px: &[(i64, i64)], y: i64| px.iter().filter(|p| p.1 == y).fold((i64::MAX, i64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
     let mut best = None;
     let mut bottom = r.bottom() as i64 - 1;
+    let mut used: Vec<u32> = Vec::new();
+    // 从第 `y` 行往下接的那段墨：碎块的顶低于块底时就是最底下一行，否则取断口上面几行里右端最靠右的一行
+    let reach = (TAIL_GAP * sp) as i64;
+    let from = |px: &[(i64, i64)], bottom: i64, y: i64| {
+        if y > bottom {
+            return span(px, bottom);
+        }
+        (y - reach..y).map(|v| span(px, v)).filter(|v| v.0 <= v.1).max_by_key(|v| v.1).unwrap_or((i64::MAX, i64::MIN))
+    };
     loop {
-        let (xa, xb) = span(&px, bottom);
         let next = f
             .blobs
             .iter()
             .filter(|o| {
                 let (gap, right) = (o.rect.y - bottom as f64 - 1.0, o.rect.right() - 1.0);
-                o.rect.w <= TAIL_W * sp && gap >= 0.0 && gap <= TAIL_GAP * sp && right >= xa as f64 - TAIL_DX.0 * sp && right <= xb as f64 + TAIL_DX.1 * sp
+                if o.rect.w > TAIL_W * sp || gap.abs() > TAIL_GAP * sp || o.rect.bottom() - 1.0 <= bottom as f64 || used.contains(&(o.id as u32)) {
+                    return false;
+                }
+                let (xa, xb) = from(&px, bottom, o.rect.y as i64);
+                xa <= xb && right >= xa as f64 - TAIL_DX.0 * sp && right <= xb as f64 + TAIL_DX.1 * sp
             })
             .min_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
         let Some(o) = next else { return best };
@@ -452,6 +499,8 @@ fn tailed(f: &PageFrame, m: &Mask, r: Rect, sp: f64) -> Option<(NoteType, Rect)>
             .flat_map(|y| (ox..o.rect.right() as i64).map(move |x| (x, y)))
             .filter(|&(x, y)| f.labels[y as usize * f.ink.w + x as usize] == id)
             .collect();
+        used.push(o.id as u32);
+        let (xa, xb) = span(&px, bottom);
         let (na, nb) = span(&add, oy);
         for y in bottom + 1..oy {
             let t = (y - bottom) as f64 / (oy - bottom) as f64;
@@ -494,11 +543,79 @@ fn block(s: &dolce_omr_core::sheet::Staff, m: &Mask, y: f64, bw: f64, cx: f64) -
     }
 }
 
+/// 边沿印成锯齿的块状休止（[`Mask::trimmed`]）：削掉锯齿后仍有休止那么大、满墨、贴线，两角是直的。
+/// 削边会把半个符头也削成满的，所以四角都查。
+fn ragged_block(s: &dolce_omr_core::sheet::Staff, m: &Mask, y: f64, sp: f64, cx: f64) -> Option<NoteType> {
+    if m.fill(0, 0, m.w, m.h) >= BLOCK_FILL {
+        return None;
+    }
+    let (core, cut) = m.trimmed()?;
+    if (core.w as f64) < BLOCK_W.0 * sp || (core.h as f64) < BLOCK_H.0 * sp || !square_corners(&core, true) || !square_corners(&core, false) {
+        return None;
+    }
+    block(s, &core, y + cut as f64, core.w as f64 / sp, cx)
+}
+
+/// 块的四周（[`ALONE`] 之内）除了谱线与细碎墨点是空的。粗印的谱线断成的残段、被谱线切下来的弧顶，削边后也是贴线的扁方块，
+/// 但残段旁边总还跟着别的残段、弧顶两侧紧接着弧的余段。只用来查 [`ragged_block`]：满墨方正的块不靠这个。
+fn alone(f: &PageFrame, ids: &[i32], r: Rect, sp: f64) -> bool {
+    let d = ALONE * sp;
+    let area = r.w * r.h;
+    !f.blobs.iter().any(|o| {
+        !ids.contains(&(o.id as i32))
+            && o.rect.x < r.right() + d
+            && o.rect.right() > r.x - d
+            && o.rect.y < r.bottom() + d
+            && o.rect.bottom() > r.y - d
+            && o.rect.w * o.rect.h >= ALONE_BIT * area
+    })
+}
+
 /// 块不贴线那一沿（全休止吊着、是下沿；二分休止坐着、是上沿）的两个角都满墨（见 [`CORNER`]）。
 fn square_corners(m: &Mask, hanging: bool) -> bool {
     let (cw, ch) = (((m.w as f64 * CORNER.0).round() as usize).max(1), ((m.h as f64 * CORNER.1).round() as usize).max(1));
     let (y0, y1) = if hanging { (m.h - ch, m.h) } else { (0, ch) };
     m.fill(0, y0, cw, y1) >= CORNER_FILL && m.fill(m.w - cw, y0, m.w, y1) >= CORNER_FILL
+}
+
+/// 实心团是不是四分休止中段那一笔：最上面那个团上下都还伸出去至少 [`WAIST_END`]（底下的钩粗的也够得上这个框，不另查），
+/// 上头伸出去的是一笔往右下斜的细画（顶端在左、接团处在右）。
+/// 断了干的音符实心团（符头）在块的一端，伸出去的残干是竖直的，两条都不合。
+fn waist(m: &Mask, sp: f64, hw: usize, hh: usize) -> bool {
+    let solid = |y: &usize| m.has_solid(0, *y, m.w, *y + hh, hw, hh, SEED_FILL);
+    let Some(top) = (0..=m.h - hh).find(solid) else { return false };
+    let end = WAIST_END * sp;
+    if (top as f64) < end || ((m.h - top - hh) as f64) < end {
+        return false;
+    }
+    let mid = |y: usize| {
+        let on: Vec<usize> = (0..m.w).filter(|&x| m.d[y * m.w + x]).collect();
+        (on.first().copied().unwrap_or(0) + on.last().copied().unwrap_or(0)) as f64 / 2.0
+    };
+    mid(top / 2) - mid(0) >= WAIST_LEAN * top as f64 / 2.0
+}
+
+/// 轮廓是不是四分休止那样来回折的一笔：顶上往右下斜（左右两沿都往右走），折回左边，再往右，各至少 [`ZIG`]。
+/// 断了干的音符不合：残干是竖直的；符头朝上那半的左沿往左走。
+fn zigzag(m: &Mask, sp: f64) -> bool {
+    let edge: Vec<(f64, f64)> = (0..m.h)
+        .filter_map(|y| {
+            let row = &m.d[y * m.w..(y + 1) * m.w];
+            Some((row.iter().position(|&v| v)? as f64, row.iter().rposition(|&v| v)? as f64))
+        })
+        .collect();
+    let t = ZIG * sp;
+    // 第一折在上半
+    let Some(a) = (0..edge.len() / 2).rev().max_by(|&i, &j| edge[i].1.total_cmp(&edge[j].1)) else { return false };
+    if edge[a].1 - edge[0].1 < t || edge[..=a].iter().map(|e| e.0).fold(0.0, f64::max) - edge[0].0 < t {
+        return false;
+    }
+    // 折回去再往右：右沿降下至少 t 之后又升起至少 t
+    let mut low = edge[a].1;
+    edge[a..].iter().any(|e| {
+        low = low.min(e.1);
+        low <= edge[a].1 - t && e.1 >= low + t
+    })
 }
 
 /// 四分及更短的休止：弯折笔画，没有孔、没有长竖笔。
@@ -510,21 +627,45 @@ fn curvy(m: &Mask, sp: f64, bw: f64, bh: f64) -> Option<NoteType> {
         return None;
     }
     if flagged(m, sp) {
-        return Some(if bh < H_8TH.1 {
-            NoteType::Eighth
-        } else if bh < H_16TH {
-            NoteType::N16th
-        } else {
-            NoteType::N32nd
-        });
+        return Some(flag_type(bh));
     }
-    // 里面有符头那么大的实心团的是断了干的音符（两个头靠残干连着）。带圆点的不查：圆点坐在粗谱线上时连钩带线能凑满这个框
+    // 里面有符头那么大的实心团的是断了干的音符（两个头靠残干连着）。带圆点的不查：圆点坐在粗谱线上时连钩带线能凑满这个框；
+    // 粗体字形的四分休止也够得上这个框：中段那一笔按 [`waist`] 分，底下的钩按 [`zigzag`] 分
     let (hw, hh) = (((SEED_W * sp).round() as usize).max(3), ((SEED_H * sp).round() as usize).max(3));
-    if m.has_solid(0, 0, m.w, m.h, hw, hh, SEED_FILL) {
+    if m.has_solid(0, 0, m.w, m.h, hw, hh, SEED_FILL) && !waist(m, sp, hw, hh) && !zigzag(m, sp) {
         return None;
     }
     let fill = m.fill(0, 0, m.w, m.h);
     (bh >= H_QUARTER.0 && bh < H_QUARTER.1 && fill >= QUARTER_FILL.0 && fill <= QUARTER_FILL.1).then_some(NoteType::Quarter)
+}
+
+/// 带圆点的休止按高矮分时值。
+fn flag_type(bh: f64) -> NoteType {
+    if bh < H_8TH.1 {
+        NoteType::Eighth
+    } else if bh < H_16TH {
+        NoteType::N16th
+    } else {
+        NoteType::N32nd
+    }
+}
+
+/// 圆点漏墨拖出一条腿、与斜笔都碰到同一条谱线，去线剩下的一截横在两者之间，围成一个假孔：把谱线那几行抹掉就没有孔的，
+/// 照带圆点的休止认。只放宽带圆点的一种——空心头抹掉谱线也开口，但上部左侧没有实心圆点。
+fn line_closed(s: &Staff, m: &Mask, r: Rect, sp: f64) -> Option<NoteType> {
+    let (bw, bh) = (r.w / sp, r.h / sp);
+    let hole = ((sp * sp * 0.03) as usize).max(3);
+    if bw > CURVY_W.1 || bh < H_8TH.0 || !m.has_hole(hole) {
+        return None;
+    }
+    let mut open = Mask { w: m.w, h: m.h, d: m.d.clone() };
+    for k in 0..5 {
+        let (y, half) = (s.line_y(k, r.cx()) - r.y, s.thick[k] / 2.0 + 1.0);
+        for row in ((y - half).round().max(0.0) as usize)..((y + half).round().max(0.0) as usize + 1).min(m.h) {
+            open.d[row * m.w..(row + 1) * m.w].fill(false);
+        }
+    }
+    (!open.has_hole(hole) && flagged(m, sp)).then(|| flag_type(bh))
 }
 
 /// 八分及更短休止的样子：上部左侧有实心圆点；圆点那几行右边隔着一道白另有一笔（钩的末端接斜笔顶）；

@@ -374,6 +374,60 @@ pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff]
     }
 }
 
+/// 落在杠里的头（[`in_beam`]）：两根干隔这么远以内、干长至少这么多，头离干端连线往外、往里不过这么多，
+/// 沿途在头那个高度上下各这么多里墨
+/// 够这么厚的列至少占这么多（相对线距；最后一个是比例）。要量厚度：加线上相邻两拍的真头由加线接成一道，
+/// 有墨就算会把它们当杠摘掉（主！我要遇見祢 p7），加线只有一丝。
+const IN_BEAM_SPAN: (f64, f64) = (0.8, 6.0);
+const IN_BEAM_STEM: f64 = 2.2;
+const IN_BEAM_AT: (f64, f64) = (0.4, 1.7);
+const IN_BEAM_HALF: f64 = 0.3;
+const IN_BEAM_THICK: f64 = 0.25;
+const IN_BEAM_COVER: f64 = 0.9;
+
+/// 符杠的墨里认出的头摘掉。网点印的斜杠横纹深浅不匀，局部一团够得上实心头、网眼又像空心头的孔，
+/// 干也现成（杠上每根干的梢都在那儿），头型模板分不开。看它在不在杠上：两根同向的干，头落在两个自由端的连线附近，
+/// 过头心与这条连线平行的一条墨从这根干一路铺到那根干。真的符头两旁是空的，铺不满。
+pub fn in_beam<P: Probe + ?Sized>(ink: &P, all: &mut Vec<(super::Head, Option<super::Stem>)>, staves: &[Staff]) {
+    let tip = |s: &super::Stem| if s.up { s.top } else { s.bottom } as f64;
+    // 根上有头的干
+    let mut stems: Vec<(usize, super::Stem)> = all
+        .iter()
+        .filter_map(|(h, st)| {
+            let st = (*st)?;
+            ((h.y - tip(&st)).abs() >= IN_BEAM_STEM * staves[h.staff].space()).then_some((h.staff, st))
+        })
+        .collect();
+    stems.sort_by_key(|(si, s)| (*si, s.x));
+    all.retain(|(h, _)| {
+        let sp = staves[h.staff].space();
+        let half = (IN_BEAM_HALF * sp).round() as i64;
+        let thick = ((IN_BEAM_THICK * sp).round() as usize).max(2);
+        let on = |a: &super::Stem, b: &super::Stem| {
+            let len = (b.x - a.x) as f64;
+            let slope = (tip(b) - tip(a)) / len;
+            if a.up != b.up || len < IN_BEAM_SPAN.0 * sp || len > IN_BEAM_SPAN.1 * sp || slope.abs() > SLOPE_MAX || h.x < a.x as f64 - 0.7 * sp || h.x > b.x as f64 + 0.7 * sp {
+                return false;
+            }
+            // 往头的方向为正
+            let off = h.y - tip(a) - slope * (h.x - a.x as f64);
+            let inward = if a.up { off } else { -off };
+            if inward < -IN_BEAM_AT.0 * sp || inward > IN_BEAM_AT.1 * sp {
+                return false;
+            }
+            let (x0, x1) = (a.x + 2, b.x - 2);
+            let hit = (x0..=x1)
+                .filter(|&x| {
+                    let y = (tip(a) + slope * (x - a.x) as f64 + off).round() as i64;
+                    (y - half..=y + half).filter(|&y| ink.at(x, y) == INK).count() >= thick
+                })
+                .count();
+            hit as f64 >= IN_BEAM_COVER * (x1 - x0 + 1) as f64
+        };
+        !stems.iter().enumerate().any(|(i, (si, a))| *si == h.staff && stems[i + 1..].iter().take_while(|(sj, b)| sj == si && (b.x - a.x) as f64 <= IN_BEAM_SPAN.1 * sp).any(|(_, b)| on(a, b)))
+    });
+}
+
 /// 印花了的杠（[`faded`]）：墨带半高、干端往外最远找这么多、往头的方向最多退这么多（相对线距）、最陡的斜率。
 const FADED_HALF: f64 = 0.35;
 const FADED_FAR: f64 = 3.0;

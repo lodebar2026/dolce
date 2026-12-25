@@ -318,6 +318,31 @@ fn recentred(f: &PageFrame, h: &Head, st: Stem, all: &[(Head, Option<Stem>, bool
     ledgers::ledger_ok(f, &h, FILLED_HALF_W * sp).then_some(h)
 }
 
+/// 和弦里叠着、自己挂不上干的头 `h` 借邻头的干：同一列上差三度到五度（两头之间干的列上墨够多的到八度）的邻头已挂上干，
+/// 这个头在那根干的头端那一侧（干朝上、头在邻头下方，反之亦然），两头之间那截干印断了（新编 236 一类淡印本，干在头与头之间、
+/// 过线处常断开一格上下）。回伸到这个头上的干。
+fn stacked_stem<'a>(f: &PageFrame, h: &Head, hosts: impl Iterator<Item = (&'a Head, &'a Stem)>, sp: f64) -> Option<Stem> {
+    let (_, gs) = hosts
+        .filter(|(g, gs)| {
+            let d = (g.pos - h.pos).abs();
+            g.staff == h.staff && (2..=CHORD_STACK_FAR).contains(&d) && (g.x - h.x).abs() <= STACK_DX * sp && gs.up == (h.y > g.y) && (d <= CHORD_STACK || {
+                // 差六度到八度：两头之间那段干的列上要多半是墨（容左右一列）
+                let (a, b) = ((g.y.min(h.y) + FILLED_HALF_W * sp / 2.0) as i64, (g.y.max(h.y) - FILLED_HALF_W * sp / 2.0) as i64);
+                let ink = (a..b).filter(|&y| (gs.x - 1..=gs.x + 1).any(|x| f.bin.ink(x, y))).count();
+                b > a && ink as f64 >= STACK_INK * (b - a) as f64
+            })
+        })
+        .min_by_key(|(g, _)| (g.pos - h.pos).abs())?;
+    let mut st = *gs;
+    let edge = (FILLED_HALF_W * sp).round() as i64;
+    if st.up {
+        st.bottom = st.bottom.max(h.y.round() as i64 + edge);
+    } else {
+        st.top = st.top.min(h.y.round() as i64 - edge);
+    }
+    Some(st)
+}
+
 fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
     // 实心头在封过口的墨层上找：扫描件的头里常夹着几像素的白缝，种子框、模板都按「满不满」量
     let solid = f.ink.sealed((hollow::SLIT_AREA * f.unit.space * f.unit.space).round() as usize);
@@ -400,37 +425,21 @@ fn seed_stage(f: &PageFrame, attrs: &[RowAttrs], claims: &Claims) -> SeedStage {
         for (i, st) in split {
             row[i].1 = st;
         }
-        // 挂不上干的：同一列上差三度到五度（两头之间干的列上墨够多的到八度）的邻头已挂上干、这个头在那根干的头端那一侧（干朝上、头在邻头下方，反之亦然），
-        // 是和弦里叠着的头、两头之间那截干印断了（新编 236 一类淡印本，干在头与头之间、过线处常断开一格上下）
-        let mut stacked = Vec::new();
-        for (h, _) in seeds.iter().filter(|(_, st)| st.is_none()) {
-            let found = row
+        // 挂不上干的：是和弦里叠着的头、两头之间那截干印断了的，借邻头的干（[`stacked_stem`]）。
+        // 借到干的头再借给下一个：一摞头中间断了不止一处时，离干远的那个只够得着旁边同样没干的头
+        let mut stacked: Vec<(Head, Stem)> = Vec::new();
+        loop {
+            let more: Vec<(Head, Stem)> = seeds
                 .iter()
-                .filter(|(g, gs)| {
-                    let d = (g.pos - h.pos).abs();
-                    (2..=CHORD_STACK_FAR).contains(&d) && (g.x - h.x).abs() <= STACK_DX * sp && gs.up == (h.y > g.y) && (d <= CHORD_STACK || {
-                        // 差六度到八度：两头之间那段干的列上要多半是墨（容左右一列）
-                        let (a, b) = ((g.y.min(h.y) + FILLED_HALF_W * sp / 2.0) as i64, (g.y.max(h.y) - FILLED_HALF_W * sp / 2.0) as i64);
-                        let ink = (a..b).filter(|&y| (gs.x - 1..=gs.x + 1).any(|x| f.bin.ink(x, y))).count();
-                        b > a && ink as f64 >= STACK_INK * (b - a) as f64
-                    })
-                })
-                .min_by_key(|(g, _)| (g.pos - h.pos).abs())
-                .map(|(_, gs)| {
-                    let mut st = *gs;
-                    let edge = (FILLED_HALF_W * sp).round() as i64;
-                    if st.up {
-                        st.bottom = st.bottom.max(h.y.round() as i64 + edge);
-                    } else {
-                        st.top = st.top.min(h.y.round() as i64 - edge);
-                    }
-                    st
-                });
-            if let Some(st) = found {
-                stacked.push((h.clone(), st));
+                .filter(|(h, st)| st.is_none() && !stacked.iter().any(|(o, _)| o == h))
+                .filter_map(|(h, _)| Some((h.clone(), stacked_stem(f, h, row.iter().chain(&stacked).map(|(g, gs)| (g, gs)), sp)?)))
+                .collect();
+            if more.is_empty() {
+                break;
             }
+            stacked.extend(more);
         }
-        let left = seeds.iter().filter(|(h, st)| st.is_none() && !stacked.iter().any(|(o, _): &(Head, Stem)| o == h));
+        let left = seeds.iter().filter(|(h, st)| st.is_none() && !stacked.iter().any(|(o, _)| o == h));
         bare.extend(left.map(|(h, _)| h.clone()));
         row.extend(stacked);
         // 小号行不进样本：头小，干、杠在它自己的尺子里偏粗
@@ -605,6 +614,12 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         if h.score < floor || all.iter().any(|(o, _)| o.staff == h.staff && (o.x - h.x).abs() < half * sp && (o.pos - h.pos).abs() <= 1) {
             continue;
         }
+        // 同一列上后来才认出、挂着干的头（空心头几路、救回来的）也借：一摞里挂得住干的只有印花成空心样的那个，
+        // 混着的头型由 `resolve::resolve_mixed_kinds` 裁
+        if let Some(st) = stacked_stem(f, &h, all.iter().filter_map(|(g, gs)| Some((g, gs.as_ref()?))), sp) {
+            dashed.push((h, st));
+            continue;
+        }
         let edges = ((h.x - half * sp).round() as i64, (h.x + half * sp).round() as i64);
         if let Some(st) = stems::broken_stem(&f.stem_ink(), &h, sp, f.unit.thick, edges, &|x| claims.bar_col(h.staff, x)) {
             dashed.push((h, st));
@@ -614,6 +629,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
     all.extend(resolve::pick(&hs, &w, &sp_of, &|_| false).into_iter().map(|i| (dashed[i].0.clone(), Some(dashed[i].1))));
 
+    beams::in_beam(&f.ink, &mut all, &f.staves);
     // 两声部同音共用一个头（上下各一根干）：一个头出两个音，各挂各的干
     let scale = scale_of(&tpl);
     let twins: Vec<(Head, Option<Stem>)> = all
