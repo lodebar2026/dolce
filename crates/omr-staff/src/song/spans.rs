@@ -115,6 +115,16 @@ pub(super) fn arc_rect(arc: &Arc, sp: f64) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
+/// 起端的音正好响到止端才收：中间那些音是同时响着的另一层（左手长低音上面的四分音符，与它归在同一个声部里），不算隔着。
+/// 只看矢量页：位图的时值会读错，小节长也跟着错。
+fn held(ms: &[Measure], anchors: &[Anchor], exact: bool, i: usize, j: usize) -> bool {
+    let len = |bar: usize| ms[bar].events.iter().map(|e| e.onset + e.divisions()).max().unwrap_or(0);
+    let (a, b) = (&anchors[i], &anchors[j]);
+    let (e, g) = (&ms[a.bar].events[a.event], &ms[b.bar].events[b.event]);
+    let until = e.onset + e.divisions();
+    exact && !e.pitches.is_empty() && (a.bar == b.bar && until == g.onset || a.bar + 1 == b.bar && g.onset == 0 && until == len(a.bar))
+}
+
 /// 一行谱的弧挂到事件上：两端都有的直接记；画到行尾的留给下一个系统同一声部从行首来的那半条接。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure], from: usize, sp: f64, exact: bool, sys: usize, pending: &mut Vec<Pending>, recs: &mut Vec<SpanRec>, ids: &mut Ids, at: Locus, doubts: &mut Vec<Doubt>) {
@@ -131,23 +141,32 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
     };
     let end_at = |i: usize, c: Option<ChordRef>| End { grace: c.and_then(|c| c.grace), ..end(i) };
     let same = |i: usize, j: usize| anchors[i].bar == anchors[j].bar && anchors[i].event == anchors[j].event;
+    let beat = |i: usize| (anchors[i].bar, ms[anchors[i].bar].events[anchors[i].event].onset);
     // 一段拍点里有没有与第 i 个同声部的别的音
     let voiced = |range: std::ops::Range<usize>, i: usize| range.into_iter().any(|k| anchors[k].voice == anchors[i].voice && !same(k, i));
-    // 起端的音正好响到止端才收：中间那些音是同时响着的另一层（左手长低音上面的四分音符，与它归在同一个声部里），不算隔着。
-    // 只看矢量页：位图的时值会读错，小节长也跟着错
-    let len = |bar: usize| ms[bar].events.iter().map(|e| e.onset + e.divisions()).max().unwrap_or(0);
-    let held = |i: usize, j: usize| {
-        let (a, b) = (&anchors[i], &anchors[j]);
-        let (e, g) = (&ms[a.bar].events[a.event], &ms[b.bar].events[b.event]);
-        let until = e.onset + e.divisions();
-        exact && !e.pitches.is_empty() && (a.bar == b.bar && until == g.onset || a.bar + 1 == b.bar && g.onset == 0 && until == len(a.bar))
+    // 两端之间没有别的音。与哪一端同一拍点的另一个声部不算隔着：两个声部在止端并成一个和弦的，归了上声部，起端的上声部音就排在下声部音后面
+    let next_to = |i: usize, j: usize| {
+        let inner = |v: usize| (i + 1..j).any(|k| anchors[k].voice == anchors[v].voice && beat(k) != beat(i) && beat(k) != beat(j));
+        held(ms, anchors, exact, i, j) || !inner(i) && !inner(j)
+    };
+    // 两端声部不同、又没有共同音高的：同一拍点上两个声部并排着，弧端挨近了另一个声部的头。换一端到同拍点的另一个声部、两端就连着同一个音的，换过去；
+    // 只换一端，免得把上声部换音、下声部留音的圆滑线认成延音线
+    let settle = |i: usize, j: usize, above: bool| {
+        let pitches = |i: usize| &ms[anchors[i].bar].events[anchors[i].event].pitches;
+        if exact || anchors[i].voice == anchors[j].voice || pitches(i).iter().any(|p| pitches(j).contains(p)) {
+            return (i, j);
+        }
+        let other = |i: usize| (0..anchors.len()).filter(move |&k| k != i && beat(k) == beat(i) && !same(k, i));
+        other(i).map(|k| (k, j)).chain(other(j).map(|k| (i, k))).find(|&(i, j)| anchors[i].voice == anchors[j].voice && next_to(i.min(j), i.max(j)) && ties_between(&end(i), &end(j), above)).unwrap_or((i, j))
     };
     let mut incoming: Vec<(usize, &Arc, usize)> = Vec::new();
     for &(ak, arc) in arcs {
         let rect = arc_rect(arc, sp);
         match (arc.start.and_then(find), arc.end.and_then(find)) {
             (Some(i), Some(j)) if i < j && !same(i, j) => {
-                let adjacent = held(i, j) || !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
+                let on_grace = [arc.start, arc.end].iter().flatten().any(|c| c.grace.is_some());
+                let (i, j) = if on_grace { (i, j) } else { settle(i, j, arc.above) };
+                let adjacent = next_to(i.min(j), i.max(j));
                 recs.push(SpanRec { a: end_at(i, arc.start), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, rect) });
             }
             (Some(i), None) if arc.end.is_none() => pending.push(Pending { end: end_at(i, arc.start), above: arc.above, sys, last: !voiced(i + 1..anchors.len(), i), alt: (i + 1..anchors.len()).rev().find(|&k| exact && anchors[k].voice == anchors[i].voice && !same(k, i)).map(end), src: ids.src(ids.arc(ak), RidKind::Slur, rect), at }),
@@ -171,7 +190,7 @@ pub(super) fn row_arcs(arcs: &[(usize, &Arc)], anchors: &[Anchor], ms: &[Measure
     for (ak, arc, j) in incoming.into_iter().filter(|_| !exact) {
         doubts.push(Doubt::new(Locus { measure: Some(from + anchors[j].bar), ..at }, ids.at(arc_rect(arc, sp)).rect, codes::SLUR_OPEN));
         if let Some(i) = (0..j).find(|&i| anchors[i].x > arc.a.0 && !same(i, j)) {
-            let adjacent = !voiced(i + 1..j, i) && !voiced(i + 1..j, j);
+            let adjacent = next_to(i, j);
             recs.push(SpanRec { a: end(i), b: end_at(j, arc.end), above: arc.above, adjacent, exact, src: ids.src(ids.arc(ak), RidKind::Slur, arc_rect(arc, sp)) });
         }
     }
@@ -187,12 +206,48 @@ pub(super) fn outer(e: &End, above: bool) -> Option<Pitch> {
 /// 共用一根干的两个声部，上声部换音、下声部不动时罩在上面的是圆滑线——共同音在两端都不是最上面的。
 /// 试过按「弧端纵向贴着同音级的头（1.3 格内）」分延音线，撤了：漏了头的和弦上延音线离认出的头远，独唱、合唱都退。
 pub(super) fn ties_outer(r: &SpanRec) -> bool {
-    [&r.a, &r.b].iter().any(|e| outer(e, r.above).is_some_and(|p| r.a.pitches.contains(&p) && r.b.pitches.contains(&p)))
+    ties_between(&r.a, &r.b, r.above)
+}
+
+fn ties_between(a: &End, b: &End, above: bool) -> bool {
+    [a, b].iter().any(|e| outer(e, above).is_some_and(|p| a.pitches.contains(&p) && b.pitches.contains(&p)))
+}
+
+/// 临时升降号只管到小节线，跨小节线的延音线把它带到下一小节的那个音上，谱面不再印记号：相邻两端同一线间、止端没有明印记号的，止端随起端的升降。
+/// 按时间先后走，一个音连着几条延音线的一路带下去。
+fn carry_alters(part: &mut Part, recs: &mut [SpanRec]) {
+    recs.sort_by_key(|r| (r.a.measure, r.a.onset));
+    for n in 0..recs.len() {
+        let r = &recs[n];
+        if !r.adjacent || r.b.measure != r.a.measure + 1 || r.a.grace.or(r.b.grace).is_some() {
+            continue;
+        }
+        let (at, ev) = ((r.b.measure, r.b.event), &part.measures[r.b.measure].events[r.b.event]);
+        let line = |p: &Pitch| (p.step, p.octave);
+        let turned: Vec<(Pitch, Pitch)> = r.b.pitches.iter().filter(|q| !ev.shown.iter().any(|s| line(&s.0) == line(q))).filter_map(|q| r.a.pitches.iter().find(|p| line(p) == line(q) && p.alter != q.alter).map(|p| (*q, *p))).collect();
+        let one = |q: &mut Pitch| *q = turned.iter().find(|t| t.0 == *q).map_or(*q, |t| t.1);
+        let turn = |ps: &mut Vec<Pitch>| ps.iter_mut().for_each(one);
+        let mut b = r.b.clone();
+        turn(&mut b.pitches);
+        if turned.is_empty() || !ties_between(&r.a, &b, r.above) {
+            continue;
+        }
+        for r in recs.iter_mut() {
+            for e in [&mut r.a, &mut r.b].into_iter().filter(|e| (e.measure, e.event) == at) {
+                turn(&mut e.pitches);
+            }
+        }
+        let ev = &mut part.measures[at.0].events[at.1];
+        turn(&mut ev.pitches);
+        turn(&mut ev.cross);
+        ev.src.iter_mut().filter_map(|h| h.pitch.as_mut()).for_each(one);
+    }
 }
 
 /// 全曲的弧落到事件上：两端同声部相邻、共同音高在朝弧那一侧最外的是延音线（记在那个音上；同两端的其余几条各连一个音），
 /// 其余是圆滑线，同时开着的几条各用一个号。
 pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
+    carry_alters(part, &mut recs);
     let key = |e: &End| (e.measure, e.onset, e.voice, e.event);
     // 同两端的几条里，连最外那个音的排前面（和弦里一起连的其余几条跟着它算延音线）
     recs.sort_by_key(|r| (key(&r.a), key(&r.b), !ties_outer(r)));
@@ -231,8 +286,9 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             tied.push((ka, kb, pa, pb));
             (SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: r.above, pitch: Some(pa), grace: None, src: src(RidKind::Tie) }, Some(pb))
         } else {
-            // 同两端又来一条：位图上多半是同一条弧的碎段；矢量页上画在另一侧的是另一条（上下两个声部各一条）
-            if slurred.contains(&(ka, kb, r.above)) || !r.exact && (grouped || slurred.contains(&(ka, kb, !r.above))) {
+            // 同两端又来一条：画在同一侧的是同一条弧的碎段，画在另一侧的是另一条（并成一个和弦的上下两个声部各一条）。
+            // 位图上已有延音线的不再收圆滑线：和弦里几条延音线，有一条连的头没认出来
+            if slurred.contains(&(ka, kb, r.above)) || !r.exact && grouped {
                 continue;
             }
             open.retain(|o| o.1 >= key(&r.a));

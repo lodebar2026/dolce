@@ -1,5 +1,5 @@
 //! 排查线性符号：某首某页认出的弧、松叶、房子；给了点就列那附近的细笔画与形状。
-//! 用法：`cargo run --release -p dolce-omr-staff --example dbg_spans -- <solo|chorus|xinbian> <曲名子串> [页号] [x y [半径]]`
+//! 用法：`cargo run --release -p dolce-omr-staff --example dbg_spans -- <solo|chorus|xinbian> <曲名子串> [页号，0 为全部] [x y [半径]]`
 mod common;
 use dolce_omr_staff::page::recognize_page;
 use dolce_omr_staff::spans::pieces;
@@ -10,7 +10,7 @@ fn main() {
     let at: Option<(f64, f64)> = a.get(4).zip(a.get(5)).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
     let r: f64 = a.get(6).and_then(|s| s.parse().ok()).unwrap_or(80.0);
     common::for_sources(&a[1], &a[2], |key, pn, _, src| {
-        if only_page.is_some_and(|p| p != pn) {
+        if only_page.is_some_and(|p| p != 0 && p != pn) {
             return;
         }
         let Some(page) = recognize_page(src, None) else { return };
@@ -23,6 +23,9 @@ fn main() {
         }
         for c in &page.spans.arcs {
             println!("  弧 行{} ({:.0},{:.0})→({:.0},{:.0}) {} 起 {:?} 止 {:?}", c.staff, c.a.0, c.a.1, c.b.0, c.b.1, if c.above { "上" } else { "下" }, c.start.map(|c| (c.x.round(), c.y.round())), c.end.map(|c| (c.x.round(), c.y.round())));
+        }
+        for l in &page.spans.loose {
+            println!("  没挂上 行{} ({:.0},{:.0})~({:.0},{:.0})", l.staff, l.rect.x, l.rect.y, l.rect.x + l.rect.w, l.rect.y + l.rect.h);
         }
         for w in &page.spans.wedges {
             println!("  松叶 行{} x {:.0}~{:.0} y {:.0} {}", w.staff, w.x0, w.x1, w.y, if w.cresc { "渐强" } else { "渐弱" });
