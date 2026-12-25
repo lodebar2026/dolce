@@ -864,10 +864,14 @@ impl Asm {
     pub(super) fn finish(self, plan: Plan, title: Option<String>) -> Song {
         let Asm { mut parts, span_recs, pending, cross_spans, mut doubts, stats, fused, geom, systems, .. } = self;
         let pages = plan.pages;
+        let mut lone = Vec::new();
         for ((part, mut recs), left) in parts.iter_mut().zip(span_recs).zip(pending) {
             doubts.extend(left.iter().filter_map(spans::Pending::doubt));
             recs.extend(left.into_iter().filter_map(spans::Pending::settle));
-            mark_spans(part, recs);
+            lone.push(mark_spans(part, recs));
+        }
+        if lone.iter().any(|l| l.whole) {
+            parts.iter_mut().zip(lone).for_each(|(part, l)| l.fill(part));
         }
         drop_warning_signs(&mut parts);
         split_bars(&mut parts);

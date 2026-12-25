@@ -25,7 +25,7 @@ pub(super) struct SpanRec {
     pub(super) b: End,
     pub(super) above: bool,
     pub(super) adjacent: bool,
-    /// 矢量页来的：几何与音高都是准的，不替认错音高的和弦留余地（[`mark_spans`]）。
+    /// 矢量页来的：几何与音高都是准的，音高对不上的不当延音线，也不补连全的和弦（[`mark_spans`]）。
     pub(super) exact: bool,
     /// 认出时发的号（种类等定了延音线 / 圆滑线再改）与框。
     pub(super) src: Src,
@@ -245,8 +245,8 @@ fn carry_alters(part: &mut Part, recs: &mut [SpanRec]) {
 }
 
 /// 全曲的弧落到事件上：两端同声部相邻、共同音高在朝弧那一侧最外的是延音线（记在那个音上；同两端的其余几条各连一个音），
-/// 其余是圆滑线，同时开着的几条各用一个号。
-pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
+/// 其余是圆滑线，同时开着的几条各用一个号。交出和弦里只连了一部分的，等全曲看完再补。
+pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) -> LoneTies {
     carry_alters(part, &mut recs);
     let key = |e: &End| (e.measure, e.onset, e.voice, e.event);
     // 同两端的几条里，连最外那个音的排前面（和弦里一起连的其余几条跟着它算延音线）
@@ -276,8 +276,8 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             let p = if r.above { shared[shared.len() - 1] } else { shared[0] };
             Some((p, p))
         } else if grouped {
-            // 矢量页的音高是准的：剩下的音不在同一线间上，就是并着画的圆滑线（两个声部一个留音、一个换音）
-            free(&r.a, true).zip(free(&r.b, false)).filter(|(p, q)| !r.exact || (p.step, p.octave) == (q.step, q.octave))
+            // 剩下的音不在同一线间上，就是并着画的圆滑线（两个声部一个留音、一个换音）
+            free(&r.a, true).zip(free(&r.b, false)).filter(|(p, q)| (p.step, p.octave) == (q.step, q.octave))
         } else {
             None
         };
@@ -287,8 +287,8 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
             (SpanMark { kind: SpanKind::Tied, start: true, number: 1, above: r.above, pitch: Some(pa), grace: None, src: src(RidKind::Tie) }, Some(pb))
         } else {
             // 同两端又来一条：画在同一侧的是同一条弧的碎段，画在另一侧的是另一条（并成一个和弦的上下两个声部各一条）。
-            // 位图上已有延音线的不再收圆滑线：和弦里几条延音线，有一条连的头没认出来
-            if slurred.contains(&(ka, kb, r.above)) || !r.exact && grouped {
+            // 位图上已有延音线、两端又没有别的音剩下的不再收圆滑线：和弦里几条延音线，有一条连的头没认出来
+            if slurred.contains(&(ka, kb, r.above)) || !r.exact && grouped && (free(&r.a, true).is_none() || free(&r.b, false).is_none()) {
                 continue;
             }
             open.retain(|o| o.1 >= key(&r.a));
@@ -299,5 +299,38 @@ pub(super) fn mark_spans(part: &mut Part, mut recs: Vec<SpanRec>) {
         };
         part.measures[r.a.measure].events[r.a.event].spans.push(mark);
         part.measures[r.b.measure].events[r.b.event].spans.push(SpanMark { start: false, pitch: stop_pitch, grace: r.b.grace, ..mark });
+    }
+    let mut lone = LoneTies::default();
+    for r in recs.iter().filter(|r| !r.exact) {
+        let (a, b) = ((r.a.measure, r.a.event), (r.b.measure, r.b.event));
+        let here: Vec<&Tied> = tied.iter().filter(|t| t.0 == a && t.1 == b).collect();
+        let Some(first) = here.first().map(|t| t.2).filter(|_| !lone.gaps.iter().any(|g| g.0 == a && g.1 == b)) else { continue };
+        let shared = r.a.pitches.iter().filter(|p| r.b.pitches.contains(p));
+        let missing: Vec<(Pitch, bool)> = shared.clone().filter(|p| !here.iter().any(|t| t.2 == **p || t.3 == **p)).map(|p| (*p, (p.octave, p.step) > (first.octave, first.step))).collect();
+        lone.whole |= missing.is_empty() && shared.count() > 1;
+        lone.gaps.push((a, b, missing));
+    }
+    lone
+}
+
+/// 位图上两个紧邻的和弦已认出延音线、两端都有的其余几个音却没连上的地方：(起端事件, 止端事件, 没连上的音与弧朝上与否)。
+#[derive(Default)]
+pub(super) struct LoneTies {
+    gaps: Vec<((usize, usize), (usize, usize), Vec<(Pitch, bool)>)>,
+    /// 见过几个共同音全连着的和弦。
+    pub(super) whole: bool,
+}
+
+impl LoneTies {
+    /// 和弦延过去是整个延，其余几个音也连上：挤在头与头之间的那几条常压在谱线上或贴着头，单靠墨迹认不全。
+    /// 也有整份谱和弦上只画一条的写法，全曲一处连全的都没见过（[`LoneTies::whole`]）就不补，由调用方看。
+    pub(super) fn fill(self, part: &mut Part) {
+        for (a, b, missing) in self.gaps {
+            for (p, above) in missing {
+                let mark = SpanMark { kind: SpanKind::Tied, start: true, number: 1, above, pitch: Some(p), grace: None, src: Src::default() };
+                part.measures[a.0].events[a.1].spans.push(mark);
+                part.measures[b.0].events[b.1].spans.push(SpanMark { start: false, ..mark });
+            }
+        }
     }
 }
