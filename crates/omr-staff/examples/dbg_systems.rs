@@ -39,7 +39,11 @@ fn main() {
                 println!("{key} p{pn} 系统 y{:.0} 线距 {:.1}", staves[s.staves[0]].ys[0], unit.space);
                 for (k, &i) in s.staves.iter().enumerate() {
                     let near = |d: usize, up: bool| if up { k.checked_sub(d).map(|q| &staves[s.staves[q]]) } else { s.staves.get(k + d).map(|&q| &staves[q]) };
-                    let xs = |v: &[Barline]| v.iter().map(|b| format!("{:.0}{}", b.x, if b.weak { "?" } else { "" })).collect::<Vec<_>>().join(" ");
+                    let xs = |v: &[Barline]| v.iter().map(|b| {
+                        // 不是单根细线的带上各笔的左右缘
+                        let segs = if b.segs.len() > 1 || b.style != dolce_omr_staff::frame::bars::BarStyle::Regular { format!("[{}]", b.segs.iter().map(|v| format!("{}-{}", v.x0, v.x1)).collect::<Vec<_>>().join(",")) } else { String::new() };
+                        format!("{:.0}{}{}{}{segs}", b.x, if b.weak { "?" } else { "" }, if b.repeat_left { ":" } else { "" }, if b.repeat_right { "|:" } else { "" })
+                    }).collect::<Vec<_>>().join(" ");
                     println!("  行{} 候选 {} → {}", i + 1, xs(&staff_barlines(&ink, &segs, &staves[i], &unit, near(1, true), near(1, false))), xs(&fin[i]));
                 }
             }

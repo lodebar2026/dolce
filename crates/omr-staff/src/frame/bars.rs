@@ -12,6 +12,15 @@ const END_TOL: f64 = 0.6;
 const REACH_TOL: f64 = 0.35;
 /// 竖笔最宽（相对线距）：再宽是实心块。
 const MAX_WIDTH: f64 = 0.8;
+/// 旁边紧挨着一根纵贯细线的竖笔可以宽到这么多（相对线距）：终止线、反复记号的粗笔，扫描后墨晕开，常宽过 [`MAX_WIDTH`]。
+/// 单独一根宽的不放：一列叠着的实心头、粗括号也是这个样子。
+const FAT_WIDTH: f64 = 1.3;
+/// 一组两笔时宽的那笔是窄的这么多倍就算一粗一细：小字号的页上细笔中位数量得偏宽，[`HEAVY`] 比不出来；同组两笔印在一处，浓淡相同，直接相比更准。
+const PAIR_HEAVY: f64 = 1.6;
+/// 粗笔从上到下一样宽：墨占不到竖段宽这么多（`.0`）的行，连着的一段不长过谱表高的这么多（`.1`，约两成线距）。紧跟在小节线
+/// 后面的拍号数字（上下两个数字竖着连成一列）宽窄相当，但「4」的脚、「2」「3」的腰总有一段只剩一根细笔。
+/// 不按外接框的填充率分，也不数够宽的行占多少：扫描毛糙的粗笔缺口零散，这两样都和数字混在一起。
+const SOLID: (f64, f64) = (0.6, 0.05);
 /// 粗笔：宽过细笔中位数的这个倍数（终止线、反复记号那一笔）。不取更大：扫描件细笔糊宽，粗细比只有 2 上下（新编 184）。
 const HEAVY: f64 = 1.8;
 /// 粗笔至少这么宽（相对线距）：细笔 0.1~0.16 格，粗笔半格上下。
@@ -72,13 +81,13 @@ pub fn staff_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit
 /// 同 [`staff_barlines`]；`loose`：右边紧跟着拍号数字的（见 [`digits_after`]）也收，由调用方拿别的行作证。
 fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Unit, above: Option<&Staff>, below: Option<&Staff>, loose: bool) -> Vec<Barline> {
     let sp = s.space();
-    let mut cands: Vec<VSeg> = segs
+    let all: Vec<VSeg> = segs
         .iter()
         .map(|v| own_part(ink, v, s, sp, above, below).unwrap_or(*v))
         .filter(|v| {
             let x = v.cx();
             // 谱行左端那根是系统线（框架层另认），不是小节线
-            if x < s.left + sp * START_ZONE || x > s.right + sp || v.cols as f64 > sp * MAX_WIDTH {
+            if x < s.left + sp * START_ZONE || x > s.right + sp || v.cols as f64 > sp * FAT_WIDTH {
                 return false;
             }
             if !spans_staff(v, s, sp, above, below) {
@@ -102,18 +111,28 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
             if snapped { !(off_line && one_side()) } else { !head_at_end(ink, v, s, sp) || (loose && digits_after(ink, v, sp)) }
         })
         .collect();
+    let (mut cands, fat): (Vec<VSeg>, Vec<VSeg>) = all.into_iter().partition(|v| v.cols as f64 <= sp * MAX_WIDTH);
+    let beside: Vec<VSeg> = fat.into_iter().filter(|f| cands.iter().any(|c| f.cols as f64 >= c.cols as f64 * HEAVY && (c.x0 as f64 - f.x1 as f64).max(f.x0 as f64 - c.x1 as f64) <= sp * GROUP_GAP && (c.x0 > f.x1 + 1 || f.x0 > c.x1 + 1)) && solid(ink, f)).collect();
+    cands.extend(beside);
     cands.sort_by_key(|a| a.x0);
     let thin = {
-        let mut w: Vec<usize> = cands.iter().map(|v| v.cols).collect();
-        w.sort();
-        w.get(w.len() / 2).copied().unwrap_or(unit.thick.round() as usize).max(1) as f64
+        let mut w: Vec<f64> = cands.iter().map(|v| stroke(ink, v)).collect();
+        w.sort_by(f64::total_cmp);
+        w.get(w.len() / 2).copied().unwrap_or(unit.thick.round()).max(1.0)
     };
+    // 旁边连着多少墨按并笔之前的竖段量：并过的框宽，拍号数字的斜笔也框了进去，量出来就小了
+    let pieces = cands.clone();
+    let att = |v: &VSeg| pieces.iter().filter(|p| p.x0 >= v.x0 && p.x1 <= v.x1).map(|p| attached(ink, p, s, sp)).fold(f64::INFINITY, f64::min);
     let mut out: Vec<Barline> = Vec::new();
     for v in cands {
         match out.last_mut() {
             Some(b) if (v.x0 as f64) - b.x1 <= sp * GROUP_GAP => {
+                // 与前一笔之间没有一列空白的是同一笔：线略歪、边上有缺口时，竖段按列切出首尾相叠的两截，不是双线
+                match b.segs.last_mut().filter(|_| v.x0 as f64 <= b.x1 + 1.0) {
+                    Some(p) => *p = VSeg { x0: p.x0.min(v.x0), x1: p.x1.max(v.x1), y0: p.y0.min(v.y0), y1: p.y1.max(v.y1), cols: p.cols.max(v.cols) },
+                    None => b.segs.push(v),
+                }
                 b.x1 = b.x1.max(v.x1 as f64);
-                b.segs.push(v);
             }
             _ => out.push(Barline { x: v.cx(), x0: v.x0 as f64, x1: v.x1 as f64, style: BarStyle::Regular, segs: vec![v], src: BarSrc::Seg, weak: false, repeat_left: false, repeat_right: false }),
         }
@@ -121,11 +140,20 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
     for b in &mut out {
         // 一组里有孤立的一笔、也有旁边连着一团墨的（紧挨着小节线的符干）：只留孤立的
         if b.segs.len() >= 2 {
-            let lone: Vec<VSeg> = b.segs.iter().copied().filter(|v| attached(ink, v, s, sp) < attach_max()).collect();
+            let lone: Vec<VSeg> = b.segs.iter().copied().filter(|v| att(v) < attach_max()).collect();
             if !lone.is_empty() && lone.len() < b.segs.len() {
                 b.x0 = lone.iter().map(|v| v.x0).min().unwrap() as f64;
                 b.x1 = lone.iter().map(|v| v.x1).max().unwrap() as f64;
                 b.segs = lone;
+            }
+        }
+        // 宽的那笔不是实心的一条：紧跟在小节线后面的拍号数字，不是终止线的粗笔
+        if b.segs.len() >= 2 {
+            let bar: Vec<VSeg> = b.segs.iter().copied().filter(|v| stroke(ink, v) < thin * HEAVY || solid(ink, v)).collect();
+            if !bar.is_empty() && bar.len() < b.segs.len() {
+                b.x0 = bar.iter().map(|v| v.x0).min().unwrap() as f64;
+                b.x1 = bar.iter().map(|v| v.x1).max().unwrap() as f64;
+                b.segs = bar;
             }
         }
         b.x = (b.x0 + b.x1) / 2.0;
@@ -134,8 +162,14 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
         // 挂空心头的孔只在单行系统里看：多行系统里干只出现在一行，本就由同 x 互证摘掉；
         // 在那里也看孔，真小节线旁的头、扫描噪点围出的孔会把整簇标成存疑摘掉（合唱谱净亏）
         let single = above.is_none() && below.is_none();
-        b.weak = b.segs.iter().all(|v| attached(ink, v, s, sp) >= attach_max() || (single && ring_at_end(ink, v, s, sp)));
-        let heavy: Vec<bool> = b.segs.iter().map(|v| v.cols as f64 >= thin * HEAVY && v.cols as f64 >= sp * HEAVY_MIN).collect();
+        b.weak = b.segs.iter().all(|v| att(v) >= attach_max() || (single && ring_at_end(ink, v, s, sp)));
+        let ws: Vec<f64> = b.segs.iter().map(|v| stroke(ink, v)).collect();
+        let mut heavy: Vec<bool> = ws.iter().map(|&w| w >= thin * HEAVY && w >= sp * HEAVY_MIN).collect();
+        if let [p, q] = ws[..] {
+            if p.max(q) >= p.min(q) * PAIR_HEAVY && p.max(q) >= sp * HEAVY_MIN {
+                heavy = vec![p > q, q > p];
+            }
+        }
         b.style = match heavy.as_slice() {
             [true] => BarStyle::Heavy,
             [_] => BarStyle::Regular,
@@ -146,6 +180,26 @@ fn barlines_with<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], s: &Staff, unit: &Un
         };
     }
     out
+}
+
+/// 竖笔的笔画宽（像素）：逐行数竖段框里的墨取中位。线歪着走时竖段跨的列数比笔画宽，两根一样的细线会比出一粗一细来。
+fn stroke<P: Probe + ?Sized>(ink: &P, v: &VSeg) -> f64 {
+    if ink.exact() {
+        return v.cols as f64;
+    }
+    let w: Vec<f64> = (v.y0 as i64..=v.y1 as i64).map(|y| (v.x0 as i64..=v.x1 as i64).filter(|&x| ink.at(x, y) == crate::frame::ink::INK).count() as f64).filter(|&n| n > 0.0).collect();
+    dolce_omr_core::geom::median(&w, v.cols as f64)
+}
+
+/// 竖段是实心的一条（见 [`SOLID`]）。
+fn solid<P: Probe + ?Sized>(ink: &P, v: &VSeg) -> bool {
+    let full = |y: i64| (v.x0 as i64..=v.x1 as i64).filter(|&x| ink.at(x, y) != BG).count() as f64 >= SOLID.0 * v.cols as f64;
+    let (mut run, mut gap) = (0usize, 0usize);
+    for y in v.y0 as i64..=v.y1 as i64 {
+        run = if full(y) { 0 } else { run + 1 };
+        gap = gap.max(run);
+    }
+    ink.exact() || gap as f64 <= SOLID.1 * v.len() as f64
 }
 
 /// 竖笔从首线走到末线、两端不伸出谱表（或伸进同系统的邻行）。
