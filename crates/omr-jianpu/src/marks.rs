@@ -27,6 +27,35 @@ fn row_spans(ink: &Ink, r: &Rect) -> Vec<Option<(f64, f64)>> {
         .collect()
 }
 
+/// 实心、上宽下尖的楔（顿音 ▼，短的近等边、长的像钉子）：最宽处在顶上，往下逐行匀着收、收到尖，尖落在中线上，行内没有空。
+/// 分得开的是「匀着收」：「1」的旗下面是一样粗的竖笔，「7」的横下面一行就收到笔粗，都不是一路收下去。
+/// 只看形状不看尺寸，找行（[`crate::frame`]）与认顿音共用。
+pub fn wedge(ink: &Ink, b: &Rect) -> bool {
+    let sp: Vec<(f64, f64)> = match row_spans(ink, b).into_iter().collect::<Option<Vec<_>>>() {
+        Some(v) if v.len() >= 6 && b.w >= 4.0 => v,
+        _ => return false,
+    };
+    let (n, x0, y0) = (sp.len(), b.x.round() as i64, b.y.round() as i64);
+    let ws: Vec<f64> = sp.iter().map(|s| s.1 - s.0 + 1.0).collect();
+    let solid = sp.iter().enumerate().all(|(i, s)| (s.0 as i64..=s.1 as i64).all(|x| ink.at(x0 + x, y0 + i as i64)));
+    // 顶角印圆了的，最宽处略低于顶行
+    let peak = (0..n).find(|&i| ws[i] >= b.w * 0.85).unwrap_or(n);
+    if !solid || peak > n / 5 || ws[n - 1] > (b.w * 0.45).max(2.0) {
+        return false;
+    }
+    // 窄楔子只有几像素宽，两边各收一像素就是一级台阶
+    let drop = (b.w * 0.25).max(2.0);
+    let ws = &ws[peak..];
+    let smooth = ws.windows(2).all(|p| p[1] <= p[0] + 1.0 && p[0] - p[1] <= drop);
+    // 上半段、下半段都在变窄，没有哪一级宽度占到小一半高（竖笔占六成以上）
+    // 细到六七像素、又快有字高的楔子二值化后只剩两三级台阶，跟「1」分不开，不收
+    let half = ws[ws.len() / 2];
+    let run = ws.iter().map(|&w| ws.iter().filter(|&&v| v == w).count()).max().unwrap_or(0);
+    let taper = ws[0] - half >= b.w * 0.2 && half - ws[ws.len() - 1] >= b.w * 0.15 && run as f64 <= ws.len() as f64 * 0.45;
+    let mid = (sp[n - 1].0 + sp[n - 1].1) / 2.0;
+    smooth && taper && (mid - (b.w - 1.0) / 2.0).abs() <= (b.w * 0.2).max(1.0)
+}
+
 /// 锯齿：上缘线有两个分得开（≥ 0.35 宽）的峰，峰之间有不浅于 `min_valley` 的谷。弧的峰挤在正中一处。
 fn zigzag(ink: &Ink, r: &Rect, min_valley: f64, skip: Option<(i64, i64)>) -> bool {
     let x0 = r.x.round() as i64;
@@ -476,16 +505,17 @@ pub fn apply(ink: &Ink, row: &RowFrame, out: &mut RowNotes, ocr: &CachedOcr, ctx
             continue;
         }
         let ratio = b.w / b.h;
-        // 顿音 ▼：实心倒三角，逐行墨宽上宽下尖、一路不回头
-        if b.w >= h * 0.2 && b.w <= h * 0.6 && b.h >= h * 0.2 && b.h <= h * 0.6 && (0.6..=1.6).contains(&ratio) && k.fill() >= 0.4 && k.fill() <= 0.75 {
+        // 顿音 ▼：实心倒三角，逐行墨宽上宽下尖、一路不回头；另有印得更宽的、细长如钉的（[`wedge`]，长到一个字高）
+        let small = b.w >= h * 0.2 && b.w <= h * 0.6 && b.h >= h * 0.2 && b.h <= h * 0.6 && (0.6..=1.6).contains(&ratio) && k.fill() >= 0.4 && k.fill() <= 0.75;
+        let tri = small && {
             let ws: Vec<f64> = row_spans(ink, b).iter().map(|s| s.map_or(0.0, |s| s.1 - s.0 + 1.0)).collect();
-            let tri = ws.len() >= 4 && ws[0] >= b.w * 0.8 && ws[ws.len() - 1] <= b.w * 0.4 && !ws.windows(2).any(|p| p[1] > p[0] + 1.0);
-            if tri {
-                if let Some(i) = owner_below(&out.nums, &[], b, h, 0.35, 0.1, 1.0, k.id) {
-                    out.nums[i].articulation = Some("staccato");
-                    used.push(k.id);
-                    continue;
-                }
+            ws.len() >= 4 && ws[0] >= b.w * 0.8 && ws[ws.len() - 1] <= b.w * 0.4 && !ws.windows(2).any(|p| p[1] > p[0] + 1.0)
+        };
+        if tri || (b.w <= h * 0.8 && b.h >= h * 0.2 && b.h <= h * 1.1 && wedge(ink, b)) {
+            if let Some(i) = owner_below(&out.nums, &[], b, h, 0.35, 0.1, 1.0, k.id) {
+                out.nums[i].articulation = Some("staccato");
+                used.push(k.id);
+                continue;
             }
         }
         // 重音 >：空心、尖朝右的楔——右缘在中间几行最靠右，顶行底行缩回左半，中间行的左缘离开左边

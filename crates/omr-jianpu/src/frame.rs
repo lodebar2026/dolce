@@ -289,6 +289,9 @@ fn find_rows_at(ink: &Ink, num_h: f64, ocr: &CachedOcr, known: bool) -> Vec<RowF
         .comps()
         .iter()
         .filter(|k| k.rect.h >= num_h * 0.72 && k.rect.h <= num_h * 1.3 && k.rect.w >= k.rect.h * 0.18 && k.rect.w <= num_h * 1.05)
+        // 细长的顿音楔子（钉子形 ▼）与数字差不多高，rec 逐个读成「1」：每个音都带顿音时一排楔子就成了一行全是「1」的假谱行，
+        // 声部与小节的对位跟着全乱（lodebar2026/dolce#51）。按形状剔，不参加找行
+        .filter(|k| !crate::marks::wedge(ink, &k.rect))
         .collect();
     let rects: Vec<Rect> = cand.iter().map(|k| k.rect).collect();
     let read: Vec<Option<u8>> = match crate::read::cells(ink, ocr, &rects, |i| digit_cell(ink, &rects[i])) {
