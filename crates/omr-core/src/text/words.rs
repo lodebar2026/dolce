@@ -11,11 +11,16 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| {
 /// 五线谱谱面上另有的表情词：缩写（`espr.`、`Ped.`）、弦乐指明弦的 `sul G`，与英文副词（诗歌本、合唱谱的「Gently」「Freely」）。
 /// 英文副词也是常见的歌词词，只在五线谱路线（文字带分得出谱表上下的记号行）连同 [`TERM`] 一起用（[`has_staff_term`]）。
 static EXPR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
+    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger|quicken|cappella|driving|section|rehearsal|jubilation)\b|\b(?:bring out|moving ahead|solo voice|great expression)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
 });
 /// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」），与间奏（谱上也有印作「Interelude」的）。
 static PART: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:(?:a few |all |solo )?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?(?: ?[&+,/] ?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?)*|intere?lude)$").unwrap()
+});
+/// 整串是乐器进出的提示：带正负号的缩写（「+Tpt.」「-fl.」，加进来 / 停下），或单独一个首字母大写的乐器名（「Flute」）、带点的缩写（「Vln.」）。
+/// 不带点、不带号的缩写只有两三个字母，分不出是不是碎墨，不收。
+static INSTRUMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[+\-–−] ?(?i:tpts?|trp?t?s?|tbns?|hns?|horns?|fls?|flutes?|obs?|oboes?|cls?|bsns?|vlns?|violins?|vlas?|violas?|vcs?|cellos?|db|str|strings|brass|org|organ|pno|piano|perc|timp|hdbls?|(?:[bc]b?|eb)[. ]*inst|bass|tenor|alto|sop)\.?|(?:Flute|Oboe|Clarinet|Bassoon|Trumpet|Trombone|Horn|Violin|Viola|Cello|Organ|Percussion|Timpani|Handbells)s?(?: ?[1-3]| I{1,3})?\.?|(?:Tpt|Tbn|Hn|Fl|Ob|Cl|Bsn|Vln|Vla|Vc|Perc|Timp|Org|Pno)\.)$").unwrap()
 });
 /// 演唱提示的开头：第几遍、第几节谁来唱（「1st verse - SA unison」「2nd time only」「Verse 2: CHOIR Parts」「3-part Round」），
 /// 或声部、全体后面紧跟着齐唱 / 分部（「ALL unison」「TB-unison」「CHOIR parts」）。斜体的「1st」OCR 常读成「Ist」「lst」。
@@ -59,6 +64,20 @@ pub fn has_staff_term(text: &str) -> bool {
 /// 以演唱提示开头（`SING`）：哪一遍、哪一节、哪些声部怎么唱。
 pub fn sing_direction(text: &str) -> bool {
     SING.is_match(text)
+}
+
+/// 整串是乐器进出的提示（`INSTRUMENT`）。
+pub fn instrument(text: &str) -> bool {
+    INSTRUMENT.is_match(text.trim())
+}
+
+/// 等号前那一截像一句速度提示（「Ballad」「With thanksgiving」「Leisurely; not rushed」）：首字母大写，全是拉丁词与句读，
+/// 有四个以上字母连着的词。只该拿去问紧贴在节拍器前面的字——印在那里的就是速度提示，不必是认得的术语。
+pub fn tempo_phrase(text: &str) -> bool {
+    let t = text.trim();
+    t.starts_with(|c: char| c.is_ascii_uppercase())
+        && t.chars().all(|c| c.is_ascii_alphabetic() || " ,.;!'’-".contains(c))
+        && t.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w.len() >= 4)
 }
 
 /// 演唱提示里读错的序数改回来（「Ist verse」→「1st verse」）。

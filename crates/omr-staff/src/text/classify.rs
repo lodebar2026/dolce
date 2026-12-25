@@ -288,7 +288,7 @@ fn part_in(text: &str) -> Option<(usize, String)> {
 /// 斜体的力度又常与后面的词粘成一个（「mfa little faster」）。所以单字母与碎渣不作数，粘在词头的力度先剥掉；
 /// 但其余的词仍要个个是术语或术语里的助词，且至少有一个真术语（助词单独凑成的「to the end」是歌词）。
 fn is_term_line(text: &str) -> bool {
-    if part_in(text).is_some() || han_count(text) == 0 && words::sing_direction(text) {
+    if part_in(text).is_some() || words::instrument(text) || han_count(text) == 0 && words::sing_direction(text) {
         return true;
     }
     if text.chars().any(|c| chars::is_han(c) && !DEBRIS.contains(c)) || text.chars().count() > 40 {
@@ -302,7 +302,7 @@ fn is_term_line(text: &str) -> bool {
             || matches!(
                 w.to_lowercase().as_str(),
                 "al" | "dal" | "da" | "con" | "ed" | "et" | "ma" | "non" | "troppo" | "in" | "del" | "alla" | "col" | "senza" | "more" | "less" | "very" | "with" | "and" | "or"
-                    | "to" | "the" | "end" | "little" | "bit" | "slight" | "slightly" | "alfine" | "apoco" | "melody" | "section" | "time" | "only" | "2nd" | "1st" | "3rd"
+                    | "to" | "the" | "end" | "for" | "all" | "great" | "voice" | "voices" | "alto" | "soprano" | "tenor" | "bass" | "men" | "women" | "little" | "bit" | "slight" | "slightly" | "alfine" | "apoco" | "melody" | "section" | "time" | "only" | "2nd" | "1st" | "3rd"
             )
     };
     let list: Vec<&str> = text.split(|c: char| c.is_whitespace() || ".,;:()/-–".contains(c)).filter(|w| !w.is_empty()).collect();
@@ -515,6 +515,147 @@ fn split_mixed(seg: &Seg, chord_ok: bool) -> Vec<Seg> {
     vec![seg.clone()]
 }
 
+/// OCR 读的一段文字指示收拾一下，回其中各条（[`split_mixed`] 切完力度、和弦之后用；不是指示的原样交回）：
+///
+/// - 词间窄空白读丢的补上（「atempo」「dimerit」）；
+/// - 首尾的碎渣不要：旁边的符头、连音数字、弧头读成的数字、单个字母、笔画极少的字（「rit 0」「unis 44」「m quicken tempo」）。
+///   以序数、第几节起头的（「1st time」「Verse 2: …」）数字是话里的，声部字母（「A unis.」）、「a tempo」的 a 也留着；
+/// - 「poco rit.  a tempo」是先后两条：a tempo 前面已经是指示的，从它那里切开。
+fn tidy(seg: &Seg) -> Vec<Seg> {
+    let t = seg.text();
+    // 「p+fl.」「+Tpt.f」：乐器进出的提示与旁边的单字母力度粘成一段，各成一条
+    if let Some(k) = seg.chars.iter().position(|c| c.ch == '+') {
+        let n = seg.chars.len();
+        let part = |a: usize, b: usize| Seg { rect: Rect::new(seg.chars[a].x0, seg.rect.y, (seg.chars[b - 1].x1 - seg.chars[a].x0).max(0.0), seg.rect.h), chars: seg.chars[a..b].to_vec(), boxed: false };
+        let end = (k + 1..n).find(|&i| seg.chars[i].ch == '.').map_or(n, |i| i + 1);
+        if (k, end) != (0, n) && words::instrument(&seg.chars[k..end].iter().map(|c| c.ch).collect::<String>()) {
+            return [(0, k), (k, end), (end, n)].into_iter().filter(|(a, b)| a < b).map(|(a, b)| part(a, b)).collect();
+        }
+    }
+    if han_count(&t) > 0 && !t.chars().all(|c| !chars::is_han(c) || DEBRIS.contains(c)) || !(words::has_staff_term(&t) || GLUED.iter().any(|(g, _)| t.to_lowercase().contains(g))) || words::metronome(&t).is_some() {
+        return vec![seg.clone()];
+    }
+    let mut cs = seg.chars.clone();
+    for (g, cuts) in GLUED {
+        let low: Vec<char> = cs.iter().map(|c| c.ch.to_ascii_lowercase()).collect();
+        let len = g.len();
+        let at = (0..(low.len() + 1).saturating_sub(len)).find(|&i| {
+            low[i..i + len].iter().copied().eq(g.chars()) && (i == 0 || !low[i - 1].is_alphabetic()) && !low.get(i + len).is_some_and(|c| c.is_alphabetic())
+        });
+        if let Some(i) = at {
+            for &k in cuts.iter().rev() {
+                let x = cs[i + k].x0;
+                cs.insert(i + k, Ch { ch: ' ', x0: x, x1: x });
+            }
+        }
+    }
+    // 词的起止（`a..b`）
+    let mut toks: Vec<(usize, usize)> = Vec::new();
+    for i in 0..cs.len() {
+        if cs[i].ch == ' ' {
+            continue;
+        }
+        match toks.last_mut() {
+            Some(l) if l.1 == i => l.1 = i + 1,
+            _ => toks.push((i, i + 1)),
+        }
+    }
+    let word = |&(a, b): &(usize, usize)| cs[a..b].iter().map(|c| c.ch).filter(|c| c.is_alphanumeric()).collect::<String>();
+    let junk = |w: &str| w.chars().filter(|c| c.is_ascii_alphabetic()).count() <= 1 && !w.chars().any(|c| chars::is_han(c) && !DEBRIS.contains(c));
+    let all: String = cs.iter().map(|c| c.ch).collect();
+    let (mut a, mut b) = (0, toks.len());
+    // 五个词以上是整句的说明（「… on pages 92 and 93」），首尾的数字、单字母是话里的
+    if toks.len() < 5 && !words::sing_direction(all.trim()) && words::jump(all.trim()).is_none() {
+        while a + 1 < b {
+            let w = word(&toks[a]);
+            let next = word(&toks[a + 1]).to_lowercase();
+            if !junk(&w) || matches!(w.as_str(), "S" | "A" | "T" | "B") || w == "a" && matches!(next.as_str(), "tempo" | "little" | "poco" | "bit" | "cappella") || w == "D" && matches!(next.as_str(), "s" | "c") {
+                break;
+            }
+            a += 1;
+        }
+        while b > a + 1 && junk(&word(&toks[b - 1])) && word(&toks[b - 1]) != "e" {
+            // 「Tempo I」的 I（OCR 也读成 1、l）是话里的
+            if matches!(word(&toks[b - 1]).as_str(), "I" | "1" | "l") && word(&toks[b - 2]).eq_ignore_ascii_case("tempo") {
+                break;
+            }
+            b -= 1;
+        }
+    }
+    let toks = &toks[a..b];
+    let cut = (1..toks.len().saturating_sub(1)).find(|&i| {
+        let front: String = cs[toks[0].0..toks[i].0].iter().map(|c| c.ch).collect();
+        word(&toks[i]).eq_ignore_ascii_case("a") && word(&toks[i + 1]).eq_ignore_ascii_case("tempo") && words::leads_direction(front.trim()) && !front.trim().ends_with(" e")
+    });
+    let part = |a: usize, b: usize| {
+        let v = cs[toks[a].0..toks[b - 1].1].to_vec();
+        Seg { rect: Rect::new(v[0].x0, seg.rect.y, (v[v.len() - 1].x1 - v[0].x0).max(0.0), seg.rect.h), chars: v, boxed: false }
+    };
+    match cut {
+        Some(i) => vec![part(0, i), part(i, toks.len())],
+        None => vec![part(0, toks.len())],
+    }
+}
+
+/// 一串字尾上的罗马级数：回（前面那截和弦几个字，级数里是不是真有罗马数字的字母）；整串都是级数的前截为 0。
+/// 手写的 I 常读成 `l`、`1`、`/`，只在本页已有够数的真级数时才跟着算（调用处看）。
+fn degree_tail(w: &str) -> Option<(usize, bool)> {
+    let cs: Vec<char> = w.trim_end_matches('.').chars().collect();
+    let roman = |c: char| "IVⅠⅡⅢⅣⅤⅥⅦ".contains(c);
+    let n = cs.iter().rev().take_while(|&&c| roman(c) || "l1L|/".contains(c)).count();
+    let sure = cs[cs.len() - n..].iter().any(|&c| roman(c));
+    (1..=4.min(n)).rev().map(|k| cs.len() - k).find(|&k| k == 0 && sure || k > 0 && chords::is_whole_chord(&cs[..k].iter().collect::<String>())).map(|k| (k, sure))
+}
+
+/// OCR 读的一行先修两处字面：
+///
+/// - 一个词被拆成几截的（「ri t.」「Fi n e」「M en」，斜体、粗体大字的字距宽）并回去：并起来整个是术语、跳转、声部名才算，
+///   且各截都不过两个字母——「Men」「rit.」这样的短词才会拆成这样；
+/// - `degrees`：和弦后面手写的罗马级数（「DV」「Em VI」）去掉。一行里多半的词是和弦带级数才动。
+fn mend(mut l: GeoLine, degrees: bool) -> GeoLine {
+    for s in l.segs.iter_mut() {
+        let t = s.text();
+        let toks: Vec<&str> = t.split_whitespace().collect();
+        if toks.len() < 2 || toks.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() > 2) || !t.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '.') {
+            continue;
+        }
+        let tight = unspaced(&t);
+        let word = tight.trim_end_matches('.');
+        if (3..=6).contains(&word.len()) && word.chars().skip(1).all(|c| c.is_ascii_lowercase()) && (words::has_staff_term(word) || words::jump(word).is_some() || words::part_name(word).is_some()) {
+            s.chars.retain(|c| c.ch != ' ');
+        }
+    }
+    if degrees {
+        let line: String = l.segs.iter().map(|s| s.text()).collect::<Vec<_>>().join(" ");
+        let toks: Vec<&str> = line.split_whitespace().collect();
+        let known = toks.iter().filter(|w| degree_tail(w).is_some() || chords::is_whole_chord(w)).count();
+        if known * 2 > toks.len() {
+            for s in l.segs.iter_mut() {
+                let mut i = 0;
+                while i < s.chars.len() {
+                    let n = s.chars[i..].iter().take_while(|c| c.ch != ' ').count();
+                    let w: String = s.chars[i..i + n].iter().map(|c| c.ch).collect();
+                    if let Some((k, _)) = degree_tail(&w).filter(|_| n > 0) {
+                        for c in &mut s.chars[i + k..i + n] {
+                            c.ch = ' ';
+                        }
+                    } else if !chords::is_whole_chord(&w) && !words::has_staff_term(&w) {
+                        // 和弦与级数黏着读错的（「IVcG」「CN」）：留着会把整行带成歌词
+                        for c in &mut s.chars[i..i + n] {
+                            c.ch = ' ';
+                        }
+                    }
+                    i += n + 1;
+                }
+            }
+        }
+    }
+    l
+}
+
+/// 词间窄空白常读丢的几处：粘成的一串、在哪几个字前面断开。
+const GLUED: [(&str, &[usize]); 7] = [("pococresc", &[4]), ("atempo", &[1]), ("apoco", &[1]), ("pocoa", &[4]), ("alfine", &[2]), ("dimerit", &[3, 4]), ("intempo", &[2])];
+
 /// 头 `n` 个字去掉末尾的空白与虚线（「rit.---」的虚线不是字）后剩几个。
 fn dashless(cs: &[Ch], n: usize) -> usize {
     cs[..n].iter().rposition(|c| c.ch != ' ' && c.ch != '-').map_or(n, |i| i + 1)
@@ -561,13 +702,13 @@ fn marks_in(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
         let han_hint = (2..=12).contains(&han_count(pre)) && !pre.chars().any(|c| c.is_ascii_digit());
         // 术语与节拍器是同一条速度指示，节拍器也从术语的左端起管（「欢快 热烈地 ♩=144」管的是开头，不是等号底下那个音）
         // 文字层的字是准的：等号前有几个拉丁字母的就是速度提示（「With excitement ♩= c. 120」），不必是认得的术语
-        if ((words::has_staff_term(pre) || exact) && latin_count(pre) >= 3 && han_count(pre) == 0) || han_hint {
+        if ((words::has_staff_term(pre) || exact || words::tempo_phrase(pre)) && latin_count(pre) >= 3 && han_count(pre) == 0) || han_hint {
             out[0].x = x;
             out.insert(0, Mark { x, rect: span(0, start), dir: Dir::Words { text: pre.to_string(), above, jump: None } });
         }
         return out;
     }
-    if if exact { words::voice_label(t) } else { words::voice_label_ocr(t) } {
+    if words::instrument(t) || if exact { words::voice_label(t) } else { words::voice_label_ocr(t) } {
         return vec![Mark { x, rect: r, dir: Dir::Words { text: t.to_string(), above, jump: None } }];
     }
     // 声部标签后面紧跟着指示（「T.B. unison」）是两条：标签一条、指示一条
@@ -738,6 +879,8 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
         let (Some(a), Some(z), Some(da), Some(dz)) = (b.above, b.below, d_above, d_below) else { return false };
         exact && dz < 1.0 && da > 3.0 * dz.max(1.0) && f.systems.iter().any(|s| s.braces.iter().any(|&u| s.staves.get(u) == Some(&a) && s.staves.get(u + 1) == Some(&z)))
     };
+    // 和弦旁注着罗马级数的谱面：本页这样的一段至少要与认和弦的门槛一样多
+    let degrees = !exact && bands.iter().flat_map(|b| &b.lines).flat_map(|l| &l.segs).flat_map(|s| s.text().split_whitespace().map(degree_tail).collect::<Vec<_>>()).filter(|d| matches!(d, Some((1.., true)))).count() >= MIN_CHORDS;
     // 印在谱表上方的词，等下方各行编完号再接在后面
     let mut over: Vec<(usize, LyricLine)> = Vec::new();
     for b in bands {
@@ -749,7 +892,7 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
         // 上下两行谱同属一个系统（高低音谱表之间的歌词带）
         // 只看两行谱的系统（四声部大谱表）：合唱谱多行系统里声部行与钢琴行之间印的中文表情指示会被收成歌词（望十架、紫袍荆冠）
         let in_system = matches!((b.above, b.below), (Some(a), Some(z)) if f.systems.iter().any(|s| s.staves.len() == 2 && s.staves.contains(&a) && s.staves.contains(&z)));
-        let lines: Vec<GeoLine> = b.lines.iter().filter_map(|l| strip_bar_numbers(f, b, l)).flat_map(|l| split_scripts(&l)).collect();
+        let lines: Vec<GeoLine> = b.lines.iter().filter_map(|l| strip_bar_numbers(f, b, l)).flat_map(|l| split_scripts(&l)).map(|l| if exact { l } else { mend(l, degrees) }).collect();
         // 页脚：从版权声明那行起往下都是（版权、复印说明、网址、页码），不当歌词与记号
         let footer = lines.iter().position(|l| dolce_omr_core::text::header::is_rights(&line_chars(l).iter().map(|c| c.ch).collect::<String>())).filter(|_| b.below.is_none());
         let over_at = over_lyrics(f, b, &lines, notes);
@@ -779,6 +922,8 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                 let lift = f.bands.iter().filter(|k| k.anchor == z && k.y1 <= 0.0).map(|k| k.y0).fold(0.0, f64::min);
                 (s.top(cx.clamp(s.left, s.right)) + lift - l.y1) / s.space()
             });
+            // 大谱表两行之间的力度管两只手，归上面那行（制谱软件与 MusicXML 的惯例：记上行、下方，两行间居中；只看 OCR 路线：文字层那路按字形认的力度另有归属）
+            let hands = matches!((b.above, b.below), (Some(a), Some(z)) if f.systems.iter().any(|s| s.braces.iter().any(|&u| s.staves.get(u) == Some(&a) && s.staves.get(u + 1) == Some(&z))));
             let chars = line_chars(l);
             let text: String = chars.iter().map(|c| c.ch).collect();
             let (x0, x1) = (l.segs.iter().map(|s| s.rect.x).fold(f64::MAX, f64::min), l.segs.iter().map(|s| s.rect.right()).fold(f64::MIN, f64::max));
@@ -787,6 +932,8 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             // 成行的和弦（见 [`chord_rows`]）不比远近：和弦总印在所管那行谱的上方，行距匀的谱面上它正落在两行谱的正中，差零点几格就归反
             let chord_zone = d_below.is_some_and(|d| d <= CHORD_REACH && (d_above.is_none_or(|a| d < a) || chord_rows.iter().any(|&(y0, y1)| l.y1.min(y1) - l.y0.max(y0) > 0.5 * l.h())));
             let chord_line = chord_zone && chords::is_annotation_line(&unspaced(&text));
+            // 一行排着几条指示（「rit.　Alto section　poco cresc.」）：连起来长过一条指示的字数，逐段看
+            let term_line = is_term_line(&text) || !exact && l.segs.len() > 1 && l.segs.iter().all(|s| is_term_line(&s.text()));
             // 单独一个音节常只有小写矮字母，不够一行歌词的高
             let tall = b.above.is_some_and(|a| l.h() >= LYRIC_MIN_H * f.staves[a].space()) || !exact && syllable_bit(&text);
             if std::env::var("OMR_TEXT_DEBUG").is_ok() {
@@ -813,7 +960,7 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                 rows[a].tail = Some(LyricLine { number: 1, latin: true, above: false, row: syllables(&chars), y0: l.y0, y1: l.y1 });
             }
             let short = (exact && short_word(&text) || bit) && d_above.is_some_and(|d| lyric_d.iter().any(|v| (v - d).abs() <= tol));
-            if let Some(a) = b.above.filter(|_| !chord_line && !tempo_line && !accompaniment(b) && tall && !is_term_line(&text) && (lyric_like(&text) || short) && !blocked.iter().any(|&(a0, a1)| across(a0, a1))) {
+            if let Some(a) = b.above.filter(|_| !chord_line && !tempo_line && !accompaniment(b) && tall && !term_line && (lyric_like(&text) || short) && !blocked.iter().any(|&(a0, a1)| across(a0, a1))) {
                 // 横向盖得住它的上方歌词行：没有就是这一栏的头一行（看离谱表多远），有就看与最下面那行的空隙
                 let mut prev: Vec<(f64, f64, f64, f64, bool)> = chain.iter().filter(|c| across(c.0, c.1)).copied().collect();
                 let gap_ok = |prev: &[(f64, f64, f64, f64, bool)]| match prev.iter().map(|c| (c.2, c.3)).max_by(|p, q| p.0.total_cmp(&q.0)) {
@@ -843,6 +990,9 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                     // 行里夹着的跳转记号（行尾的 Fine、D.C.）单独挂
                     let mut lyric_chars: Vec<Ch> = Vec::new();
                     let mut jumps: Vec<Mark> = Vec::new();
+                    // 夹在词行里的指示与单独成行的一样归近的那行谱：同一行里词唱的是上面那行谱，旁边的「a tempo」却贴着下面那行印
+                    let mut below: Vec<Mark> = Vec::new();
+                    let near_below = !hands && matches!((d_above, d_below), (Some(a), Some(z)) if z < a && z <= MARK_REACH);
                     for s in &l.segs {
                         if section_label(s.text().trim()) {
                             continue;
@@ -852,7 +1002,10 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                             continue;
                         }
                         if !exact && term_segment(&s.text()) {
-                            jumps.push(Mark { x: s.rect.x, rect: s.rect, dir: Dir::Words { text: s.text().trim().to_string(), above: false, jump: None } });
+                            for s in tidy(s) {
+                                let m = Mark { x: s.rect.x, rect: s.rect, dir: Dir::Words { text: s.text().trim().to_string(), above: near_below, jump: None } };
+                                if near_below { &mut below } else { &mut jumps }.push(m);
+                            }
                             continue;
                         }
                         if let (Some(p), Some(n)) = (lyric_chars.last(), s.chars.first()) {
@@ -882,6 +1035,9 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                         chain.push((x0, x1, l.y1, l.h(), latin));
                         rows[a].marks.extend(taken);
                         rows[a].marks.extend(jumps);
+                        if let Some(z) = b.below {
+                            rows[z].marks.extend(below);
+                        }
                         continue;
                     }
                 } else if !prev.is_empty() {
@@ -904,12 +1060,10 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             if !(jumps && to_below && d_above.is_some()) && dist > MARK_REACH.max(if chord_zone { CHORD_REACH } else { 0.0 }) {
                 continue;
             }
-            // 大谱表两行之间的力度管两只手，归上面那行（制谱软件与 MusicXML 的惯例：记上行、下方，两行间居中；只看 OCR 路线：文字层那路按字形认的力度另有归属）
-            let hands = matches!((b.above, b.below), (Some(a), Some(z)) if f.systems.iter().any(|s| s.braces.iter().any(|&u| s.staves.get(u) == Some(&a) && s.staves.get(u + 1) == Some(&z))));
             let dyn_row = |si: usize| if hands && !exact { b.above.unwrap_or(si) } else { si };
             // 和弦只归下面那行谱
             let chord_ok = chord_zone;
-            let segs: Vec<Seg> = if exact { l.segs.clone() } else { l.segs.iter().flat_map(|s| split_mixed(s, chord_ok)).collect() };
+            let segs: Vec<Seg> = if exact { l.segs.clone() } else { l.segs.iter().flat_map(|s| split_mixed(s, chord_ok)).flat_map(|s| tidy(&s)).collect() };
             // 从一段里切出来的力度有旁边的文字作证，不必再看字形的高矮
             let whole = |s: &Seg| exact || l.segs.iter().any(|o| o.chars.len() == s.chars.len() && o.rect.x == s.rect.x);
             for s in &segs {
@@ -931,7 +1085,7 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                 for mut m in ms {
                     // 力度后面接着的文字与力度是一处写的，从力度的左端起管（「mf div.」的 div. 已印到下一个音的上方）
                     if !whole(s) && matches!(m.dir, Dir::Words { .. }) {
-                        if let Some(o) = l.segs.iter().filter(|o| o.rect.x <= s.rect.x && words::dynamic(&split_mixed(o, false)[0].text()).is_some()).max_by(|a, b| a.rect.x.total_cmp(&b.rect.x)) {
+                        if let Some(o) = l.segs.iter().filter(|o| o.rect.x <= s.rect.x && s.rect.x < o.rect.right() && words::dynamic(&split_mixed(o, false)[0].text()).is_some()).max_by(|a, b| a.rect.x.total_cmp(&b.rect.x)) {
                             m.x = o.rect.x;
                         }
                     }
@@ -970,6 +1124,11 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             r.marks.retain(|m| !matches!(m.dir, Dir::Harmony(_)));
         }
     }
+    if !exact {
+        for sys in &f.systems {
+            lone_letter(sys, &mut rows);
+        }
+    }
     fold_bilingual(f, &mut rows);
     if !exact {
         fix_thou(&mut rows);
@@ -983,6 +1142,19 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
         }
     }
     rows
+}
+
+/// 整个系统只读出一个和弦、又只是光一个字母的（`C`、`D`、`A`）不要：是弧头、延长记号、声部字母读成的。
+/// 有和弦的谱面一个系统里总要换几回。
+fn lone_letter(sys: &crate::frame::systems::System, rows: &mut [RowText]) {
+    let mut all = sys.staves.iter().flat_map(|&i| rows[i].marks.iter()).filter_map(|m| if let Dir::Harmony(h) = &m.dir { Some(h) } else { None });
+    if let (Some(h), None) = (all.next(), all.next()) {
+        if h.len() == 1 {
+            for &i in &sys.staves {
+                rows[i].marks.retain(|m| !matches!(m.dir, Dir::Harmony(_)));
+            }
+        }
+    }
 }
 
 /// 中英对照的闭合谱：汉字词印在两行谱之间、英文词印在下面那行谱之下，唱的是同一条旋律——
@@ -1036,6 +1208,25 @@ mod tests {
         }
         assert!(term_segment("a tempo") && term_segment("(unis.)"));
         assert!(!term_segment("sim-") && !term_segment("dim") && !term_segment("the cross."));
+    }
+
+    #[test]
+    fn 收拾与修字() {
+        let seg = |t: &str| Seg { chars: chars(t), rect: Rect::new(0.0, 0.0, t.chars().count() as f64 * 10.0, 10.0), boxed: false };
+        let tidied = |t: &str| tidy(&seg(t)).iter().map(|s| s.text()).collect::<Vec<_>>();
+        assert_eq!(tidied("atempo"), ["a tempo"]);
+        assert_eq!(tidied("rit 0"), ["rit"]);
+        assert_eq!(tidied("poco rit. a tempo"), ["poco rit.", "a tempo"]);
+        assert_eq!(tidied("+Tpt.f"), ["+Tpt.", "f"]);
+        assert_eq!(tidied("Tempo I"), ["Tempo I"]);
+        assert_eq!(tidied("a cappella"), ["a cappella"]);
+        assert_eq!(tidied("poco a pococresc."), ["poco a poco cresc."]);
+        let mended = |t: &str, d: bool| mend(GeoLine { segs: vec![seg(t)], y0: 0.0, y1: 10.0 }, d).segs[0].text().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(mended("ri t.", false), "rit.");
+        assert_eq!(mended("Fi n e", false), "Fine");
+        assert_eq!(mended("to me", false), "to me");
+        assert_eq!(mended("DV G I EmVL Am/l", true), "D G Em Am");
+        assert_eq!(mended("G/B Dsus4", true), "G/B Dsus4");
     }
 
     fn chars(t: &str) -> Vec<Ch> {
