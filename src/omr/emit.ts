@@ -3,7 +3,7 @@
 // `RecognizedScore` 是**格式无关**的那一份，识别完留在内存里；换输出格式只重走这里，
 // **绝不重跑识别**（识别要几十秒，格式转换是毫秒级）。
 //
-// 各格式一律先转成模型（`recognizedToDoc`），再由转换目标表（`convert/targets.ts`）写成文本——
+// 各格式一律先转成模型（`recognizedToDoc`；手写谱的转写稿本身就是 123，直接解析），再由转换目标表（`convert/targets.ts`）写成文本——
 // 与打开文件后切格式、另存为别的格式是同一张表、同一批写出端。文本谱以前另有一个直接从识别结果写的
 // emitter，已退役（`fanqie/tofanqie.ts` 是唯一一份）：两份写出端的判据迟早分叉。
 //
@@ -13,6 +13,7 @@
 import type { JpwMeta, RecognizedScore } from "./types";
 import type { ScoreDoc } from "../model/doc";
 import { CONVERT_TARGETS, type ConvertTarget } from "../convert/targets";
+import { parse123 } from "../abcfamily/parse";
 import { recognizedToDoc } from "./todoc";
 import { metaFrom123, metaFromJcx, metaFromFanqie } from "./meta";
 
@@ -41,7 +42,7 @@ export const OMR_EMITTERS: readonly ScoreEmitter[] = CONVERT_TARGETS.map((t) => 
   id: t.id,
   get label() { return t.label; },
   emit: (rec: RecognizedScore): EmittedScore => {
-    const doc = recognizedToDoc(rec);
+    const doc = rec.transcript ? parse123(rec.transcript) : recognizedToDoc(rec);
     const text = t.emit(doc);
     const meta = t.docFormat === "123" ? metaFrom123(text)
       : t.id === "tomato" || t.id === "shige" ? metaFromFanqie(text, t.id)

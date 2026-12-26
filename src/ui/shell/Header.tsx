@@ -10,6 +10,7 @@ import { asset } from "../../common/asset";
 import { SPEED_STEPS } from "../../score/playtypes";
 import { t } from "../lang";
 import { openAbout } from "../panels/AboutDialog";
+import { recogKinds } from "../panels/PagesPanel";
 import { openSettings } from "../panels/SettingsDialog";
 import { Button } from "../kit/Button";
 import { Segmented, Switch } from "../kit/controls";
@@ -38,7 +39,7 @@ function openMenu(app: App, flow: OpenFlow, anchor: Element): void {
     ...(omr.review.confirmed.peek().size ? [{ kind: "item" as const, label: t("review.restoreAll", { n: omr.review.confirmed.peek().size }), run: () => omr.review.setConfirmed([]) }] : []),
     ...(omr.sideView.available && omr.run.inputs.length ? [{
       kind: "sub" as const, label: t("ui.menu.rerun"),
-      items: (["auto", "jianpu", "staff"] as const).map((k): PopItem => ({
+      items: recogKinds(omr).map((k): PopItem => ({
         kind: "item", label: t(`recogKind.${k}`), checked: omr.kind === k, run: () => { if (k !== omr.kind) void flow.recognizeAgain(undefined, k); },
       })),
     }] : []),

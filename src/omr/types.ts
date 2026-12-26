@@ -34,7 +34,8 @@ export const RHYTHM_DIGIT = 9;
 /** jianpu.cpp: struct jpnum —— 一个简谱音符（数字 + 修饰）。 */
 export interface JpNum {
   digit: number; // 0-7（0=休止）；RHYTHM_DIGIT(9)=节奏音符 X（有声无音高），同文本谱 AST 里番茄 `9` 的口径
-  bbox: Rect;
+  bbox: Rect; // 没有位置时宽为 0（手写转写稿里与原图没对上的音，见 `transcribe.ts`；用 `placed` 判）
+  approx?: true; // 框只是大概范围（手写转写稿：本机漏认、按前后两个音推出来的）
   dot: number; // 附点数（右侧点）
   octave: number; // 八度偏移（上点+，下点-）
   div: number; // 下划线条数（每条时值减半）
@@ -124,6 +125,9 @@ export interface JpNum {
   lyricAlts?: { verse: number; idx: number; alts: string[]; scores: number[]; bbox: Rect }[];
 }
 
+/** 这个音在原图上有没有位置（近似的也算）。只有手写转写稿里会没有。 */
+export const placed = (n: Pick<JpNum, "bbox">): boolean => n.bbox.w > 0;
+
 /** 一行（一个 staff 行）识别出的内容。 */
 export interface StaffRow {
   topY: number;
@@ -204,6 +208,13 @@ export interface RecognizedScore {
   stanzaRegions?: TextRegion[];
   // 谱后的注（「注：此首诗辞采自…」，青年诗歌 20）：一条一段，→ `pageText.bottomLeft`（文本谱 `BL:`）
   footnotes?: string[];
+  /**
+   * 手写谱的转写稿（123 原文，LLM 看整页图写的，`transcribe.ts`）。有它时输出各格式以它为准，`rows` 只供在原图上定位、点选；
+   * 装不进 `rows` 的东西（房子、记号、注记）不会因此丢。
+   */
+  transcript?: string;
+  /** 转写稿里要用户对着原图看一眼的地方：第几个音（`flatten(rows[].nums)` 的下标；页眉的没有）、说明 */
+  transcriptNotes?: { i?: number; kind: "check" | "beat" | "unsure" | "differ"; text: string }[];
   dotDiam?: number; // 八度点/附点在源图的统计直径（识别模式按原图大小画点，非按字号推算）
 }
 

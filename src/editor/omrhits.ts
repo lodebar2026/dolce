@@ -3,6 +3,7 @@ import { type RecognizedBeatIssue } from "../omr/beats";
 import { locate } from "../model/edit";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { placed } from "../omr/types";
 import { renderRowPopup, renderHeaderPopup } from "../omr";
 import type { Binary, JpwMeta, RecognizedScore } from "../omr";
 import type { ElementId, ScoreDoc } from "../model/doc";
@@ -131,7 +132,7 @@ export class OmrHits {
     for (const row of score.rows) {
       const n = row.nums.length;
       if (p.y >= row.topY && p.y <= row.bottomY) {
-        const ids = row.nums.map((num, j) => ({ cx: num.bbox.x + num.bbox.w / 2, id: map.toId[i0 + j] })).filter((x): x is { cx: number; id: ElementId } => x.id !== undefined);
+        const ids = row.nums.map((num, j) => ({ cx: num.bbox.x + num.bbox.w / 2, id: placed(num) ? map.toId[i0 + j] : undefined })).filter((x): x is { cx: number; id: ElementId } => x.id !== undefined);
         const left = ids.filter((x) => x.cx < p.x).sort((a, b) => b.cx - a.cx)[0];
         const right = ids.filter((x) => x.cx >= p.x).sort((a, b) => a.cx - b.cx)[0];
         return left || right ? { after: left?.id ?? null, before: right?.id ?? null } : null;

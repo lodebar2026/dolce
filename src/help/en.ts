@@ -329,8 +329,9 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
       "You can save and export before finishing. What you confirmed is kept in the recognition project.",
       "To see confirmed items again, choose “List … confirmed again” under **⋯**.",
       "In the desktop app you can turn on AI review in **Settings**, then choose **⋯ → AI review**. Small crops of uncertain spots are sent to the AI you chose. Its suggestions join the list, and the score changes only when you accept one.",
+      "Handwritten jianpu is hard to recognize locally. In the desktop app, pick an AI in **Settings**; dropping a handwritten score then offers AI transcription, or choose **Handwritten jianpu (AI)** as the recognition type. The whole page image is sent to the AI you chose.",
     ],
-    keywords: "doubt suspicious confirm error next AI review proofread F8",
+    keywords: "doubt suspicious confirm error next AI review handwritten proofread F8",
   },
   missing: {
     title: "Add a note that was missed",

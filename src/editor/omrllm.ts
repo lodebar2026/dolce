@@ -15,9 +15,13 @@ export interface LlmSettings {
   model: string;
   /** low / medium / high（Claude 才认；空 = agent 缺省） */
   effort: string;
+  /** 自动判断出是手写简谱时直接转写，不先问（整页图会外发，缺省关） */
+  handAuto: boolean;
+  /** 已经告诉过用户：转写手写谱要把整页图发出去 */
+  handTold: boolean;
 }
 
-export const LLM_OFF: LlmSettings = { agent: "off", command: "", model: "", effort: "medium" };
+export const LLM_OFF: LlmSettings = { agent: "off", command: "", model: "", effort: "medium", handAuto: false, handTold: false };
 
 /** 存量设置 → LLM 复核设置（坏的、缺的取缺省）。 */
 export function llmSettingsOf(v: unknown): LlmSettings {
@@ -25,7 +29,7 @@ export function llmSettingsOf(v: unknown): LlmSettings {
   const o = v as Record<string, unknown>;
   const str = (x: unknown, d: string): string => (typeof x === "string" ? x : d);
   const agent = (["off", "claude", "gemini", "custom"] as const).find((a) => a === o.agent) ?? "off";
-  return { agent, command: str(o.command, ""), model: str(o.model, ""), effort: str(o.effort, "medium") };
+  return { agent, command: str(o.command, ""), model: str(o.model, ""), effort: str(o.effort, "medium"), handAuto: o.handAuto === true, handTold: o.handTold === true };
 }
 
 /** 一条建议给人看的说法（各类问题的答案见 `crates/omr/src/llm` 各模块的日志）。 */
@@ -60,8 +64,17 @@ export function nthHan(s: string, idx: number): { ch: string } | null {
   return p < 0 ? null : { ch: s[p]! };
 }
 
+/** 发给 Rust 的 agent 设置。 */
+export const agentOf = (a: LlmSettings): { agent: string; model: string; effort: string } => ({ agent: a.agent === "custom" ? a.command : a.agent, model: a.model, effort: a.effort });
+
 export class OmrLlm {
   constructor(private readonly omr: OmrController) {}
+
+  /** 选了 agent（桌面版才有）：手写简谱靠它转写 */
+  get ready(): boolean {
+    void this.state.value;
+    return isTauriRuntime() && (this.llm.agent === "custom" ? !!this.llm.command : this.llm.agent !== "off");
+  }
 
   /** LLM 复核（桌面版，设置「其他」页；持久化）：`off` 不用；`custom` 用 `command`（一条 ACP agent 命令）。缺省努力档 medium */
   llm: LlmSettings = { ...LLM_OFF };
@@ -79,7 +92,7 @@ export class OmrLlm {
   private get llmUsable(): boolean {
     if (!isTauriRuntime() || this.llm.agent === "off") return false;
     if (this.omr.staff.staffResult) return !!(this.omr.staff.staffResult as RustReviewResult).apply;
-    return this.omr.sessionKind === "jianpu" && !!this.omr.score && !!this.omr.bin && !!this.omr.meta;
+    return this.omr.sessionKind === "jianpu" && !!this.omr.score && !this.omr.score.transcript && !!this.omr.bin && !!this.omr.meta;
   }
 
   llmPending(): { s: LlmSuggestion; k: number }[] {
@@ -118,7 +131,7 @@ export class OmrLlm {
     try {
       // 简谱：识别结果在这边，交回识别时的那份（手改在源码上，接受时再对）
       const jp = !this.omr.staff.staffResult && this.omr.score && this.omr.bin ? { score: this.omr.score, size: [this.omr.bin.w, this.omr.bin.h] as [number, number] } : undefined;
-      const r = await doc.llmSuggest({ agent: a.agent === "custom" ? a.command : a.agent, model: a.model, effort: a.effort }, jp);
+      const r = await doc.llmSuggest(agentOf(a), jp);
       if (g !== this.omr.run.gen) return;
       this.llmList = r.suggestions.map((s) => ({ s, state: "pending" }));
       this.llmGen = g;

@@ -21,9 +21,9 @@ pub fn probe(args: &[String]) -> Result<(), String> {
     let spec = spec_from(args)?.ok_or("要 --llm=<claude|gemini|命令>")?;
     let img = args.iter().find(|a| !a.starts_with("--"));
     let t0 = Instant::now();
-    let mut a = Agent::spawn(&spec)?;
+    let mut a = Agent::spawn(&spec, &|| false)?;
     eprintln!("agent：{}（{}）  收图：{}  握手 {:.1}s", spec.id(), if a.info.is_empty() { "?" } else { &a.info }, a.image, t0.elapsed().as_secs_f64());
-    let sid = a.new_session()?;
+    let sid = a.new_session(&|| false)?;
     eprintln!("会话 {sid}  {:.1}s", t0.elapsed().as_secs_f64());
     let mut blocks = Vec::new();
     match img {

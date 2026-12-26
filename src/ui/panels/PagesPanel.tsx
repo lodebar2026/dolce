@@ -4,14 +4,15 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ArrowDown, ArrowUp, Crop, Plus, RotateCw, Trash2 } from "lucide-preact";
 import type { App } from "../../editor/app";
 import { isPdf } from "../../editor/omrpages";
-import type { RecogInput } from "../../editor/omrrun";
+import { RECOG_KINDS, type RecogInput, type RecogKind } from "../../editor/omrrun";
 import type { OpenFlow } from "../../editor/openflow";
 import { t } from "../lang";
 import { Button } from "../kit/Button";
 import { Panel, Segmented } from "../kit/controls";
 
 const DRAG = "text/x-omr-page";
-type Kind = "auto" | "jianpu" | "staff";
+/** 按什么认可选哪些：手写简谱要选了 AI 才有（桌面版）；正按它认的那份总留着 */
+export const recogKinds = (omr: App["omr"]): RecogKind[] => RECOG_KINDS.filter((k) => k !== "hand" || omr.ai.ready || omr.kind === "hand");
 
 function Thumb({ file }: { file: RecogInput }) {
   const [url, setUrl] = useState("");
@@ -29,7 +30,7 @@ export function PagesPanel({ app, flow }: { app: App; flow: OpenFlow }) {
   const { pages, run } = omr;
   const list = pages.list.value;
   const busy = pages.busy.value;
-  const kind = useSignal<Kind>(omr.kind);
+  const kind = useSignal<RecogKind>(omr.kind);
   const drop = useSignal<{ i: number; after: boolean } | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const failed = run.failed.value !== null;
@@ -98,8 +99,8 @@ export function PagesPanel({ app, flow }: { app: App; flow: OpenFlow }) {
         {pages.error.value && <p class="k-error" role="alert">{pages.error.value}</p>}
       </div>
       <h3 class="sh-group">{t("pages.kind")}</h3>
-      <Segmented<Kind> id="pages-kind" label={t("pages.kind")} class="small" value={kind.value} onChange={(k) => { kind.value = k; }}
-        items={(["auto", "jianpu", "staff"] as const).map((k) => ({ value: k, label: t(`recogKind.${k}`) }))} />
+      <Segmented<RecogKind> id="pages-kind" label={t("pages.kind")} class="small" value={kind.value} onChange={(k) => { kind.value = k; }}
+        items={recogKinds(app.omr).map((k) => ({ value: k, label: t(`recogKind.${k}`) }))} />
       <p class="p-pages-run">
         <Button id="btn-pages-run" disabled={busy || !changed} onClick={() => void flow.recognizeAgain(list, kind.value)}>{t("pages.rerun")}</Button>
       </p>

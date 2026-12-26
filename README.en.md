@@ -103,6 +103,12 @@ The interface is available in **English and Chinese**: it follows your browser l
   lyric characters; for jianpu, lyric characters) are cropped from the source image and sent to it. Its answers are only suggestions: they are marked
   with blue boxes in compare-with-original, and you accept or reject each one. A suggestion is offered only after it
   passes the recognizer's own checks. When this is on, crops of the source image are sent to the chosen agent.
+- **Handwritten jianpu (AI, desktop and command line).** The AI agent you picked transcribes handwritten jianpu from the
+  whole page image; syntax, beats and lyric alignment are checked before the score opens in the editor, and it can be saved
+  in any supported format. Uncertain spots join the review list, and clicking a note shows its place in the original.
+  When you drop an image that looks handwritten, Dolce offers to transcribe it and waits for your click (Settings can make
+  this automatic). The **whole page image** is sent to the chosen agent. Command line:
+  `dolce omr image.jpg --kind=hand --llm=claude`.
 - **Guitar score recognition.** For staff + tablature scores, the fret numbers on the TAB are matched to the staff
   notes column by column, so strings and frets come out with the notes (the TAB wins when the two disagree on pitch),
   and the tuning (Drop D and the like) and written octave are inferred from the whole score.

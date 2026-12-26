@@ -331,7 +331,7 @@ export class OmrSide {
     const flat = this.omr.score.rows.flatMap((r) => r.nums);
     const boxes = map ? map.toId.flatMap((id, i) => {
       const b = flat[i]?.bbox;
-      return id !== undefined && b ? [{ id, x: b.x, y: b.y, w: b.w, h: b.h }] : [];
+      return id !== undefined && b?.w ? [{ id, x: b.x, y: b.y, w: b.w, h: b.h }] : [];
     }) : [];
     // 简谱的位图就是各张原图上下拼起、等比缩放来的、没纠斜：各张按拼的位置铺上就对得上
     return [sidePage(bin, boxes, this.views()[0])];

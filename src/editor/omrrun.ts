@@ -2,8 +2,11 @@
 import { signal } from "@preact/signals-core";
 import type { Binary, RecognizedScore } from "../omr";
 import { t, type MsgKey } from "../i18n";
+import { transcribedScore } from "../omr/transcribe";
 import { isCancelled, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
 import { reviewFromRust, type RustReviewResult } from "../omrrust/adapter";
+import { askConfirm } from "./ask";
+import { agentOf } from "./omrllm";
 import type { OmrController } from "./omrctl";
 
 /** 一份识别输入（拖进来、选进来的图片或 PDF）。 */
@@ -12,6 +15,10 @@ export interface RecogInput {
   mime?: string;
   name?: string;
 }
+
+/** 按什么认：`hand` = 手写简谱，由 LLM 看整页图转写（桌面版，见 `OmrRun.transcribe`） */
+export const RECOG_KINDS = ["auto", "jianpu", "staff", "hand"] as const;
+export type RecogKind = (typeof RECOG_KINDS)[number];
 
 /** 文件名 → 曲名（去掉目录与扩展名）。 */
 export function baseTitle(name: string): string {
@@ -37,6 +44,10 @@ export class OmrRun {
   /** 识别进行到哪了（遮罩、结果区上的那句） */
   readonly progressText = signal("");
   private cancelRequested = false;
+  /** 这份图本机认出来的简谱：改用 AI 转写时拿它配位置、互相对照，不重跑 */
+  private local: { doc: OmrDocHandle; score: RecognizedScore } | null = null;
+  /** 刚落地的是本机识别的简谱，看着像手写的 */
+  looksHand = false;
   /** 上一次没成是因为用户叫停了 */
   get cancelled(): boolean { return this.cancelRequested; }
   /** 这批图没识别成：原因与那几张原图（原图留在屏幕上）。原来开着的谱不动 */
@@ -105,8 +116,13 @@ export class OmrRun {
     const t0 = performance.now();
     this.busy = true;
     this.cancelRequested = false;
+    this.looksHand = false;
+    const { kind } = this.omr;
+    const text0 = this.omr.host.getText();
     let doc: OmrDocHandle;
-    let r: RecognizeResult;
+    let r: RecognizeResult | null = null;
+    let hand: RecognizedScore | null = null;
+    let handSaid = "";
     try {
       const orig = this.omr.sideView.originals.of(files);
       doc = await orig.doc;
@@ -116,13 +132,32 @@ export class OmrRun {
       if (g !== this.gen) return false;
       this.omr.recDoc = doc;
       const title = files.length === 1 && files[0]!.name ? baseTitle(files[0]!.name) : undefined;
-      r = await doc.recognize({ kind: this.omr.kind, title }, (p) => {
-        if (g !== this.gen) return;
-        if (p.stage === "page") {
-          this.progress(t("omr.staffProgress", { done: p.done, total: Math.max(1, p.total - 1) }) + t("omr.escCancel"));
-          this.markPendingDone(p.done);
-        } else this.progress(t("omr.running") + t("omr.escCancel"));
-      });
+      const known = kind === "hand" && this.local?.doc === doc ? this.local.score : null;
+      if (known) r = { kind: "jianpu", score: known, hand: true };
+      else try {
+        r = await doc.recognize({ kind: kind === "hand" ? "jianpu" : kind, title }, (p) => {
+          if (g !== this.gen) return;
+          if (p.stage === "page") {
+            this.progress(t("omr.staffProgress", { done: p.done, total: Math.max(1, p.total - 1) }) + t("omr.escCancel"));
+            this.markPendingDone(p.done);
+          } else this.progress(t("omr.running") + t("omr.escCancel"));
+        });
+      } catch (e) {
+        // 手写谱本机认不出来是常事：照样转写，只是没有位置可对
+        if (kind !== "hand" || isCancelled(e) || this.cancelRequested) throw e;
+      }
+      if (g !== this.gen) return false;
+      if (r?.kind === "jianpu") this.local = { doc, score: r.score };
+      const auto = kind === "auto" && r?.kind === "jianpu" && !!r.hand && this.omr.ai.ready && this.omr.ai.llm.handAuto;
+      if (kind === "hand" || auto) {
+        try {
+          ({ score: hand, said: handSaid } = await this.transcribe(doc, r?.kind === "jianpu" ? r.score : null, g));
+        } catch (e) {
+          // 自动转写没成（或叫停了）：本机那份已经认好，照常给
+          if (!auto || g !== this.gen) throw e;
+          handSaid = this.cancelRequested ? t("omr.cancelled") : t("omr.hand.failed", { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
     } catch (e) {
       if (g === this.gen) {
         if (isCancelled(e)) this.cancelRequested = true;
@@ -138,12 +173,40 @@ export class OmrRun {
     }
     if (g !== this.gen) return false;
     try {
-      if (r.kind === "jianpu") return await this.landJianpu(r.score, (await doc.binary(0)).bin, t0);
+      // 转写要等上一阵子，这期间原来的谱又改过：先问，别悄悄盖掉（不要也不亏，再点一次直接用缓存里那份）
+      if (hand && this.omr.host.getText() !== text0 && !(await askConfirm({ title: t("pages.lose.title"), message: t("pages.lose.body"), ok: t("pages.rerun"), danger: true }))) return false;
+      if (g !== this.gen) return false;
+      const jp = hand ?? (r?.kind === "jianpu" ? r.score : null);
+      if (jp) {
+        const { bin } = await doc.binary(0);
+        if (g !== this.gen) return false;
+        const looks = !hand && r?.kind === "jianpu" && !!r.hand;
+        const ok = await this.landJianpu(jp, bin, t0);
+        this.looksHand = ok && looks;
+        if (ok && handSaid) this.omr.host.setStatus(handSaid);
+        return ok;
+      }
+      if (r?.kind !== "staff") return false;
       return await this.landStaff(doc, r, files, t0, g);
     } catch (e) {
       if (g === this.gen) this.fail(e);
       return false;
     }
+  }
+
+  /** 手写简谱：整页图交 LLM 转写（Rust `llm/hand.rs`：查语法、拍数、歌词对位后回问），配上本机识别的位置。`local` 为 null = 本机没认出来。 */
+  private async transcribe(doc: OmrDocHandle, local: RecognizedScore | null, g: number): Promise<{ score: RecognizedScore; said: string }> {
+    if (!doc.hand || !this.omr.ai.ready) throw new Error(t("omr.hand.noAgent"));
+    const say = (): void => {
+      if (g === this.gen) this.progress(t("omr.hand.asking") + t("omr.escCancel"));
+    };
+    say();
+    const tr = await doc.hand(agentOf(this.omr.ai.llm), local, say);
+    const n = tr.issues.length;
+    return {
+      score: transcribedScore(tr, local),
+      said: t(n ? "omr.hand.doneIssues" : "omr.hand.done", { sec: tr.secs.toFixed(0), n }) + (tr.warning ? ` ${tr.warning}` : ""),
+    };
   }
 
   private fail(e: unknown): void {

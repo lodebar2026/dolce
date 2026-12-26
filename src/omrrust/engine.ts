@@ -1,6 +1,6 @@
 // Rust 识别的前端入口（迁移计划 P12）：桌面版走 Tauri 命令（`src-tauri/src/omr.rs`），网页版走 wasm Worker（`worker.ts`）。
 // 两边一个接口：打开文档 → 渲染 / 核对底图 / 识别（进度、取消）→ 五线谱会话。识别、判路、会话都在 Rust（`crates/omr`）。
-import type { Binary, RecognizedScore } from "../omr/types";
+import type { Binary, RecognizedScore, Rect } from "../omr/types";
 import { asBuffer, tauriCore, type TauriCore } from "../common/tauricore";
 
 export interface EngineProgress {
@@ -15,7 +15,8 @@ export type RecognizeKind = "auto" | "staff" | "jianpu";
 export type RecognizeResult =
   /** 五线谱（含混排）：带识别 id 的 MusicXML、核对 JSON、各结果页对应的文档页号 */
   | { kind: "staff"; xml: string; review: string; pages: number[] }
-  | { kind: "jianpu"; score: RecognizedScore };
+  /** `hand`：像是手写的（`omr-core::sheet::handwriting`），界面据此提示改用 AI 转写 */
+  | { kind: "jianpu"; score: RecognizedScore; hand?: boolean };
 
 /** 核对底图：`scale` = 核对坐标乘它是底图像素；`place` = 底图在页上的框与页尺寸（点；简谱没有）。 */
 export interface PageBinary {
@@ -54,6 +55,21 @@ export interface LlmSuggestion {
   text?: string;
 }
 
+/** 手写简谱的转写稿（Rust `Handle::hand`）：123 原文、要看一眼的地方、各音在原图上的位置。 */
+export interface HandTranscript {
+  text: string;
+  /** `row` 谱面第几行（页眉 0）、`bar` 这行第几小节（说不出是 0），都从 1 数；`at` 是稿里的 [行, UTF-16 列]（0 基） */
+  issues: { kind: "check" | "beat" | "unsure" | "differ"; row: number; bar: number; note: string; at?: [number, number] }[];
+  /** `at` 同上；`num` 对上了本机识别的第几个音（准确），`near` 是按前后推出的大概范围（近似） */
+  places: { at: [number, number]; num?: number; near?: Rect }[];
+  /** 真问了几次、几次用的是存着的回答、用时（秒） */
+  asked: number;
+  cached: number;
+  secs: number;
+  /** 出了稿但中途有不顺（回问失败、本机识别没成），给用户看的一句 */
+  warning?: string | null;
+}
+
 export interface OmrDocHandle {
   /** 各页尺寸（PDF 是点，图片是像素） */
   readonly sizes: readonly { w: number; h: number }[];
@@ -67,6 +83,8 @@ export interface OmrDocHandle {
   session(op: object): Promise<SessionReply>;
   /** LLM 复核出建议（五线谱；只有桌面版有——网页起不了 agent 子进程）。很慢：一问几秒到几十秒 */
   llmSuggest?(agent: LlmAgent, jianpu?: { score: RecognizedScore; size: [number, number] }): Promise<{ suggestions: LlmSuggestion[] }>;
+  /** 手写简谱：整页图交 LLM 转写（只有桌面版有）。`score` 是本机识别结果，借它的坐标、互相校对；没有就为 null。进度是问了几轮，`cancel` 能停 */
+  hand?(agent: LlmAgent, score: RecognizedScore | null, onProgress?: (p: EngineProgress) => void): Promise<HandTranscript>;
   close(): void;
 }
 
@@ -142,6 +160,11 @@ function tauriEngine(core: TauriCore): OmrEngine {
         },
         async llmSuggest(a, jp) {
           return (await core.invoke("omr_llm_suggest", { id, req: { agent: a.agent, model: a.model || null, effort: a.effort || null, score: jp?.score ?? null, size: jp?.size ?? null } })) as { suggestions: LlmSuggestion[] };
+        },
+        async hand(a, score, onProgress) {
+          const ch = new core.Channel<EngineProgress>();
+          ch.onmessage = (p) => onProgress?.(p);
+          return (await core.invoke("omr_hand", { id, req: { agent: a.agent, model: a.model || null, effort: a.effort || null, score }, onProgress: ch })) as HandTranscript;
         },
         close() {
           void core.invoke("omr_close", { id }).catch(() => undefined);

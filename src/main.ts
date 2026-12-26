@@ -22,6 +22,7 @@ import { installLayoutHost, wasmPages, wireDump } from "./layout/rustlayout";
 import { initLang, onLangChange, t } from "./i18n";
 import { mountOverlays } from "./ui/overlays";
 import { mountShell } from "./ui/shell/mount";
+import { openSettings } from "./ui/panels/SettingsDialog";
 import { draftName } from "./ui/shell/StartScreen";
 import { loadDolce } from "./common/dolce";
 import { preloadJcx } from "./common/jcx";
@@ -109,6 +110,7 @@ async function boot() {
     ({ ...layout, ...jianpuinput, ...fromxml, ...fromjpw, ...jpwfile, ...parse }));
 
   const flow = new OpenFlow(app);
+  flow.openSettings = () => openSettings(app);
   mountShell(app, flow);
   setupSplitters();
   app.pages.attachScroll();

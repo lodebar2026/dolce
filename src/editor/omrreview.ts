@@ -4,6 +4,7 @@
 // 一处什么时候消失：改好了（拍数对了、那个音或字改过了），或点了「确认无误」。确认过的记在 `confirmed`，随识别项目与草稿一起存。
 // 键（`ReviewItem.key`）用**识别时的编号**（五线谱 `<note id>`、简谱框序），不用小节号：前面插删小节之后确认记录不会串到别处。
 // 拍数问题的键另带差额：确认过「就是少一拍」的小节又改成别的拍数，要重新报。
+import { placed } from "../omr/types";
 import { computed, effect, signal, untracked } from "@preact/signals-core";
 import type { BeatIssue } from "../model/beatcheck";
 import { describeBeatIssue } from "../model/beatcheck";
@@ -128,6 +129,7 @@ export class OmrReview {
     };
     this.beats(add);
     if (omr.staff.staffResult) this.staffDoubts(add);
+    else if (omr.score?.transcript) this.transcriptDoubts(add, doc);
     else if (omr.score) this.jianpuDoubts(add, doc);
     for (const { s, k } of omr.ai.llmPending()) {
       const box = s.at ? this.scaled(s.at.page - 1, s.at.rect) : null;
@@ -147,6 +149,18 @@ export class OmrReview {
       const prev = [...sync.ordered()].reverse().find((e) => e.kind === "note" && e.to <= mark.empty.from);
       add({ key: `empty:${prev ? this.anchorOf(prev.id) : ""}`, kind: "beat", text: t("beat.empty"), ids: [], ...(prev ? { near: prev.id } : {}), box: null, mark });
     }
+  }
+
+  /** 手写转写稿：转写时查出来的、模型自己说没把握的、与本机读法不同的。说的那个音改过了就不再列 */
+  private transcriptDoubts(add: (x: Omit<ReviewItem, "at" | "where">) => void, doc: ScoreDoc | null): void {
+    const map = this.omr.hits.idMapOf(doc);
+    const now = this.omr.reprojected()?.score.rows.flatMap((r) => r.nums as readonly { state?: unknown }[]);
+    (this.omr.score!.transcriptNotes ?? []).forEach((x, k) => {
+      if (x.kind === "beat" && this.omr.host.visual.beatCheck) return; // 拍数正由编辑器照现在的谱查
+      if (x.i !== undefined && now?.[x.i]?.state) return;
+      const id = x.i === undefined ? undefined : map?.toId[x.i];
+      add({ key: `hand:${k}`, kind: "doubt", text: x.text, ids: id === undefined ? [] : [id], box: id === undefined ? null : this.boxOfNote(id) });
+    });
   }
 
   private jianpuDoubts(add: (x: Omit<ReviewItem, "at" | "where">) => void, doc: ScoreDoc | null): void {
@@ -258,7 +272,7 @@ export class OmrReview {
     }
     const i = this.omr.hits.idMapOf(this.omr.host.currentScoreDoc())?.toI.get(id);
     const b = i === undefined ? undefined : this.omr.score?.rows.flatMap((r) => r.nums)[i]?.bbox;
-    return b ? { page: 0, x: b.x, y: b.y, w: b.w, h: b.h } : null;
+    return b?.w ? { page: 0, x: b.x, y: b.y, w: b.w, h: b.h } : null;
   }
 
   /** 几个音合成一个框：只合与第一个同一行的（小节可能跨行） */
@@ -283,7 +297,7 @@ export class OmrReview {
       for (const [rid, b] of res.noteBoxes) if (b.page === box.page) see(of?.get(rid)?.chord, center(b.box), b.box.bottom - b.box.top);
     } else {
       const map = this.omr.hits.idMapOf(this.omr.host.currentScoreDoc());
-      this.omr.score?.rows.flatMap((r) => r.nums).forEach((n, i) => see(map?.toId[i], { x: n.bbox.x + n.bbox.w / 2, y: n.bbox.y + n.bbox.h / 2 }, n.bbox.h));
+      this.omr.score?.rows.flatMap((r) => r.nums).forEach((n, i) => placed(n) && see(map?.toId[i], { x: n.bbox.x + n.bbox.w / 2, y: n.bbox.y + n.bbox.h / 2 }, n.bbox.h));
     }
     return best?.id;
   }

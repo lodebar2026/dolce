@@ -24,7 +24,7 @@ import { t } from "../i18n";
 import type { StaffReviewResult } from "../omr/review";
 import { carryIds, StaffLinks, xmlShape, type StaffView } from "./omrlinks";
 import { type OmrDocHandle, type PageBinary } from "../omrrust/engine";
-import { OmrRun, type RecogInput } from "./omrrun";
+import { OmrRun, RECOG_KINDS, type RecogInput, type RecogKind } from "./omrrun";
 import { OmrSide } from "./omrcompare";
 import { OmrPages } from "./omrpages";
 import { OmrReview } from "./omrreview";
@@ -174,9 +174,9 @@ export class OmrController implements FormatSource {
 
   // ---------------- 识别类型（分流） ----------------
   /** 识别为：自动判断（按有没有五线谱表，Rust 判路）/ 简谱 / 五线谱。只管手上这份图：选新图时回到自动 */
-  private readonly _kind = signal<"auto" | "jianpu" | "staff">("auto");
-  get kind(): "auto" | "jianpu" | "staff" { return this._kind.value; }
-  set kind(v: "auto" | "jianpu" | "staff") { this._kind.value = v; }
+  private readonly _kind = signal<RecogKind>("auto");
+  get kind(): RecogKind { return this._kind.value; }
+  set kind(v: RecogKind) { this._kind.value = v; }
   /** 正在识别的那份文档（Esc 叫它停） */
   recDoc: OmrDocHandle | null = null;
   /** Rust 五线谱结果各页：对应文档的第几页、底图在页上的位置（并排原图按它摆整页图） */
@@ -212,7 +212,7 @@ export class OmrController implements FormatSource {
   async restore(s: ProjectSnapshot): Promise<void> {
     this.clear();
     if (s.omrFormat && isOmrFormat(s.omrFormat)) this.format = s.omrFormat;
-    if (s.recogKind === "auto" || s.recogKind === "jianpu" || s.recogKind === "staff") this.kind = s.recogKind;
+    this.kind = RECOG_KINDS.find((k) => k === s.recogKind) ?? this.kind;
     this.run.lastInputs = s.sources.map((x) => ({ bytes: x.bytes, ...(x.mime ? { mime: x.mime } : {}), name: x.name }));
     if (s.kind === "jianpu" && s.jianpu) {
       this.emit(s.jianpu.score, s.jianpu.bin);

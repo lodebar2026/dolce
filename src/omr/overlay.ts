@@ -5,7 +5,7 @@
 import type { Binary, RecognizedScore, JpNum, Rect } from "./types";
 import { type MsgKey, t as tr } from "../i18n";
 import { chordSlots, type Reprojected, type ShownNum } from "./reproject";
-import { rcx, rcy, rright, RHYTHM_DIGIT } from "./types";
+import { placed, rcx, rcy, rright, RHYTHM_DIGIT } from "./types";
 import { SVG_NS, baseImage, pageSvg, svgRect } from "./svgkit";
 import { clusterRectsByY, median } from "./geom";
 import { measureGlyphText } from "../common/measure";
@@ -173,7 +173,7 @@ function clusterLyricLines(regions: { text: string; bbox: Rect }[], lyrH: number
 }
 
 /** 各 verse 行的中心 y（按 W1、W2… 顺序）。歌词命中框竖向定位用。 */
-function verseBands(regions: { text: string; bbox: Rect }[], lyrH: number): number[] {
+export function verseBands(regions: { text: string; bbox: Rect }[], lyrH: number): number[] {
   return clusterLyricLines(regions, lyrH).map((ln) => median(ln.map((r) => rcy(r.bbox)), 0));
 }
 
@@ -253,9 +253,11 @@ function renderSlursTies(g: SVGGElement, score: RecognizedScore, rowFits: ((x: n
     });
   });
   const slurStack: N[] = [], tieStack: N[] = [];
+  // 端点没有准确位置的不画（照样配对出栈，免得后面的配错）
+  const joins = (a: N, b: N): boolean => a.row === b.row && [a, b].every((x) => placed(x.n) && !x.n.approx);
   for (const it of flat) {
-    for (let k = 0; k < (it.n.slurStop ?? 0); k++) { const s = slurStack.pop(); if (s && s.row === it.row) g.appendChild(arc(s.cx, s.top, it.cx, it.top, noteH, "omr-slur")); }
-    if (it.n.tieStop) { const s = tieStack.pop(); if (s && s.row === it.row) g.appendChild(arc(s.cx, s.top, it.cx, it.top, noteH, "omr-tie")); }
+    for (let k = 0; k < (it.n.slurStop ?? 0); k++) { const s = slurStack.pop(); if (s && joins(s, it)) g.appendChild(arc(s.cx, s.top, it.cx, it.top, noteH, "omr-slur")); }
+    if (it.n.tieStop) { const s = tieStack.pop(); if (s && joins(s, it)) g.appendChild(arc(s.cx, s.top, it.cx, it.top, noteH, "omr-tie")); }
     for (let k = 0; k < (it.n.slurStart ?? 0); k++) slurStack.push(it);
     if (it.n.tieStart) tieStack.push(it);
   }
@@ -275,12 +277,14 @@ interface Stats {
 }
 
 function computeStats(score: RecognizedScore): Stats {
-  const noteH = mean(score.rows.flatMap((row) => row.nums.map((n) => n.bbox.h)), 24);
+  // 只量有准确框的（手写转写稿里有的音没有位置、有的只是大概范围）
+  const exact = score.rows.map((row) => row.nums.filter((n) => placed(n) && !n.approx).map((n) => n.bbox));
+  const noteH = mean(exact.flat().map((b) => b.h), 24);
   const lyrH = mean((score.lyricRegions ?? []).map((r) => r.bbox.h), noteH);
   const dotR = Math.max(1.2, score.dotDiam ? score.dotDiam / 2 : noteH * 0.08);
-  const barLen = mean(score.rows.map((r) => r.bottomY - r.topY), noteH * 1.6) * 1.15;
+  const barLen = mean(score.rows.map((r) => r.bottomY - r.topY).filter((h) => h > 0), noteH * 1.6) * 1.15;
   const barW = Math.max(2.5, noteH * 0.08);
-  const rowFits = score.rows.map((row) => fitLine(row.nums.map((n) => ({ x: rcx(n.bbox), y: rcy(n.bbox) }))));
+  const rowFits = score.rows.map((row, ri) => fitLine((exact[ri]!.length ? exact[ri]! : row.nums.filter(placed).map((n) => n.bbox)).map((b) => ({ x: rcx(b), y: rcy(b) }))));
   return { noteH, lyrH, dotR, barLen, barW, rowFits };
 }
 
@@ -332,7 +336,7 @@ function buildOverlayGroup(
       g.appendChild(line(mk.x - size * 0.45, cy, mk.x + size * 0.45, cy, Math.max(1, barW * 0.8)));
       g.appendChild(text(mk.x, cy + size * 0.6, String(mk.beatType), size));
     }
-    for (const n of row.nums) renderShown(g, n as ShownNum, noteH, fit(rcx(n.bbox)), dotR);
+    for (const n of row.nums) if (placed(n)) renderShown(g, n as ShownNum, noteH, fit(rcx(n.bbox)), dotR);
   });
   renderSlursTies(g, score, rowFits, noteH, rowSet ?? undefined);
   // 核对时改过的东西（`reproject.ts`）：新插的音按插值位置画，改过的歌词在原位另盖一层
@@ -365,7 +369,7 @@ function buildOverlayGroup(
 
 /** 画一个显示用的框：按状态包一层组（改过的标蓝、删掉的划灰、新插的标蓝虚框）。 */
 function renderShown(g: SVGGElement, n: ShownNum, noteH: number, cy: number, dotR: number, extraCls = ""): void {
-  if (!n.state && !extraCls) {
+  if (!n.state && !extraCls && !n.approx) {
     renderNum(g, n, noteH, cy, dotR);
     return;
   }
@@ -376,10 +380,10 @@ function renderShown(g: SVGGElement, n: ShownNum, noteH: number, cy: number, dot
     const b = n.bbox;
     sub.appendChild(line(b.x - noteH * 0.2, cy + noteH * 0.35, rright(b) + noteH * 0.2, cy - noteH * 0.35, Math.max(2, noteH * 0.09), "omr-strike"));
   }
-  if (extraCls) {
+  if (extraCls || n.approx) {
     const b = n.bbox;
     const r = document.createElementNS(SVG_NS, "rect");
-    r.setAttribute("class", "omr-inserted-box");
+    r.setAttribute("class", extraCls ? "omr-inserted-box" : "omr-approx-box");
     r.setAttribute("x", String(b.x - noteH * 0.15));
     r.setAttribute("y", String(cy - noteH * 0.65));
     r.setAttribute("width", String(b.w + noteH * 0.3));
@@ -400,7 +404,7 @@ function lyricAnchors(score: RecognizedScore, stats: Stats): (i: number, v: numb
   return (i, v) => {
     const f = flat[i];
     const y = f ? bands[f.ri]?.[v] : undefined;
-    return f && y !== undefined ? { x: rcx(f.n.bbox), y, ri: f.ri } : null;
+    return f && placed(f.n) && y !== undefined ? { x: rcx(f.n.bbox), y, ri: f.ri } : null;
   };
 }
 
@@ -424,7 +428,8 @@ function buildHitLayer(score: RecognizedScore, stats: Stats, inserted: Reproject
   };
 
   flat.forEach(({ n, ri }, i) => {
-    hit(n.bbox, { "data-kind": "note", "data-i": String(i), class: "omr-hit" });
+    if (!placed(n)) return;
+    hit(n.bbox, { "data-kind": "note", "data-i": String(i), class: n.approx ? "omr-hit omr-hit-approx" : "omr-hit" });
     // 歌词命中：横向按音符 bbox，竖向落到**本行下方**对应 verse 行带中心。
     const lyr = n.lyrics ?? [];
     for (let v = 0; v < lyr.length; v++) {
@@ -519,7 +524,10 @@ export function doubtItems(score: RecognizedScore, lyricFixes: readonly { i: num
 
 /** 一处可疑在原图上的框：音取它自己的框，歌词字按那一段的行带 */
 export function doubtRect(score: RecognizedScore, it: { i: number; verse: number | null }): Rect | null {
-  if (it.verse === null) return score.rows.flatMap((r) => r.nums)[it.i]?.bbox ?? null;
+  if (it.verse === null) {
+    const n = score.rows.flatMap((r) => r.nums)[it.i];
+    return n && placed(n) ? n.bbox : null;
+  }
   const stats = computeStats(score);
   const a = lyricAnchors(score, stats)(it.i, it.verse);
   return a ? { x: a.x - stats.lyrH / 2, y: a.y - stats.lyrH / 2, w: stats.lyrH, h: stats.lyrH } : null;

@@ -66,14 +66,14 @@ impl Pool {
             }
         };
         if agent.is_none() {
-            match Agent::spawn(&self.spec) {
+            match Agent::spawn(&self.spec, cancelled) {
                 Ok(a) if a.image => agent = Some(a),
                 Ok(_) => return Err(self.release(None, format!("{} 不收图", self.spec.id()))),
                 Err(e) => return Err(self.release(None, e)),
             }
         }
         let mut a = agent.unwrap();
-        let r = a.new_session().and_then(|sid| a.prompt_until(&sid, blocks, timeout, cancelled));
+        let r = a.new_session(cancelled).and_then(|sid| a.prompt_until(&sid, blocks, timeout, cancelled));
         match r {
             Ok(reply) => {
                 self.state.lock().unwrap().0.push(a);

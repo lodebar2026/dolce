@@ -10,7 +10,7 @@ import { SAMPLE } from "./sample";
 import { t } from "../i18n";
 import type { App } from "./app";
 import type { Draft } from "./autosave";
-import type { RecogInput } from "./omrrun";
+import type { RecogInput, RecogKind } from "./omrrun";
 
 export class OpenFlow {
   constructor(private readonly app: App) {
@@ -110,9 +110,10 @@ export class OpenFlow {
   }
 
   /** 换了原图（转正、裁剪、增删）或改判简谱 / 五线谱，整首重新识别。改过谱的先说明会丢掉；没成就留着原来的结果 */
-  async recognizeAgain(files: readonly RecogInput[] = this.app.omr.run.inputs, kind: "auto" | "jianpu" | "staff" = this.app.omr.kind): Promise<boolean> {
+  async recognizeAgain(files: readonly RecogInput[] = this.app.omr.run.inputs, kind: RecogKind = this.app.omr.kind): Promise<boolean> {
     const { omr, task } = this.app;
     const was = omr.kind;
+    if (kind === "hand" && !(await this.handAllowed())) return false;
     if (omr.run.failed.peek() || omr.sessionKind === null) {
       omr.kind = kind;
       return this.watch(files);
@@ -120,12 +121,41 @@ export class OpenFlow {
     if (omr.run.editedSinceRecognition() && !(await askConfirm({ title: t("pages.lose.title"), message: t("pages.lose.body"), ok: t("pages.rerun"), danger: true }))) return false;
     omr.kind = kind;
     const ok = await omr.run.recognizeFiles(files);
-    if (ok) task.enterReview();
-    else {
+    if (ok) {
+      task.enterReview();
+      this.offerHand();
+    } else {
       omr.kind = was;
       if (omr.run.error !== null) notify({ id: "recognize", kind: "warn", message: t("omr.failed", { error: omr.run.error }) });
     }
     return ok;
+  }
+
+  /** 打开设置（界面建好后接上） */
+  openSettings: (() => void) | null = null;
+
+  /** 能不能把整页图交给 AI：没选 agent 的去设置；头一回说明整页图会发出去 */
+  private async handAllowed(): Promise<boolean> {
+    const { ai } = this.app.omr;
+    if (!ai.ready) {
+      this.openSettings?.();
+      return false;
+    }
+    if (ai.llm.handTold) return true;
+    if (!(await askConfirm({ title: t("omr.hand.told.title"), message: t("omr.hand.told.body"), ok: t("omr.hand.go") }))) return false;
+    ai.llm = { ...ai.llm, handTold: true };
+    this.app.saveSettings();
+    return true;
+  }
+
+  /** 自动判断按印刷谱认完、看着却像手写的：提议改用 AI 转写。不自己发图，用户点了才发 */
+  private offerHand(): void {
+    const { run, ai, kind } = this.app.omr;
+    if (!run.looksHand || kind !== "auto" || !isTauriRuntime()) return;
+    notify({
+      id: "hand", message: t(ai.ready ? "omr.hand.offer" : "omr.hand.offerSetup"),
+      actions: [ai.ready ? { label: t("omr.hand.go"), run: () => void this.recognizeAgain(undefined, "hand") } : { label: t("omr.hand.setup"), run: () => this.openSettings?.() }],
+    });
   }
 
   /** 不要没识别成的那批图了，回到原来的谱 */
@@ -144,8 +174,10 @@ export class OpenFlow {
     task.covering.value = true;
     try {
       const ok = await omr.run.recognizeFiles(files, { stay: true });
-      if (ok) task.enterReview();
-      else if (omr.run.failed.peek()) task.enterWork();
+      if (ok) {
+        task.enterReview();
+        this.offerHand();
+      } else if (omr.run.failed.peek()) task.enterWork();
       else if (omr.run.cancelled && (fromStart || again && !this.canReturn.peek())) {
         task.enterStart();
         task.visited.value = this.canReturn.peek();

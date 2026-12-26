@@ -47,6 +47,8 @@ button:focus-visible, select:focus-visible {
 .omr-overlay .omr-num-deleted { opacity: 0.45; }
 .omr-overlay .omr-strike { stroke: rgb(var(--ink-error)); stroke-linecap: round; }
 .omr-overlay .omr-inserted-box { fill: rgb(var(--ink-edited) / 0.08); stroke: rgb(var(--ink-edited)); stroke-dasharray: 4 3; stroke-width: 1.5; }
+/* 手写转写稿里只知道大概范围的音（`JpNum.approx`） */
+.omr-overlay .omr-approx-box { fill: none; stroke: rgb(var(--ink-removed)); stroke-dasharray: 2 3; stroke-width: 1.5; }
 .omr-overlay .omr-lyric-mask { fill: var(--paper); }
 .omr-overlay text.omr-lyric-fixed { fill: rgb(var(--ink-edited)); }
 /* 五线谱识别对照（`omr/staffoverlay.ts`） */

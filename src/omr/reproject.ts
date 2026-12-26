@@ -12,7 +12,7 @@
 import type { Chord, ElementId, Harmony, ScoreDoc } from "../model/doc";
 import { harmonyText } from "../model/jianpu";
 import type { JpNum, RecognizedScore, Rect } from "./types";
-import { RHYTHM_DIGIT } from "./types";
+import { placed, RHYTHM_DIGIT } from "./types";
 import { chordPlacesOf, type ChordPlace } from "./todoc";
 
 export type NumState = "edited" | "deleted";
@@ -90,7 +90,7 @@ export function chordSlots(rec: RecognizedScore): ({ i: number; place: ChordPlac
 const DIV_OF: Record<string, number> = { eighth: 1, "16th": 2, "32nd": 3, "64th": 4 };
 
 /** 一个和弦在简谱叠加里该怎么画（只取叠加画得出的那几样）。 */
-function numOf(ch: Chord, base: JpNum): ShownNum {
+export function numOf(ch: Chord, base: JpNum): ShownNum {
   const n = ch.notes[0];
   const deg = n?.degree;
   const digit = ch.rest ? 0 : ch.rhythm ? RHYTHM_DIGIT : deg?.number ?? base.digit;
@@ -156,8 +156,12 @@ export function reprojectRecognized(rec: RecognizedScore, doc: ScoreDoc, toI: Re
         continue;
       }
       // 新插的音：前一个有框的音之后、后一个有框的音之前（同一行时取中点；跨行了就贴着前一个音往右挪一个音宽）
-      const prev = seq.slice(0, s).reverse().find((x) => x.i !== undefined);
-      const next = seq.slice(s + 1).find((x) => x.i !== undefined);
+      const boxed = (x: { i: number | undefined }): boolean => {
+        const at = x.i === undefined ? undefined : flat[x.i];
+        return !!at && placed(rec.rows[at.ri]!.nums[at.k]!);
+      };
+      const prev = seq.slice(0, s).reverse().find(boxed);
+      const next = seq.slice(s + 1).find(boxed);
       const pa = prev ? flat[prev.i!] : undefined;
       const na = next ? flat[next.i!] : undefined;
       const pb = pa ? rec.rows[pa.ri]!.nums[pa.k]!.bbox : undefined;
@@ -200,6 +204,7 @@ export function reprojectRecognized(rec: RecognizedScore, doc: ScoreDoc, toI: Re
     }),
   ];
   for (const { ch, i, num, ri } of hosts) {
+    if (!placed(num)) continue;
     for (const { harmony, place } of harmonyPlacesOf(ch)) {
       if (i !== undefined && covered.has(`${i}:${place}`)) continue;
       const text = harmony.text ?? harmonyText(harmony);

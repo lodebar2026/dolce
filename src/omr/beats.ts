@@ -22,6 +22,8 @@ export interface RecognizedBeatIssue {
 }
 
 export function recognizedBeatIssues(score: RecognizedScore): RecognizedBeatIssue[] {
+  // 手写转写稿的 `rows` 只管定位、凑不出小节；拍数由转写时查过（`transcriptNotes`），编辑器也照原文查
+  if (score.transcript) return [];
   const numOf = new Map<ElementId, JpNum>();
   const doc = recognizedToDoc(score, numOf);
   const rowOf = new Map<JpNum, number>();

@@ -65,6 +65,7 @@ function Settings({ app }: { app: App }) {
         {llm.agent !== "off" && <>
           <Row label={t("settings.llm.model")}>{text("set-llm-model", llm.model, t("settings.llm.modelPlaceholder"), (model) => setLlm({ model }))}</Row>
           <Row label={t("settings.llm.effort")}>{pick("set-llm-effort", llm.effort, [["", t("settings.llm.effortDefault")], ["low", t("settings.llm.effort.low")], ["medium", t("settings.llm.effort.medium")], ["high", t("settings.llm.effort.high")]], (effort) => setLlm({ effort }))}</Row>
+          <Switch id="set-llm-hand" checked={llm.handAuto} onChange={(handAuto) => setLlm({ handAuto })}>{t("settings.llm.handAuto")}</Switch>
           <p class="k-hint">{t("settings.llm.privacy")}</p>
         </>}
       </>)}
