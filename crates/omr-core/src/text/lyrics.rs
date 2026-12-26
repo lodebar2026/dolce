@@ -102,11 +102,16 @@ fn verse_label(cs: &[Ch]) -> Option<(String, usize)> {
 }
 
 /// 行中的段号（「大工。2. 哦主基督」：前一段在房子里收尾，下一段的弱起接着印在同一行）：数字后一定带点——
-/// 不带点的数字分不清是段号还是读错的杂字。同语言标签一样并在它后面那个音节前。回 (段号, 吃掉几个字)。
-fn inner_label(cs: &[Ch]) -> Option<(String, usize)> {
+/// 不带点的数字分不清是段号还是读错的杂字。段号跟着自己那一段走，离后面的字比离前面的字（右沿 `prev`）近；
+/// 贴着前一个词的是词尾读错的（扫描件「dawn. Glo」的 n. 糊成 6.）。同语言标签一样并在它后面那个音节前。回 (段号, 吃掉几个字)。
+fn inner_label(prev: f64, cs: &[Ch]) -> Option<(String, usize)> {
     let n = cs.iter().take_while(|c| c.ch.is_ascii_digit()).count();
     cs.get(n).filter(|c| "．.、".contains(c.ch))?;
     let (l, eaten) = verse_label(cs)?;
+    let next = cs[eaten..].iter().find(|c| !c.ch.is_whitespace())?;
+    if next.x0 - cs[n].x1 >= cs[0].x0 - prev {
+        return None;
+    }
     let latin = cs.get(eaten).is_some_and(|c| is_latin(c.ch));
     Some((if latin { format!("{l} ") } else { l }, eaten))
 }
@@ -165,7 +170,8 @@ pub fn syllables(chars: &[Ch]) -> LyricRow {
         }
         let ch = c.ch;
         if ch.is_ascii_digit() && cur.is_none() && lead.is_empty() && !row.syls.is_empty() && !cs[i - 1].ch.is_ascii_digit() {
-            if let Some((l, n)) = inner_label(&cs[i..]) {
+            let prev = cs[..i].iter().rev().find(|c| !c.ch.is_whitespace()).map_or(c.x0, |p| p.x1);
+            if let Some((l, n)) = inner_label(prev, &cs[i..]) {
                 lead = l;
                 skip = n - 1;
                 continue;
@@ -373,11 +379,13 @@ mod tests {
     #[test]
     fn 行中段号并进后一个音节() {
         let t = |s: &str| syllables(&line(s)).syls.into_iter().map(|s| s.text).collect::<Vec<_>>();
-        assert_eq!(t("大工。 2. 哦 主"), ["大", "工。", "2.哦", "主"]);
-        assert_eq!(t("a-men. 12. Be"), ["a", "men", "12. Be"]);
+        assert_eq!(t("大工。  2. 哦 主"), ["大", "工。", "2.哦", "主"]);
+        assert_eq!(t("a-men.  12. Be"), ["a", "men", "12. Be"]);
         // 不带点的、后面没有字的不算
         assert_eq!(t("大工 2 哦"), ["大", "工", "哦"]);
         assert_eq!(t("大工 2."), ["大", "工"]);
+        // 贴着前一个词、离后一个词远的是词尾读错的
+        assert_eq!(t("da 6.    Glo"), ["da", "Glo"]);
     }
 
     #[test]
