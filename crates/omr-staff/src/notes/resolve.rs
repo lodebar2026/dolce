@@ -169,10 +169,12 @@ pub fn chord_rules<P: Probe + ?Sized>(f: &Layout, ink: &P, c: &mut Chord) {
 }
 
 /// 同一根干上实心、空心混着（如符尾/弧线与谱线围出的白被当成空心头）：
-/// 有符尾或符杠的必是实心；光干的按最贴干端的头型留（干是从它起的）。
-/// 试过光干的不删、整组改成二分（全改；空心头占多数才改；贴干端的是空心且不少于一半才改），合唱谱都净亏：
-/// 混进来的实心头多半本身就是假头，留下只多出和弦音。
-pub fn resolve_mixed_kinds(c: &mut Chord) {
+/// 有符尾或符杠的必是实心；光干的看实心头认得牢不牢：模板分到 `sure`（比本页实心头的中位数差不了多少）的有一个就以实心为准，
+/// 混进来的空心头是弧线、临时号、网点围出的白；一个都没有的以空心为准，实心头是孔被填死的空心头或杂墨。
+/// 从前按最贴干端的头型留，真的实心和弦常因头上沿一个假空心头整组丢掉（當預備耶和華的路、等候我的王、In the Bleak p5）。
+/// 矢量路字形认得准、头不带分，`sure` 给 `f64::MAX`，仍按最贴干端的头型留。
+/// 另一种头一律删，不改型：试过删掉的改成留下那种（以实心为准时空心也改实心；光干整组改二分），都多出一批和弦音。
+pub fn resolve_mixed_kinds(c: &mut Chord, sure: f64) {
     if let (Some(st), true) = (c.stem, c.heads.len() >= 2) {
         let base = if c.tails > 0 || c.beamed {
             if c.heads.iter().any(|h| h.kind == HeadKind::Filled) {
@@ -182,7 +184,14 @@ pub fn resolve_mixed_kinds(c: &mut Chord) {
             }
         } else {
             let end_dist = |h: &Head| (h.y - st.top as f64).abs().min((h.y - st.bottom as f64).abs());
-            c.heads.iter().min_by(|a, b| end_dist(a).total_cmp(&end_dist(b))).unwrap().kind
+            // 实心头里有认得牢的以实心为准，都认不牢的以空心为准（`sure` 给无穷大的除外）
+            if c.heads.iter().any(|h| h.kind == HeadKind::Filled && h.score >= sure) {
+                HeadKind::Filled
+            } else if sure < f64::MAX {
+                c.heads.iter().map(|h| h.kind).find(|&k| k != HeadKind::Filled).unwrap_or(HeadKind::Filled)
+            } else {
+                c.heads.iter().min_by(|a, b| end_dist(a).total_cmp(&end_dist(b))).unwrap().kind
+            }
         };
         let n = c.heads.len();
         c.heads.retain(|h| h.kind == base);

@@ -699,8 +699,11 @@ fn laid<P: Probe + ?Sized>(ink: &P, a: &super::Stem, b: &super::Stem, off: f64, 
 
 /// 干整根没印出来的实心头，照杠补一根：同行左右各一根同向、根上有头的干，两根干的干端附近各有一段厚墨、沿直线一路铺满（杠），
 /// 头的正经那一侧（朝上在右缘、朝下在左缘）落在两根干之间，头心离杠有一根干的长短，那一列上还留着几点墨。
+/// 只有一侧有现成的干时，杠从那根干铺到头的干这一列也算：影印浅的本子一组杠常只剩一根干，或者这个头就是杠的尽头（破碎 p4）。
+/// `clear`：头分够得上本页中位数的，干那一列一点墨不留也补（同上，干整根印没了）；分低的是糊图、网点里成团的杂墨，要看留墨（愛）。
 /// 干端量得不准（印断的干），故杠的两头从干旁的厚墨段取，不拿干端连线当杠。`stems`：[`rooted`] 排好的。
-pub fn under_beam<P: Probe + ?Sized>(ink: &P, stems: &[(usize, super::Stem)], h: &super::Head, edges: (i64, i64), sp: f64, line: f64) -> Option<super::Stem> {
+#[allow(clippy::too_many_arguments)]
+pub fn under_beam<P: Probe + ?Sized>(ink: &P, stems: &[(usize, super::Stem)], h: &super::Head, edges: (i64, i64), clear: bool, sp: f64, line: f64) -> Option<super::Stem> {
     let row: Vec<&super::Stem> = stems.iter().filter(|(si, _)| *si == h.staff).map(|(_, s)| s).collect();
     let d = (PROBE * sp).round() as i64;
     let runs = |s: &super::Stem, x: i64| {
@@ -710,27 +713,45 @@ pub fn under_beam<P: Probe + ?Sized>(ink: &P, stems: &[(usize, super::Stem)], h:
     [true, false].into_iter().find_map(|up| {
         let x = if up { edges.1 } else { edges.0 };
         let side = |s: &&&super::Stem| s.up == up && (s.x - x).abs() as f64 > IN_BEAM_SPAN.0 * sp;
-        let a = row.iter().filter(side).filter(|s| s.x < x).next_back()?;
-        let b = row.iter().filter(side).find(|s| s.x > x)?;
-        let (xa, xb) = (a.x + d, b.x - d);
-        let w = (xb - xa).max(1) as f64;
-        if w > UNDER_SPAN * sp {
-            return None;
-        }
-        let (ya, yb) = (runs(a, xa), runs(b, xb));
+        let a = row.iter().filter(side).filter(|s| s.x < x).next_back().map(|s| (s.x + d, runs(s, s.x + d)));
+        let b = row.iter().filter(side).find(|s| s.x > x).map(|s| (s.x - d, runs(s, s.x - d)));
         // 头心离杠多远；几道杠取最外一道
         let long = |y: f64| if up { h.y - y } else { y - h.y };
-        let y = ya
-            .iter()
-            .flat_map(|&p| yb.iter().map(move |&q| (p, q)))
-            .filter(|&(p, q)| (q - p).abs() <= SLOPE_MAX * w && solid_share(ink, (xa, p), (xb, q)) >= IN_BEAM_COVER)
-            .map(|(p, q)| p + (q - p) * (x - xa) as f64 / w)
-            .filter(|&y| (IN_BEAM_STEM * sp..=UNDER_FAR * sp).contains(&long(y)))
-            .max_by(|&p, &q| long(p).total_cmp(&long(q)))?;
+        let outer = |ys: Vec<f64>| ys.into_iter().filter(|&y| (IN_BEAM_STEM * sp..=UNDER_FAR * sp).contains(&long(y))).max_by(|&p, &q| long(p).total_cmp(&long(q)));
+        // 杠从一头 (xa, ya) 铺到另一头 (xb, yb)，在头的干那一列上的高度
+        let laid = |xa: i64, ya: &[f64], xb: i64, yb: &[f64]| {
+            let w = (xb - xa).max(1) as f64;
+            if w > UNDER_SPAN * sp {
+                return None;
+            }
+            let on = |(p, q): (f64, f64)| ((q - p).abs() <= SLOPE_MAX * w && solid_share(ink, (xa, p), (xb, q)) >= IN_BEAM_COVER).then(|| p + (q - p) * (x - xa) as f64 / w);
+            outer(ya.iter().flat_map(|&p| yb.iter().map(move |&q| (p, q))).filter_map(on).collect())
+        };
+        // 只有一侧有现成的干：从那根干铺到头的干这一列
+        let here = |(xs, ys): &(i64, Vec<f64>)| {
+            let reach = SLOPE_MAX * (xs - x).abs() as f64 + d as f64;
+            let xx = x + (xs - x).signum();
+            let mut out: Vec<f64> = ys.iter().flat_map(|&y| thick_runs(ink, xx, (y - reach) as i64, (y + reach) as i64, sp, line, xx, f64::MAX)).collect();
+            out.dedup();
+            (xx, out)
+        };
+        let both = a.as_ref().zip(b.as_ref()).and_then(|((xa, ya), (xb, yb))| laid(*xa, ya, *xb, yb));
+        let one = || {
+            let left = a.as_ref().and_then(|e| {
+                let (xx, ys) = here(e);
+                laid(e.0, &e.1, xx, &ys)
+            });
+            left.or_else(|| {
+                let e = b.as_ref()?;
+                let (xx, ys) = here(e);
+                laid(xx, &ys, e.0, &e.1)
+            })
+        };
+        let y = both.or_else(one)?;
         let (y, cy) = (y.round() as i64, h.y.round() as i64);
         let (from, to) = (y.min(cy) + (0.5 * sp) as i64, y.max(cy) - (0.6 * sp) as i64);
         let trace = (from..=to).filter(|&yy| (-1..=1).any(|dx| ink.at(x + dx, yy) == INK)).count() as f64;
-        (trace >= UNDER_TRACE * (to - from + 1) as f64).then(|| super::Stem { x, top: if up { y } else { cy }, bottom: if up { cy } else { y }, up })
+        (clear || trace >= UNDER_TRACE * (to - from + 1) as f64).then(|| super::Stem { x, top: if up { y } else { cy }, bottom: if up { cy } else { y }, up })
     })
 }
 
@@ -739,6 +760,7 @@ const UNDER_FAR: f64 = 6.0;
 /// [`under_beam`]：左右两根干最远隔这么多。
 const UNDER_SPAN: f64 = 9.0;
 /// [`under_beam`]：干那一列上头与杠之间有墨的行至少占这么多（干多在与谱线相交处留着几点）；网点印的杂墨被认成的头那一列几乎全空。
+/// 头分够高的不看这一条。
 const UNDER_TRACE: f64 = 0.25;
 
 /// 符杠的墨里认出的头摘掉。网点印的斜杠横纹深浅不匀，局部一团够得上实心头、网眼又像空心头的孔，

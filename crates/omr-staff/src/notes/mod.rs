@@ -32,6 +32,9 @@ use stems::Stem;
 pub(crate) const SAME_STEM: f64 = 0.25;
 /// 模板分比本页挂干种子的中位数低这么多的种子丢掉。
 const TPL_DROP: f64 = 0.2;
+/// 同一根干上虚实混着时，实心头的分到门槛以上这么多个 [`TPL_DROP`]（比本页中位数只低四分之一的宽限）才算认得牢（[`resolve::resolve_mixed_kinds`]）。
+/// 试过不留：一半的宽限（糊图「愛」里孔被填死的空心头也够得上），本页样本分的一成、四分之一分位（页面越干净门槛越高，真头反而够不上）。
+const SURE_KIND: f64 = 0.75;
 /// 量一柱墨多高时看候选正中左右各这么宽（相对线距）的几列：避开两侧的干。
 const LONE_COLS: f64 = 0.25;
 /// 两个和弦的头横向相隔不到这么多（相对线距）的算同一拍点（上下两个声部各自带干）。
@@ -593,7 +596,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         all.extend(more);
     }
     // 按干重定头心救回的实心头，别的头（多半是空心头）没占那团墨、也不在别的头的干梢上的才收。干梢接符杠那一团墨挪正了也像头（新编 190）；
-    // 真要救的头（旁边贴着临时记号）在自己那根干的根上
+    // 真要救的头（旁边贴着临时记号）在自己那根干的根上。和弦的干印歪了，从下头往上量常在上头处走出列外、断在那里，
+    // 上头就像落在它的干梢上：上头自己量出来的干还往外伸出一根干长（[`stems::MIN_LEN`]）的不是梢
     let late: Vec<(Head, Option<Stem>)> = rescued
         .into_iter()
         .map(|i| (cands[i].0.clone(), Some(cands[i].1)))
@@ -602,7 +606,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
             let st = st.unwrap();
             !all.iter().any(|(o, os)| {
                 let near = (o.x - h.x).abs() < half * sp && (o.pos - h.pos).abs() <= 1;
-                let tip = os.is_some_and(|os| (os.x - st.x).abs() as f64 <= SAME_STEM * sp && (if os.up { os.top } else { os.bottom } as f64 - h.y).abs() < 0.75 * sp);
+                let free = if st.up { h.y - st.top as f64 } else { st.bottom as f64 - h.y };
+                let tip = os.is_some_and(|os| !(os.up == st.up && free >= stems::MIN_LEN * sp) && (os.x - st.x).abs() as f64 <= SAME_STEM * sp && (if os.up { os.top } else { os.bottom } as f64 - h.y).abs() < 0.75 * sp);
                 o.staff == h.staff && (near || tip)
             })
         })
@@ -628,7 +633,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         let broken = worn_stem(f, &claims, &h, edges);
         // 连零星几截都接不上的：杠作证补一根，头本身要认得牢（分不低于本页中位数一半的宽限）
         let sure = h.score >= floor + TPL_DROP / 2.0;
-        if let Some(st) = broken.or_else(|| sure.then(|| beams::under_beam(&f.ink, &rooted, &h, edges, sp, f.unit.thick)).flatten()) {
+        if let Some(st) = broken.or_else(|| sure.then(|| beams::under_beam(&f.ink, &rooted, &h, edges, h.score >= floor + TPL_DROP, sp, f.unit.thick)).flatten()) {
             dashed.push((h, st));
         }
     }
@@ -682,7 +687,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     beams::faded(&f.ink, &mut rows, &f.staves);
     for row in rows.iter_mut() {
         for c in row.chords.iter_mut() {
-            resolve::resolve_mixed_kinds(c);
+            resolve::resolve_mixed_kinds(c, floor + TPL_DROP * SURE_KIND);
         }
         let sps: Vec<f64> = f.staves.iter().map(|s| s.space()).collect();
         unison_pairs(&mut row.chords, |si| sps[si]);
@@ -718,7 +723,7 @@ fn worn_stem(f: &PageFrame, claims: &Claims, h: &Head, edges: (i64, i64)) -> Opt
 /// 别的记号整个被认成了音的和弦，摘掉：
 /// - 弯折笔画的休止（四分及更短）：下弯的圈像空心头、中段像干。头与干全落在认出的休止框里，头心又骑在干上。
 ///   头摆在干一侧（离干半个头宽）的倒是真音：短干的二分音符整个一块墨，高矮宽窄都像四分休止，那个休止是假的，去掉休止；
-/// - 反过来，带圆点的休止（八分及更短）框里有别的和弦的头，或有它的干穿过大半个框，而那个和弦又伸出框外：
+/// - 反过来，带圆点的休止（八分及更短）框里有别的和弦的头，或有它的干穿过大半个框（四分只看干穿过），而那个和弦又伸出框外：
 ///   是头带着旗、头挨着残墨被认成了休止，去掉休止；
 /// - 贯通两行谱的小节线：「干」从这行首线起、到下一行末线止，两端各合谱线。旁边排得挤，小节线的那一笔存疑、没占住列（[`Claims`]），
 ///   线旁的空白就成了空心头的孔。跨谱表的真干一端在头上、一端在杠上，不会两端都正合两行谱的边线；
