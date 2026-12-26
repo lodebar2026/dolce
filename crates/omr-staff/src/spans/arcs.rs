@@ -25,6 +25,9 @@ pub(crate) const BACK_PER_ARCH: f64 = 0.3;
 /// 墨厚（各列中位）不过这么多（相对线距）；两端连线的斜率上限；拱顶不在最外这一截里。
 pub(crate) const THICK_MAX: f64 = 0.32;
 const THICK_CURVE: f64 = 0.5;
+/// 位图上厚过 [`THICK_MAX`] 的弧，拱高、宽要到厚的这么多倍（数字、力度字的笔画碎片也拱，但又短又粗，厚是宽的两成多）。
+const ARCH_PER_THICK: f64 = 1.5;
+const W_PER_THICK: f64 = 8.0;
 const SLOPE_MAX: f64 = 1.2;
 const SLOPE_MAX_CROSS: f64 = 2.2;
 const PEAK_EDGE: f64 = 0.12;
@@ -400,7 +403,8 @@ fn arch_like_deep(p: &Piece, sp: f64, slope_max: f64, perp: bool, arch_max: f64)
         && (if p.curve || perp { arch / (1.0 + slope * slope) } else { arch }) <= arch_max * w
         && p.shape.back() <= (BACK_MAX * sp).max(BACK_PER_ARCH * arch)
         // 矢量曲线对象没有粘着的墨，厚就是排版软件画的弧肚子（Sibelius 的短延音线有三分之一格多）：不比拱高还厚就行
-        && thick <= if p.curve { (THICK_MAX * sp).max(arch.min(THICK_CURVE * sp)) } else { thick_max(sp) }
+        // 位图上弧肚子粗的字体（线距十六七像素、弧厚六像素）同理，但厚度里混着毛边与粘墨，要拱高明显大过厚才放宽
+        && thick <= if p.curve { (THICK_MAX * sp).max(arch.min(THICK_CURVE * sp)) } else { thick_max(sp).max((arch / ARCH_PER_THICK).min(w / W_PER_THICK).min(THICK_CURVE * sp)) }
         && slope.abs() <= slope_max
         && p.shape.peak > PEAK_EDGE
         && p.shape.peak < 1.0 - PEAK_EDGE
