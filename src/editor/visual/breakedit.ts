@@ -1,4 +1,5 @@
 // 谱面上的换行、换页：插入、删除、点中自动换行处固定下来，按乐句 / 版面档时改走版面的断点。
+import type { WrittenBreak } from "../../jianpu/layoutbreak";
 import type { ElementId } from "../../model/doc";
 import type { BreakMark, SyncEntry } from "../sync";
 import { deleteBreak, insertBreak, pageBreakBlocked } from "./breaks";
@@ -8,12 +9,37 @@ import { diffRegion } from "../../common/lines";
 import type { VisualEditController } from "./controller";
 import { voiceOrdinal, elementAtOrdinal } from "./entries";
 
+/** 谱面上一处版面写明的断点（投影档每遍各一处）；`key` 在重画之间认它 */
+export interface LayoutBreakMark extends WrittenBreak {
+  key: string;
+  el: SVGGraphicsElement;
+  song: number;
+  pass: number;
+}
+
+export interface LayoutBreakMarks {
+  marks: LayoutBreakMark[];
+  /** 原文里的 `$` / 换页在这一档不起作用，不画 */
+  sourceOff: boolean;
+}
+
 export class BreakEditor {
   constructor(private readonly ctl: VisualEditController) {}
 
-  /** 点中的一处**原文里没有符号**的换行（文本谱另起一行 `Q:`）：选区表达不了它，另记一份；
+  /** 点中的一处**原文里没有符号**的换行（文本谱另起一行 `Q:`；`layout`：版面写明的断点）：选区表达不了它，另记一份；
    *  `sel` 是点中时的光标位置，选区一挪开就作废 */
-  pickedBreak: { after: ElementId; sel: number } | null = null;
+  pickedBreak: { after: ElementId; sel: number; layout?: LayoutBreakMark } | null = null;
+
+  /** 点中版面写明的断点：光标落在它前面那个音后，Delete / 退格都删它 */
+  pickLayoutBreak(m: LayoutBreakMark): void {
+    const host = this.ctl.host;
+    host.pickSpot?.(m.el);
+    const at = host.sync.spanOfNote(m.after)?.to ?? host.view.state.selection.main.head;
+    this.ctl.select(at, at);
+    this.pickedBreak = { after: m.after, sel: at, layout: m };
+    host.setStatus(tr(m.page ? "vis.pageBreakSelected" : "vis.lineBreakSelected"));
+    this.ctl.refresh();
+  }
 
   /** 换行前那个元素所在代码行的行末（换行符的位置）。 */
   newlineOf(b: BreakMark): number | null {
@@ -112,15 +138,34 @@ export class BreakEditor {
     return this.ctl.apply({ changes: [change], anchor: at, head: at });
   }
 
-  /** 版面断点（宿主接手了回 true）：编辑模式选中的音 */
+  /** 版面断点（宿主接手了回 true）：选中的音；没选中音时按插入光标，光标在歌词里按那个字的音。换行、换页时选中小节线等算光标在它后面 */
   layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean): boolean {
-    const ids = this.ctl.selectedEntries().filter((e) => e.kind === "note").map((e) => e.id);
-    return this.ctl.host.layoutBreak?.(op, all, ids) ?? false;
+    const host = this.ctl.host;
+    const sel = host.view.state.selection.main;
+    const picked = this.pickedBreak;
+    if (picked?.layout && (op === "back" || op === "forward") && sel.empty && sel.head === picked.sel) {
+      this.pickedBreak = null;
+      host.removeLayoutBreak?.(picked.layout);
+      return true;
+    }
+    let ids = this.ctl.selectedEntries().filter((e) => e.kind === "note").map((e) => e.id);
+    if (ids.length === 0 && (op === "line" || op === "page")) {
+      const word = host.sync.ordered().find((e) => e.kind === "lyric" && e.from <= sel.from && e.to >= sel.to);
+      if (word) ids = [word.id];
+    }
+    const caret = ids.length > 0 ? null : sel.empty || op === "line" || op === "page" ? sel.to : null;
+    return host.layoutBreak?.(op, all, ids, caret) ?? false;
   }
 
-  /** 选中的最后一个音（休止）后面那处写在谱里的换行 / 换页 */
-  breakAfterSelection(): BreakMark | null {
+  /** 选中的最后一个音（休止）后面那处写明的换行 / 换页：版面断点，或写在谱里、这一档照它断的 */
+  breakAfterSelection(): BreakMark | LayoutBreakMark | null {
     const last = this.ctl.selectedEntries().filter((e) => e.kind === "note").pop();
+    const laid = last && this.ctl.host.layoutBreakMarks?.();
+    if (laid) {
+      const el = this.ctl.host.noteEl(last.id);
+      const m = laid.marks.find((x) => x.el === el);
+      if (m || laid.sourceOff) return m ?? null;
+    }
     return last ? this.ctl.host.sync.breaks().find((b) => b.after === last.id) ?? null : null;
   }
 
@@ -129,7 +174,7 @@ export class BreakEditor {
     const now = this.breakAfterSelection();
     if (kind === "page") {
       const c = this.ctl.editCtx();
-      const blocked = now && c ? pageBreakBlocked(c) : null;
+      const blocked = now && !("plan" in now) && c ? pageBreakBlocked(c) : null;
       if (blocked) return this.ctl.host.setStatus(blocked);
     }
     if (kind === "auto" || now) this.clearAfterSelection();
@@ -140,7 +185,7 @@ export class BreakEditor {
   private clearAfterSelection(): void {
     if (this.layoutBreak("forward", false)) return;
     const b = this.breakAfterSelection();
-    if (!b) return this.ctl.host.setStatus(tr("status.layoutBreakAuto"));
+    if (!b || "plan" in b) return this.ctl.host.setStatus(tr("status.layoutBreakAuto"));
     // 整行重切的格式（文本谱）改完元素 id 与前面的位置都会变，按「同一声线里的第几个元素」找回来
     const doc = this.ctl.host.syncDoc();
     const ord = doc ? voiceOrdinal(doc, b.after) : null;

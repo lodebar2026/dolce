@@ -109,3 +109,61 @@ fn fit_span_lookup() {
     assert!(fit.span(-1).is_none() && fit.span(0).is_none() && fit.span(5).is_none());
     assert_eq!(fit.span(1).unwrap().x1, 2.0);
 }
+
+/// 成书口径断句（只按内容断，每音一样宽、一行排得下 10 个音）。
+fn book_breaks(part: &PhrasePart) -> PhraseBreaks {
+    let n = part.measures.iter().map(|m| m.chords.len()).sum::<usize>();
+    let opts = PhraseOptions {
+        content_only: Some(true),
+        even_weight: Some(1.0),
+        parallel_weight: Some(6.0),
+        tail_weight: Some(1.0),
+        short_sentence_words: Some(5.0),
+        more_rows_slack: Some(3.0),
+        page_lines: Some(4.0),
+        fit: Some(FitMetric { width: 200.0, spans: (0..n).map(|i| Some(Span { x0: i as f64 * 10.0, x1: i as f64 * 10.0 + 8.0, x1b: None })).collect() }),
+        ..Default::default()
+    };
+    compute_phrase_breaks(part, &opts)
+}
+
+/// 十二小节，第 6 小节末是双纵线、它的末音是下一段的弱起；`tail` 是弱起前那个字。
+fn double_bar_song(tail: &str, barline: Option<&str>) -> PhrasePart {
+    let mut ms = Vec::new();
+    for mi in 0..12 {
+        let word = |k: usize| match (mi, k) {
+            (5, 2) => tail,
+            (11, 3) => "们。",
+            (2, 3) | (8, 3) => "恩，",
+            _ => "爱",
+        };
+        let cs = (0..4).map(|k| chord(["1", "2", "3", "5"][(k + mi) % 4], 1.0, 1.0, k as f64, word(k))).collect();
+        let mut m = measure(cs);
+        if mi == 5 {
+            m.barline = barline.map(Into::into);
+        }
+        ms.push(m);
+    }
+    PhrasePart { measures: ms }
+}
+
+#[test]
+fn double_bar_after_sentence_breaks_before_pickup() {
+    let broken = |b: &PhraseBreaks| b.mid_breaks.contains(&22);
+    let b = book_breaks(&double_bar_song("人。", Some("light-light")));
+    assert!(broken(&b), "{:?} {:?}", b.measure_breaks, b.mid_breaks);
+    // 没唱完一句的双纵线只是分界，不强制
+    let c = book_breaks(&double_bar_song("人", Some("light-light")));
+    assert!(!broken(&c), "{:?} {:?}", c.measure_breaks, c.mid_breaks);
+}
+
+#[test]
+fn double_bar_keeps_break_before_rest() {
+    // 句号后先是休止再弱起：不论断在休止哪一侧，都不能两侧各断一刀、把「0」单独留成一行
+    let mut part = double_bar_song("爱", Some("light-light"));
+    part.measures[5].chords[1] = chord("1", 1.0, 1.0, 1.0, "人。");
+    part.measures[5].chords[2] = chord("0", 1.0, 1.0, 2.0, "");
+    let b = book_breaks(&part);
+    let near = b.mid_breaks.iter().filter(|x| (20..24).contains(*x)).count() + b.measure_breaks.iter().filter(|&&x| x == 6).count();
+    assert_eq!(near, 1, "{:?} {:?}", b.measure_breaks, b.mid_breaks);
+}

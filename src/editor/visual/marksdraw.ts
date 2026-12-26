@@ -7,6 +7,7 @@ import {
 import { textsOf } from "./xmltext";
 import { CaretGeom, union } from "./caretgeom";
 import type { VisualEditController } from "./controller";
+import type { LayoutBreakMark } from "./breakedit";
 import { isText, textShift, thin, plump } from "./entries";
 
 export class EditOverlay {
@@ -17,7 +18,7 @@ export class EditOverlay {
   /** 条目图元与光标框几何（`caretgeom.ts`） */
   readonly geom: CaretGeom;
   /** 叠加层里画出来的换行符号 → 它那一处换行 */
-  breakEls = new Map<Element, BreakMark>();
+  breakEls = new Map<Element, BreakMark | LayoutBreakMark>();
 
   /** 条目在谱面上的元素（给弹出框定位）。 */
   elOfEntry(e: SyncEntry): SVGGraphicsElement | null {
@@ -26,13 +27,23 @@ export class EditOverlay {
 
   drawBreaks(selFrom: number, selTo: number): void {
     const cache = new Map<SVGSVGElement, Box[]>();
+    const picked = this.ctl.breaks.pickedBreak;
+    const laid = this.ctl.host.layoutBreakMarks?.();
+    for (const m of laid?.marks ?? []) {
+      const hit = this.geom.elBox(m.el);
+      if (!hit) continue;
+      const x = rightEdgeInBand(hit.svg, hit.box, cache);
+      this.breakEls.set(drawBreak(hit.svg, x, hit.box, m.page, picked?.layout?.key === m.key), m);
+    }
+    // 不起作用的 `$` 不画：画了也点不出效果，还与版面断点混在一起
+    if (laid?.sourceOff) return;
     for (const b of this.ctl.host.sync.breaks()) {
       const el = this.ctl.host.noteEl(b.after);
       const hit = el && this.geom.elBox(el);
       if (!hit) continue;
       const selected = b.span
         ? b.span.from >= selFrom && b.span.to <= selTo && selTo > selFrom
-        : this.ctl.breaks.pickedBreak?.after === b.after || this.ctl.breaks.newlineSelected(b, selFrom, selTo);
+        : (picked && !picked.layout && picked.after === b.after) || this.ctl.breaks.newlineSelected(b, selFrom, selTo);
       const x = rightEdgeInBand(hit.svg, hit.box, cache);
       this.breakEls.set(drawBreak(hit.svg, x, hit.box, b.page, selected), b);
     }

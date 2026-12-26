@@ -34,6 +34,8 @@ pub struct ProjPass {
     pub runs: Vec<(String, u32, u32, u32)>,
     /// 各符号：音取它的元素 id，别的为 null
     pub ids: Vec<Option<i64>>,
+    /// 版面写明的断点（`break=` / `newpage=`）：(在第几个符号之前断, 是否换页)，按先后。界面照它画换行符、点中删除；自动排出来的不在内
+    pub cuts: Vec<(u32, bool)>,
 }
 
 #[derive(Clone, Debug)]

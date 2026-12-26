@@ -106,8 +106,7 @@ export class PageView {
    *  （点在标题、小节线上都算找不到）。 */
   private _onSyncClick(ev: MouseEvent): boolean {
     if (this.app.mode !== "jp") return false;
-    // 投影档记下点中的是哪一处（同一个源音每遍各画一次），谱面上增删版面断点按它认
-    this.app._projHit = this.app.layoutMode === "expanded" ? this.app.painter.slotAt(hitThroughOverlay(ev) as Element | null) : null;
+    this.app.syncView.pickSpot(hitThroughOverlay(ev) as Element | null);
     const entry = this.app.syncView.entryAt(hitThroughOverlay(ev));
     const onNote = entry !== null && (entry.kind === "note" || entry.kind === "lyric" || entry.kind === "sustain");
     // 原样文档没有几何拾取：播放 / 暂停中点音符按同步条目跳过去，不进可视化编辑的选中

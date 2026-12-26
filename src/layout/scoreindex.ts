@@ -18,6 +18,8 @@ export interface PageBox {
 /** 身份表的一个节点（只含表里的项；`up` / `children` 是表内最近的祖先 / 子孙）。 */
 export interface IndexNode {
   readonly page: number;
+  /** 在全部页身份表里的先后（页、前序）；比两处画得有多近用 */
+  readonly ord: number;
   /** SVG 元素先序号；没画出来为 -1 */
   readonly el: number;
   readonly ident: SceneIdentity | undefined;
@@ -69,19 +71,25 @@ export interface Hit {
 }
 
 /** 一页的身份表 → 节点树的根（多个根挂在一个虚根下，虚根不带身份）。 */
-function treeOf(table: readonly SceneHit[], page: number): IndexNode {
-  const root: IndexNode = { page, el: -1, ident: undefined, hdr: undefined, text: undefined, data: undefined, m: undefined, bound: undefined, ink: undefined, parent: null, children: [] };
+function treeOf(table: readonly SceneHit[], page: number, base: number): IndexNode {
+  const root: IndexNode = { page, ord: -1, el: -1, ident: undefined, hdr: undefined, text: undefined, data: undefined, m: undefined, bound: undefined, ink: undefined, parent: null, children: [] };
   const nodes: IndexNode[] = [];
   for (const h of table) {
     const parent = h.up >= 0 ? nodes[h.up]! : root;
     const n: IndexNode = {
-      page, el: h.el, ident: h.id, hdr: h.hdr, text: h.text, data: h.data, m: h.m, bound: boxOf(h.bound), ink: boxOf(h.ink),
+      page, ord: base + nodes.length, el: h.el, ident: h.id, hdr: h.hdr, text: h.text, data: h.data, m: h.m, bound: boxOf(h.bound), ink: boxOf(h.ink),
       parent: h.up >= 0 ? parent : null, children: [],
     };
     parent.children.push(n);
     nodes.push(n);
   }
   return root;
+}
+
+function addTo(map: Map<string, Hit[]>, key: string, hit: Hit): void {
+  const list = map.get(key);
+  if (list) list.push(hit);
+  else map.set(key, [hit]);
 }
 
 /** 同一元素的音符格与增时线格（投影档每遍各一组），按页面树顺序。 */
@@ -91,7 +99,8 @@ interface CellHit extends Hit {
 
 export class ScoreIndex {
   private cells = new Map<ElementId, CellHit[]>();
-  private barlines = new Map<string, Hit>();
+  /** 按「元素:侧」收；投影档每遍一条 */
+  private barlines = new Map<string, Hit[]>();
   /** 五线谱 / 混排的小节线，按「小节:侧」收（一条线每个谱表组一段） */
   private measureBars = new Map<string, Hit[]>();
   /** 同一条弧 / 同一个字可能画成几段（跨系统的弧、混排两层），按页面树顺序 */
@@ -111,7 +120,11 @@ export class ScoreIndex {
   /** 各页的身份表（前序）建索引。 */
   static build(pages: readonly (readonly SceneHit[])[]): ScoreIndex {
     const ix = new ScoreIndex();
-    pages.forEach((tbl, i) => ix.walk(treeOf(tbl, i), i));
+    let base = 0;
+    pages.forEach((tbl, i) => {
+      ix.walk(treeOf(tbl, i, base), i);
+      base += tbl.length;
+    });
     return ix;
   }
 
@@ -136,11 +149,7 @@ export class ScoreIndex {
       if (ident) {
         const hit = { page, item };
         this.all.push(hit);
-        const push = (map: Map<string, Hit[]>, key: string): void => {
-          const list = map.get(key) ?? [];
-          list.push(hit);
-          map.set(key, list);
-        };
+        const push = (map: Map<string, Hit[]>, key: string): void => addTo(map, key, hit);
         switch (ident.kind) {
           case "system":
             system = item;
@@ -155,7 +164,7 @@ export class ScoreIndex {
               if (ident.kind === "note") this.lastHostId = ident.id;
               else if (this.lastHostId !== null && this.lastHostId !== ident.id) this.cells.get(this.lastHostId)?.push({ ...hit, pass: ident.pass ?? 0 });
               this.lastNoteId = ident.id;
-              for (const b of this.pendingBefore) this.barlines.set(`${ident.id}:before`, b);
+              for (const b of this.pendingBefore) addTo(this.barlines, `${ident.id}:before`, b);
               this.pendingBefore = [];
               if (system) this.systems.get(system)!.push(item);
             }
@@ -164,9 +173,9 @@ export class ScoreIndex {
             const edge = ident.edge ?? "after";
             if (ident.measure !== undefined) push(this.measureBars, `${ident.measure}:${edge}`);
             else if (ident.id !== undefined) {
-              for (const id of [ident.id, ...(ident.also ?? [])]) this.barlines.set(`${id}:${edge}`, hit);
+              for (const id of [ident.id, ...(ident.also ?? [])]) push(this.barlines, `${id}:${edge}`);
             } else if (edge === "before") this.pendingBefore.push(hit);
-            else if (this.lastNoteId !== null) this.barlines.set(`${this.lastNoteId}:after`, hit);
+            else if (this.lastNoteId !== null) push(this.barlines, `${this.lastNoteId}:after`);
             break;
           }
           case "slur":
@@ -237,7 +246,19 @@ export class ScoreIndex {
   }
 
   barline(id: ElementId, edge: "before" | "after"): Hit | null {
-    return this.barlines.get(`${id}:${edge}`) ?? null;
+    // 投影档每遍各画一条：取最后画的那条（同 `syllable`）
+    const list = this.barlineHits(id, edge);
+    return list[list.length - 1] ?? null;
+  }
+
+  /** 同 `barline`，画了几处给几处（投影每遍一条）。 */
+  barlineHits(id: ElementId, edge: "before" | "after"): readonly Hit[] {
+    return this.barlines.get(`${id}:${edge}`) ?? [];
+  }
+
+  /** 有自己 id 的增时线画出来的各处（投影每遍一份）。 */
+  sustainHits(own: ElementId): Hit[] {
+    return (this.cells.get(own) ?? []).filter((h) => h.item.ident?.kind === "sustain");
   }
 
   /** 五线谱 / 混排：第 `measure` 小节（全曲下标）`edge` 那一侧的小节线各段。 */

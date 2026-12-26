@@ -3,7 +3,7 @@
 // 这里只算「该做什么」（`BreakPlan`），原文怎么改交 Rust（`crates/model/src/formats/abc/layoutedit.rs`），一次 `setText` 一步撤销。
 // 投影档按排出来的那一处音（第几遍第几个符号，`LaidInfo.projPasses`）认段；简谱档按谱面上段落标记的先后认。
 
-import type { ElementId, Song } from "../model/doc";
+import type { ElementId, LayoutSpec, Song } from "../model/doc";
 import type { ProjPass } from "../layout/rustlayout";
 import { dolce } from "../common/dolce";
 
@@ -20,6 +20,8 @@ export type BreakPlan =
   }
   | { kind: "remove"; section: string; nth: number; /** 删完试着合回的段（界面切出来的 `A-2`） */ merge?: string }
   | { kind: "hint"; key: string };
+
+type RemovePlan = Extract<BreakPlan, { kind: "remove" }>;
 
 /** 界面切段的新名：`A-2`、`A-3`…，避开本曲已有的段名 */
 export function splitName(base: string, names: ReadonlySet<string>): string {
@@ -88,8 +90,46 @@ export function projRemovePlan(pp: ProjPass, slot: number, dir: "back" | "forwar
   const run = pp.runs[at];
   const ok = run && (dir === "back" ? !noteIn(pp.runs[ri]![2], slot) : !noteIn(slot + 1, run[3] + 1) && at < pp.runs.length - 1);
   if (!ok) return { kind: "hint", key: "status.layoutBreakAuto" };
-  const after = pp.runs[at + 1]![0];
-  return { kind: "remove", section: run[0], nth: run[1], merge: after.startsWith(`${run[0]}-`) ? after : undefined };
+  return removePlan(run[0], run[1], pp.runs[at + 1]![0]);
+}
+
+/** 删掉段 `section` 第 `nth` 次之后的断点；后面那段 `next` 是界面从它切出来的就试着合回 */
+function removePlan(section: string, nth: number, next: string): RemovePlan {
+  return { kind: "remove", section, nth, merge: next.startsWith(`${section}-`) ? next : undefined };
+}
+
+/** 谱面上一处写明的断点：断在音 `after` 之后，`plan` 是删它要做的事 */
+export interface WrittenBreak {
+  after: ElementId;
+  page: boolean;
+  plan: RemovePlan;
+}
+
+/** 投影档一遍里写明的断点，`slot` 是断点前最后一个音 */
+export function projWrittenBreaks(pp: ProjPass): (WrittenBreak & { slot: number })[] {
+  return pp.cuts.flatMap(([at, page]) => {
+    let slot = at - 1;
+    while (slot >= 0 && pp.ids[slot] == null) slot--;
+    const plan = slot >= 0 ? projRemovePlan(pp, slot, "forward") : null;
+    return plan?.kind === "remove" ? [{ slot, after: pp.ids[slot]!, page, plan }] : [];
+  });
+}
+
+/** 简谱档版面 `spec` 里写明的断点 */
+export function jianpuWrittenBreaks(song: Song, spec: LayoutSpec | undefined): WrittenBreak[] {
+  if (!spec?.breaks?.length) return [];
+  const order = leadOrder(song);
+  const marks = marksInOrder(song);
+  const out = new Map<ElementId, WrittenBreak>();
+  for (const b of spec.breaks) {
+    const k = marks.findIndex((m) => m.name === b.section && m.nth === (b.nth ?? 1));
+    const next = k >= 0 ? marks[k + 1] : undefined;
+    const after = next && order[next.at - 1];
+    if (after === undefined) continue;
+    const page = !!b.page || !!out.get(after)?.page;
+    out.set(after, { after, page, plan: removePlan(b.section, b.nth ?? 1, next!.name) });
+  }
+  return [...out.values()];
 }
 
 /** 简谱档：段落标记按主旋律先后排好，各带「这个名字第几次」 */
@@ -139,8 +179,7 @@ export function jianpuRemovePlan(song: Song, id: ElementId, dir: "back" | "forwa
   const k = marks.findIndex((m) => m.before === start);
   const prev = marks[k - 1];
   if (k < 1 || !prev) return { kind: "hint", key: "status.layoutBreakAuto" };
-  const name = marks[k]!.name;
-  return { kind: "remove", section: prev.name, nth: prev.nth, merge: name.startsWith(`${prev.name}-`) ? name : undefined };
+  return removePlan(prev.name, prev.nth, marks[k]!.name);
 }
 
 /**

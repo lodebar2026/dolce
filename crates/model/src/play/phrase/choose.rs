@@ -295,6 +295,67 @@ impl<'a> Ctx<'a> {
         best
     }
 
+    /// **双纵线处恰好唱完一句，必断**（回候选边界，= 候选下标 + 1）：标点与双纵线两样凭据互证，就是一段的收尾，行长再匀也不跨过去。
+    /// 下一段的弱起常写在双纵线之前（「…的人。快‖来，…」），这时断在弱起之前——与段落标题错开同一口径（`section_pickup_at`）。
+    /// 只加分不够：双纵线分落在弱起那个字上，而句号处的断点代价本来就是 0，选方案时仍会为行长匀跨过去。
+    /// 双纵线旁没有句末标点的不管（线可能只是转拍号、分乐句用），两侧剩不下半行的也不强制。
+    fn double_bar_cuts(&self) -> Vec<usize> {
+        let (k, m) = (self.k, self.m);
+        let mut out = Vec::new();
+        for bar in 0..k.saturating_sub(1) {
+            let f = self.flat[bar];
+            if !f.is_last || self.measures[f.mi].barline.as_deref() != Some("light-light") {
+                continue;
+            }
+            let at = self.section_pickup_at(bar);
+            if !self.ends_sentence_at(at) {
+                continue;
+            }
+            let idx = self.past_breath_rest(at);
+            let Some(c) = (0..m).find(|&c| self.cand[c] == idx) else { continue };
+            let b = c + 1;
+            if self.cells_between(0, b) >= FORCED_CUT_TAIL_CELLS && self.cells_between(b, m) >= FORCED_CUT_TAIL_CELLS {
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    /// 选好的方案里**补上双纵线断点**（见 `double_bar_cuts`），其余断点原样留着。
+    /// 不放进 `cuts` 当段界：那样两边各自重新摊行长，原来断得好好的几行会跟着变（两行并成一长行）。
+    /// 紧挨着补的这一刀、只隔得下不到半行的旧断点让位；旧断点是段界的不动，这一刀就不补了。
+    pub(super) fn with_double_bar_cuts(&self, nb: Vec<i64>, forced: &mut OSet) -> Vec<i64> {
+        let mut bs = self.bounds_of(&nb);
+        let mut changed = false;
+        for b in self.double_bar_cuts() {
+            let last = self.flat[self.cand[b - 1]];
+            if bs.contains(&b) {
+                if last.is_last {
+                    forced.add(last.mi + 1);
+                }
+                continue;
+            }
+            let near = |x: usize| self.cells_between(x.min(b), x.max(b)) < FORCED_CUT_TAIL_CELLS;
+            // 旁边已有动不得的断点（段落标题），或与已有断点之间只隔着休止：就算断过了，再补一刀会把那个「0」单独断成一行
+            let only_rests = |x: usize| self.flat[self.cand[x.min(b) - 1] + 1..=self.cand[x.max(b) - 1]].iter().all(|f| f.chord.rest);
+            if bs.iter().any(|&x| x > 0 && x < self.m && near(x) && (self.cuts.contains(&x) || only_rests(x))) {
+                continue;
+            }
+            bs.retain(|&x| x == 0 || x == self.m || !near(x));
+            bs.push(b);
+            bs.sort_unstable();
+            if last.is_last {
+                forced.add(last.mi + 1);
+            }
+            changed = true;
+        }
+        if changed {
+            self.nb_of(&bs)
+        } else {
+            nb
+        }
+    }
+
     /// 全部候选断点连同凭据（见 `PhraseBreaks.cuts`）。
     pub(super) fn cut_candidates(&self) -> Vec<CutCandidate> {
         self.cand

@@ -8,7 +8,8 @@
 import type { EditorView } from "@codemirror/view";
 import type { ElementId, ScoreDoc } from "../model/doc";
 import { locate } from "../model/edit";
-import type { ScorePainter } from "../layout/painter";
+import type { ProjHit, ProjSpot, ScorePainter } from "../layout/painter";
+import { nodeOfEl } from "../layout/scoreindex";
 import { t } from "../i18n";
 import type { DocFormatId } from "./formats";
 import type { MixedSession } from "./mixedsession";
@@ -51,6 +52,15 @@ export class SyncView {
   /** 建索引时代码区的原文：与当前原文不同就说明索引落后了（重排还在防抖里） */
   private _text = "";
 
+  /** 谱面元素是不是按现在的索引绑好的（重排在途时为 false） */
+  private _bound = false;
+  /**
+   * 投影档：此刻在演唱顺序的哪一处。同一个源音每遍各画一份，原文光标分不出是哪一份——点击时按点中的那份记下，
+   * 之后光标、选区挪到哪，就取离它最近的那一份（`_follow`）；光标与高亮画在那儿，增删版面断点也按它认第几遍。
+   * 没点过（只在代码区动光标）为 null，照旧取第一份。
+   */
+  spot: ProjSpot | null = null;
+
   constructor(private readonly host: SyncViewHost) {}
 
   get doc(): ScoreDoc | null {
@@ -83,6 +93,7 @@ export class SyncView {
       const fields = host.editDialect()?.headerFields?.(this._text) ?? [];
       if (fields.length) this.index.addHeader(fields);
     }
+    this._bound = false;
     this._els.clear();
     this._elOf.clear();
     this._headerEls.clear();
@@ -92,6 +103,7 @@ export class SyncView {
   /** 索引条目 ↔ 谱面元素两张反查表。**每次重排后都要建**——页面节点全换了。 */
   bindEls(): void {
     const host = this.host;
+    this._bound = true;
     this._els.clear();
     this._elOf.clear();
     this._headerEls.clear();
@@ -146,7 +158,67 @@ export class SyncView {
   // ---- 「这个元素画在哪」（`VisualHost` 的同名方法转发到这里）----
 
   entryEl(entry: SyncEntry): SVGGraphicsElement | null {
-    return this._elOf.get(entry) ?? this._groupEl(entry);
+    return this._near(entry) ?? this._elOf.get(entry) ?? this._groupEl(entry);
+  }
+
+  /** 投影档：条目自己画出来的各份（每遍一份）；别的档、认不出的条目为空。 */
+  copies(entry: SyncEntry): SVGGraphicsElement[] {
+    const p = this.host.painter;
+    if (this.host.mode !== "jp" || !p.projPasses) return [];
+    switch (entry.kind) {
+      case "note": return p.noteEls(entry.id);
+      case "lyric": return p.lyricCopies(entry.id, entry.verse ?? 0);
+      case "barline": return p.barlineCopies(entry.id, entry.edge ?? "after");
+      case "sustain": return entry.own === undefined ? [] : p.sustainCopies(entry.own);
+      default: return [];
+    }
+  }
+
+  /** 离 `spot` 最近的那一份 */
+  private _near(entry: SyncEntry): SVGGraphicsElement | null {
+    return this.spot && (this.host.painter.nearestTo(this.copies(entry), this.spot)?.el ?? null);
+  }
+
+  /** 点中了谱面上的 `el`：记下它在演唱顺序的哪一处（点在谱行之外不动） */
+  pickSpot(el: Element | null): void {
+    this.spot = this.host.mode === "jp" && this.host.painter.projPasses ? this.host.painter.spotOf(el) ?? this.spot : null;
+  }
+
+  /** 投影档：音 `id` 离 `spot` 最近的那一处；没画出来为 null */
+  hitOf(id: ElementId): (ProjHit & { d: number }) | null {
+    const p = this.host.painter;
+    const els = p.noteEls(id);
+    const near = this.spot && p.nearestTo(els, this.spot);
+    const hit = p.slotAt(near?.el ?? els[0] ?? null);
+    return hit && { ...hit, d: near?.d ?? 0 };
+  }
+
+  /**
+   * 投影档：插入光标前后那两个音各在哪一处。原文里相邻的两个音，演唱顺序里不一定相邻（唱完一段跳到别处），
+   * 所以两边各取最近的一份，离 `spot` 远的那一边是别处的，由 `side` 说明该信哪边。
+   */
+  around(head: number): { side: "prev" | "next"; hit: ProjHit } | null {
+    const notes = this.index.ordered().filter((e) => e.kind === "note");
+    const k = notes.findIndex((e) => e.from >= head);
+    const n = k < 0 ? undefined : notes[k];
+    const p = [...notes].reverse().find((e) => e.to <= head);
+    const prev = p ? this.hitOf(p.id) : null;
+    const next = n ? this.hitOf(n.id) : null;
+    if (next && (!prev || next.d < prev.d)) return { side: "next", hit: next };
+    return prev && { side: "prev", hit: prev };
+  }
+
+  /** 光标 / 选区挪了：`spot` 跟到离它最近的那一处 */
+  private _follow(from: number, to: number): void {
+    if (this.host.mode !== "jp" || !this.host.painter.projPasses) {
+      // 重排在途时谱面还是上一份，投影表还在；真的换了档才清
+      if (this._bound) this.spot = null;
+      return;
+    }
+    if (!this.spot || !this._bound || !this.fresh()) return;
+    const e = this.index.range(from, to).find((x) => x.kind === "note" || x.kind === "lyric");
+    const hit = e ? this.hitOf(e.id) : from === to ? this.around(from)?.hit : null;
+    if (hit) this.spot = { song: hit.song, pass: hit.pass, slot: hit.slot };
   }
 
   noteEl(id: ElementId): SVGGraphicsElement | null {
@@ -156,7 +228,8 @@ export class SyncView {
       const m = this.mixedIds(id)[0];
       return m === undefined ? null : host.painter.noteEls(m)[0] ?? null;
     }
-    return host.painter.entryEl(id, 0);
+    const near = this.spot && host.painter.projPasses ? host.painter.nearestTo(host.painter.noteEls(id), this.spot)?.el : null;
+    return near ?? host.painter.entryEl(id, 0);
   }
 
   chordEls(id: ElementId): SVGGraphicsElement[] {
@@ -168,19 +241,19 @@ export class SyncView {
 
   // 五线谱 / 混排上：附点、增时线不是单独的图元（附点是符头旁的点、增时线并进时值），小节线与弧走带身份的叶子
   augDotEls(id: ElementId): SVGGraphicsElement[] {
-    return this.host.mode !== "jp" ? [] : this.host.painter.partEls(id, "aug-dot");
+    return this.host.mode !== "jp" ? [] : this.host.painter.partEls(id, "aug-dot", this.spot?.pass ?? 0);
   }
 
   barlineEl(entry: SyncEntry): SVGGraphicsElement | null {
     const host = this.host;
     if (host.mode === "recognize") return null;
     if (host.mode === "mixed") return this._staffElsOf(entry)[0] ?? null;
-    return host.painter.barlineEl(entry.id, entry.edge ?? "after");
+    return this._near(entry) ?? host.painter.barlineEl(entry.id, entry.edge ?? "after");
   }
 
   sustainEl(entry: SyncEntry): SVGGraphicsElement | null {
     if (this.host.mode !== "jp") return null;
-    return this.host.painter.sustainEl(entry.id, entry.ord ?? 0, entry.own, entry.verse ?? 0);
+    return this._near(entry) ?? this.host.painter.sustainEl(entry.id, entry.ord ?? 0, entry.own, entry.verse ?? 0);
   }
 
   slurEl(entry: SyncEntry): SVGGraphicsElement | null {
@@ -371,6 +444,7 @@ export class SyncView {
     // 五线谱 / 混排（文本格式）与简谱档同一条路：条目 → `_bindStaffEls` 绑好的元素。`.musicxml` 没有代码区，不走
     if (host.mode === "mixed" ? !host.visualSource() : host.mode !== "jp") return;
     const sel = host.view.state.selection.main;
+    this._follow(sel.from, sel.to);
     // 选中的是附点：只点亮附点
     const dotOf = host.visual.pointer.pickedDot();
     if (dotOf) {
@@ -386,7 +460,7 @@ export class SyncView {
     if (entries.length === 0) return;
     // 选中音符只亮音符，选中歌词只亮那一段的那个字（不连带别的段）
     for (const entry of entries) {
-      for (const el of this._headerEls.get(entry) ?? [this._elOf.get(entry)]) if (el) this._mark(el);
+      for (const el of this._shown(entry)) this._mark(el);
     }
     this._scrollIntoView(this._marked[0], entries[0]!);
   }
@@ -419,7 +493,15 @@ export class SyncView {
   private _markOnly(entry: SyncEntry): void {
     for (const el of this._marked) el.classList.remove("cursor-at");
     this._marked = [];
-    for (const el of this._headerEls.get(entry) ?? [this._elOf.get(entry)]) if (el) this._mark(el);
+    for (const el of this._shown(entry)) this._mark(el);
+  }
+
+  /** 点亮一个条目要亮的那些元素：投影档只亮此刻那一处的 */
+  private _shown(entry: SyncEntry): SVGGraphicsElement[] {
+    const near = this._near(entry);
+    if (near) return [near];
+    const el = this._elOf.get(entry);
+    return this._headerEls.get(entry) ?? (el ? [el] : []);
   }
 
   private _still = false;
@@ -438,7 +520,7 @@ export class SyncView {
   /** 需要的话翻页并滚动到可视区（复用播放高亮那一套做法）。 */
   private _scrollIntoView(el: Element | undefined, entry: SyncEntry): void {
     if (!el || this._still) return;
-    const page = this.host.painter.pageOf(entry.id);
+    const page = nodeOfEl(el)?.page ?? this.host.painter.pageOf(entry.id);
     if (page !== null && page !== this.host.pageIndex) this.host.pageIndex = page;
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }

@@ -46,6 +46,10 @@ export class PointerInput {
     // 点在换行符号上：选中它
     const t = ev.target instanceof Element ? ev.target.closest(".vis-break") : null;
     const brk = t ? this.ctl.overlay.breakEls.get(t) : undefined;
+    if (brk && "plan" in brk) {
+      this.ctl.breaks.pickLayoutBreak(brk);
+      return true;
+    }
     if (brk) {
       if (brk.span) {
         this.ctl.select(brk.span.from, brk.span.to);
@@ -424,19 +428,20 @@ export class PointerInput {
    *  只在点空了的时候才问它——落在音符上的点击照旧归音符，不抢。 */
   private thinAtPoint(cx: number, cy: number): SyncEntry | null {
     const PAD = 5; // 屏幕像素
-    let best: { e: SyncEntry; d: number } | null = null;
+    let best: { e: SyncEntry; el: SVGGraphicsElement; d: number } | null = null;
     for (const e of this.ctl.host.sync.ordered()) {
       if (!thin(e)) continue;
       // 只认它自己的 `<g>`：取不到时 `elOf` 会退回宿主音符，那个框大得会乱抢点击
-      const el = this.ctl.overlay.geom.ownEl(e);
-      if (!el) continue;
-      const r = clientBoxOf(el);
-      if (!r) continue;
-      const dx = Math.max(0, r.left - cx, cx - r.right);
-      const dy = Math.max(0, r.top - cy, cy - r.bottom);
-      if (dx > PAD || dy > PAD) continue;
-      if (!best || dx + dy < best.d) best = { e, d: dx + dy };
+      for (const el of this.copiesOf(e, () => this.ctl.overlay.geom.ownEl(e))) {
+        const r = clientBoxOf(el);
+        if (!r) continue;
+        const dx = Math.max(0, r.left - cx, cx - r.right);
+        const dy = Math.max(0, r.top - cy, cy - r.bottom);
+        if (dx > PAD || dy > PAD) continue;
+        if (!best || dx + dy < best.d) best = { e, el, d: dx + dy };
+      }
     }
+    if (best) this.ctl.host.pickSpot?.(best.el);
     return best?.e ?? null;
   }
 
@@ -539,21 +544,30 @@ export class PointerInput {
     return dots && dots.from === sel.from && dots.to === sel.to ? e : null;
   }
 
+  /** 条目画在哪几处：投影档每遍一份，别的档就 `one` 那一个 */
+  private copiesOf(e: SyncEntry, one: () => SVGGraphicsElement | null): SVGGraphicsElement[] {
+    const all = this.ctl.host.entryCopies?.(e) ?? [];
+    if (all.length > 0) return all;
+    const el = one();
+    return el ? [el] : [];
+  }
+
   /** 屏幕坐标 → 插入位置：同一行（纵向覆盖点击点）里水平最近的元素，点在它中线左边就落在它前面。 */
   private caretAtPoint(cx: number, cy: number): number | null {
-    let best: { e: SyncEntry; r: DOMRect; d: number } | null = null;
+    let best: { e: SyncEntry; el: SVGGraphicsElement; r: DOMRect; d: number } | null = null;
     for (const e of this.ctl.nav.navigable()) {
       if (e.kind === "break") continue;
-      const el = this.ctl.host.entryEl(e);
-      if (!el) continue;
-      const r = clientBoxOf(el);
-      if (!r) continue;
-      const pad = r.height * 0.6;
-      if (cy < r.top - pad || cy > r.bottom + pad) continue;
-      const d = cx < r.left ? r.left - cx : cx > r.right ? cx - r.right : 0;
-      if (!best || d < best.d) best = { e, r, d };
+      for (const el of this.copiesOf(e, () => this.ctl.host.entryEl(e))) {
+        const r = clientBoxOf(el);
+        if (!r) continue;
+        const pad = r.height * 0.6;
+        if (cy < r.top - pad || cy > r.bottom + pad) continue;
+        const d = cx < r.left ? r.left - cx : cx > r.right ? cx - r.right : 0;
+        if (!best || d < best.d) best = { e, el, r, d };
+      }
     }
     if (!best || best.d > best.r.height * 3) return null;
+    this.ctl.host.pickSpot?.(best.el);
     const span = this.ctl.spanOfEntry(best.e);
     return cx < (best.r.left + best.r.right) / 2 ? span.from : this.ctl.groupEnd(best.e);
   }

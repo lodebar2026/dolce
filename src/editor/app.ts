@@ -26,6 +26,7 @@ import { SyncView } from "./syncview";
 import { StyleState, type RenderSettings, type StyleItem } from "./stylestate";
 import type { HeaderRole } from "../style/header";
 import { VisualEditController, type VisualHost } from "./visual/controller";
+import type { LayoutBreakMark, LayoutBreakMarks } from "./visual/breakedit";
 import { visualCursorExtension } from "./visual/cursor";
 import { hitThroughOverlay } from "./visual/overlay";
 import type { EditDialect } from "./visual/dialect";
@@ -172,7 +173,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   /** 简谱 OMR 的那一摊（识别、叠加核对、点选定位、输出格式）——见 editor/omrctl.ts。 */
   readonly omr: OmrController = new OmrController(this);
   /** 投影档最近点中的那一处音（`Painter.slotAt`） */
-  _projHit: ReturnType<ScorePainter["slotAt"]> = null;
   private _readOnlyCompartment = new Compartment();
   /** 渲染设置（样式层的用户层、诗集样式表、面板读写的字号/纸/配色）：`stylestate.ts`。 */
   readonly style: StyleState = new StyleState(this);
@@ -504,7 +504,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   private _refreshJpwDoc(text: string): void {
     try {
       const f = JpwFile.fromString(text);
-      this._jpwDoc = f ? this.conv.withSing(jpwToScoreDoc(f)) : null;
+      this._jpwDoc = f ? jpwToScoreDoc(f) : null;
     } catch {
       this._jpwDoc = null;
     }
@@ -589,7 +589,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     if (!f) return Promise.resolve(false);
     let doc: ScoreDoc;
     try {
-      doc = this.conv.withSing(jpwToScoreDoc(f));
+      doc = jpwToScoreDoc(f);
     } catch (e) {
       console.error("import failed", e);
       this._jpwDoc = null;
@@ -630,7 +630,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     spec.before?.(this, text);
     let doc: ScoreDoc;
     try {
-      doc = this.conv.withSing(adapter.toScoreDoc(text));
+      doc = this.conv.withSingPreview(adapter.toScoreDoc(text));
     } catch (e) {
       console.error(`${what} 解析失败`, e);
       const error = e instanceof Error ? e.message : String(e);
@@ -831,6 +831,12 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   entryEl(entry: SyncEntry): SVGGraphicsElement | null {
     return this.syncView.entryEl(entry);
   }
+  entryCopies(entry: SyncEntry): SVGGraphicsElement[] {
+    return this.syncView.copies(entry);
+  }
+  pickSpot(el: Element): void {
+    this.syncView.pickSpot(el);
+  }
   noteEl(id: ElementId): SVGGraphicsElement | null {
     return this.syncView.noteEl(id);
   }
@@ -910,7 +916,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
     const text = this.getText();
     if (this._scoreDoc?.text === text) return this._scoreDoc.doc;
     try {
-      const doc = this.conv.withSing(toScoreDoc(text));
+      const doc = this.conv.withSingPreview(toScoreDoc(text));
       this._scoreDoc = { text, doc };
       return doc;
     } catch {
@@ -949,8 +955,7 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   _setDocFormat(format: DocFormatId): void {
     if (this.docFormat === format) return;
     this.docFormat = format;
-    // 换成 123 时挂着的演唱顺序已随转换写进原文；换成别的格式按元素位置照样对得上，留着
-    if (format === "123") this.conv.dropOverlays();
+    this.conv.dropSingPreview(); // 演唱顺序只在 123 里预览，没应用的不带到别的格式
     this.view.dispatch({
       effects: this._highlightCompartment.reconfigure(this.adapter.highlighter),
     });
@@ -1030,7 +1035,8 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   /** 换了一份文档（打开、导入、识别落地、转格式）：弱起重新认、简谱旋律回到第一声部、静音独奏作废。 */
   _documentLoaded(): void {
     dismiss("doc"); // 说的是上一份文档的提示条
-    this.conv.dropOverlays();
+    this.conv.dropSingPreview();
+    this.syncView.spot = null; // 上一份文档里的那一处
     this.visual.documentLoaded();
     this.parts.melodyPart = 0;
     this.parts.lyricPart = null;
@@ -1252,13 +1258,15 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   /** FileHost：存到 XML 路径上时写的那份 MusicXML。 */
   musicXmlForSave(): Promise<string> { return buildMusicXml(this); }
 
-  /** 当前文档的 `ScoreDoc`（能力表与丢失清单要用）。拿不到就返回 null。 */
+  /** 当前文档的 `ScoreDoc`（存盘、转格式、能力表与丢失清单要用；不带没应用的演唱顺序预览）。拿不到就返回 null。 */
   scoreDoc(): ScoreDoc | null {
+    const plain = this.conv.docWithoutPreview();
+    if (plain !== undefined) return plain;
     const text = this.getText();
     try {
       if (this.adapter.caps.layout === "scoredoc") return this.currentScoreDoc();
       const f = JpwFile.fromString(text);
-      return f ? this.conv.withSing(jpwToScoreDoc(f)) : null;
+      return f ? jpwToScoreDoc(f) : null;
     } catch {
       return null;
     }
@@ -1291,7 +1299,9 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   // 分行：照原谱 / 按乐句 / 每行 N 小节
   get phraseOn(): boolean { return this.lines.phraseOn; }
   setLineMode(mode: LineMode, n?: number): void { this.lines.setLineMode(mode, n); }
-  layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[]): boolean { return this.lines.layoutBreak(op, all, ids); }
+  layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[], caret: number | null): boolean { return this.lines.layoutBreak(op, all, ids, caret); }
+  layoutBreakMarks(): LayoutBreakMarks | null { return this.lines.layoutBreakMarks(); }
+  removeLayoutBreak(m: LayoutBreakMark): void { this.lines.removeLayoutBreak(m); }
   phraseMeasureFor(view: JianpuLayoutMode): FitMeasure | null { return this.lines.phraseMeasureFor(view); }
 
   // 档位：投影 / 简谱 / 五线谱 / 混排与自定义版面
@@ -1328,9 +1338,6 @@ export class App implements OmrHost, PlaybackHost, FormatHost, FileSwitchHost, V
   get melodyPart(): number { return this.parts.melodyPart; }
   set melodyPart(v: number) { this.parts.melodyPart = v; }
   partsDoc(): ScoreDoc | null { return this.parts.partsDoc(); }
-
-  // 简繁转换与演唱顺序
-  withSing(doc: ScoreDoc): ScoreDoc { return this.conv.withSing(doc); }
 }
 
 /** Insert/update/remove `LinesPerPage = N` within a `.Layout` section. */

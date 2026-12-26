@@ -199,7 +199,7 @@ function layerOf(svg: SVGSVGElement): SVGGElement {
 }
 
 /** 清掉这些页上叠加层里某一类的东西（`kind` 缺省 = 全清）；`keep` 这一类留着不动。 */
-export function clearOverlay(svgs: Iterable<SVGSVGElement>, kind?: string, keep?: string): void {
+export function clearOverlay(svgs: Iterable<SVGSVGElement>, kind?: string, keep?: readonly string[]): void {
   for (const svg of svgs) {
     const g = svg.querySelector<SVGGElement>(`:scope > g.${LAYER_CLASS}`);
     if (!g) continue;
@@ -209,7 +209,7 @@ export function clearOverlay(svgs: Iterable<SVGSVGElement>, kind?: string, keep?
     } else {
       for (const el of [...g.children]) {
         if (kind !== undefined && !el.classList.contains(kind)) continue;
-        if (keep !== undefined && el.classList.contains(keep)) continue;
+        if (keep?.some((c) => el.classList.contains(c))) continue;
         el.remove();
       }
     }

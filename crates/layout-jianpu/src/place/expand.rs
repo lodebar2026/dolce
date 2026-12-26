@@ -1255,7 +1255,7 @@ fn section_tags(src: &Src) -> SecTags {
 }
 
 /// 投影档一遍的段落出现表（界面增删断点用，见 [`ProjPass`]）
-fn proj_pass(src: &Src, slots: &[Slot], no: usize, tags: &SecTags) -> ProjPass {
+fn proj_pass(src: &Src, slots: &[Slot], no: usize, tags: &SecTags, cuts: &HashMap<usize, bool>) -> ProjPass {
     let mut start = 0usize;
     let runs = section_runs(slots, tags)
         .into_iter()
@@ -1266,7 +1266,9 @@ fn proj_pass(src: &Src, slots: &[Slot], no: usize, tags: &SecTags) -> ProjPass {
         })
         .collect();
     let ids = slots.iter().map(|&s| if src.is_note(s) { src.chord_at(s.0, s.1).map(|c| c.id as i64) } else { None }).collect();
-    ProjPass { no: no as u32, runs, ids }
+    let mut cuts: Vec<(u32, bool)> = cuts.iter().map(|(&at, &page)| (at as u32, page)).collect();
+    cuts.sort_unstable();
+    ProjPass { no: no as u32, runs, ids, cuts }
 }
 
 /// 一遍里各段的每一次出现：(段名, 这一遍里第几次, 末符号在这一遍的下标)。段名变了或往回跳就是新的一次
@@ -1638,7 +1640,8 @@ fn expand_song(song: &LSong, pd: &PlayData, m: &JianpuGrid, ink: &Ink, o: &SongO
             }
         }
         // 版面写明的断点
-        for (at, page) in layout_cuts(spec, pi + 1, &passes[pi].slots, tags.as_ref()) {
+        let cuts = layout_cuts(spec, pi + 1, &passes[pi].slots, tags.as_ref());
+        for (&at, &page) in &cuts {
             let pass = &mut passes[pi];
             let v = pass.breaks.entry(at).or_insert(false);
             *v |= page;
@@ -1646,7 +1649,7 @@ fn expand_song(song: &LSong, pd: &PlayData, m: &JianpuGrid, ink: &Ink, o: &SongO
         }
         let pass = &passes[pi];
         if let Some(t) = &tags {
-            proj.push(proj_pass(&src, &pass.slots, pi + 1, t));
+            proj.push(proj_pass(&src, &pass.slots, pi + 1, t, &cuts));
         }
         let bars = bars_of(pi, pass);
         let whole = row_of(&src, pass, pi + 1, 0, pass.slots.len(), &pos, bars);
@@ -1726,8 +1729,9 @@ fn expand_song(song: &LSong, pd: &PlayData, m: &JianpuGrid, ink: &Ink, o: &SongO
 /// 逐遍演唱顺序（123 `%%sing`，`singSong`）
 /// 投影一遍展开后的那一行按乐句断（`%%layout 投影 linebreak=phrase`）：与简谱档按乐句断行同一套（`phraselines::content_breaks`，断句只看内容、
 /// 行长按这一行自然排开的真实宽度选档与收拾），歌词取这一遍配上的那行词。回「在第几个元素之前换行」，交 `fill_lines` 当强制换行
-/// （一句还放不下仍按版宽折）。必断处（`hard`：版面写明的断点、往回跳）隔开的一段一行放得下的照写的不动，只在放不下要折的段里按乐句切——
-/// 照片子逐行写了断点的因此不变。
+/// （一句还放不下仍按版宽折）。必断处（`hard`：版面写明的断点、往回跳）隔开的每一段都一行放得下，就是照片子逐行写好的，整遍不动。
+/// 有一段放不下，这一遍就是靠乐句分行：放不下的段照乐句切；放得下的段只留句末（句号、分号等）那几处，逗号处不为它拆行。
+/// 不能放得下就整段不切：在谱面上多加一处断点，切出来的半段常常刚好放得下，后面本来按句断好的几行就并成了一行。
 fn phrase_cuts_of(row: &LRow, song: &dm::Song, hard: &HashSet<usize>, m: &JianpuGrid, ink: &Ink, width: f64, meter: Option<&Meter>) -> HashMap<usize, bool> {
     let rv = RowView { part: row.part, measures: row.measures.clone(), refs: row.refs.clone(), line: row.line.clone() };
     let Ok((measures, _)) = build_measures(song, &[&rv], true, None) else { return HashMap::new() };
@@ -1754,25 +1758,30 @@ fn phrase_cuts_of(row: &LRow, song: &dm::Song, hard: &HashSet<usize>, m: &Jianpu
         .collect();
     let (content, mid) = default_content_options();
     let (breaks, _) = content_breaks(&part, &FitMetric { width, spans }, vec![], &content, mid);
-    // 按自然间距一行放得下的 `/` 段：(起, 止) 元素区间。只靠压字距才塞得下的不算——那正是挤的那种
+    // 写明的断点隔开的各段：(起, 止, 按自然间距一行放得下)。只靠压字距才塞得下的不算——那正是挤的那种
     let mut bounds: Vec<usize> = hard.iter().copied().filter(|&h| h > 0 && h < els.len()).collect();
     bounds.sort_unstable();
     bounds.insert(0, 0);
     bounds.push(els.len());
-    let one_line: Vec<(usize, usize)> = bounds
+    let segs: Vec<(usize, usize, bool)> = bounds
         .windows(2)
-        .filter(|w| {
+        .map(|w| {
             let ks: Vec<usize> = laid.items.iter().enumerate().filter(|(_, it)| it.src_index >= w[0] as i64 && it.src_index < w[1] as i64).map(|(k, _)| k).collect();
-            match (ks.first(), ks.last()) {
+            let fits = match (ks.first(), ks.last()) {
                 (Some(&a), Some(&b)) => nat.right[0][b] - nat.left[0][a] <= width,
                 _ => true,
-            }
+            };
+            (w[0], w[1], fits)
         })
-        .map(|w| (w[0], w[1]))
         .collect();
+    if segs.iter().all(|s| s.2) {
+        return HashMap::new();
+    }
+    let sentence_ends: HashSet<usize> = breaks.cuts.iter().filter(|c| c.end).map(|c| c.chord).collect();
     let mut out = HashMap::new();
-    let mut put = |at: usize| {
-        if !one_line.iter().any(|&(a, b)| at > a && at < b) {
+    // `k`：断在第几个音之后
+    let mut put = |at: usize, k: usize| {
+        if keeps_cut(&segs, at, sentence_ends.contains(&k)) {
             out.insert(at, false);
         }
     };
@@ -1785,7 +1794,7 @@ fn phrase_cuts_of(row: &LRow, song: &dm::Song, hard: &HashSet<usize>, m: &Jianpu
                 while at > 0 && !matches!(els[at - 1], MusicElement::Barline(_) | MusicElement::Note(_) | MusicElement::Sustain(_)) {
                     at -= 1;
                 }
-                put(at);
+                put(at, flat.saturating_sub(1));
             }
         }
         flat += mea.chords.len();
@@ -1799,11 +1808,16 @@ fn phrase_cuts_of(row: &LRow, song: &dm::Song, hard: &HashSet<usize>, m: &Jianpu
                 at += 1;
             }
             if at < els.len() {
-                put(at);
+                put(at, k);
             }
         }
     }
     out
+}
+
+/// 乐句断点 `at` 留不留：`segs` 是写明的断点隔开的各段（起、止、一行放得下），`end` 是断在句末。放得下的段里只留句末的
+fn keeps_cut(segs: &[(usize, usize, bool)], at: usize, end: bool) -> bool {
+    end || !segs.iter().any(|&(a, b, fits)| fits && at > a && at < b)
 }
 
 /// 照源断行（`linebreak=source`）：这一遍里换了源行、且落在那一行开头（前面没有音）的符号前断——音乐体的 `$`（含小节中间的）
@@ -1866,7 +1880,7 @@ fn sing_song(song: &LSong, plan: &[PlayItem], src: &Src, m: &JianpuGrid, ink: &I
         }
         let pass = &*pass;
         if let Some(t) = tags {
-            proj.push(proj_pass(src, &pass.slots, *no, t));
+            proj.push(proj_pass(src, &pass.slots, *no, t, &cuts));
         }
         let pos = pos_of(pass);
         let end = pass.slots.len() - 1;
@@ -1934,4 +1948,20 @@ pub fn expand_view(view: &LDoc, doc: &ScoreDoc, plays: &[Option<PlayData>], m: &
         })
         .collect();
     LDoc { songs }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keeps_cut;
+
+    /// 放不下的段照乐句切；放得下的段只留句末那几处——多加一处断点，后面按句断好的行不并成一行，逗号处也不多断
+    #[test]
+    fn fitting_segment_keeps_only_sentence_ends() {
+        let segs = [(0, 20, false), (20, 30, true)];
+        assert!(keeps_cut(&segs, 10, false));
+        assert!(keeps_cut(&segs, 25, true));
+        assert!(!keeps_cut(&segs, 25, false));
+        // 正在写明的断点上的不归哪一段管
+        assert!(keeps_cut(&segs, 20, false));
+    }
 }

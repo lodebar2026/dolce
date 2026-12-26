@@ -398,8 +398,8 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
   },
   breaks: {
     title: "Break a line or page by hand",
-    lead: "Choose the note after which a line or page ends.",
-    steps: ["Click a note.", "Press `Enter` to break the line after it, or `Shift+Enter` to break the page.", "To remove a break, press Backspace at the start of the line, or select the break mark and press `Delete`."],
+    lead: "Choose where a line or page ends.",
+    steps: ["Click a note, or click the space between two notes to place the cursor.", "Press `Enter` to break the line after the note (or at the cursor), or `Shift+Enter` to break the page.", "To remove a break, press Backspace at the start of the line, or click the break mark at the end of the line and press `Delete` or Backspace."],
     more: [
       "You can also choose automatic, line or page on the right in **Layout**.",
       "In projection the same bar may be sung several times. This changes only the one you see; hold `Alt` as well to change every time.",
@@ -429,7 +429,7 @@ export const ARTICLES_EN: Readonly<Record<HelpId, ArticleText>> = {
     ],
     more: [
       "The pasted lyrics win: differences are listed, and notes are not changed.",
-      "Only 123 files can store a singing order. In other formats it lasts until you close the score; save as 123 to keep it.",
+      "Only the 123 format can store a singing order. For other formats, click **Convert to 123** in this panel first, then paste the lyrics.",
     ],
     keywords: "projection chorus repeat verse section slides order",
   },

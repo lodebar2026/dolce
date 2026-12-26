@@ -1,4 +1,5 @@
 // 左栏「演唱顺序」：贴上实际怎么唱的歌词，谱面当场按它预览（投影里逐遍铺开），差异逐条能点到那一小节；点「应用」才写入。
+// 只有 123 存得下演唱顺序：别的格式先请人换成 123，换好了才出歌词框。
 import { useEffect, useRef } from "preact/hooks";
 import { useSignal } from "@preact/signals";
 import { FileText } from "lucide-preact";
@@ -42,12 +43,13 @@ export function SingPanel({ app }: { app: App }) {
   /** 丢掉过时的结果 */
   const seq = useRef(0);
   const text = app.getText();
+  const ready = app.docFormat === "123";
   const exporting = app.task.board.value === "export";
 
   // 歌词或谱一改就重新预览（停顿片刻再跑），不另设「生成」按钮
   useEffect(() => {
     const my = ++seq.current;
-    if (!words.value.trim()) {
+    if (!ready || !words.value.trim()) {
       state.value = { kind: "idle" };
       return;
     }
@@ -61,10 +63,10 @@ export function SingPanel({ app }: { app: App }) {
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [words.value, text]);
+  }, [words.value, text, ready]);
 
   const s = state.value;
-  const r = s.kind === "done" ? s.r : null;
+  const r = ready && s.kind === "done" ? s.r : null;
   // 预览只在屏幕上：去导出、关掉面板都先撤下，免得没应用的顺序进了文件
   useEffect(() => { app.conv.showSingPreview(exporting ? null : r?.overlay ?? null); }, [r, exporting]);
   useEffect(() => () => {
@@ -88,8 +90,19 @@ export function SingPanel({ app }: { app: App }) {
   // 分几遍是照谱面反复切的，人只关心一段接一段怎么唱
   const passes = r?.report.sing ? r.report.order.flatMap((p) => p.items).filter((x) => !x.section.startsWith("_")) : []; // `_` 开头的段没有音
   const only = new Set(passes.map((x) => x.section)).size === 1;
+  const frame = { id: "sing-panel", class: "p-sing", title: t("sing.title"), onHelp: () => app.task.openHelp("sing"), onClose: () => app.task.setPanel("none") };
+  if (!ready) {
+    return (
+      <Panel {...frame}>
+        <p class="k-hint">{t("sing.need123")}</p>
+        <div class="p-sing-actions">
+          <Button id="btn-sing-to123" onClick={() => void app.conv.singTo123()}>{t("sing.to123")}</Button>
+        </div>
+      </Panel>
+    );
+  }
   return (
-    <Panel id="sing-panel" class="p-sing" title={t("sing.title")} onHelp={() => app.task.openHelp("sing")} onClose={() => app.task.setPanel("none")}>
+    <Panel {...frame}>
       <p class="k-hint">{t("sing.hint")}</p>
       <textarea class="k-input" rows={10} autofocus placeholder={t("sing.placeholder")} aria-label={t("sing.placeholder")} value={words.value}
         onInput={(e) => { words.value = e.currentTarget.value; }}
@@ -136,7 +149,6 @@ export function SingPanel({ app }: { app: App }) {
           )}
           {passes.length > 0 && (r.apply === null ? <p class="k-error">{t("sing.unplaced")}</p> : (
             <>
-              {!r.inSource && <p class="k-hint">{t("sing.modelOnly")}</p>}
               {r.replaces && <p class="k-hint">{t("sing.replaces")}</p>}
               <div class="p-sing-actions">
                 <Button id="btn-sing-apply" onClick={apply}>{t("sing.apply")}</Button>

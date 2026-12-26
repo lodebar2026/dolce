@@ -109,6 +109,16 @@ export class Importer {
     this.app.formats.use(src);
   }
 
+  /** 当前文档没登记过格式来源（开机示例等）时照现在的原文补一个；认不出格式为 null。 */
+  ensureDocSource(): DocFormatSource | null {
+    if (!this.app.formats.source) {
+      const origin = this._originFormat();
+      if (origin) this._useDocSource(origin);
+    }
+    const src = this.app.formats.source;
+    return src instanceof DocFormatSource ? src : null;
+  }
+
   /** 刚打开的原文是哪种格式（下拉里「原文」那一项）。文本谱按嗅探出的方言算。 */
   private _originFormat(): OriginFormat | null {
     switch (this.app.docFormat) {

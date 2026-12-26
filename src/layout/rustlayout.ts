@@ -209,6 +209,8 @@ export interface ProjPass {
   runs: [string, number, number, number][];
   /** 各符号：音取它的元素 id，别的为 null */
   ids: (ElementId | null)[];
+  /** 版面写明的断点：[在第几个符号之前断, 是否换页]，按先后；自动排出来的不在内 */
+  cuts: [number, boolean][];
 }
 
 /** 身份表一项（`dolce_engrave::scene::index::Hit`）：带身份或页眉类名的节点，对上 SVG 里的元素先序号 `el`。 */

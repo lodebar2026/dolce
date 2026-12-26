@@ -398,8 +398,8 @@ export const ARTICLES_ZH: Readonly<Record<HelpId, ArticleText>> = {
   },
   breaks: {
     title: "手动换行、换页",
-    lead: "指定在哪个音后面换行或换页。",
-    steps: ["点中一个音。", "按 `Enter` 在它后面换行，按 `Shift+Enter` 换页。", "要去掉，在行首按退格，或点中换行符按 `Delete`。"],
+    lead: "指定在哪里换行或换页。",
+    steps: ["点中一个音，或点音与音之间的空白放下光标。", "按 `Enter` 在音的后面（或光标处）换行，按 `Shift+Enter` 换页。", "要去掉，在行首按退格，或点一下行尾的换行、换页符号，再按 `Delete` 或退格。"],
     more: [
       "在 **版面** 的右栏也能选：自动、换行、换页。",
       "投影里同一处会唱几遍，这样只改眼前这一遍；加按 `Alt` 改每一遍。",
@@ -429,7 +429,7 @@ export const ARTICLES_ZH: Readonly<Record<HelpId, ArticleText>> = {
     ],
     more: [
       "以贴的歌词为准，只列出差异，不改音符。",
-      "只有 123 文件存得下演唱顺序。别的格式只在这次打开时有效，要留住请另存为 123。",
+      "只有 123 格式存得下演唱顺序。别的格式打开这一栏时先点 **转成 123**，再贴歌词。",
     ],
     keywords: "投影 副歌 反复 遍 段落 幻灯 歌词顺序",
   },

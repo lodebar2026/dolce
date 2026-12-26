@@ -15,104 +15,93 @@ export interface SingPreview {
   report: SingFitReport;
   /** 第几首（多曲文件里是光标所在的那首） */
   song: number;
-  /** 不写入、先挂在模型上看效果用的那份（`showSingPreview`） */
+  /** 不写入、先叠在模型上看效果用的那份（`showSingPreview`） */
   overlay: SingOverlay | null;
   /** 写入；生成不出或原文定不了位为 null */
   apply: (() => void) | null;
   /** 这一首原来有段落 / 演唱顺序（写入会换掉） */
   replaces: boolean;
-  /** 写进原文（123）还是挂在模型上 */
-  inSource: boolean;
 }
 
 export class TextConverter {
   constructor(private readonly app: App) {}
 
-  /** 非 123 按歌词生成的演唱顺序（挂在模型上，见 `withSing`）；换文档时清掉 */
-  _singOverlay: SingOverlay | null = null;
-  /** 演唱顺序面板正在预览的那份：盖过 `_singOverlay`，关面板就撤 */
+  /** 演唱顺序面板正在预览的那份（叠在模型上，见 `withSingPreview`）；关面板、换文档、换格式就撤 */
   private _previewed: SingOverlay | null = null;
   private _hanBusy = false;
 
-  /** 当前文档有没有逐遍演唱顺序 `%%sing`（含挂在模型上的） */
+  /** 当前文档有没有逐遍演唱顺序 `%%sing`（含正在预览的） */
   _hasSing(): boolean {
     return !!this.app._jianpuSource()?.doc.songs.some((s) => s.singOrder?.length);
   }
 
   /**
-   * 按参照歌词生成段落标记与逐遍演唱顺序（只 123：`[P:x]` + `%%sing`，`singapply.ts`）。生成在 Rust（`layout/rustlayout.ts::singFromLyrics`），
-   * 分遍按当前投影档样式试排。123 写进原文（`singapply.ts`，一次改动可撤销，光标所在那一首）；别的格式写不下 `%%sing`，
-   * 挂在模型上（`singoverlay.ts`，第一首；投影、试听、导出照它，存原格式走丢失提示，用户定 2026-11-24）。
-   * 回报告、写入动作（生成失败或定不了位为 null）与这一首原来有没有段落 / 演唱顺序；读不了原文时为 null。
+   * 把当前文档换成 123：演唱顺序只有 123 存得下，用之前先换（用户定 2026-12-26；早先别的格式临时挂在模型上，
+   * 谱面上改断行、换页都被它盖住，存盘又带不走）。与代码区的格式下拉同一条路：装不下的先列出来，原文留在下拉里切得回去。
+   * 取消、换不成或在丢失清单里改选了别的格式，返回 false。
    */
-  async previewSingFromLyrics(lyrics: string): Promise<SingPreview | null> {
-    if (this.app.mode === "recognize") return null;
-    const parse = this.app._hanParser();
-    const text = this.app.getText();
-    // 拿原文新读一份（不带挂着的演唱顺序：重新生成就是要换掉它）
-    const doc = parse ? this.app._tryParse(parse, text) : null;
-    if (!doc || doc.songs.length === 0) return null;
-    const inSource = this.app.docFormat === "123";
-    const song = inSource ? songAtOffset(text, doc, this.app.view.state.selection.main.head) : 0;
-    const report = await singFromLyrics(doc, song, lyrics, this.app.style.styleOf("expanded"), this.app.lines.phraseOn && !this.app.layouts.inText);
-    const s = doc.songs[song];
-    const replaces = !!(s?.singOrder?.length || s?.sectionMarks?.length || s?.sectionOrder || (!inSource && this._singOverlay));
-    if (!report.sing) return { report, song, overlay: null, apply: null, replaces, inSource };
-    const ov = overlayOf(doc, song, report);
-    if (inSource) {
-      const next = applySingFit(text, doc, song, report);
-      // 开着「按乐句重排」写入的：写入后的原文就是两档的基准（档位不掉回原始排版，切回原始排版也不丢刚写进的 `%%sing`）
-      const apply = (next: string) => {
-        if (this.app.lines.phraseOn && !this.app.layouts.inText) this.app.lines._origLayoutText = this.app.lines._phraseText = next;
-        this.app.setText(next);
-        undoNotice(this.app, t("sing.applied"));
-      };
-      return { report, song, overlay: ov, apply: next === null ? null : () => apply(next), replaces, inSource };
-    }
-    return {
-      report,
-      song,
-      overlay: ov,
-      apply: ov === null ? null : () => {
-        this._singOverlay = ov;
-        this._reread();
-        this.app.setStatus(t("sing.appliedModel"));
-      },
-      replaces,
-      inSource,
-    };
+  async singTo123(): Promise<boolean> {
+    if (this.app.docFormat === "123") return true;
+    const src = this.app.formats.source ?? this.app.importer.ensureDocSource();
+    await src?.switchTo("123");
+    this.app.formats.sync();
+    return (this.app.docFormat as string) === "123"; // switchTo 会换格式，TS 还按上面的判断收窄着
   }
 
-  /** 挂着的演唱顺序变了：读出的模型都要重读一遍才跟上（源模型的缓存、五线谱档派生 / 读入的那份） */
-  private _reread(): void {
-    this.app._scoreDoc = null;
-    this.app.mixed._mixedDerivedText = null;
-    this.app.mixed._mixedXmlText = null;
-    void this.app.reload(this.app.getText());
+  /**
+   * 按参照歌词生成段落标记与逐遍演唱顺序（`[P:x]` + `%%sing`，只 123，别的格式先走 `singTo123`）。
+   * 生成在 Rust（`layout/rustlayout.ts::singFromLyrics`），分遍按当前投影档样式试排；写进原文（`singapply.ts`，一次改动可撤销，光标所在那一首）。
+   * 回报告、写入动作（生成失败或定不了位为 null）与这一首原来有没有段落 / 演唱顺序；不是 123、读不了原文时为 null。
+   */
+  async previewSingFromLyrics(lyrics: string): Promise<SingPreview | null> {
+    if (this.app.mode === "recognize" || this.app.docFormat !== "123") return null;
+    const text = this.app.getText();
+    const doc = this._plainDoc();
+    if (!doc || doc.songs.length === 0) return null;
+    const song = songAtOffset(text, doc, this.app.view.state.selection.main.head);
+    const report = await singFromLyrics(doc, song, lyrics, this.app.style.styleOf("expanded"), this.app.lines.phraseOn && !this.app.layouts.inText);
+    const s = doc.songs[song];
+    const replaces = !!(s?.singOrder?.length || s?.sectionMarks?.length || s?.sectionOrder);
+    if (!report.sing) return { report, song, overlay: null, apply: null, replaces };
+    const next = applySingFit(text, doc, song, report);
+    // 开着「按乐句重排」写入的：写入后的原文就是两档的基准（档位不掉回原始排版，切回原始排版也不丢刚写进的 `%%sing`）
+    const apply = (next: string) => {
+      if (this.app.lines.phraseOn && !this.app.layouts.inText) this.app.lines._origLayoutText = this.app.lines._phraseText = next;
+      this.app.setText(next);
+      undoNotice(this.app, t("sing.applied"));
+    };
+    return { report, song, overlay: overlayOf(doc, song, report), apply: next === null ? null : () => apply(next), replaces };
+  }
+
+  /** 拿原文新读一份，不带正在预览的演唱顺序；读不出为 null。 */
+  private _plainDoc(): ScoreDoc | null {
+    const parse = this.app._hanParser();
+    return parse ? this.app._tryParse(parse, this.app.getText()) : null;
+  }
+
+  /** 存盘、转格式要的模型：正在预览时另读一份干净的（没应用的预览不进文件）；没在预览为 undefined，用平时那份。 */
+  docWithoutPreview(): ScoreDoc | null | undefined {
+    return this._previewed ? this._plainDoc() : undefined;
   }
 
   /** 谱面先照 `ov` 排给人看，原文不动；null = 撤掉。 */
   showSingPreview(ov: SingOverlay | null): void {
     if (this._previewed === ov) return;
     this._previewed = ov;
-    this._reread();
+    // 读出的模型都要重读一遍才跟上（源模型的缓存、五线谱档派生的那份）
+    this.app._scoreDoc = null;
+    this.app.mixed._mixedDerivedText = null;
+    void this.app.reload(this.app.getText());
   }
 
-  /** 换了文档、换成写得下的格式：挂着的都作废 */
-  dropOverlays(): void {
-    this._singOverlay = null;
+  /** 换了文档、换了格式：正在预览的作废 */
+  dropSingPreview(): void {
     this._previewed = null;
   }
 
-  /** 挂在模型上的演唱顺序（非 123 按歌词生成的，`singoverlay.ts`）补进刚读出的模型；改了原文对不上了就作废。 */
-  withSing(doc: ScoreDoc): ScoreDoc {
-    // 预览的对不上（刚改了谱）就先不画，面板会重新生成
-    if (this._previewed && applyOverlay(doc, this._previewed)) return doc;
-    const ov = this._singOverlay;
-    if (ov && !applyOverlay(doc, ov)) {
-      this._singOverlay = null;
-      this.app.setStatus(t("sing.overlayLost"));
-    }
+  /** 正在预览的演唱顺序（`singoverlay.ts`）补进刚读出的模型；对不上（刚改了谱）就先不画，面板会重新生成。 */
+  withSingPreview(doc: ScoreDoc): ScoreDoc {
+    if (this._previewed) applyOverlay(doc, this._previewed);
     return doc;
   }
 

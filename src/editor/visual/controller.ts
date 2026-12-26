@@ -45,7 +45,7 @@ import { CaretGeom } from "./caretgeom";
 import { BeatNav } from "./beatnav";
 import { PointerInput } from "./pointer";
 import { EditOverlay } from "./marksdraw";
-import { BreakEditor } from "./breakedit";
+import { BreakEditor, type LayoutBreakMark, type LayoutBreakMarks } from "./breakedit";
 import { TextEntry } from "./entry";
 import { ClipboardInput, CLIPBOARD_ACTIONS } from "./clips";
 import { Navigator } from "./navigate";
@@ -112,8 +112,16 @@ export interface VisualHost {
   /** 索引是不是按代码区当前的原文建的（代码区刚改过、重排还在防抖里时为 false） */
   syncFresh(): boolean;
   setStatus(text: string): void;
-  /** 123 / ABC 的投影档（与简谱档非照源断行时）在谱面上增删版面断点（`jianpu/layoutbreak.ts`）；`ids` 是选中的音。没接手回 false */
-  layoutBreak?(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[]): boolean;
+  /** 123 / ABC 的投影档（与简谱档非照源断行时）在谱面上增删版面断点（`jianpu/layoutbreak.ts`）；`ids` 是选中的音，没选中音时按插入光标 `caret`。没接手回 false */
+  layoutBreak?(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[], caret: number | null): boolean;
+  /** 当前版面写明的断点（`%%layout` 的 `break=` / `newpage=`）；版面不在原文里、或不是简谱类的档回 null */
+  layoutBreakMarks?(): LayoutBreakMarks | null;
+  /** 删掉点中的那处写明的断点 */
+  removeLayoutBreak?(m: LayoutBreakMark): void;
+  /** 投影档：条目每遍各画一份，这里全给（按几何找点中的是哪一份）；别的档为空 */
+  entryCopies?(entry: SyncEntry): SVGGraphicsElement[];
+  /** 点在空处、按几何认出了是哪一份：记下它是演唱顺序的哪一处（`SyncView.spot`） */
+  pickSpot?(el: Element): void;
   saveSettings(): void;
   /** 识别核对：Alt+点原图的那一处落在哪两个音之间（五线谱另给按位置推出的音高）；不在核对视图为 null */
   /** Alt+点原图补音交给识别会话（五线谱 Rust 识别）；处理了回 true（`OmrController.staffInsertAt`） */
@@ -255,7 +263,7 @@ export class VisualEditController {
 
   private setFocus(on: boolean): void {
     this.host.view.dispatch({ effects: setScoreFocus.of(on && this.host.visualEnabled()) });
-    this.refresh();
+    this.refresh(true);
   }
 
   setNoteSound(on: boolean): void {
@@ -350,12 +358,15 @@ export class VisualEditController {
     this.rebuilt.value = this.rebuilt.peek() + 1;
   }
 
-  /** 重画谱面叠加层与模式标签。选区一动、重排之后、焦点进出都要调。 */
-  refresh(): void {
+  /** 重画谱面叠加层与模式标签。选区一动、重排之后、焦点进出都要调。
+   *  `focusOnly`：只是焦点进出，换行符留着原来的节点——焦点在 `pointerdown` 里才给谱面，这时把按住的符号换掉，
+   *  浏览器随后的 `click` 就不落在它上面，头一次点换行符点不中。 */
+  refresh(focusOnly = false): void {
     const pages = this.pages;
-    clearOverlay(pages, undefined, "vis-beat");
-    this.overlay.breakEls.clear();
     const on = this.host.visualEnabled();
+    const keepBreaks = focusOnly && on;
+    clearOverlay(pages, undefined, keepBreaks ? ["vis-beat", "vis-break"] : ["vis-beat"]);
+    if (!keepBreaks) this.overlay.breakEls.clear();
     const picked = on && !this.host.view.state.selection.main.empty ? this.selectedEntries().find((e) => e.kind === "note" || e.kind === "grace") : undefined;
     batch(() => {
       this.selInfo.value = (picked && selectionInfo(this.host.syncDoc(), picked.id)) ?? "";
@@ -372,7 +383,7 @@ export class VisualEditController {
     if (!on) return;
     const sel = this.host.view.state.selection.main;
     if (this.breaks.pickedBreak && (!sel.empty || sel.head !== this.breaks.pickedBreak.sel)) this.breaks.pickedBreak = null;
-    if (this.showFormatMarks) this.overlay.drawBreaks(sel.from, sel.to);
+    if (this.showFormatMarks && !keepBreaks) this.overlay.drawBreaks(sel.from, sel.to);
     // 光标与方块都只在谱面有焦点时画（没点过谱面不亮光标）
     const focused = document.activeElement === this.host.scorePane;
     if (sel.empty) {

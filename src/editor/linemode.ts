@@ -1,10 +1,13 @@
 // 分行：照原谱、按乐句、每行 N 小节三档的切换，手动断点，把现在的分行写进原文。
 import { signal } from "@preact/signals-core";
-import type { ElementId } from "../model/doc";
-import { measureDocument } from "../layout/painter";
+import type { ElementId, ScoreDoc } from "../model/doc";
+import { measureDocument, type ProjHit } from "../layout/painter";
 import type { BarsOverflow, FitMeasure } from "../jianpu/phrase";
 import { applyLayoutBreaks, layoutOf } from "../jianpu/layoutdoc";
-import { applyBreakPlan, jianpuAddPlan, jianpuRemovePlan, projAddPlan, projRemovePlan, type BreakPlan } from "../jianpu/layoutbreak";
+import {
+  applyBreakPlan, jianpuAddPlan, jianpuRemovePlan, jianpuWrittenBreaks, projAddPlan, projRemovePlan, projWrittenBreaks,
+  type BreakPlan,
+} from "../jianpu/layoutbreak";
 import { spliceComments } from "../jianpu/docrelayout";
 import { emit123, emitAbc } from "../abcfamily/emit";
 import { parse123, parseAbc } from "../abcfamily/parse";
@@ -13,6 +16,11 @@ import { singleVoice } from "./paintreq";
 import { t, type MsgKey } from "../i18n";
 import type { JianpuLayoutMode } from "../jianpu/profile";
 import type { App } from "./app";
+import type { LayoutBreakMark, LayoutBreakMarks } from "./visual/breakedit";
+
+type BreakOp = "line" | "page" | "back" | "forward";
+/** 在哪一首、哪一遍（0 = 每一遍）做什么 */
+type BreakAt = { song: number; pass: number; plan: BreakPlan };
 
 const BARS_KEY = "dolce-bars-per-line";
 /** 「每行 N 小节」可选的 N */
@@ -132,53 +140,170 @@ export class LineModeController {
   /**
    * VisualHost：谱面上增删版面断点（规范 123格式 §9.1）。123 / ABC 的投影档，与简谱档非照源断行（按乐句、每行 N 小节、装满）时接手：
    * 换行 / 换页写 `%%layout` 的 `break=` / `newpage=`（段中先切段），选中行首 / 行尾的音按退格 / Delete 删掉它前 / 后的断点。
-   * 投影档缺省只管点中的那一遍（`pass=N`），`all` 管每一遍。没接手回 false（照常插 `$`、删音）。
+   * 没选中音时按插入光标 `caret`：换行、换页断在光标处；光标紧贴行首时退格 / Delete 删那处断点，没有写明的断点就照常删音。
+   * 投影档按 `SyncView.spot` 认是第几遍，缺省只管那一遍（`pass=N`），`all` 管每一遍。没接手回 false（照常插 `$`、删音）。
    */
-  layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[]): boolean {
-    if (!this.app.layouts.inText || this.app.mode !== "jp" || ids.length === 0) return false;
-    const expanded = this.app.layoutMode === "expanded";
-    if (!expanded && this._lineMode === "original") return false;
-    const doc = this.app.currentScoreDoc();
-    if (!doc) return false;
+  layoutBreak(op: "line" | "page" | "back" | "forward", all: boolean, ids: readonly ElementId[], caret: number | null): boolean {
+    const app = this.app;
+    if (!app.layouts.inText || app.mode !== "jp" || (ids.length === 0 && caret === null)) return false;
+    const expanded = app.layoutMode === "expanded";
+    const doc = app.currentScoreDoc();
+    if (!doc || (!expanded && !this._sourceBreaksOff(doc))) return false;
     const remove = op === "back" || op === "forward";
-    let plan: BreakPlan | null;
-    let song: number;
-    let pass = 0;
-    if (expanded) {
-      const hit = this.app._projHit;
-      if (!hit || !ids.includes(hit.id)) {
-        if (remove) return false;
-        this.app.setStatus(t("status.layoutBreakPick"));
-        return true;
-      }
-      if (remove && !(op === "back" ? hit.rowFirst : hit.rowLast)) return false;
-      const passes = this.app.painter.projPasses?.[hit.song];
-      const pp = passes?.find((p) => p.no === hit.pass);
-      if (!passes || !pp || !doc.songs[hit.song]) return false;
-      song = hit.song;
-      // 删：管这一遍的（带 `pass=N` 与不带的）都找；加：只有一遍或要管每一遍时不写 `pass=`
-      pass = remove ? hit.pass : all || passes.length <= 1 ? 0 : hit.pass;
-      plan = remove ? projRemovePlan(pp, hit.slot, op) : projAddPlan(pp, hit.slot, doc.songs[song]!);
-    } else {
-      const id = op === "back" ? ids[0]! : ids[ids.length - 1]!;
-      song = doc.songs.findIndex((s) => s.parts.some((p) => p.measures.some((m) => m.elements.some((e) => e.id === id))));
-      if (song < 0) return false;
-      const starts = new Set(this.app.painter.lineStarts ?? []);
-      plan = remove ? jianpuRemovePlan(doc.songs[song]!, id, op, (x) => starts.has(x)) : jianpuAddPlan(doc.songs[song]!, id);
-      if (!plan) return false;
-    }
+    const at = expanded ? this._projBreak(op, all, ids, caret, doc) : this._jianpuBreak(op, ids, caret, doc);
+    if (!at) return false;
+    const { song, pass, plan } = at;
+    // 光标旁边没有写明的断点：退格 / Delete 照常删音，不拦
+    const typing = remove && caret !== null;
     if (plan.kind === "hint") {
-      this.app.setStatus(t(plan.key as MsgKey));
+      if (typing) return false;
+      app.setStatus(t(plan.key as MsgKey));
       return true;
     }
-    const layout = this.app.layouts.nameOf(expanded ? "expanded" : "original");
-    const out = applyBreakPlan(this.app.getText(), song, layout, pass, plan, op === "page", (x) => this._markInsertAt(x));
+    const layout = app.layouts.nameOf(expanded ? "expanded" : "original");
+    const out = applyBreakPlan(app.getText(), song, layout, pass, plan, op === "page", (x) => this._markInsertAt(x));
     if (out === null) {
-      this.app.setStatus(t(remove ? "status.layoutBreakAuto" : "status.layoutBreakPick"));
+      if (typing) return false;
+      app.setStatus(t(remove ? "status.layoutBreakAuto" : "status.layoutBreakPick"));
       return true;
     }
-    this.app.setText(out);
+    this._setTextKeepingSel(out, !remove);
     return true;
+  }
+
+  /** 当前档不看原文里的 `$` / 换页（照第一首的版面）：按乐句、每行 N 小节、装满，或投影档照 `%%sing` 逐遍排、没写照源 */
+  private _sourceBreaksOff(doc: ScoreDoc): boolean {
+    const song = doc.songs[0];
+    const lb = layoutOf(song, this.app.layouts.viewLayout)?.linebreak;
+    if (lb === "phrase" || lb === "fill" || lb?.startsWith("bars:")) return true;
+    return this.app.layoutMode === "expanded" && lb !== "source" && !!song?.singOrder?.length;
+  }
+
+  /** VisualHost：当前版面写明的断点各画在哪（投影档每遍各算一处）。不归版面管的档回 null */
+  layoutBreakMarks(): LayoutBreakMarks | null {
+    const app = this.app;
+    const doc = app.layouts.inText && app.mode === "jp" ? app.currentScoreDoc() : null;
+    if (!doc) return null;
+    const marks: LayoutBreakMark[] = [];
+    const expanded = app.layoutMode === "expanded";
+    const { painter } = app;
+    doc.songs.forEach((s, song) => {
+      if (expanded) {
+        for (const pp of painter.projPasses?.[song] ?? []) {
+          for (const { slot, ...b } of projWrittenBreaks(pp)) {
+            const el = painter.spotEl({ song, pass: pp.no, slot });
+            if (el) marks.push({ ...b, el, song, pass: pp.no, key: `${song}/${pp.no}/${slot}` });
+          }
+        }
+        return;
+      }
+      for (const b of jianpuWrittenBreaks(s, layoutOf(s, app.layouts.nameOf("original")))) {
+        const el = app.syncView.noteEl(b.after);
+        if (el) marks.push({ ...b, el, song, pass: 0, key: `${song}/0/${b.after}` });
+      }
+    });
+    return { marks, sourceOff: this._sourceBreaksOff(doc) };
+  }
+
+  /** VisualHost：删掉点中的那处写明的断点 */
+  removeLayoutBreak(m: LayoutBreakMark): void {
+    const app = this.app;
+    const layout = app.layouts.nameOf(app.layoutMode === "expanded" ? "expanded" : "original");
+    const out = applyBreakPlan(app.getText(), m.song, layout, m.pass, m.plan, m.page, () => null);
+    if (out === null) app.setStatus(t("status.layoutBreakAuto"));
+    else this._setTextKeepingSel(out, false);
+  }
+
+  /** 投影档：断在哪一遍哪一处。该照常处理（不在断点旁）回 null */
+  private _projBreak(op: BreakOp, all: boolean, ids: readonly ElementId[], caret: number | null, doc: ScoreDoc): BreakAt | null {
+    const { painter, syncView } = this.app;
+    const remove = op === "back" || op === "forward";
+    const pick = (key: MsgKey): BreakAt | null => (remove ? null : { song: 0, pass: 0, plan: { kind: "hint", key } });
+    let hit: ProjHit | null = null;
+    // 断在 `hit` 之前（光标在行首、段首，前面那个音是演唱顺序里的上一个，不是原文里的）
+    let before = false;
+    let dir: "back" | "forward" = op === "back" ? "back" : "forward";
+    if (caret === null) {
+      for (const id of op === "back" ? ids : [...ids].reverse()) if ((hit = syncView.hitOf(id))) break;
+      if (hit && remove && !(op === "back" ? hit.rowFirst : hit.rowLast)) return null;
+    } else if (remove) {
+      const side = this._caretBreakSide(caret, op);
+      const near = syncView.around(caret);
+      if (!side || !near) return null;
+      hit = near.hit;
+      dir = near.side === "next" ? "back" : "forward";
+      if (!(dir === "back" ? hit.rowFirst : hit.rowLast)) return null;
+    } else {
+      const near = syncView.around(caret);
+      hit = near?.hit ?? null;
+      before = near?.side === "next";
+    }
+    if (!hit) return pick("status.layoutBreakPick");
+    const passes = painter.projPasses?.[hit.song];
+    const pp = passes?.find((p) => p.no === hit!.pass);
+    const song = doc.songs[hit.song];
+    if (!passes || !pp || !song) return null;
+    let slot = hit.slot;
+    if (before) {
+      do slot--;
+      while (slot >= 0 && pp.ids[slot] == null);
+      if (slot < 0) return pick("vis.lineStart");
+    }
+    return {
+      song: hit.song,
+      // 删：管这一遍的（带 `pass=N` 与不带的）都找；加：只有一遍或要管每一遍时不写 `pass=`
+      pass: remove ? hit.pass : all || passes.length <= 1 ? 0 : hit.pass,
+      plan: remove ? projRemovePlan(pp, slot, dir) : projAddPlan(pp, slot, song),
+    };
+  }
+
+  /** 简谱档：断在哪个音之后。该照常处理回 null */
+  private _jianpuBreak(op: BreakOp, ids: readonly ElementId[], caret: number | null, doc: ScoreDoc): BreakAt | null {
+    const remove = op === "back" || op === "forward";
+    let dir: "back" | "forward" = op === "back" ? "back" : "forward";
+    let id: ElementId | undefined = op === "back" ? ids[0] : ids[ids.length - 1];
+    if (caret !== null) {
+      const side = remove ? this._caretBreakSide(caret, op) : "prev";
+      if (!side) return null;
+      const notes = this.app.syncView.index.ordered().filter((e) => e.kind === "note");
+      id = (side === "next" ? notes.find((e) => e.from >= caret) : [...notes].reverse().find((e) => e.to <= caret))?.id;
+      dir = side === "next" ? "back" : "forward";
+      if (id === undefined) return remove ? null : { song: 0, pass: 0, plan: { kind: "hint", key: "vis.lineStart" } };
+    }
+    const song = doc.songs.findIndex((s) => s.parts.some((p) => p.measures.some((m) => m.elements.some((e) => e.id === id))));
+    if (song < 0 || id === undefined) return null;
+    const starts = new Set(this.app.painter.lineStarts ?? []);
+    const plan = remove ? jianpuRemovePlan(doc.songs[song]!, id, dir, (x) => starts.has(x)) : jianpuAddPlan(doc.songs[song]!, id);
+    return plan && { song, pass: 0, plan };
+  }
+
+  /** 插入光标是不是贴着一处可能的断点：后面紧跟着音（`next`），或 Delete 时后面没有东西了（`prev`）。
+   *  后面是小节线的不算——那时 Delete 删小节线、退格删前面的音。 */
+  private _caretBreakSide(caret: number, op: BreakOp): "prev" | "next" | null {
+    const after = this.app.visual.nav.navigable().find((e) => e.from >= caret);
+    return after?.kind === "note" ? "next" : !after && op === "forward" ? "prev" : null;
+  }
+
+  /**
+   * 换掉原文，光标 / 选区留在原来那些元素上：断点只改版面指令与段落标记，元素个数不变，按第几个元素对回去。
+   * （`setText` 整份替换，光标映射不过去。）`past`：光标后面是小节线的挪到它后面——换行断在小节线后，光标要跟到新行行首。
+   */
+  private _setTextKeepingSel(text: string, past: boolean): void {
+    const app = this.app;
+    const nav = app.visual.nav.navigable();
+    const sel = app.view.state.selection.main;
+    const hold = (pos: number): ((now: typeof nav) => number) => {
+      const inside = nav.findIndex((e) => e.from < pos && e.to >= pos);
+      if (!sel.empty && inside >= 0) return (now) => (now[inside]?.from ?? 0) + pos - nav[inside]!.from;
+      let k = nav.findIndex((e) => e.from >= pos);
+      if (k < 0) return (now) => now[now.length - 1]?.to ?? 0;
+      while (sel.empty && past && nav[k]!.kind === "barline" && nav[k + 1]) k++;
+      return (now) => now[k]?.from ?? 0;
+    };
+    const [from, to] = [hold(sel.from), hold(sel.to)];
+    app.setText(text);
+    const now = app.visual.nav.navigable();
+    if (now.length === nav.length) app.visual.select(from(now), to(now));
   }
 
   /** 段落标记插在这个音前的原文偏移：连同写在它前面的和弦名、装饰、起弧一起让到后面 */

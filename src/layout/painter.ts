@@ -13,7 +13,7 @@ import { MetaData } from "../smufl/smufl";
 import type { StyleSheet } from "../style/sheet";
 import { dolce } from "../common/dolce";
 import { docJson } from "../model/rustdoc";
-import { bindNode, nodeOfEl, ScoreIndex, toPage, type Hit, type IndexNode, type PageBox } from "./scoreindex";
+import { bindNode, cellOf, nodeOfEl, ScoreIndex, toPage, type Hit, type IndexNode, type PageBox } from "./scoreindex";
 import { Playhead, type Span } from "./playhead";
 import { layoutAsync, layoutSync, type LaidHandle, type LayoutWire, type ProjPass } from "./rustlayout";
 
@@ -187,6 +187,20 @@ function wireOf(req: PaintRequest): LayoutWire {
 export type VisualPartRole = "aug-dot" | "grace" | "harmony" | "deco" | "annotation";
 
 
+/** 投影档演唱顺序里的一处：第几首、第几遍、这一遍第几个符号（`Identity.slot`） */
+export interface ProjSpot {
+  song: number;
+  pass: number;
+  slot: number;
+}
+
+/** 一处音，连同它是不是所在行的第一个 / 最后一个 */
+export interface ProjHit extends ProjSpot {
+  id: ElementId;
+  rowFirst: boolean;
+  rowLast: boolean;
+}
+
 export class ScorePainter {
   /** 最近一次提交的简谱档；还没排过简谱为 null。 */
   jianpuView: "original" | "expanded" | null = null;
@@ -215,8 +229,68 @@ export class ScorePainter {
     return this.cur?.info.projPasses ?? null;
   }
 
+  /** `spot` 那一处的音现在画在哪；重排后那一遍少了几个符号就取最近的一个。那一遍没有了为 null */
+  private spotNode(spot: ProjSpot): IndexNode | null {
+    const c = this.spotCache;
+    if (c && c.index === this.index && c.spot === spot) return c.node;
+    let node: IndexNode | null = null;
+    let best = Infinity;
+    for (const { page, item } of this.index.all) {
+      const s = item.ident?.kind === "note" ? item.ident.slot : undefined;
+      if (!s || s[0] !== spot.pass || (this.cur?.info.pages[page]?.song ?? 0) !== spot.song) continue;
+      const d = Math.abs(s[1] - spot.slot);
+      if (d < best) (best = d), (node = item);
+    }
+    this.spotCache = { index: this.index, spot, node };
+    return node;
+  }
+  /** 投影档 `spot` 那一处的音画出来的那一格；没画出来为 null */
+  spotEl(spot: ProjSpot): SVGGElement | null {
+    const node = this.spotNode(spot);
+    return node ? this.elsOf([node])[0] ?? null : null;
+  }
+
+  private spotCache: { index: ScoreIndex; spot: ProjSpot; node: IndexNode | null } | null = null;
+
+  /** 歌词、小节线排在整行音符之后，先后要按同一行里它挂的那个音算 */
+  private hostNote(node: IndexNode): IndexNode {
+    const id = node.ident?.id;
+    if (node.ident?.kind === "note" || id === undefined) return node;
+    return this.index.systemOf(node)?.members.find((m) => m.ident?.kind === "note" && m.ident.id === id) ?? node;
+  }
+
+  /** 投影档同一个条目每遍各画一份：`els` 里离 `spot` 那一处最近的一份，连同隔了多远。 */
+  nearestTo(els: readonly SVGGraphicsElement[], spot: ProjSpot): { el: SVGGraphicsElement; d: number } | null {
+    const at = this.spotNode(spot);
+    let best: { el: SVGGraphicsElement; d: number } | null = null;
+    if (at) for (const el of els) {
+      const n = nodeOfEl(el);
+      if (!n) continue;
+      const d = Math.abs(this.hostNote(n).ord - at.ord);
+      if (!best || d < best.d) best = { el, d };
+    }
+    return best;
+  }
+
+  /** 投影档：点中的东西（音、歌词、小节线、增时线）属于演唱顺序的哪一处，不是音的取它挂的、或同一行最近的音。不在谱行里为 null。 */
+  spotOf(target: Element | null): ProjSpot | null {
+    let node: IndexNode | undefined;
+    for (let el = target; el && !(el instanceof SVGSVGElement) && !node; el = el.parentElement) node = nodeOfEl(el);
+    const members = node && this.index.systemOf(node)?.members;
+    if (!node || !members) return null;
+    const cell = cellOf(node) ?? node;
+    const from = this.hostNote(cell).ord;
+    let best: IndexNode | null = null;
+    for (const m of members) {
+      if (m.ident?.kind !== "note" || !m.ident.slot) continue;
+      if (!best || Math.abs(m.ord - from) < Math.abs(best.ord - from)) best = m;
+    }
+    const slot = best?.ident?.slot;
+    return best && slot ? { song: this.cur?.info.pages[best.page]?.song ?? 0, pass: slot[0], slot: slot[1] } : null;
+  }
+
   /** 投影档点中的是哪一处音：第几首、第几遍、这一遍第几个符号，以及它是不是所在行的第一个 / 最后一个音。不是投影档的音为 null。 */
-  slotAt(target: Element | null): { song: number; pass: number; slot: number; id: ElementId; rowFirst: boolean; rowLast: boolean } | null {
+  slotAt(target: Element | null): ProjHit | null {
     let node: IndexNode | undefined;
     for (let el = target; el && !(el instanceof SVGSVGElement) && !node; el = el.parentElement) {
       const n = nodeOfEl(el);
@@ -443,6 +517,16 @@ export class ScorePainter {
   /** 挨着元素 `id` 的那条小节线的 `<g>`（`edge` 是它在音符的哪一侧）；没画出来为 null。 */
   barlineEl(id: ElementId, edge: "before" | "after"): SVGGElement | null {
     return this.elOf(this.index.barline(id, edge));
+  }
+
+  /** 同 `barlineEl`，画了几处给几处（投影每遍一条）。 */
+  barlineCopies(id: ElementId, edge: "before" | "after"): SVGGElement[] {
+    return this.elsOf(this.index.barlineHits(id, edge).map((h) => h.item));
+  }
+
+  /** 有自己 id 的增时线画出来的各处（投影每遍一份）。 */
+  sustainCopies(ownId: ElementId): SVGGElement[] {
+    return this.elsOf(this.index.sustainHits(ownId).map((h) => h.item));
   }
 
   /** 从 `start` 连到 `end` 的那条圆滑线/延音线的 `<g>`；没画出来（跨行时另一端不在本行）为 null。 */

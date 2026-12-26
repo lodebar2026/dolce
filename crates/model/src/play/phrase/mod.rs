@@ -283,6 +283,10 @@ pub fn compute_phrase_breaks(part: &PhrasePart, opts: &PhraseOptions) -> PhraseB
         next_b = cx.pick_plan(next_b, &section_cuts, opts.fit_slack.unwrap_or(0.0), opts.more_rows_slack.unwrap_or(0.0));
     }
 
+    if cx.content_only {
+        next_b = cx.with_double_bar_cuts(next_b, &mut forced);
+    }
+
     out.cuts = cx.cut_candidates();
     let (measure_breaks, mid_breaks) = cx.line_breaks(&next_b);
     out.measure_breaks = measure_breaks.0;
