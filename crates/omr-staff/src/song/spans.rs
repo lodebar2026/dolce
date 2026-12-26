@@ -204,13 +204,18 @@ pub(super) fn outer(e: &End, above: bool) -> Option<Pitch> {
 
 /// 这条弧连的共同音高是不是两端里至少一端朝弧那一侧最外的音：延音线贴着它连的那个头画；
 /// 共用一根干的两个声部，上声部换音、下声部不动时罩在上面的是圆滑线——共同音在两端都不是最上面的。
+/// 只在一端最外的，留着的音要比换掉的多才算（漏了头、读偏了一个头、或只留下一个声部）：两端各有对方没有的音，
+/// 是整个和弦平着走，碰巧共一个音（A+C → F+A），罩着的是圆滑线。
 /// 试过按「弧端纵向贴着同音级的头（1.3 格内）」分延音线，撤了：漏了头的和弦上延音线离认出的头远，独唱、合唱都退。
 pub(super) fn ties_outer(r: &SpanRec) -> bool {
     ties_between(&r.a, &r.b, r.above)
 }
 
 fn ties_between(a: &End, b: &End, above: bool) -> bool {
-    [a, b].iter().any(|e| outer(e, above).is_some_and(|p| a.pitches.contains(&p) && b.pitches.contains(&p)))
+    let held = |e: &End| outer(e, above).is_some_and(|p| a.pitches.contains(&p) && b.pitches.contains(&p));
+    let shared = a.pitches.iter().filter(|p| b.pitches.contains(p)).count();
+    let turned = a.pitches.len().min(b.pitches.len()).saturating_sub(shared);
+    held(a) && held(b) || (held(a) || held(b)) && (turned == 0 || shared > turned)
 }
 
 /// 临时升降号只管到小节线，跨小节线的延音线把它带到下一小节的那个音上，谱面不再印记号：相邻两端同一线间、止端没有明印记号的，止端随起端的升降。
