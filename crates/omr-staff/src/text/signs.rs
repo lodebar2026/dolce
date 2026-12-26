@@ -3,7 +3,7 @@
 //! 它们都不是一行字：方框的上下边把「16」切成三行、分数和弦的上下两半各落进一行（还常与旁边的力度、术语排成一行），
 //! 𝄋、⊕ 读成 S、C、中。所以在切字行之前按形状先认，认出来的墨不再当文字（[`Signs::used`]）。
 //! 都印在所管那行谱的上方，一律归下面那行谱。
-use super::classify::Mark;
+use super::classify::{Mark, MARK_REACH, P_GAP};
 use super::lines::read_seg;
 use crate::attrs::DigitReader;
 use crate::frame::ink::Blob;
@@ -52,6 +52,18 @@ const TOUCH_W: (f64, f64) = (1.6, 6.0);
 const TOUCH_UP: f64 = 3.6;
 const TOUCH_LETTER: f64 = 0.6;
 const TOUCH_GAP: f64 = 0.5;
+
+/// 自成一处的力度字母（[`letters`]）：`f`、`p` 的高（格）与宽高比，`m` 至少多高，两个字母粘成一块的宽高比不过这么多。
+/// 歌词里的 f、p 是正体，比力度窄得多。
+const LETTER_F: ((f64, f64), (f64, f64)) = ((1.9, 3.5), (0.55, 1.2));
+const LETTER_P: ((f64, f64), (f64, f64)) = ((1.2, 2.5), (0.75, 1.35));
+const LETTER_M: f64 = 0.7;
+const LETTER_WIDE: f64 = 2.4;
+/// 一个记号里相邻两个字母的空当、记号的宽不过这么多格。
+const LETTER_GAP: f64 = 0.4;
+const LETTER_W: f64 = 6.0;
+/// 斜体：上半截墨的重心比下半截的偏右，至少偏字宽的这么多。
+const LETTER_SLANT: f64 = 0.12;
 
 #[derive(Clone, Debug, Default)]
 pub struct Signs {
@@ -122,6 +134,100 @@ pub fn dynamics(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn 
             out.marks.push((braced(k).unwrap_or(k), Mark { x: u.cx(), rect: u, dir: Dir::Dynamics(d.to_string()) }));
         }
     }
+}
+
+/// 自成一处的力度（`f`、`p`、`mp`、`ff`）：按墨块认，不等切成字行再读——同一高度上写着简谱数字（「p 6 1 2 7」「f 3 3 4」）、
+/// 歌词或散着碎墨时，一行字的高低就由它们定了，力度不是连成一段读花、就是被切成几截。
+///
+/// 先看形状（[`slanted`]：粗斜体的 f、p），像的再连同紧挨着的字母单独读一遍，整个是力度才算；大写的 F 是和弦名。
+/// 归哪行同切字行那边：大谱表两行之间的归上面那行，其余归近的那行。
+pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn DigitReader, out: &mut Signs) {
+    let label = |x: f64, y: f64| f.labels.get(y.max(0.0) as usize * f.ink.w + x.max(0.0) as usize).copied().unwrap_or(0);
+    let headed: HashSet<i32> = notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).map(|h| label(h.x, h.y)).collect();
+    let sp = f.unit.space;
+    let mut near: Vec<(&Blob, usize)> = f
+        .blobs
+        .iter()
+        .filter(|b| !headed.contains(&(b.id as i32)) && b.rect.h >= LETTER_M * sp && b.rect.h <= LETTER_F.0 .1 * sp && b.rect.w <= LETTER_W * sp)
+        .filter_map(|b| owner(f, b).map(|k| (b, k)))
+        .collect();
+    near.sort_by(|a, b| a.0.rect.x.total_cmp(&b.0.rect.x));
+    for (b, staff) in &near {
+        if out.used.contains(&(b.id as i32)) || !slanted(f, b, sp) {
+            continue;
+        }
+        let mut group = vec![*b];
+        let mut u = b.rect;
+        while let Some((d, _)) = near.iter().find(|(d, _)| {
+            let over = u.bottom().min(d.rect.bottom()) - u.y.max(d.rect.y);
+            !group.iter().any(|g| g.id == d.id) && over >= 0.5 * d.rect.h.min(u.h) && d.rect.x <= u.right() + LETTER_GAP * sp && d.rect.right() >= u.x - LETTER_GAP * sp
+        }) {
+            group.push(d);
+            u = union(&group).unwrap_or(u);
+            if group.len() > 3 || u.w > LETTER_W * sp {
+                break;
+            }
+        }
+        if group.len() > 3 || u.w > LETTER_W * sp || group.iter().any(|b| out.used.contains(&(b.id as i32))) {
+            continue;
+        }
+        let Some(t) = read(f, src, ocr, &group, u) else { continue };
+        let Some(d) = words::dynamic(&t).filter(|_| t != "F") else { continue };
+        if d.len() < group.len() {
+            continue;
+        }
+        // 单独一个 p：高矮要是 p 的（连着干的空心头高一截），贴着谱表下边的是第二声部的空心头
+        let lone_p = d == "p" && (u.h > LETTER_P.0 .1 * sp || f.staves.iter().any(|s| (0.0..P_GAP * s.space()).contains(&(u.y - s.bottom(u.cx())))));
+        if lone_p {
+            continue;
+        }
+        if std::env::var("OMR_TEXT_DEBUG").is_ok() {
+            eprintln!("力度块 行{staff} {:.0},{:.0} 宽{:.2} 高{:.2} {d}", u.x, u.y, u.w / sp, u.h / sp);
+        }
+        out.used.extend(group.iter().map(|b| b.id as i32));
+        out.marks.push((*staff, Mark { x: u.cx(), rect: u, dir: Dir::Dynamics(d.to_string()) }));
+    }
+}
+
+/// 墨块归哪一行谱（[`letters`]）：谱行左右两端之间、不碰着谱表的；太远的没有。
+fn owner(f: &PageFrame, b: &Blob) -> Option<usize> {
+    let (mut above, mut below): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, None);
+    for (i, s) in f.staves.iter().enumerate() {
+        if b.cx < s.left || b.cx > s.right {
+            continue;
+        }
+        let (up, down) = ((s.top(b.cx) - b.rect.bottom()) / s.space(), (b.rect.y - s.bottom(b.cx)) / s.space());
+        if up <= 0.0 && down <= 0.0 {
+            return None;
+        }
+        let side = if up > 0.0 { (&mut below, up) } else { (&mut above, down) };
+        if side.0.is_none_or(|(d, _)| side.1 < d) {
+            *side.0 = Some((side.1, i));
+        }
+    }
+    let hands = |a: usize, z: usize| f.systems.iter().any(|s| s.braces.iter().any(|&u| s.staves.get(u) == Some(&a) && s.staves.get(u + 1) == Some(&z)));
+    let (d, k) = match (above, below) {
+        (Some(a), Some(z)) => if hands(a.1, z.1) || a.0 <= z.0 { a } else { z },
+        (a, z) => a.or(z)?,
+    };
+    (d <= MARK_REACH).then_some(k)
+}
+
+/// 像粗斜体的 f 或 p：高矮宽窄对，上半截的墨偏右。两个字母粘成一块的只看高矮与宽。
+fn slanted(f: &PageFrame, b: &Blob, sp: f64) -> bool {
+    let (h, ratio) = (b.rect.h / sp, b.rect.w / b.rect.h);
+    let is = |l: ((f64, f64), (f64, f64))| (l.0 .0..=l.0 .1).contains(&h) && (l.1 .0..=l.1 .1).contains(&ratio);
+    let (as_f, as_p) = (is(LETTER_F), is(LETTER_P));
+    if !as_f && !as_p {
+        return (LETTER_P.0 .0..=LETTER_F.0 .1).contains(&h) && ratio > 1.0 && ratio <= LETTER_WIDE;
+    }
+    let s = Shape::of(f, &b.rect, &[b]);
+    let mid = |ys: std::ops::Range<usize>| {
+        let on = ys.flat_map(|y| (0..s.w).map(move |x| (x, y))).filter(|&(x, y)| s.at(x, y));
+        let (n, sum) = on.fold((0, 0), |(n, sum), (x, _)| (n + 1, sum + x));
+        sum as f64 / n.max(1) as f64
+    };
+    mid(0..s.h / 2) - mid(s.h / 2..s.h) >= LETTER_SLANT * s.w as f64
 }
 
 /// 墨块所在处下面最近的谱行；压着谱表的、下面太远的没有。

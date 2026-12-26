@@ -162,6 +162,7 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
     let Some(ocr) = ocr else { return PageText { rows: (0..f.staves.len()).map(|_| RowText::default()).collect(), ..Default::default() } };
     let mut signs = signs::find(f, src, ocr);
     signs::dynamics(f, src, notes, ocr, &mut signs);
+    signs::letters(f, src, notes, ocr, &mut signs);
     let (mut bands, false_heads) = lines::page_bands(f, src, notes, &signs.used, ocr);
     bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
     let octaves = octaves::take(&f.staves, &f.ink, &mut bands);

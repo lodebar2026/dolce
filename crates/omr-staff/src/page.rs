@@ -4,7 +4,7 @@ use crate::attrs::{self, DigitReader, RowAttrs};
 use crate::frame::bars::{page_barlines, Barline};
 use crate::frame::ink::{Blob, InkLayers, VSeg};
 use crate::notes::{page_notes, RowNotes};
-use crate::frame::systems::{find_systems, join_by_bars, System};
+use crate::frame::systems::{find_systems, join_by_bars, lend_braces, System};
 use crate::mixed::band::{self, Band};
 use crate::mixed::JpRow;
 use crate::prep::imaging::image_page;
@@ -146,6 +146,7 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
         if join_by_bars(&probe, &mut systems, &bars, &staves, &unit) {
             bars = page_barlines(&probe, &segs, &staves, &systems, &unit);
         }
+        lend_braces(bin, &mut systems, &staves);
         (ink, segs, blobs, labels, systems, bars)
     };
     let mut got = layers(&bin, soft.as_ref());

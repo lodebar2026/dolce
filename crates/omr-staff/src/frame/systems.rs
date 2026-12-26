@@ -263,6 +263,23 @@ fn join_by_gap(gs: Vec<System>, staves: &[Staff]) -> Vec<System> {
     out
 }
 
+/// 花括号没认出来的系统照本页的借：扫描件上那一笔常磨断、淡掉，而同一首曲子行数一样的系统编制也一样。
+/// 同行数的系统里认出来的都括着同一对才借，本处的括号墨是直的（方括号）不借；只有两行的不借——
+/// 前奏是钢琴、后面是女声男声各一行的谱，两种系统都是两行。
+pub fn lend_braces<P: Probe + ?Sized>(bin: &P, systems: &mut [System], staves: &[Staff]) {
+    for k in 0..systems.len() {
+        let s = &systems[k];
+        if !s.linked || !s.braces.is_empty() || s.staves.len() < 3 {
+            continue;
+        }
+        let mut like = systems.iter().filter(|o| o.staves.len() == s.staves.len() && !o.braces.is_empty()).map(|o| &o.braces);
+        let Some(first) = like.next().filter(|b| like.all(|o| o == *b)) else { continue };
+        if first.iter().all(|&u| !marks(bin, &staves[s.staves[u]], &staves[s.staves[u + 1]]).is_some_and(|m| m.straight())) {
+            systems[k].braces = first.clone();
+        }
+    }
+}
+
 /// 两组小节线算「逐根对得上」：至少这么多根。
 const TWIN_BARS: usize = 2;
 /// 折正歪斜后同一根小节线上下两行最多差这么多格。

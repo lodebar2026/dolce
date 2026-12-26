@@ -43,13 +43,22 @@ const ORN_GAP: f64 = 3.0;
 const TENUTO_W: (f64, f64) = (0.8, 1.7);
 const TENUTO_H: f64 = 0.4;
 const TENUTO_FILL: f64 = 0.7;
+/// 印在谱表外、左右没有字的保持线（见 [`bare`]）：谱面歪一点，一两个像素厚的短横就错成两级，占比放宽；
+/// 排版软件摆在头外整一格处，离头缘能到一格半。
+const TENUTO_BARE_FILL: f64 = 0.55;
+const TENUTO_BARE_GAP: f64 = 1.6;
+/// 「decresc. poco a poco – – –」的虚线：左右这么远（相对线距）、同高处另有一样的短横，却不对着任何音头。
+const DASH_DX: f64 = 6.0;
+const DASH_DY: f64 = 0.5;
 /// 重音：宽、高范围（相对线距）、占包围盒的比例上限、横向与空隙放宽到多少。
 const ACCENT_W: (f64, f64) = (0.9, 2.0);
-const ACCENT_H: (f64, f64) = (0.45, 1.3);
+const ACCENT_H: (f64, f64) = (0.45, 1.45);
 const ACCENT_FILL: f64 = 0.55;
+/// 重音总是横着长，宽至少是高的这么多倍（手写在谱上方的简谱数字也有左开口的，近乎方）。
+const ACCENT_ASPECT: f64 = 1.15;
 const ACCENT_DX: f64 = 0.9;
 const ACCENT_GAP: f64 = 2.2;
-/// 断奏楔（顿音）：尖朝着音的实心小三角。宽、高范围（相对线距）、高宽比下限；平的那头宽到外框的多少、尖的那头窄到多少；
+/// 断奏楔（顿音）：尖朝着音的实心小三角。宽、高范围（相对线距）、高宽比下限；平的那头宽到外框的多少、尖的那头窄到多少（小字号的尖只有两三个像素，放半个像素）；
 /// 尖离正中最多偏外框宽的多少。
 const SPIKE_W: (f64, f64) = (0.25, 0.7);
 const SPIKE_H: (f64, f64) = (0.5, 1.2);
@@ -57,6 +66,8 @@ const SPIKE_ASPECT: f64 = 1.3;
 const SPIKE_BASE: f64 = 0.8;
 const SPIKE_TIP: f64 = 0.4;
 const SPIKE_OFF: f64 = 0.2;
+/// 水滴形的断奏楔粗的那头收圆，收圆的那一截不过全高的这么多。
+const SPIKE_ROUND: f64 = 0.25;
 /// 重音、断奏楔是孤零零的一块；四周这么近（相对线距）还有别的碎墨（不比 [`LONE_BIT`] 格大、又不是点）的是字的一笔。
 const LONE: f64 = 0.4;
 const LONE_BIT: f64 = 2.5;
@@ -148,7 +159,7 @@ fn arch(f: &PageFrame, b: &Blob, sp: f64) -> Option<bool> {
 /// 重音「>」：左端上下两笔分开、中间是空的，右端收在中间。
 fn wedge(f: &PageFrame, b: &Blob, sp: f64) -> bool {
     let (w, h) = (b.rect.w / sp, b.rect.h / sp);
-    if w < ACCENT_W.0 || w > ACCENT_W.1 || h < ACCENT_H.0 || h > ACCENT_H.1 || w < h || b.area as f64 > ACCENT_FILL * b.rect.w * b.rect.h {
+    if w < ACCENT_W.0 || w > ACCENT_W.1 || h < ACCENT_H.0 || h > ACCENT_H.1 || w < ACCENT_ASPECT * h || b.area as f64 > ACCENT_FILL * b.rect.w * b.rect.h {
         return false;
     }
     let (x0, y0) = (b.rect.x, b.rect.y);
@@ -179,11 +190,15 @@ fn spike(f: &PageFrame, b: &Blob, sp: f64) -> Option<bool> {
         return None;
     }
     let wide = |r: &(f64, f64)| r.1 - r.0;
-    let down = wide(&rows[0]) > wide(&rows[rows.len() - 1]);
-    let v: Vec<(f64, f64)> = if down { rows } else { rows.into_iter().rev().collect() };
+    let half = |v: &[(f64, f64)]| v.iter().map(wide).sum::<f64>();
+    let down = half(&rows[..rows.len() / 2]) > half(&rows[rows.len() - rows.len() / 2..]);
+    let mut v: Vec<(f64, f64)> = if down { rows } else { rows.into_iter().rev().collect() };
+    // 水滴形的：粗的那头是圆的，从最宽的那行量起
+    let round = v.iter().take((v.len() as f64 * SPIKE_ROUND) as usize).position(|r| wide(r) >= SPIKE_BASE * b.rect.w).unwrap_or(0);
+    v.drain(..round);
     let tip = v[v.len() - 1];
     let narrowing = v.windows(2).all(|p| wide(&p[1]) <= wide(&p[0]) + 1.0) && wide(&v[v.len() / 2]) < wide(&v[0]);
-    let ok = narrowing && wide(&v[0]) >= SPIKE_BASE * b.rect.w && wide(&tip) <= SPIKE_TIP * b.rect.w && ((tip.0 + tip.1) / 2.0 - b.rect.cx()).abs() <= SPIKE_OFF * b.rect.w;
+    let ok = narrowing && wide(&v[0]) >= SPIKE_BASE * b.rect.w && wide(&tip) <= SPIKE_TIP * b.rect.w + 0.5 && ((tip.0 + tip.1) / 2.0 - b.rect.cx()).abs() <= SPIKE_OFF * b.rect.w;
     ok.then_some(down)
 }
 
@@ -268,6 +283,17 @@ fn bare(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, b: &Blob) -> bool {
     })
 }
 
+/// 短横是虚线的一段（见 [`DASH_DX`]）。
+fn dashed(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, b: &Blob, heads: &[(f64, f64)]) -> bool {
+    let sp = s.space();
+    let outside = |d: &Blob| d.rect.bottom() < s.top(d.cx) || d.rect.y > s.bottom(d.cx);
+    outside(b)
+        && f.blobs.iter().any(|d| {
+            let same = d.id != b.id && d.rect.h <= TENUTO_H * sp && d.rect.w >= 0.7 * b.rect.w && d.rect.w <= 1.4 * b.rect.w;
+            same && outside(d) && (d.cx - b.cx).abs() <= DASH_DX * sp && (d.cy - b.cy).abs() <= DASH_DY * sp && !heads.iter().any(|h| (h.0 - d.cx).abs() <= ART_DX * sp)
+        })
+}
+
 /// 够着谱表的墨（符头、符干、符杠），不是字。
 fn crossing(s: &dolce_omr_core::sheet::Staff, d: &Blob) -> bool {
     d.rect.bottom() >= s.top(d.cx) && d.rect.y <= s.bottom(d.cx)
@@ -322,8 +348,8 @@ pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
                     continue;
                 }
                 (Art::Staccato, ART_DX, ART_GAP.1)
-            } else if w >= TENUTO_W.0 && w <= TENUTO_W.1 && h <= TENUTO_H && fill >= TENUTO_FILL {
-                (Art::Tenuto, ART_DX, ART_GAP.1)
+            } else if w >= TENUTO_W.0 && w <= TENUTO_W.1 && h <= TENUTO_H && !dashed(f, s, b, &heads) && (fill >= TENUTO_FILL || fill >= TENUTO_BARE_FILL && bare(f, s, b)) {
+                (Art::Tenuto, ART_DX, if bare(f, s, b) { TENUTO_BARE_GAP } else { ART_GAP.1 })
             } else if wedge(f, b, sp) && lone(f, b, sp) {
                 (Art::Accent, ACCENT_DX, ACCENT_GAP)
             } else if let Some(down) = spike(f, b, sp).filter(|_| lone(f, b, sp)) {
@@ -436,6 +462,9 @@ pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: d
             let top = (c.heads[0].y - 0.5 * sp).min(c.stem.map_or(f64::MAX, |st| st.top as f64));
             let bot = (c.heads.last().unwrap().y + 0.5 * sp).max(c.stem.map_or(f64::MIN, |st| st.bottom as f64));
             let above = if exact { cy < c.heads[0].y } else { cy < top };
+            // 重音让开干、印在干端旁边：框与干端那一截交叠，露出干端之外，按贴着干端算
+            let beside = kind == Art::Accent && !exact && c.stem.is_some_and(|st| (r.x > st.x as f64 || r.right() < st.x as f64) && if st.up { r.y < top && r.bottom() >= top && r.bottom() < c.heads[0].y - 0.5 * sp } else { r.bottom() > bot && r.y <= bot && r.y > c.heads.last().unwrap().y + 0.5 * sp });
+            let above = if beside { c.stem.is_some_and(|st| st.up) } else { above };
             let on_stem = c.stem.is_some_and(|st| st.up == above);
             if on_stem && reach == Reach::HeadSide {
                 return None;
@@ -445,7 +474,7 @@ pub fn attach_art(row: &mut RowNotes, sp: f64, kind: Art, cx: f64, cy: f64, r: d
             if dx > dx_lim {
                 return None;
             }
-            let gap = if above { top - r.bottom() } else if exact || cy > bot { r.y - bot } else { return None };
+            let gap = if beside { ART_GAP.0 * sp } else if above { top - r.bottom() } else if exact || cy > bot { r.y - bot } else { return None };
             let (lo, hi) = match (exact, on_stem) {
                 (false, _) => (ART_GAP.0, gap_max),
                 (true, true) => (if orn { ORN_STEM_GAP_MIN } else { EXACT_GAP_MIN }, gap_max + EXACT_STEM_GAP),

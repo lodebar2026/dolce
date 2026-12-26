@@ -58,6 +58,9 @@ const DOT_NEAR_HEAD: f64 = 1.4;
 /// 两个点的中心横竖都差不到这么多（相对线距）是同一个点：有的导出软件把一个附点画两遍（Guitar Pro 转曲 PDF 两个重合的路径对象），
 /// 不能数成双附点；双附点的两点左右隔半格以上。
 const DOT_SAME: f64 = 0.2;
+/// 竖笔磨碎的降号（[`crumbled_flats`]）：肚子的宽、高，竖笔相邻两截的断口最多这么大（相对线距）。
+const CRUMB_BOWL: ((f64, f64), (f64, f64)) = ((0.5, 1.05), (1.1, 1.6));
+const CRUMB_GAP: f64 = 0.4;
 /// 本页端正的附点至少这么多个，才拿来作尺子找不端正的（[`worn_dots`]）。
 const WORN_MIN_SEEN: usize = 3;
 /// 不端正的附点：离头的距离与本页附点最多差多少（相对线距）；宽是本页附点的几倍；可比本页附点高出多少（线两旁各剩一截线粗，相对线距）；
@@ -108,6 +111,7 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
     let torn = torn_flats(f, s, &units, sp);
     cands.extend(units.into_iter().filter(|u| u.ids.len() > 1));
     cands.extend(torn);
+    cands.extend(crumbled_flats(f, s, (x_from, s.right), (lo, hi)));
     drop_acc_heads(f, row, &cands, sp);
     // 已经认成记号的墨块不再进后面的候选
     let mut used: Vec<i32> = Vec::new();
@@ -324,6 +328,28 @@ fn torn_flats(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, units: &[Unit], s
         let Some(b) = bowl else { continue };
         let u = merged(s, a, b);
         if acc_kind(f, &u, sp) == Some(Acc::Flat) {
+            out.push(u);
+        }
+    }
+    out
+}
+
+/// 竖笔磨成一列碎段的降号：肚子（[`CRUMB_BOWL`]，比符头高、比符头窄）自成一块，左缘上方一竖排几截细墨，截与截之间隔着几像素，
+/// 单看哪一截都小得像碎屑。从肚子起往上，把左缘那一竖条里够得着的（断口不过 [`CRUMB_GAP`]）逐截接上；并起来还要读得出是降号才算。
+fn crumbled_flats(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, (x0, x1): (f64, f64), (lo, hi): (f64, f64)) -> Vec<Unit> {
+    let sp = s.space();
+    let mut out = Vec::new();
+    for b in f.blobs.iter().filter(|b| b.cx >= x0 && b.cx <= x1 && b.cy >= lo && b.cy < hi) {
+        if !(CRUMB_BOWL.0 .0..=CRUMB_BOWL.0 .1).contains(&(b.rect.w / sp)) || !(CRUMB_BOWL.1 .0..=CRUMB_BOWL.1 .1).contains(&(b.rect.h / sp)) {
+            continue;
+        }
+        let strip = (b.rect.x - TORN_GAP * sp - TORN_STEM * sp, b.rect.x + TORN_STEM * sp);
+        let bits: Vec<_> = f.blobs.iter().filter(|c| c.id != b.id && c.rect.w <= TORN_STEM * sp && c.rect.x >= strip.0 && c.rect.right() <= strip.1 && c.rect.bottom() <= b.rect.bottom() + TORN_FOOT * sp).collect();
+        let mut u = single(s, b.rect, b.id as i32, b.area as f64);
+        while let Some(c) = bits.iter().find(|c| !u.ids.contains(&(c.id as i32)) && c.rect.bottom() >= u.rect.y - CRUMB_GAP * sp) {
+            u = merged(s, &u, &single(s, c.rect, c.id as i32, c.area as f64));
+        }
+        if u.ids.len() > 1 && acc_kind(f, &u, sp) == Some(Acc::Flat) {
             out.push(u);
         }
     }
