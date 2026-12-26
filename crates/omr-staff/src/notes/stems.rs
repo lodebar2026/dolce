@@ -40,6 +40,11 @@ const EDGE_OUT: f64 = 0.15;
 /// 印成一串短截的干（[`broken_stem`]）：相邻两截之间最多断多宽、各截里的墨合起来至少占全长多少（相对线距 / 比例）。
 const DASH_GAP: f64 = 0.75;
 const DASH_INK: f64 = 0.35;
+/// 干磨成一串小点（[`dotted_stem`]）：相邻两点最多隔多宽；点至少几个；点两旁各多宽要空白；贴着谱线加宽的那一处离线多远以内（相对线距）。
+const DOT_GAP: f64 = 0.75;
+const DOT_MIN: usize = 3;
+const DOT_CLEAR: f64 = 0.4;
+const DOT_ON_LINE: f64 = 0.2;
 
 /// 一根符干。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -225,6 +230,76 @@ pub fn broken_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, ed
             if best.is_none_or(|(bn, _)| n > bn) {
                 let st = if dir < 0 { Stem { x: x0, top: end, bottom: cy, up: true } } else { Stem { x: x0, top: cy, bottom: end, up: false } };
                 best = Some((n, st));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// 干磨成一串小点：影印件上一笔竖线只剩零星几点墨，点比 [`broken_stem`] 的短截还短，墨合起来不够比例，过谱线处又被线的残墨撑宽。
+/// 凭的是形状：头缘那一侧同一列上（容斜着走一两像素）一点接一点，每一点都窄、两旁空白，过线处的宽墨不算点也不算到头；
+/// 一直接到符杠、符尾，或自己够 [`MIN_LEN`] 长。散落的斑点排不成这样等着间隔的一列。
+/// `on_line(x, y)`：这一处离最近的谱线多远（像素）。
+pub fn dotted_stem<P: Probe + ?Sized>(ink: &P, h: &Head, sp: f64, thick: f64, edges: (i64, i64), taken: &dyn Fn(i64) -> bool, on_line: &dyn Fn(f64, f64) -> f64) -> Option<Stem> {
+    let cy = h.y.round() as i64;
+    let thin_w = ((THIN_W * sp) as i64).max((thick * 2.5) as i64);
+    let (gap, clear) = ((DOT_GAP * sp) as i64, (DOT_CLEAR * sp).round() as i64);
+    let out = ((EDGE_OUT * sp).round() as i64).max(1);
+    let from = (0.6 * sp).round() as i64;
+    let mut best: Option<(usize, Stem)> = None;
+    for (dir, edge) in [(-1i64, edges.1), (1, edges.0)] {
+        for x0 in edge - out..=edge + out {
+            if taken(x0) {
+                continue;
+            }
+            let (mut y, mut end, mut dots, mut inked) = (cy + dir * from, cy + dir * from, 0usize, false);
+            while (y - end).abs() <= gap {
+                y += dir;
+                if y < 0 || y >= ink.height() as i64 {
+                    break;
+                }
+                let near = on_line(x0 as f64, y as f64) <= DOT_ON_LINE * sp;
+                let Some(x) = [x0, x0 - 1, x0 + 1].into_iter().find(|&x| ink.at(x, y) == INK) else {
+                    if !near {
+                        inked = false;
+                    } else if ink.at(x0, y) != BG {
+                        end = y;
+                    }
+                    continue;
+                };
+                if near {
+                    end = y;
+                    continue;
+                }
+                let w = width_at(ink, x, y, thin_w);
+                if w > thin_w {
+                    // 到了杠、旗或别的头
+                    if dots > 0 {
+                        end = y;
+                    }
+                    break;
+                }
+                // 点两旁空白
+                let (mut a, mut b) = (x, x);
+                while ink.at(a - 1, y) == INK {
+                    a -= 1;
+                }
+                while ink.at(b + 1, y) == INK {
+                    b += 1;
+                }
+                if (1..=clear).any(|d| ink.at(a - d, y) == INK || ink.at(b + d, y) == INK) {
+                    dots = 0;
+                    break;
+                }
+                dots += usize::from(!inked);
+                inked = true;
+                end = y;
+            }
+            if dots < DOT_MIN || ((end - cy).abs() as f64) < MIN_LEN * sp {
+                continue;
+            }
+            if best.is_none_or(|(n, _)| dots > n) {
+                best = Some((dots, if dir < 0 { Stem { x: x0, top: end, bottom: cy, up: true } } else { Stem { x: x0, top: cy, bottom: end, up: false } }));
             }
         }
     }

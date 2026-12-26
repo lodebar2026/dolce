@@ -624,7 +624,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
             continue;
         }
         let edges = ((h.x - half * sp).round() as i64, (h.x + half * sp).round() as i64);
-        let broken = stems::broken_stem(&f.stem_ink(), &h, sp, f.unit.thick, edges, &|x| claims.bar_col(h.staff, x));
+        let broken = worn_stem(f, &claims, &h, edges);
         // 连零星几截都接不上的：杠作证补一根，头本身要认得牢（分不低于本页中位数一半的宽限）
         let sure = h.score >= floor + TPL_DROP / 2.0;
         if let Some(st) = broken.or_else(|| sure.then(|| beams::under_beam(&f.ink, &rooted, &h, edges, sp, f.unit.thick)).flatten()) {
@@ -704,6 +704,15 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         residual(f, attrs, &solid, &claims, &holes, scale, &mut rows);
     }
     rows
+}
+
+/// 没有完整的干的头：印成一串短截的（[`stems::broken_stem`]）、磨成一串小点的（[`stems::dotted_stem`]）。
+/// 只用在实心头上：空心头没挂上干的多是降号圈、粗线里的白斑、歌词笔画夹出的孔，旁边的零星墨也排得出一列点（试过，得失相抵）。
+fn worn_stem(f: &PageFrame, claims: &Claims, h: &Head, edges: (i64, i64)) -> Option<Stem> {
+    let s = &f.staves[h.staff];
+    let (ink, sp, taken) = (f.stem_ink(), s.space(), |x| claims.bar_col(h.staff, x));
+    let on_line = |x: f64, y: f64| (0..5).map(|k| (s.y_of(x, 2.0 * k as f64) - y).abs()).fold(f64::MAX, f64::min);
+    stems::broken_stem(&ink, h, sp, f.unit.thick, edges, &taken).or_else(|| stems::dotted_stem(&ink, h, sp, f.unit.thick, edges, &taken, &on_line))
 }
 
 /// 别的记号整个被认成了音的和弦，摘掉：
