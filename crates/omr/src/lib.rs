@@ -378,6 +378,19 @@ pub fn llm_review_jianpu(rv: &llm::Reviewer, song: &str, doc: &Doc, score: &mut 
     rv.review_jianpu(song, score, llm::crop::GrayRef { w: gray.w, h: gray.h, data: &gray.data, scale: 1.0 })
 }
 
+/// 手写简谱转写（[`llm::hand::transcribe`]）：各页灰度原图整页给出，`local` 是本机识别的结果（借坐标、互证；没有就不借）。
+#[cfg(feature = "llm")]
+pub fn transcribe_hand(rv: &llm::Reviewer, doc: &Doc, local: Option<&RecognizedScore>, hook: Hook) -> Result<llm::hand::HandResult, String> {
+    let n = doc.page_count();
+    // 页数超限在取图之前就报
+    if n > llm::hand::MAX_PAGES {
+        return Err(format!("手写转写一次最多 {} 页，这份有 {n} 页，请分开转写", llm::hand::MAX_PAGES));
+    }
+    let owned: Vec<Gray> = (0..n).map(|p| review_gray(doc, p).map(|r| r.0)).collect::<Result<_, _>>()?;
+    let pages: Vec<llm::crop::GrayRef> = owned.iter().map(|g| llm::crop::GrayRef { w: g.w, h: g.h, data: &g.data, scale: 1.0 }).collect();
+    llm::hand::transcribe(rv, &pages, local, hook)
+}
+
 /// 简谱复核的底图：位图页各页灰度原图拼起；没有位图页（纯矢量）用识别交出的拼页二值图（没给就没有）。
 /// 尺寸须与识别结果的坐标系（拼页二值图，`size`）一致，否则回 None（坐标对不上，裁出来的不是那几个字）。
 #[cfg(feature = "llm")]

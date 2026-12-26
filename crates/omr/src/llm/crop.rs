@@ -77,6 +77,28 @@ pub fn render(src: GrayRef, view: Rect, zoom: f64, marks: &[Mark]) -> Result<Vec
     encode(&img)
 }
 
+/// 整页图长边最多多少像素：再大，视觉模型那头也会先缩小，白花传输。
+const PAGE_LONG: u32 = 2576;
+/// 整页图编码后最多多少字节（常见的一张图 5 MB 上限是按 base64 算的，折回原始字节约四分之三）。
+const PAGE_BYTES: usize = 3_700_000;
+
+/// 整页原图 → 灰度 PNG：不裁、不二值化、不放大，太大才缩。
+pub fn page_png(src: GrayRef) -> Result<Vec<u8>, String> {
+    let page = GrayImage::from_raw(src.w as u32, src.h as u32, src.data.to_vec()).ok_or("整页图尺寸不对")?;
+    let mut long = page.width().max(page.height()).min(PAGE_LONG);
+    loop {
+        let k = long as f64 / page.width().max(page.height()) as f64;
+        let side = |v: u32| ((v as f64 * k).round() as u32).max(1);
+        let img = if k < 1.0 { imageops::resize(&page, side(page.width()), side(page.height()), imageops::FilterType::Triangle) } else { page.clone() };
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        if png.len() <= PAGE_BYTES || long < 800 {
+            return Ok(png);
+        }
+        long = long * 4 / 5;
+    }
+}
+
 fn encode(img: &RgbImage) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;

@@ -388,4 +388,23 @@ mod limit_tests {
         png.extend_from_slice(&[0; 4]);
         assert!(image_file(&png).is_err());
     }
+
+    /// 带方向标记的照片（手机竖拍、像素横存）按标记转正
+    #[test]
+    fn image_file_applies_exif_orientation() {
+        // 32×16，左半黑右半白；方向 6 = 顺时针转 90° 才正 → 16×32，上半黑
+        let im = image::GrayImage::from_fn(32, 16, |x, _| image::Luma([if x < 16 { 0 } else { 255 }]));
+        let mut jpg = Vec::new();
+        im.write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
+        // 小端 TIFF 头 + 一项 IFD：0x0112（方向）SHORT × 1 = 6
+        let tiff = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let mut app1 = vec![0xff, 0xe1];
+        app1.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
+        app1.extend_from_slice(b"Exif\0\0");
+        app1.extend_from_slice(tiff);
+        jpg.splice(2..2, app1);
+        let out = image_file(&jpg).unwrap();
+        assert_eq!((out.w, out.h), (16, 32));
+        assert!(out.gray[8 * 16 + 8] < 60 && out.gray[24 * 16 + 8] > 200);
+    }
 }

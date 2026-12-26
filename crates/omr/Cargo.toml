@@ -22,9 +22,11 @@ tract = ["dolce-omr-core/tract"]
 # 歌本切分（`book` 模块）
 book = ["parallel", "dep:regex", "dep:image"]
 # LLM 复核：经 ACP 起 agent 子进程（只在原生端有用；网页版起不了子进程）
-llm = ["dep:image", "dep:sha2"]
+llm = ["dep:image", "dep:sha2", "dep:dolce-model"]
 
 [dependencies]
+# 手写转写稿的解析与拍数检查
+dolce-model = { workspace = true, optional = true }
 dolce-omr-core = { workspace = true, features = ["pdf"] }
 dolce-omr-jianpu = { workspace = true }
 dolce-omr-staff = { workspace = true }

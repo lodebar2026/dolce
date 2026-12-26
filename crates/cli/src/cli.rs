@@ -6,7 +6,10 @@ use crate::run::{expand, recognize_file, Got};
 use dolce_model::formats::capability::TargetFormat;
 use dolce_model::formats::targets::{message_zh, write_music_xml_as, Encoded, OUT_FORMATS};
 use dolce_model::toxml::{score_doc_to_music_xml, ToXmlOptions};
-use dolce_omr::Kind;
+use dolce_model::doc::ScoreDoc;
+use dolce_model::formats::abc::parse::parse_123;
+use dolce_omr::{Doc, Kind};
+use dolce_omr_core::progress::Hook;
 use dolce_omr_core::sheet::jianpu::RecognizedScore;
 use dolce_omr_core::todoc::jianpu::recognized_to_doc;
 use dolce_omr_core::todoc::reflyrics::{apply_ref_lyrics, decode_lyrics_bytes, CheckKind, LyricCheck};
@@ -20,7 +23,7 @@ use std::time::Instant;
 pub fn usage() -> String {
     let list = OUT_FORMATS.iter().map(|f| format!("{}（{}）", f.id(), f.label())).collect::<Vec<_>>().join("、");
     format!(
-        "  dolce omr <图片…|PDF…|目录…> [-f 格式] [-o 输出] [--kind=auto|staff|jianpu] [--profile] [-l 歌词文件 [--lyrics-report 核对.json] [--no-sing]] [--llm=agent]
+        "  dolce omr <图片…|PDF…|目录…> [-f 格式] [-o 输出] [--kind=auto|staff|jianpu|hand] [--profile] [-l 歌词文件 [--lyrics-report 核对.json] [--no-sing]] [--llm=agent]
       识谱：简谱 / 五线谱的图片（jpg/png/webp/bmp/tif）或 PDF → 各格式
       格式：{list}；缺省 shige
       路线：缺省自动（先按五线谱认，一页谱表都没有再走简谱），--kind 指定
@@ -32,6 +35,8 @@ pub fn usage() -> String {
             （歌词与谱面反复对不上时以歌词为准，差异打到 stderr；--no-sing 不生成）
       LLM 复核（五线谱）：--llm=claude|gemini|<ACP agent 命令> [--llm-model=模型] [--llm-effort=努力档] [--llm-kinds=s1,s2,s3,s4,s5]，
             把识别拿不准的局部（行首谱号、调号、拍号）裁图交所选 agent 看，答案经识别验收才采纳；源图局部会发给该 agent
+      手写简谱：--kind=hand --llm=…，整页图交该 agent 转写，程序查语法、拍数、歌词对位后回问，仍拿不准的地方打到 stderr；
+            一次一首（多页 PDF 各页算同一首），整页图会发给该 agent
 "
     )
 }
@@ -55,7 +60,11 @@ pub fn parse_format(s: &str) -> Result<TargetFormat, String> {
 
 /// 简谱识别结果 → 指定格式（一律先直出模型，再走格式表）。`sing`：参照歌词，写 123 时据它生成段落与演唱顺序
 fn write_jianpu(score: &RecognizedScore, format: TargetFormat, sing: Option<&str>) -> Result<(Encoded, Option<SingFit>), String> {
-    let mut doc = recognized_to_doc(score).doc;
+    write_doc(recognized_to_doc(score).doc, format, sing)
+}
+
+/// 简谱模型 → 指定格式（识别直出的与手写转写的共用）
+fn write_doc(mut doc: ScoreDoc, format: TargetFormat, sing: Option<&str>) -> Result<(Encoded, Option<SingFit>), String> {
     let fit = match sing {
         Some(text) if format == TargetFormat::J123 && !doc.songs.is_empty() => {
             let fit = with_native_env(|env| fit_sing_doc(&doc, 0, text, &projection_request(None), env));
@@ -107,6 +116,8 @@ struct Opts {
     out: Option<PathBuf>,
     profile: bool,
     kind: Kind,
+    /// 手写简谱：整页交 LLM 转写（本机识别只用来互证）
+    hand: bool,
     inputs: Vec<String>,
     lyrics: Option<PathBuf>,
     lyrics_report: Option<PathBuf>,
@@ -117,7 +128,7 @@ struct Opts {
 }
 
 fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
-    let mut o = Opts { format: TargetFormat::Shige, out: None, profile: false, kind: Kind::Auto, inputs: vec![], lyrics: None, lyrics_report: None, no_sing: false, llm: None, llm_kinds: None };
+    let mut o = Opts { format: TargetFormat::Shige, out: None, profile: false, kind: Kind::Auto, hand: false, inputs: vec![], lyrics: None, lyrics_report: None, no_sing: false, llm: None, llm_kinds: None };
     let mut it = args.iter();
     let need = |a: &str, v: Option<&String>| v.cloned().ok_or_else(|| format!("{a} 后面要跟值"));
     while let Some(a) = it.next() {
@@ -132,11 +143,12 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             _ if a.starts_with("--llm=") || a.starts_with("--llm-model=") || a.starts_with("--llm-effort=") => {}
             _ if a.starts_with("--llm-kinds=") => o.llm_kinds = Some(a["--llm-kinds=".len()..].to_string()),
             _ if a.starts_with("--kind=") => {
+                o.hand = &a[7..] == "hand";
                 o.kind = match &a[7..] {
                     "auto" => Kind::Auto,
                     "staff" => Kind::Staff,
-                    "jianpu" => Kind::Jianpu,
-                    _ => return Err("--kind 只有 auto / staff / jianpu".into()),
+                    "jianpu" | "hand" => Kind::Jianpu,
+                    _ => return Err("--kind 只有 auto / staff / jianpu / hand".into()),
                 }
             }
             _ if a.starts_with("--threads=") || a.starts_with("--thread-mode=") => {
@@ -146,6 +158,12 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
         }
     }
     o.llm = crate::llm::spec_from(args)?;
+    if o.hand && o.llm.is_none() {
+        return Err("手写简谱（--kind=hand）要交给能看图的 AI 转写，请用 --llm=claude 等指定（整页图会发给它）".into());
+    }
+    if o.hand && o.lyrics.is_some() {
+        return Err("手写简谱（--kind=hand）还不支持 --lyrics".into());
+    }
     Ok(Some(o))
 }
 
@@ -168,6 +186,34 @@ fn summary(lc: &LyricCheck) {
     for u in &lc.unmatched_ref {
         eprintln!("  [参照未对上] 第 {}–{} 字「{}」", u.from + 1, u.to, u.text);
     }
+}
+
+/// 一个文件的结果：本机识别的，或手写转写的
+enum Page {
+    Local(Got),
+    Hand(Box<ScoreDoc>),
+}
+
+/// 手写简谱：先在本机按简谱认一遍（只用来互证，认不出也照样转写），再整页交 LLM。存疑处与问数打到 stderr。
+fn transcribe_file(path: &Path, ocr: &dolce_omr_core::ocr::cache::CachedOcr, rv: &dolce_omr::llm::Reviewer) -> Result<Box<ScoreDoc>, String> {
+    let local = match recognize_file(path, Kind::Jianpu, ocr, false, None) {
+        Ok(Got::Jianpu(s)) => Some(s),
+        Ok(Got::Staff { .. }) => None,
+        Err(e) => {
+            eprintln!("[手写转写] 本机识别没有结果，不作互证：{e}");
+            None
+        }
+    };
+    let doc = Doc::open(std::fs::read(path).map_err(|e| format!("读不了：{e}"))?)?;
+    let r = dolce_omr::transcribe_hand(rv, &doc, local.as_deref(), Hook::default())?;
+    eprintln!("[手写转写] 问了 {} 次（{} 次取自缓存），{:.0}s；待核对 {} 处", r.asked, r.cached, r.secs, r.issues.len());
+    for i in &r.issues {
+        eprintln!("  {}", i.describe());
+    }
+    if let Some(w) = &r.warning {
+        eprintln!("[手写转写] {w}");
+    }
+    Ok(Box::new(parse_123(&r.text)))
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -223,7 +269,10 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let stdout = std::io::stdout();
     for f in &files {
         let name = f.file_name().map_or_else(|| f.display().to_string(), |s| s.to_string_lossy().into_owned());
-        let got = recognize_file(f, o.kind, &ocr, false, reviewer.as_ref());
+        let got = match reviewer.as_ref().filter(|_| o.hand) {
+            Some(rv) => transcribe_file(f, &ocr, rv).map(Page::Hand),
+            None => recognize_file(f, o.kind, &ocr, false, reviewer.as_ref()).map(Page::Local),
+        };
         if let Some(rv) = &reviewer {
             rv.save()?;
             for e in rv.take_log() {
@@ -248,11 +297,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         // 参照歌词互证：改字、补字要在写出之前
         let mut lc = None;
         let mut fit = None;
-        let staff = matches!(got, Got::Staff { .. });
+        let staff = matches!(got, Page::Local(Got::Staff { .. }));
         // 分谱合订：各份另写（声部名, 编码好的）
         let mut part_encs: Vec<(String, Encoded)> = Vec::new();
         let enc = match got {
-            Got::Staff { xml, parts } => {
+            Page::Hand(doc) => write_doc(*doc, o.format, None).map(|r| r.0),
+            Page::Local(Got::Staff { xml, parts }) => {
                 if ref_lyrics.is_some() {
                     eprintln!("[歌词核对] 参照歌词只用于简谱，五线谱未核对");
                 }
@@ -264,7 +314,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 }
                 write_music_xml_as(o.format, &xml)
             }
-            Got::Jianpu(mut score) => {
+            Page::Local(Got::Jianpu(mut score)) => {
                 if let Some(r) = &ref_lyrics {
                     lc = Some(apply_ref_lyrics(&mut score, r));
                 }

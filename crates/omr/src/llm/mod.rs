@@ -11,11 +11,15 @@
 //! | [`s3`] | S3 不满拍小节重读：改时值、删、改音高、补音（回原图找头），满拍验收 |
 //! | [`s4`] | S4 候选打平：满拍裁决改过的元素原读 / 改后二选一，可疑的头是不是头 |
 //! | [`s5`] | S5 歌词换字：OCR 前 K 名拿不准的字，回答须在前 K 名里 |
+//! | [`hand`] | 手写简谱：整页图交 LLM 转写成 123，程序查语法、拍数、歌词对位，有问题带图回问（不走上面的复核） |
+//! | [`handalign`] | 手写转写稿与本机识别对齐：借坐标、报读法不同的音 |
 //!
 //! 每问开一个新会话（不让前一问的上下文串进来）；[`Pool`] 里常驻几个 agent 子进程，几问可并行。
 pub mod acp;
 pub mod cache;
 pub mod crop;
+pub mod hand;
+pub mod handalign;
 pub mod s1;
 pub mod s2;
 pub mod s3;
@@ -47,7 +51,7 @@ impl Pool {
     }
 
     /// 借一个 agent、开新会话问一问；出错的 agent 丢掉（下次重起）。
-    pub fn ask(&self, blocks: &[Block], timeout: Duration) -> Result<String, String> {
+    pub fn ask(&self, blocks: &[Block], timeout: Duration, cancelled: &dyn Fn() -> bool) -> Result<String, String> {
         let mut agent = {
             let mut s = self.state.lock().unwrap();
             loop {
@@ -69,7 +73,7 @@ impl Pool {
             }
         }
         let mut a = agent.unwrap();
-        let r = a.new_session().and_then(|sid| a.prompt(&sid, blocks, timeout));
+        let r = a.new_session().and_then(|sid| a.prompt_until(&sid, blocks, timeout, cancelled));
         match r {
             Ok(reply) => {
                 self.state.lock().unwrap().0.push(a);
@@ -134,7 +138,13 @@ impl Reviewer {
     }
 
     /// 问一问：先查缓存，没有再问 agent（问到的写回缓存）。
+    /// 各类复核都要回 JSON 数组；没有的（额度用完、服务出错的提示）不进缓存，下次重问。
     pub fn ask(&self, blocks: &[Block]) -> Result<Answer, String> {
+        self.ask_with(blocks, ASK_TIMEOUT, &|t| json_array(t).is_ok(), &|| false)
+    }
+
+    /// 同 [`Self::ask`]，等多久、怎样的回答算数（才进缓存）、怎么算取消由调用方定。
+    pub fn ask_with(&self, blocks: &[Block], timeout: Duration, valid: &dyn Fn(&str) -> bool, cancelled: &dyn Fn() -> bool) -> Result<Answer, String> {
         let key = cache::key_of(&self.spec.id(), blocks);
         // 排查：DOLCE_LLM_DUMP=目录 时每问的图与提示词落盘（<键前 12 位>-<k>.png / .txt）
         if let Some(dir) = std::env::var_os("DOLCE_LLM_DUMP") {
@@ -155,9 +165,8 @@ impl Reviewer {
             return Err("未问（DOLCE_LLM_DRY）".into());
         }
         let t0 = Instant::now();
-        let text = self.pool.ask(blocks, ASK_TIMEOUT)?;
-        // 各类问题都要回 JSON 数组；没有的（额度用完、服务出错的提示）不进缓存，下次重问
-        if json_array(&text).is_ok() {
+        let text = self.pool.ask(blocks, timeout, cancelled)?;
+        if valid(&text) {
             self.cache.put(key, text.clone());
         }
         Ok(Answer { text, cached: false, secs: t0.elapsed().as_secs_f64() })

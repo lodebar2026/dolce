@@ -12,11 +12,15 @@
 //! - Claude 那边的适配器会读会话 cwd 里的 `CLAUDE.md` 等项目配置，所以会话 cwd 用一个空的临时目录。
 //! - 从访达 / 程序坞起的桌面版只有系统缺省的 PATH（没有 Homebrew、nvm 装的 `npx`、`node`），起不了 agent：
 //!   宿主用 [`set_search_path`] 交一份登录 shell 的 PATH，起子进程时换上（程序本身也按它找）。命令行从终端起，不用。
+use dolce_omr_core::progress::CANCELLED;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+/// 等回应时隔多久看一次有没有取消。
+const CANCEL_POLL: Duration = Duration::from_millis(200);
 
 /// 选哪个 agent、用什么模型。
 #[derive(Clone, Debug, PartialEq)]
@@ -165,13 +169,14 @@ impl Agent {
             }),
             Duration::from_secs(120),
             &mut String::new(),
+            &|| false,
         )?;
         a.image = init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false);
         if let Some(i) = init.get("agentInfo") {
             a.info = format!("{} {}", i.get("name").and_then(Value::as_str).unwrap_or(""), i.get("version").and_then(Value::as_str).unwrap_or("")).trim().to_string();
         }
         if let Some(m) = spec.auth.clone() {
-            a.call("authenticate", json!({ "methodId": m }), Duration::from_secs(120), &mut String::new()).map_err(|e| format!("认证 {m}：{e}"))?;
+            a.call("authenticate", json!({ "methodId": m }), Duration::from_secs(120), &mut String::new(), &|| false).map_err(|e| format!("认证 {m}：{e}"))?;
         }
         Ok(a)
     }
@@ -181,19 +186,19 @@ impl Agent {
     /// 两种设法：会话回应里带 `configOptions`（Claude 适配器：`model`、`effort` 两个选项）就用 `session/set_config_option`；
     /// 否则模型走 `session/set_model`（agy）。模型已写进命令行（Gemini CLI `-m`）的不再设。
     pub fn new_session(&mut self) -> Result<String, String> {
-        let r = self.call("session/new", json!({ "cwd": self.cwd.to_string_lossy(), "mcpServers": [] }), Duration::from_secs(120), &mut String::new())?;
+        let r = self.call("session/new", json!({ "cwd": self.cwd.to_string_lossy(), "mcpServers": [] }), Duration::from_secs(120), &mut String::new(), &|| false)?;
         let sid = r.get("sessionId").and_then(Value::as_str).ok_or("session/new 没回 sessionId")?.to_string();
         let options: Vec<&str> = r.get("configOptions").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(|o| o.get("id").and_then(Value::as_str)).collect());
         let has_model_opt = options.contains(&"model");
         let has_effort_opt = options.contains(&"effort");
         let set_opt = |a: &mut Agent, id: &str, v: &str| {
-            a.call("session/set_config_option", json!({ "sessionId": sid, "configId": id, "value": v }), Duration::from_secs(60), &mut String::new()).map_err(|e| format!("设 {id}={v}：{e}"))
+            a.call("session/set_config_option", json!({ "sessionId": sid, "configId": id, "value": v }), Duration::from_secs(60), &mut String::new(), &|| false).map_err(|e| format!("设 {id}={v}：{e}"))
         };
         if let (Some(m), false) = (self.spec.model.clone(), self.spec.model_in_cmd) {
             if has_model_opt {
                 set_opt(self, "model", &m)?;
             } else {
-                self.call("session/set_model", json!({ "sessionId": sid, "modelId": m }), Duration::from_secs(60), &mut String::new()).map_err(|e| format!("设模型 {m}：{e}"))?;
+                self.call("session/set_model", json!({ "sessionId": sid, "modelId": m }), Duration::from_secs(60), &mut String::new(), &|| false).map_err(|e| format!("设模型 {m}：{e}"))?;
             }
         }
         if let Some(e) = self.spec.effort.clone() {
@@ -207,10 +212,15 @@ impl Agent {
 
     /// 发一问，等它答完。超时先发 `session/cancel`，再等一会儿收尾。
     pub fn prompt(&mut self, sid: &str, blocks: &[Block], timeout: Duration) -> Result<Reply, String> {
+        self.prompt_until(sid, blocks, timeout, &|| false)
+    }
+
+    /// 同 [`Self::prompt`]，`cancelled` 一回真就叫停（整页转写一问要几分钟，用户得能取消）；叫停后回 [`CANCELLED`]。
+    pub fn prompt_until(&mut self, sid: &str, blocks: &[Block], timeout: Duration, cancelled: &dyn Fn() -> bool) -> Result<Reply, String> {
         let t0 = Instant::now();
         let mut text = String::new();
         let prompt: Vec<Value> = blocks.iter().map(Block::to_json).collect();
-        let r = self.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), timeout, &mut text);
+        let r = self.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), timeout, &mut text, cancelled);
         match r {
             Ok(v) => Ok(Reply { text, stop: v.get("stopReason").and_then(Value::as_str).unwrap_or("").to_string(), elapsed: t0.elapsed() }),
             Err(e) => Err(e),
@@ -218,23 +228,28 @@ impl Agent {
     }
 
     /// 发一个请求、等同 id 的回应；其间 agent 发来的通知与请求就地处理（回答文本拼进 `text`）。
-    fn call(&mut self, method: &str, params: Value, timeout: Duration, text: &mut String) -> Result<Value, String> {
+    fn call(&mut self, method: &str, params: Value, timeout: Duration, text: &mut String, stop: &dyn Fn() -> bool) -> Result<Value, String> {
         self.next_id += 1;
         let id = self.next_id;
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
         let sid = params.get("sessionId").cloned();
         let deadline = Instant::now() + timeout;
         let mut cancelled = false;
+        // 叫停后最多再等到这时
+        let mut give_up = deadline;
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let msg = match self.rx.recv_timeout(if cancelled { Duration::from_secs(10) } else { left }) {
+            let left = if cancelled { give_up } else { deadline }.saturating_duration_since(Instant::now());
+            let msg = match self.rx.recv_timeout(left.min(CANCEL_POLL)) {
                 Ok(m) => m,
+                Err(RecvTimeoutError::Timeout) if left > CANCEL_POLL && (cancelled || !stop()) => continue,
                 Err(RecvTimeoutError::Timeout) if !cancelled && method == "session/prompt" => {
-                    // 超时：叫停这一问，再给它一点时间回 stopReason
+                    // 超时或用户取消：叫停这一问，再给它一点时间回 stopReason
+                    give_up = Instant::now() + Duration::from_secs(10);
                     self.send(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": sid } }))?;
                     cancelled = true;
                     continue;
                 }
+                Err(RecvTimeoutError::Timeout) if stop() => return Err(CANCELLED.into()),
                 Err(RecvTimeoutError::Timeout) => return Err(format!("{method} 超时（{}s）", timeout.as_secs())),
                 Err(RecvTimeoutError::Disconnected) => return Err(format!("{method}：agent 退出了")),
             };
@@ -250,6 +265,9 @@ impl Agent {
             }
             if let Some(e) = msg.get("error") {
                 return Err(format!("{method}：{}", e.get("message").and_then(Value::as_str).unwrap_or(&e.to_string())));
+            }
+            if cancelled && stop() {
+                return Err(CANCELLED.into());
             }
             if cancelled {
                 return Err(format!("{method} 超时（{}s），已叫停", timeout.as_secs()));
