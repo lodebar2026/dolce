@@ -168,6 +168,43 @@ pub fn chord_rules<P: Probe + ?Sized>(f: &Layout, ink: &P, c: &mut Chord) {
     }
 }
 
+/// [`ring_stacks`]：竖墨伸出最外两个头心不过这么多（相对线距）：半个头高再容一道环壁。
+const RING_STACK_OVER: f64 = 0.8;
+/// [`ring_stacks`]：旁边另有和弦、横距在这么多以内（相对线距）的，是琶音波线与那个和弦夹出的空当：波线紧挨着和弦，隔不出一个头宽。
+const RING_STACK_NEAR: f64 = 2.0;
+
+/// 三个以上空心头叠着、「干」上下都不出最外两头的头高：真的干从最外一头伸出去两三格，这不是干。
+/// 自成一列的是叠着的全音符，各环侧壁连成了一道竖墨，改成全音符；
+/// 紧挨着另一个和弦的，是琶音波线与和弦、谱线围出的一摞格子，整摞删掉。
+pub fn ring_stacks(chords: &mut Vec<Chord>, space: impl Fn(usize) -> f64) {
+    let stack = |c: &Chord| {
+        let Some(st) = c.stem else { return false };
+        let sp = space(c.heads[0].staff);
+        let (hi, lo) = c.heads.iter().fold((f64::MAX, f64::MIN), |(a, b), h| (a.min(h.y), b.max(h.y)));
+        c.heads.len() >= 3
+            && !c.beamed
+            && c.tails == 0
+            && c.heads.iter().all(|h| h.kind != HeadKind::Filled)
+            && st.top as f64 >= hi - RING_STACK_OVER * sp
+            && st.bottom as f64 <= lo + RING_STACK_OVER * sp
+    };
+    let xs: Vec<f64> = chords.iter().map(|c| c.x).collect();
+    let mut i = 0;
+    chords.retain_mut(|c| {
+        i += 1;
+        if !stack(c) {
+            return true;
+        }
+        let near = RING_STACK_NEAR * space(c.heads[0].staff);
+        if xs.iter().enumerate().any(|(k, x)| k != i - 1 && (x - c.x).abs() <= near) {
+            return false;
+        }
+        c.stem = None;
+        c.heads.iter_mut().for_each(|h| h.kind = HeadKind::Whole);
+        true
+    });
+}
+
 /// 同一根干上实心、空心混着（如符尾/弧线与谱线围出的白被当成空心头）：
 /// 有符尾或符杠的必是实心；光干的看实心头认得牢不牢：模板分到 `sure`（比本页实心头的中位数差不了多少）的有一个就以实心为准，
 /// 混进来的空心头是弧线、临时号、网点围出的白；一个都没有的以空心为准，实心头是孔被填死的空心头或杂墨。

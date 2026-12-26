@@ -424,22 +424,41 @@ fn close_rows(img: &Binary, gap: usize) -> Binary {
 
 /// 孔的一侧的环壁：在包围盒那条边中点两侧各 `half` 像素的那些行（列）上，先从边往里退到孔里（斜椭圆的孔，边上那一格多半还是壁），
 /// 再往外 (dx, dy) 数连着的墨。回 (最厚的壁厚, 壁伸出包围盒最远多少)。`depth`：往里最多退多少；数到 `cap` 为止。
+///
+/// `lean`：孔是斜扁的椭圆。环也是斜的，靠孔顶、孔底的一两行顺着环的长边数过去，会数到上限，
+/// 正中那些行仍是薄薄一道壁。数到上限的行不到一半时不算它们，取其余的行。
+/// 两个实心头叠着夹出的楔形白是多数行都数到上限，照旧。试过不要求斜：印得粗的几首冒出大批假二分，净亏；
+/// 试过再要求数到上限的行都在环厚的那一头：孔底那行外圈也常数到上限，真头又丢回去。
 #[allow(clippy::too_many_arguments)]
-fn wall(img: &Binary, x: i64, y: i64, dx: i64, dy: i64, half: i64, depth: i64, cap: i64, on_line: &dyn Fn(i64) -> bool) -> (i64, i64) {
-    let mut best = (0, 0);
-    let mut capped = (0, 0);
+fn wall(img: &Binary, x: i64, y: i64, dx: i64, dy: i64, half: i64, depth: i64, cap: i64, lean: bool, on_line: &dyn Fn(i64) -> bool) -> (i64, i64) {
+    let widest = |a: (i64, i64), t: i64, back: i64| (a.0.max(t), a.1.max(t - back));
+    // 没数到上限的、数到上限的、压着线又数到上限的，三类行各自最厚的
+    let (mut thin, mut full, mut lined) = ((0, 0), (0, 0), (0, 0));
+    let (mut n, mut n_full) = (0, 0);
     for k in -half..=half {
         let (sx, sy) = (x + k * dy.abs(), y + k * dx.abs());
         let Some(back) = (0..depth).find(|&d| !img.ink(sx - dx * d, sy - dy * d)) else { continue };
         let (hx, hy) = (sx - dx * back, sy - dy * back);
         let t = (0..cap).take_while(|&t| img.ink(hx + dx * (t + 1), hy + dy * (t + 1))).count() as i64;
         if t >= cap && dy == 0 && on_line(sy) {
-            capped = (capped.0.max(t), capped.1.max(t - back));
+            lined = widest(lined, t, back);
             continue;
         }
-        best = (best.0.max(t), best.1.max(t - back));
+        n += 1;
+        if t >= cap {
+            n_full += 1;
+            full = widest(full, t, back);
+        } else {
+            thin = widest(thin, t, back);
+        }
     }
-    if best == (0, 0) { capped } else { best }
+    if n == 0 || (thin == (0, 0) && full == (0, 0)) {
+        lined
+    } else if lean && n_full * 2 < n {
+        thin
+    } else {
+        (thin.0.max(full.0), thin.1.max(full.1))
+    }
 }
 
 /// 只剩半个的孔，孔心离它压着的那条线多远以内归线（音级）。
@@ -530,7 +549,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 外圈：孔的包围盒加四面的环壁（各面在中点附近几行 / 列上取最厚的）
         let (x, y) = (cx.round() as i64, cy.round() as i64);
         let half = ((0.22 * sp).round() as i64).max(1);
-        let (up, down) = (wall(img, x, hy, 0, -1, half, hh, wall_max, &|_| false), wall(img, x, hy + hh - 1, 0, 1, half, hh, wall_max, &|_| false));
+        let (up, down) = (wall(img, x, hy, 0, -1, half, hh, wall_max, false, &|_| false), wall(img, x, hy + hh - 1, 0, 1, half, hh, wall_max, false, &|_| false));
         // 左右壁：正压着线（谱线、加线所在的整音级）的行撞到上限的不算——压在线上的头，线被干截成短段、没被当加线抹掉，顺着线数到顶；
         // 别的行都撞顶（旁边真是实心的墨）才按撞顶算。不压线的行撞顶照算：两个实心头叠成三度夹出的楔形白，壁里只有一两行差一点没撞顶
         let line_px = f.unit.thick.max(1.0);
@@ -540,7 +559,8 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             let r = (at / 2.0).round() * 2.0;
             (at - r).abs() * sp / 2.0 <= line_px
         };
-        let (mut left, mut right) = (wall(img, hx, y, -1, 0, half, hw, wall_max, &on_line), wall(img, hx + hw - 1, y, 1, 0, half, hw, wall_max, &on_line));
+        let lean = slanted(img, hole, sp);
+        let (mut left, mut right) = (wall(img, hx, y, -1, 0, half, hw, wall_max, lean, &on_line), wall(img, hx + hw - 1, y, 1, 0, half, hw, wall_max, lean, &on_line));
         if up.1 <= 0 || down.1 <= 0 || left.1 <= 0 || right.1 <= 0 {
             trace(hole, "有一侧没有环壁".into());
             continue;
@@ -625,16 +645,22 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 两声部同音并排：左边是实心头（干朝上），右边紧挨着一个全音符。实心头的墨、干、符尾挨着环的左壁，左壁量不准，
         // 旁边那根干或符尾也会被当成它的干。按外侧那道壁对称着量，环有全音符那么宽、孔是竖的（二分头的孔是扁的斜椭圆）、
         // 外侧的边是鼓的（孔顶、孔底两行都比孔心那行缩进 [`BULGE`] 格以上；实心头与竖笔、断线夹出的空当，外侧是直的或斜的）就是全音符
-        let edge = |y: i64| (hx + hw..=hx + hw + wall_max).take_while(|&x| x < hx + hw + 2 || img.ink(x, y)).last().unwrap_or(hx + hw);
+        // 旁边差一级的（和弦里二度错开）左右都可能，另一个头是实是空都一样：一侧撑到顶、另一侧是鼓的薄壁，
+        // 比孔还窄（还原号的方孔贴着差一级的实心头，外侧的「壁」是另一个头，比孔宽）
+        let thick_left = left.0 >= wall_max;
+        let (out_x, out_dir, thin_side) = if right.0 < wall_max { (hx + hw - 1, 1, right) } else { (hx, -1, left) };
+        let edge = |y: i64| (1..=wall_max).take_while(|&d| d <= 2 || img.ink(out_x + out_dir * d, y)).last().unwrap_or(0);
         let bulge = (BULGE * sp).round().max(1.0) as i64;
-        let whole_beside = hh >= hw
-            && right.0 < wall_max
-            && edge(y) - edge(hy) >= bulge
-            && edge(y) - edge(hy + hh - 1) >= bulge
-            && (hw + 2 * right.1) as f64 / sp >= whole_min(scale)
-            && beside.iter().any(|(b, st)| b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && st.is_some_and(|st| st.up) && (WHOLE_BESIDE_DX.0 * sp..=WHOLE_BESIDE_DX.1 * sp).contains(&(cx - b.x)));
+        let ring = hh >= hw && thin_side.0 < wall_max && edge(y) - edge(hy) >= bulge && edge(y) - edge(hy + hh - 1) >= bulge && (hw + 2 * thin_side.1) as f64 / sp >= whole_min(scale);
+        let whole_beside = ring
+            && ((out_dir > 0 && beside.iter().any(|(b, st)| b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && st.is_some_and(|st| st.up) && (WHOLE_BESIDE_DX.0 * sp..=WHOLE_BESIDE_DX.1 * sp).contains(&(cx - b.x))))
+                || (thick_left != (right.0 >= wall_max) && thin_side.1 < hw && (beside_second(beside, si, pos, cx, thick_left, sp) || hole_second(holes, hole, |x, y| s.pos(x, y), pos, thick_left, sp, scale))));
         if whole_beside {
-            left = right;
+            if out_dir > 0 {
+                left = right;
+            } else {
+                right = left;
+            }
         }
         if left.0 >= wall_max || right.0 >= wall_max {
             let on_left = left.0 >= wall_max;
