@@ -10,6 +10,7 @@
 //!   相邻两个都不满的小节相加恰好一小节、MusicXML 标了 `implicit` 的小节、没有拍号（散板）的整首不查。
 
 use crate::doc::*;
+use crate::helpers::runs_on;
 use crate::xmlproject::is_xml_shaped;
 use crate::base::SourceSpan;
 use serde::{Deserialize, Serialize};
@@ -113,57 +114,88 @@ fn issue(song_index: usize, part_index: usize, measure_index: usize, m: &Measure
     }
 }
 
+/// 逐小节该有几拍、实际几拍（拍号按小节生效）。
+fn measure_rows<'a>(song: &'a Song, part: &'a Part, xml: bool, meters: &[Meter]) -> Vec<Row<'a>> {
+    // `is_song`：当前拍号还是头部那个（按出处记、不比内容：小节里重写一个与头部相同的拍号也算曲中拍号）
+    let mut time: Option<(&Time, bool)> = song.time.as_ref().map(|t| (t, true));
+    let mut divisions = SIMPLE_DIVISIONS;
+    // 文本谱的临时拍号记在小节线上（`Barline.time`）：右线上的自下一小节起生效、左线上的管本小节
+    let mut pending: Option<&Time> = None;
+    part.measures
+        .iter()
+        .map(|m| {
+            if let Some(p) = pending.take() {
+                time = Some((p, false));
+            }
+            let bars = m.barlines.as_deref().unwrap_or(&[]);
+            if let Some(t) = bars.iter().find(|b| b.location == BarLocation::Left && b.time.is_some()).and_then(|b| b.time.as_ref()) {
+                time = Some((t, false));
+            }
+            if let Some(t) = m.attrs.as_ref().and_then(|a| a.time.as_ref()) {
+                time = Some((t, false));
+            }
+            pending = bars.iter().find(|b| b.location == BarLocation::Right && b.time.is_some()).and_then(|b| b.time.as_ref());
+            if let Some(d) = m.attrs.as_ref().and_then(|a| a.divisions).filter(|&d| d != 0.0 && !d.is_nan()) {
+                divisions = d;
+            }
+            // 混合拍：头部并排写的几个拍号对上任意一个都算；识别给的拍号压不过曲中转拍号
+            let wants: Vec<f64> = if !meters.is_empty() {
+                let mut w: Vec<f64> = meters.iter().map(|t| beats_of(t.beats, t.beat_type)).collect();
+                if let Some((t, false)) = time {
+                    w.push(beats_of(t.beats, t.beat_type));
+                }
+                w
+            } else if let Some((t, _)) = time {
+                let mut w = vec![beats_of(t.beats, t.beat_type)];
+                if let (Some(extra), Some(st)) = (song.extra_times.as_ref().filter(|e| !e.is_empty()), song.time.as_ref()) {
+                    w.push(beats_of(st.beats, st.beat_type));
+                    w.extend(extra.iter().map(|t| beats_of(t.beats, t.beat_type)));
+                }
+                w
+            } else {
+                vec![]
+            };
+            let by_voice = measure_quarters(m, divisions, xml);
+            let got = by_voice.first().map_or(0.0, |v| v.1);
+            Row { m, wants, by_voice, got }
+        })
+        .collect()
+}
+
+/// 各小节是不是没写完、接到下一行去（文本谱、手写谱的跨行小节：行尾没有小节线，模型里是两个小节）。
+/// 只看缺不缺小节线不够：有的稿子行尾整小节后面也不写线，接上去就成了超拍的一个小节，
+/// 所以要前段没满、合起来不超过一小节才算（混合拍号满了哪一种都算满）；没有拍号的照谱面算接着写。
+/// 带 `&` 分支的小节也不算：分支写到小节线为止，不收线的话下一行就读进后一分支去了。MusicXML 形状里缺右线就是普通小节线，一律不算。
+pub fn open_line_ends(song: &Song, part: &Part) -> Vec<bool> {
+    let n = part.measures.len();
+    if is_xml_shaped(song) || !part.measures.windows(2).any(|w| runs_on(&w[0], &w[1])) {
+        return vec![false; n];
+    }
+    let rows = measure_rows(song, part, false, &[]);
+    let mut open = vec![false; n];
+    // 一小节可以连跨几行，累计着算
+    let mut sum = 0.0;
+    for i in 0..n.saturating_sub(1) {
+        sum += rows[i].got;
+        let wants = &rows[i].wants;
+        let full = wants.iter().any(|w| (sum - w).abs() < EPS);
+        let fits = wants.is_empty() || !full && wants.iter().any(|w| sum + rows[i + 1].got <= w + EPS);
+        let single = rows[i].by_voice.len() <= 1 && rows[i + 1].by_voice.len() <= 1;
+        open[i] = fits && single && runs_on(rows[i].m, rows[i + 1].m);
+        if !open[i] {
+            sum = 0.0;
+        }
+    }
+    open
+}
+
 /// 逐小节查时值，返回对不上的那些。
 pub fn check_measure_durations(doc: &ScoreDoc, opts: &BeatCheckOptions) -> Vec<BeatIssue> {
     let mut out = Vec::new();
     for (song_index, song) in doc.songs.iter().enumerate() {
         let xml = is_xml_shaped(song);
         for (part_index, part) in song.parts.iter().enumerate() {
-            // `is_song`：当前拍号还是头部那个（按出处记、不比内容：小节里重写一个与头部相同的拍号也算曲中拍号）
-            let mut time: Option<(&Time, bool)> = song.time.as_ref().map(|t| (t, true));
-            let mut divisions = SIMPLE_DIVISIONS;
-            // 文本谱的临时拍号记在小节线上（`Barline.time`）：右线上的自下一小节起生效、左线上的管本小节
-            let mut pending: Option<&Time> = None;
-            let rows: Vec<Row> = part
-                .measures
-                .iter()
-                .map(|m| {
-                    if let Some(p) = pending.take() {
-                        time = Some((p, false));
-                    }
-                    let bars = m.barlines.as_deref().unwrap_or(&[]);
-                    if let Some(t) = bars.iter().find(|b| b.location == BarLocation::Left && b.time.is_some()).and_then(|b| b.time.as_ref()) {
-                        time = Some((t, false));
-                    }
-                    if let Some(t) = m.attrs.as_ref().and_then(|a| a.time.as_ref()) {
-                        time = Some((t, false));
-                    }
-                    pending = bars.iter().find(|b| b.location == BarLocation::Right && b.time.is_some()).and_then(|b| b.time.as_ref());
-                    if let Some(d) = m.attrs.as_ref().and_then(|a| a.divisions).filter(|&d| d != 0.0 && !d.is_nan()) {
-                        divisions = d;
-                    }
-                    // 混合拍：头部并排写的几个拍号对上任意一个都算；识别给的拍号压不过曲中转拍号
-                    let wants: Vec<f64> = if !opts.meters.is_empty() {
-                        let mut w: Vec<f64> = opts.meters.iter().map(|t| beats_of(t.beats, t.beat_type)).collect();
-                        if let Some((t, false)) = time {
-                            w.push(beats_of(t.beats, t.beat_type));
-                        }
-                        w
-                    } else if let Some((t, _)) = time {
-                        let mut w = vec![beats_of(t.beats, t.beat_type)];
-                        if let (Some(extra), Some(st)) = (song.extra_times.as_ref().filter(|e| !e.is_empty()), song.time.as_ref()) {
-                            w.push(beats_of(st.beats, st.beat_type));
-                            w.extend(extra.iter().map(|t| beats_of(t.beats, t.beat_type)));
-                        }
-                        w
-                    } else {
-                        vec![]
-                    };
-                    let by_voice = measure_quarters(m, divisions, xml);
-                    let got = by_voice.first().map_or(0.0, |v| v.1);
-                    Row { m, wants, by_voice, got }
-                })
-                .collect();
+            let rows = measure_rows(song, part, xml, &opts.meters);
             let n = rows.len();
             let implicit = |i: usize| rows[i].m.implicit == Some(true);
             let mut ok: Vec<bool> = (0..n)

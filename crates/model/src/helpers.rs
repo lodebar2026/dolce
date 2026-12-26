@@ -408,6 +408,13 @@ pub fn break_after(part: &Part, i: usize) -> Option<BreakKind> {
     None
 }
 
+/// 上一小节行尾没有小节线、这一段接着写同一小节（文本谱的跨行小节，模型里是两个小节）。
+/// 只看记法、不看拍数；要认真当成一个小节写出去用 `beatcheck::open_line_ends`。
+pub fn runs_on(prev: &Measure, m: &Measure) -> bool {
+    let has = |m: &Measure, loc: BarLocation| m.barlines.iter().flatten().any(|b| b.location == loc);
+    !prev.elements.is_empty() && !has(prev, BarLocation::Right) && !m.elements.is_empty() && m.attrs.is_none() && !has(m, BarLocation::Left)
+}
+
 // ───────────────────────── 构造 ─────────────────────────
 
 pub const ZERO_SPAN: SourceSpan = SourceSpan { line: 0, column: 0, offset: 0, length: 0 };

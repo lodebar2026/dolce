@@ -44,6 +44,7 @@ use super::u16s::enc;
 use crate::base::js::{self, num_to_string as ns, repeat_count};
 use crate::base::SourceSpan;
 use crate::beatgroup::{beat_group_index, beat_group_size};
+use crate::beatcheck::open_line_ends;
 use crate::deconames::{chord_notehead, rehearsal_of, tempo_of};
 use crate::directionmarks::directions_as_marks;
 use crate::emitutil::{arcs_to_next_note, beam_level1, nest_arcs_in_tuplets, own_ids, own_marks, part_ranges, system_ranges, SystemRange};
@@ -1538,6 +1539,7 @@ impl Emitter {
         let mut out: Vec<String> = vec![];
         let mut texts: Vec<String> = vec![];
         let mut ri = 0usize;
+        let open_ends = if self.xml_source { vec![false; part.measures.len()] } else { open_line_ends(song, part) };
         let own = own_ids(part, |el, mi| self.emits(el, &part.measures[mi]));
         let mut mi_idx = MarkIndex::default();
         let mut tuplet_end_order: HashMap<ElementId, usize> = HashMap::new();
@@ -1710,10 +1712,12 @@ impl Emitter {
                         && r.ending.is_none()
                         && r.ornaments.as_ref().is_none_or(|o| o.is_empty())
                 });
-            if !bare {
+            let brk = if !cuts.is_empty() { None } else { break_after(part, i) };
+            // 跨行的小节行尾没有小节线：补一条就把一个小节断成两个不满拍的
+            let open = brk.is_some() && open_ends[i];
+            if !bare && !open {
                 out.push(right.map_or("|", barline_text).into());
             }
-            let brk = if !cuts.is_empty() { None } else { break_after(part, i) };
             if brk.is_some() && (!last || self.trailing_break()) {
                 out.push(self.break_text().into());
             }
@@ -2282,13 +2286,15 @@ impl Emitter {
         for pi in 0..song.parts.len() {
             let mut key = song_key.clone();
             let mut carry = AccidentalCarry::default();
+            let open_ends = open_line_ends(&song, &song.parts[pi]);
             for mi in 0..song.parts[pi].measures.len() {
                 let part = &song.parts[pi];
                 if let Some(k) = part.measures[mi].attrs.as_ref().and_then(|a| a.key.clone()) {
                     key = k;
                 }
                 let k = Key { fifths: key_fifths(&key), ..key.clone() };
-                if !continues_measure(if mi > 0 { Some(&part.measures[mi - 1]) } else { None }, &part.measures[mi]) {
+                let prev = if mi > 0 { Some(&part.measures[mi - 1]) } else { None };
+                if !continues_measure(prev, &part.measures[mi]) && !(mi > 0 && open_ends[mi - 1]) {
                     carry = AccidentalCarry::default();
                 }
                 let order = voice_grouped(&part.measures[mi]);
@@ -2654,6 +2660,20 @@ mod tests {
         let out = emit_123(&doc);
         let body = out.lines().find(|l| l.contains('&')).unwrap();
         assert!(body.contains("& x 5 |"), "{body}");
+    }
+
+    /// 文本谱的跨行小节（行尾没有小节线）：写成 123 不补小节线，读回是一个小节；有小节线的照写
+    #[test]
+    fn line_end_without_barline_stays_open() {
+        let mut doc = parse_123("X:1\nK:1=C\nM:4/4\n1 2 3 4 | #5 6 | $\n5 1 | 2 3 4 5 | $\n1 2 3 4 |]\n");
+        doc.songs[0].parts[0].measures[1].barlines = None;
+        let out = emit_123(&doc);
+        assert!(out.contains("| #5 6 $\n5 1 | 2 3 4 5 | $\n"), "{out}");
+        assert_eq!(parse_123(&out).songs[0].parts[0].measures.len(), 4, "{out}");
+        assert!(emit_abc(&doc).lines().any(|l| l.ends_with("^G2 A2")), "{}", emit_abc(&doc));
+        // 行尾整小节后面漏写线的：接上去就超拍，照补
+        doc.songs[0].parts[0].measures[3].barlines = None;
+        assert!(emit_123(&doc).contains("| 2 3 4 5 | $\n"), "{}", emit_123(&doc));
     }
 
     /// 倒置的延长记号读进来是延长记号、写回不丢方向

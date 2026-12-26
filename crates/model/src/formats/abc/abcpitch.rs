@@ -5,6 +5,7 @@
 //! 简谱的记号相对调号、按唱名延续（`jianpu::AccidentalCarry`），两边口径不同，换算只在这里；八度口径与 `jppitch` 同源，不另写一份。
 
 use crate::base::js::num_to_string;
+use crate::beatcheck::open_line_ends;
 use crate::edit::key_alter;
 use crate::jianpu::{acc_by_offset, assign_degrees, c_major, continues_measure, offset_by_acc, AccidentalCarry, TieCarry};
 use crate::keyshift::key_fifths;
@@ -51,13 +52,16 @@ impl AbcCarry {
 /// 逐小节走一首歌，回调收（第几个声部、小节、调号、要不要新起一份延续状态：拆开的后半接着前半）
 pub fn each_measure(song: &mut Song, mut f: impl FnMut(usize, &mut Measure, &Key, bool)) {
     let song_key = song.key.clone().unwrap_or_else(c_major);
+    // 跨行的小节（行尾没有小节线）写出来是一个小节
+    let open_ends: Vec<Vec<bool>> = song.parts.iter().map(|p| open_line_ends(song, p)).collect();
     for (pi, part) in song.parts.iter_mut().enumerate() {
         let mut key = song_key.clone();
         for mi in 0..part.measures.len() {
             if let Some(k) = part.measures[mi].attrs.as_ref().and_then(|a| a.key.clone()) {
                 key = k;
             }
-            let fresh = !continues_measure(if mi > 0 { Some(&part.measures[mi - 1]) } else { None }, &part.measures[mi]);
+            let prev = if mi > 0 { Some(&part.measures[mi - 1]) } else { None };
+            let fresh = !continues_measure(prev, &part.measures[mi]) && !(mi > 0 && open_ends[pi][mi - 1]);
             f(pi, &mut part.measures[mi], &key, fresh);
         }
     }

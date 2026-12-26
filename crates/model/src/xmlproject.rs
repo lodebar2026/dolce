@@ -38,7 +38,7 @@ use crate::tuplets::in_tremolo_pair;
 use crate::deconames::{deco_key, notehead_of, rehearsal_of, tempo_of, tremolo_strokes};
 use crate::tempo::{parse_tempo, parse_tempo_beat, TempoPart};
 use crate::doc::*;
-use crate::helpers::{clear_oids, distinct_numbers, inline_break_of};
+use crate::helpers::{clear_oids, distinct_numbers, inline_break_of, runs_on};
 use crate::innervoice::layers_to_voices;
 use crate::jianpu::{c_major, AccidentalCarry, StaffAccidentalCarry, TieCarry};
 use crate::keyshift::{key_fifths, song_fifths};
@@ -690,17 +690,12 @@ fn split_measure(m: Measure, cuts: &[(usize, BreakKind)], xno: &mut u32, id: &mu
     pieces
 }
 
-fn has_bar(m: &Measure, loc: BarLocation) -> bool {
-    m.barlines.iter().flatten().any(|b| b.location == loc)
-}
-
 /// 行尾没有小节线的小节：下一段起新行就前半隐藏右线、后半 `implicit`；不换行的与下一小节并成一个。
 fn join_open_measures(part: &mut Part, xno: &mut u32, id: &mut Ident) {
     let mut out: Vec<Measure> = vec![];
     for mut m in std::mem::take(&mut part.measures) {
         if let Some(prev) = out.last_mut() {
-            let prev_open = !prev.elements.is_empty() && !has_bar(prev, BarLocation::Right);
-            if prev_open && !m.elements.is_empty() && m.attrs.is_none() && !has_bar(&m, BarLocation::Left) {
+            if runs_on(prev, &m) {
                 let pr = m.print.as_ref();
                 if pr.and_then(|p| p.new_system) == Some(true) || pr.and_then(|p| p.new_page) == Some(true) {
                     prev.barlines.get_or_insert_with(Vec::new).push(hidden_bar_right());
