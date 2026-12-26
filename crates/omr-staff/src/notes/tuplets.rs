@@ -1,7 +1,7 @@
 //! **连音候选**：和弦组上方或下方、正对着这一组中间的数字。只出候选，收不收由满拍裁决定（[`super::meter`]）——
 //! 指法数字、段号也是数字，光看位置分不开；折算后本小节正好满拍的才是连音。
 //!
-//! 现只认三连音（三个时值相同、挨着的和弦，中间不隔小节线）；认得出括线的（矢量页）休止也可以是组员。位图页带休止的连音、二连五连、只有括号没有数字的还没做。
+//! 现只认三连音（三个时值相同、挨着的和弦，中间不隔小节线）；认得出括线的，休止也可以是组员。二连五连、只有括号没有数字的还没做。
 use super::RowNotes;
 use crate::attrs::lead::{cell, digits_of};
 use crate::attrs::DigitReader;
@@ -10,8 +10,14 @@ use dolce_omr_core::image::Rect;
 use serde::{Deserialize, Serialize};
 
 /// 数字的宽、高范围（相对线距）。
-const DIGIT_W: (f64, f64) = (0.45, 1.5);
-const DIGIT_H: (f64, f64) = (0.9, 2.3);
+///
+/// 下限按小号数字定：有的谱把「3」印得比一格还矮（0.7 格上下）；像不像数字由读数裁，这里只滤掉碎屑。
+const DIGIT_W: (f64, f64) = (0.35, 1.5);
+const DIGIT_H: (f64, f64) = (0.6, 2.3);
+/// 括线的一半：离数字最远这么多、至少这么长、最高这么多（带竖钩，页斜时再高一点），都相对线距。
+const BRACKET_GAP: f64 = 1.2;
+const BRACKET_W: f64 = 0.6;
+const BRACKET_H: f64 = 1.1;
 /// 数字离这一组和弦外沿（头缘或干端）最远这么多、数字心与这一组正中横向最多差这么多（相对线距）。
 const NEAR: f64 = 2.6;
 const CENTER_DX: f64 = 0.8;
@@ -60,14 +66,29 @@ pub fn add_by_rects(f: &crate::page::Layout, si: usize, row: &mut RowNotes, rect
         if row.chords.iter().any(|c| c.heads.iter().any(|hd| hd.x >= r.x && hd.x <= r.right() && hd.y >= r.y && hd.y <= r.bottom())) {
             continue;
         }
-        let Some((w, _)) = group_at(f, si, row, *r, None) else { continue };
+        let span = bracket_of(rects, r, sp);
+        // 有括线的先照括线找；括线认歪了（罩的不是整三个）再照数字正对着的三个
+        let Some((w, rests)) = span.and_then(|b| group_at(f, si, row, *r, Some(b))).or_else(|| group_at(f, si, row, *r, None)) else { continue };
         if row.tuplets.iter().any(|t| t.chords.iter().any(|i| w.contains(i))) {
             continue;
         }
-        if is3(r) {
-            row.tuplets.push(TupletCand { chords: w, rests: Vec::new(), actual: 3, normal: 2 });
+        let ok = is3(r);
+        if std::env::var_os("OMR_TUP_DEBUG").is_some() {
+            eprintln!("连音 行 {si} 数字 ({:.0}, {:.0}) {:.0}×{:.0} 括线 {span:.0?} 和弦 {w:?} 休止 {rests:?} 读成 3：{ok}", r.x, r.y, r.w, r.h);
+        }
+        if ok {
+            row.tuplets.push(TupletCand { chords: w, rests, actual: 3, normal: 2 });
         }
     }
+}
+
+/// 数字两边的括线：左右各一个扁长的墨块，挨着数字、与数字竖向相交。两半都有才算，回（左端, 右端）。
+fn bracket_of(rects: &[Rect], r: &Rect, sp: f64) -> Option<(f64, f64)> {
+    let half = |q: &&Rect| q.w >= BRACKET_W * sp && q.h <= BRACKET_H * sp && q.w > q.h && q.y < r.bottom() && q.bottom() > r.y;
+    let near = |d: f64| (-0.2 * sp..=BRACKET_GAP * sp).contains(&d);
+    let left = rects.iter().filter(half).find(|q| near(r.x - q.right()))?;
+    let right = rects.iter().filter(half).find(|q| near(q.x - r.right()))?;
+    Some((left.x, right.right()))
 }
 
 /// 数字（外框 `r`）上方 / 下方挨着的和弦里，挨着的三个、时值相同、不隔小节线、正中对着数字的那一组。两种证据共用。

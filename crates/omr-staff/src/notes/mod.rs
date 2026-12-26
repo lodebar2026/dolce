@@ -12,6 +12,7 @@ pub mod marks;
 pub mod meter;
 pub mod resolve;
 pub mod rests;
+mod stacks;
 pub mod stems;
 pub mod tuplets;
 
@@ -609,6 +610,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     // 干印成一串短截的清晰实心头：别的几路都认完，没占着那团墨的才收
     let mut dashed: Vec<(Head, Stem)> = Vec::new();
     let rooted = beams::rooted(&all, &f.staves);
+    let stemless = bare.clone();
     for mut h in bare {
         let sp = sp_of(h.staff);
         (h.score, h.x, h.y) = tpl.best_score(&solid, h.x, h.y, sp, 1);
@@ -632,6 +634,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     let hs: Vec<Head> = dashed.iter().map(|(h, _)| h.clone()).collect();
     let w: Vec<f64> = hs.iter().map(|h| h.score - floor + 0.01).collect();
     all.extend(resolve::pick(&hs, &w, &sp_of, &|_| false).into_iter().map(|i| (dashed[i].0.clone(), Some(dashed[i].1))));
+    stacks::fill(f, &solid, &InkSum::new(&solid), &tpl, &sp_of, &claims, floor, &stemless, &mut all);
 
     beams::in_beam(&f.ink, &mut all, &f.staves);
     // 两声部同音共用一个头（上下各一根干）：一个头出两个音，各挂各的干
@@ -687,7 +690,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     for (si, row) in rows.iter_mut().enumerate() {
         marks::marks(f, si, from_of(si), row);
     }
-    marks::page_dots(f, from_of, &mut rows);
+    marks::page_dots(f, from_of, &row_k, &mut rows);
     artics::artics(f, &mut rows);
     arpeggio::arpeggios(f, &mut rows);
     tuplets::tuplets(f, &mut rows, ocr);

@@ -67,6 +67,10 @@ const WORN_W: (f64, f64) = (0.7, 1.4);
 const WORN_TALL: f64 = 0.45;
 const WORN_FILL: f64 = 0.45;
 const WORN_OFF: f64 = 0.6;
+/// 宽高都不到本页附点的这么多倍的是碎屑：扫描件上散在头右边的麻点也圆、也填得满，只有大小分得开
+/// （真附点贴着谱线被切掉一截，也只短一边）。小号行（独奏、助奏谱）的点跟着头一起印小，
+/// 尺子照那一行头的缩小比折。
+const SPECK: f64 = 0.7;
 /// 头心横距不到这么多（相对线距）的头在同一列，共用一列附点。
 const DOT_COLUMN: f64 = 0.5;
 /// 休止的点：点心在休止右缘之右多远（相对线距）。
@@ -244,7 +248,9 @@ fn space_of(pos: f64) -> f64 {
 }
 
 /// 一页的附点：先收形状端正的；再拿本页端正的点作尺子（离头多远、多大），补上印得不端正的（[`worn_dots`]）。
-pub fn page_dots(f: &PageFrame, from_of: impl Fn(usize) -> f64, rows: &mut [RowNotes]) {
+///
+/// `row_k`：各行的符头比本页正文小多少（正文 1），碎屑的尺子跟着折。
+pub fn page_dots(f: &PageFrame, from_of: impl Fn(usize) -> f64, row_k: &[f64], rows: &mut [RowNotes]) {
     let clean: Vec<Vec<Dot>> = (0..rows.len()).map(|si| clean_dots(f, si, from_of(si))).collect();
     let mut seen: Vec<(f64, f64, f64)> = Vec::new();
     for (si, (row, dots)) in rows.iter().zip(&clean).enumerate() {
@@ -255,7 +261,7 @@ pub fn page_dots(f: &PageFrame, from_of: impl Fn(usize) -> f64, rows: &mut [RowN
                 continue;
             }
             let near = row.chords.iter().flat_map(|c| &c.heads).filter(|h| (pos - h.pos as f64).abs() <= DOT_NEAR_HEAD).map(|h| (d.x - h.x) / s.space()).filter(|dx| (DOT_DX.0..=DOT_DX.1).contains(dx)).min_by(f64::total_cmp);
-            seen.extend(near.map(|dx| (dx, d.w, d.h)));
+            seen.extend(near.map(|dx| (dx, d.w / row_k[si], d.h / row_k[si])));
         }
     }
     let median = |k: fn(&(f64, f64, f64)) -> f64| {
@@ -265,10 +271,11 @@ pub fn page_dots(f: &PageFrame, from_of: impl Fn(usize) -> f64, rows: &mut [RowN
     };
     let ruler = (seen.len() >= WORN_MIN_SEEN).then(|| (median(|d| d.0), median(|d| d.1), median(|d| d.2)));
     for (si, (row, dots)) in rows.iter_mut().zip(&clean).enumerate() {
-        let at: Vec<(f64, f64)> = dots.iter().map(|d| (d.x, d.y)).collect();
+        let speck = |d: &&Dot| ruler.is_some_and(|(_, w, h)| d.w < SPECK * row_k[si] * w && d.h < SPECK * row_k[si] * h);
+        let at: Vec<(f64, f64)> = dots.iter().filter(|d| !speck(d)).map(|d| (d.x, d.y)).collect();
         attach_dots(&f.layout, si, row, at.iter().copied());
         let Some(ruler) = ruler else { continue };
-        let worn = worn_dots(f, si, row, ruler);
+        let worn = worn_dots(f, si, row, (ruler.0, ruler.1 * row_k[si], ruler.2 * row_k[si]));
         if !worn.is_empty() {
             for r in row.rests.iter_mut() {
                 r.dots = 0;
@@ -609,11 +616,17 @@ pub fn attach_dots(f: &crate::page::Layout, si: usize, row: &mut RowNotes, dots:
             continue;
         }
         seen.push((cx, cy));
-        let pos = s.pos(cx, cy);
-        let space = space_of(pos);
-        if (pos - space).abs() > DOT_IN_SPACE {
-            continue;
+        let mut pos = s.pos(cx, cy);
+        if (pos - space_of(pos)).abs() > DOT_IN_SPACE {
+            // 谱线弯了、线距外推偏了的地方（多在加线上），头与点一起偏离格点：改照最近那个头偏了多少校正
+            let near = row.chords.iter().flat_map(|c| &c.heads).filter(|h| (DOT_DX.0..=DOT_DX.1).contains(&((cx - h.x) / sp)) && (pos - h.pos as f64).abs() <= DOT_NEAR_HEAD + 1.0);
+            let Some(h) = near.min_by(|a, b| b.x.total_cmp(&a.x)) else { continue };
+            pos -= s.pos(h.x, h.y) - h.pos as f64;
+            if (pos - space_of(pos)).abs() > DOT_IN_SPACE {
+                continue;
+            }
         }
+        let space = space_of(pos);
         // 最近的头
         let near = row.chords.iter().flat_map(|c| &c.heads).filter(|hd| (pos - hd.pos as f64).abs() <= DOT_NEAR_HEAD).map(|hd| (cx - hd.x) / sp).filter(|dx| (DOT_DX.0..=DOT_DX.1).contains(dx)).min_by(f64::total_cmp);
         if let Some(dx) = near {
