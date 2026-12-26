@@ -172,14 +172,7 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
         rows[staff].marks.push(m);
     }
     let (credits, tempo) = header::page_credits(f, src, ocr);
-    // 页眉里的速度记号归首行谱（那行谱上方的带里已认出节拍器的不重复记）
-    if let Some(si) = (0..f.staves.len()).min_by(|&a, &b| f.staves[a].ys[0].total_cmp(&f.staves[b].ys[0])) {
-        if !rows[si].marks.iter().any(|m| matches!(m.dir, dolce_omr_core::sheet::score::Dir::Metronome { .. })) {
-            // 只要头一个节拍器，连同它的术语
-            let n = tempo.iter().position(|m| matches!(m.dir, dolce_omr_core::sheet::score::Dir::Metronome { .. })).map_or(0, |k| k + 1);
-            rows[si].marks.extend(tempo.into_iter().take(n));
-        }
-    }
+    header::add_tempo(f, tempo, &mut rows);
     if std::env::var("OMR_TEXT_DEBUG").is_ok() {
         eprintln!("页眉 {:?}", credits.iter().map(|c| &c.text).collect::<Vec<_>>());
         for b in &bands {

@@ -245,11 +245,12 @@ pub fn recognize_source(src: &PageSource, ocr: Option<&dyn DigitReader>) -> Opti
                 let tiles = dolce_omr_core::source::raster::side_tiles(pc, Some(&r.rect));
                 let lines = crate::vector::text::text_lines(&vp, ocr, None, &tiles, &[]);
                 let pt = if r.size_known { r.pt_per_px() } else { 1.0 };
-                let layer = crate::vector::text::header(&p.layout, &vp, &lines, pt);
+                let (layer, tempo) = crate::vector::text::header(&p.layout, &vp, &lines, pt);
                 if std::env::var("OMR_VEC_DEBUG").is_ok() {
                     let segs: Vec<String> = lines.iter().flat_map(|l| l.segs.iter().map(|s| s.chars.iter().map(|c| c.ch).collect::<String>())).collect();
                     eprintln!("混合页 行{segs:?} 页眉{:?} 原{:?}", layer.iter().map(|c| &c.text).collect::<Vec<_>>(), p.text.credits.iter().map(|c| (&c.text, c.rect)).collect::<Vec<_>>());
                 }
+                crate::text::header::add_tempo(&p.layout, tempo, &mut p.text.rows);
                 if !layer.is_empty() {
                     p.text.credits = crate::vector::text::merge_credits(std::mem::take(&mut p.text.credits), layer);
                 }

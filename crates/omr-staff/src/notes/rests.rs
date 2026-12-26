@@ -7,6 +7,7 @@ use super::bridged;
 use super::heads::{band, POS_MAX, POS_MIN, SEED_FILL, SEED_H, SEED_W};
 use crate::frame::ink::LINE;
 use crate::page::PageFrame;
+use dolce_omr_core::geom::fill_rings;
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::pixel::contour::for_each_hole;
 use dolce_omr_core::sheet::prims::VSeg;
@@ -100,6 +101,8 @@ const ALONE_BIT: f64 = 0.15;
 const PERC_CLEF: f64 = 2.5;
 /// 圆点与斜笔之间隔着白的行至少这么多（相对线距）。
 const GAP_ROWS: f64 = 0.1;
+/// 矢量轮廓画成小图时一个线距多少像素（[`outline_rest`]）。
+const OUTLINE_PX: f64 = 24.0;
 /// 夹在两块墨之间、横向不长过这么多（相对线距）的存疑像素算把两块连着。
 const SLIT: f64 = 0.15;
 /// 块心离中线不过这么多（半格为 1）：块状的在谱表里；带圆点的与折线轮廓齐全、四周又空的四分（[`zigzag`]、[`alone`]，不查空会收进歌词的偏旁）形状特征强，
@@ -421,7 +424,7 @@ fn rests(f: &PageFrame, si: usize, x_from: f64, k: f64) -> (Vec<Rest>, Vec<Rest>
         let m = Mask::of(f, &ids, r, slit);
         // 并起来不是带圆点的休止、单看这一块却是：斜笔的尾巴落在下声部全音符的环口上，隔着细缝把半个环并了进来，
         // 整块高得像四分休止。本来就是断成两截的十六分休止，并起来仍带圆点，不走这里
-        if ids.len() > 1 && bh > BLOCK_H.1 && !flagged(&m, sp) {
+        if ids.len() > 1 && bh > BLOCK_H.1 && !flagged(&m, sp, tail_from(&m)) {
             let (br, own) = (b.rect, Mask::of(f, &ids[..1], b.rect, slit));
             let kind = curvy(&own, sp, br.w / sp, br.h / sp);
             if kind.is_some_and(|t| t != NoteType::Quarter) && br.w / sp >= CURVY_W.0 {
@@ -890,11 +893,11 @@ fn curvy(m: &Mask, sp: f64, bw: f64, bh: f64) -> Option<NoteType> {
         return None;
     }
     let hole = hole_min(sp);
-    if m.max_vrun(((VRUN_THIN * sp).round() as usize).max(2)) as f64 > VRUN_MAX * m.h as f64 {
+    if long_stroke(m, sp) {
         return None;
     }
     let solid = m.plugged((DOT_HOLE * sp).round() as usize);
-    if !solid.has_hole(hole) && flagged(&solid, sp) {
+    if !solid.has_hole(hole) && flagged(&solid, sp, tail_from(m)) {
         return Some(flag_type(bh));
     }
     if bw > CURVY_W.1 || m.has_hole(hole) {
@@ -910,6 +913,11 @@ fn curvy(m: &Mask, sp: f64, bw: f64, bh: f64) -> Option<NoteType> {
     (bh >= H_QUARTER.0 && bh < H_QUARTER.1 && fill >= QUARTER_FILL.0 && fill <= QUARTER_FILL.1).then_some(NoteType::Quarter)
 }
 
+/// 有一道长竖笔（符干、小节线）。
+fn long_stroke(m: &Mask, sp: f64) -> bool {
+    m.max_vrun(((VRUN_THIN * sp).round() as usize).max(2)) as f64 > VRUN_MAX * m.h as f64
+}
+
 /// 带圆点的休止按高矮分时值。
 fn flag_type(bh: f64) -> NoteType {
     if bh < H_8TH.1 {
@@ -919,6 +927,53 @@ fn flag_type(bh: f64) -> NoteType {
     } else {
         NoteType::N32nd
     }
+}
+
+/// 一圈轮廓（矢量路的一个字形块，工作坐标）是不是弯折的休止：按 [`OUTLINE_PX`] 画成小图，走与位图同一套笔画判据（[`curvy`]）。
+/// 轮廓干净，比位图多要、多读两样：四分要折线轮廓齐全（[`zigzag`]，同大小的字也能凑够宽高与填充率）；
+/// 带圆点的数圆点（[`dots`]），不按块高——有的字体十六分休止只有两格出头高，与别家的八分一般高；这样矮的块，
+/// 最底下 [`TAIL_PART`] 里还带着末一个圆点的下沿，斜笔的底端从末一个圆点以下看起。
+pub(crate) fn outline_rest(rings: &[Vec<(f64, f64)>], r: &Rect, sp: f64) -> Option<NoteType> {
+    let (bw, bh) = (r.w / sp, r.h / sp);
+    if !(CURVY_W.0..=FLAG_W).contains(&bw) || !(H_8TH.0..=H_32ND).contains(&bh) {
+        return None;
+    }
+    let k = OUTLINE_PX / sp;
+    // 四舍五入，不进位：进位多出的末行取样点落在轮廓外，是空行，斜笔的底就认不着
+    let (w, h) = ((r.w * k).round() as usize, (r.h * k).round() as usize);
+    let local: Vec<Vec<(f64, f64)>> = rings.iter().map(|g| g.iter().map(|&(x, y)| ((x - r.x) * k, (y - r.y) * k)).collect()).collect();
+    let mut m = Mask { w, h, d: vec![false; w * h] };
+    fill_rings(&local, w, h, &mut |x, y| m.d[y * w + x] = true);
+    let (n, below) = dots(&m, OUTLINE_PX);
+    if n > 0 && !m.has_hole(hole_min(OUTLINE_PX)) && !long_stroke(&m, OUTLINE_PX) && flagged(&m, OUTLINE_PX, tail_from(&m).max(below)) {
+        return match n {
+            1 => Some(NoteType::Eighth),
+            2 => Some(NoteType::N16th),
+            3 => Some(NoteType::N32nd),
+            _ => None,
+        };
+    }
+    (curvy(&m, OUTLINE_PX, bw, bh) == Some(NoteType::Quarter) && zigzag(&m, OUTLINE_PX)).then_some(NoteType::Quarter)
+}
+
+/// 带圆点的休止有几个圆点、末一个圆点以下从哪一行起：每个圆点与斜笔之间隔着白、往下又由一道横钩连到斜笔上，
+/// 所以从上往下看，断成几段墨的行有几截（不短于 [`GAP_ROWS`]、左段宽到过圆点的 [`DOT_SIDE`]）就有几个圆点。
+/// 钩的下沿往下凸，连到斜笔之后左边还会露出短短一截，一并算在圆点里。钩粗的字体，钩与斜笔并排走一段，
+/// 那几行是三段墨，仍是同一个圆点；只剩斜笔一段才算过完。
+fn dots(m: &Mask, sp: f64) -> (usize, usize) {
+    let (mut n, mut rows, mut wide, mut below) = (0, 0usize, 0usize, 0);
+    for y in 0..=m.h {
+        let runs = if y < m.h { m.row_runs(y) } else { Vec::new() };
+        if runs.len() >= 2 {
+            rows += 1;
+            wide = wide.max(runs[0].1 - runs[0].0 + 1);
+            below = y + 1;
+            continue;
+        }
+        n += usize::from(rows as f64 >= GAP_ROWS * sp && wide as f64 >= DOT_SIDE * sp);
+        (rows, wide) = (0, 0);
+    }
+    (n, below)
 }
 
 /// 圆点漏墨拖出一条腿、与斜笔都碰到同一条谱线，去线剩下的一截横在两者之间，围成一个假孔：把谱线那几行抹掉就没有孔的，
@@ -936,12 +991,17 @@ fn line_closed(s: &Staff, m: &Mask, r: Rect, sp: f64) -> Option<NoteType> {
             open.d[row * m.w..(row + 1) * m.w].fill(false);
         }
     }
-    (!open.has_hole(hole) && flagged(m, sp)).then(|| flag_type(bh))
+    (!open.has_hole(hole) && flagged(m, sp, tail_from(m))).then(|| flag_type(bh))
+}
+
+/// 斜笔底端那一段从哪一行起（[`TAIL_PART`]）。
+fn tail_from(m: &Mask) -> usize {
+    m.h.saturating_sub(((TAIL_PART * m.h as f64) as usize).max(2))
 }
 
 /// 八分及更短休止的样子：上部左侧有实心圆点；圆点那几行右边隔着一道白另有一笔（钩的末端接斜笔顶）；
-/// 最底下一段是单根细笔，落在块宽的中段（斜笔向左下，圆点在它左边）。
-fn flagged(m: &Mask, sp: f64) -> bool {
+/// 最底下一段（`from` 行起）是单根细笔，落在块宽的中段（斜笔向左下，圆点在它左边）。
+fn flagged(m: &Mask, sp: f64, from: usize) -> bool {
     let side = ((DOT_SIDE * sp).round() as usize).max(2);
     if m.w < side + 2 || m.h < side * 2 {
         return false;
@@ -961,7 +1021,9 @@ fn flagged(m: &Mask, sp: f64) -> bool {
     if (gap_rows as f64) < GAP_ROWS * sp {
         return false;
     }
-    let from = m.h - ((TAIL_PART * m.h as f64) as usize).max(2);
+    if from >= m.h {
+        return false;
+    }
     let mut tail_x = 0.0;
     for y in from..m.h {
         // 毛边的行断成几截也按首尾算
@@ -973,4 +1035,52 @@ fn flagged(m: &Mask, sp: f64) -> bool {
         tail_x += (a + b) as f64 / 2.0 / (m.h - from) as f64;
     }
     tail_x >= TAIL_AT.0 * m.w as f64 && tail_x <= TAIL_AT.1 * m.w as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 线距为 1 的轮廓（一个圆点一道横钩接到斜笔上，圆点个数由 `dots` 给），按 `sp` 放大。
+    fn flagged_outline(dots: usize, sp: f64) -> (Vec<Vec<(f64, f64)>>, Rect) {
+        let h = 1.3 + 0.9 * dots as f64 - 0.4;
+        // 斜笔右缘：顶在右、底在左
+        let edge = |y: f64| 1.35 - 0.6 * y / h;
+        let mut g: Vec<(f64, f64)> = vec![(edge(0.0), 0.0), (edge(h), h), (edge(h) - 0.12, h)];
+        for i in (0..dots).rev() {
+            let (y, x) = (0.9 * i as f64, 0.25 * (dots - 1 - i) as f64 * 0.5);
+            let foot = y + 0.72;
+            g.extend([(edge(foot) - 0.12, foot), (x + 0.1, foot), (x, foot - 0.15), (x, y + 0.15), (x + 0.1, y + 0.02), (x + 0.45, y + 0.02), (x + 0.55, y + 0.15), (x + 0.55, y + 0.5), (edge(y + 0.5) - 0.12, y + 0.5)]);
+        }
+        g.push((edge(0.0) - 0.08, 0.0));
+        boxed(g, sp)
+    }
+
+    fn boxed(g: Vec<(f64, f64)>, sp: f64) -> (Vec<Vec<(f64, f64)>>, Rect) {
+        let g: Vec<(f64, f64)> = g.into_iter().map(|(x, y)| (100.0 + x * sp, 50.0 + y * sp)).collect();
+        let (x0, x1) = g.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (y0, y1) = g.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        (vec![g], Rect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+
+    #[test]
+    fn outline_rests_by_strokes() {
+        for sp in [5.0, 16.8] {
+            for (dots, want) in [(1, NoteType::Eighth), (2, NoteType::N16th), (3, NoteType::N32nd)] {
+                let (g, r) = flagged_outline(dots, sp);
+                assert_eq!(outline_rest(&g, &r, sp), Some(want), "{dots} 个圆点");
+            }
+            // 钩粗、与斜笔并排走一段（中间几行三段墨）的八分：仍是一个圆点
+            let hooked = vec![(1.13, 0.0), (0.5, 2.21), (0.42, 2.21), (0.95, 0.4), (0.6, 0.76), (0.35, 0.8), (0.1, 0.65), (0.0, 0.4), (0.12, 0.24), (0.42, 0.24), (0.58, 0.4), (0.52, 0.6), (0.7, 0.55), (1.08, 0.0)];
+            let (g, r) = boxed(hooked, sp);
+            assert_eq!(outline_rest(&g, &r, sp), Some(NoteType::Eighth));
+            // 四分：往右下、折回左下、再往右下、底下一钩
+            let q = vec![(0.3, 0.0), (0.9, 0.8), (0.65, 1.3), (1.0, 1.95), (0.55, 1.85), (0.5, 2.3), (0.6, 2.8), (0.05, 2.2), (0.3, 1.7), (0.65, 1.75), (0.2, 1.1), (0.5, 0.6)];
+            let (g, r) = boxed(q, sp);
+            assert_eq!(outline_rest(&g, &r, sp), Some(NoteType::Quarter));
+            // 同样大小的斜杠不是
+            let (g, r) = boxed(vec![(0.6, 0.0), (1.0, 0.0), (0.4, 2.8), (0.0, 2.8)], sp);
+            assert_eq!(outline_rest(&g, &r, sp), None);
+        }
+    }
 }

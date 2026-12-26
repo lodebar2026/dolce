@@ -316,10 +316,15 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
     syms.extend(glyphs::curve_glyphs(&vp, f.layout.unit.space, pc, &in_band));
     syms.extend(glyphs::poly_glyphs(&vp, f.layout.unit.space, pc, &in_band));
     syms.extend(glyphs::block_rests(&vp, &f.layout.staves, &in_band));
+    let by_strokes = glyphs::stroke_rests(&vp, &f.layout.staves, &syms, &in_band);
+    syms.extend(by_strokes);
     let by_strokes = glyphs::stroke_accidentals(&vp, f.layout.unit.space, &syms, &in_band);
     syms.extend(by_strokes);
     let lead_frame = std::cell::OnceCell::new();
-    let lead_frame_of = || lead_frame.get_or_init(|| raster_frame(&vp, &f.layout, &|o| !in_band(&o.rect)));
+    // 行首读法的图里不画已认出的休止：行首紧跟着的附点四分（弯折一笔加右边一点）骑在中线上、右下空着，像拍号 C，
+    // 读成拍号后行首区一直算到附点，这个休止就丢了
+    let rests: std::collections::HashSet<u32> = syms.iter().filter(|s| s.name.starts_with("rest")).map(|s| s.obj).collect();
+    let lead_frame_of = || lead_frame.get_or_init(|| raster_frame(&vp, &f.layout, &|o| !in_band(&o.rect) && !rests.contains(&o.id)));
     let lead = |si: usize| crate::attrs::lead::read_lead(lead_frame_of(), si, ocr);
     let mid_time = |si: usize, a: f64, b: f64| crate::attrs::lead::read_time_between(lead_frame_of(), si, a, b, ocr);
     let mid_key = |si: usize, c: dolce_omr_core::sheet::music::Clef, a: f64| crate::attrs::lead::read_key_after(lead_frame_of(), si, c, a);
@@ -398,7 +403,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
             l.segs.retain(|s| !f.layout.tabs.iter().any(|t| t.covers(&s.rect)));
         }
         lines.retain(|l| !l.segs.is_empty());
-        let credits = text::header(&f.layout, &vp, &lines, 1.0);
+        let (credits, tempo) = text::header(&f.layout, &vp, &lines, 1.0);
         let (running, footer) = text::margins(&f.layout, &vp, &lines, 1.0);
         let labels = crate::text::staff_labels(&f.layout, &lines);
         let lines = crate::text::strip_labels(&f.layout, lines);
@@ -421,6 +426,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         for (si, m) in rehearsals {
             rows[si].marks.push(m);
         }
+        crate::text::header::add_tempo(&f.layout, tempo, &mut rows);
         text::beat_units(&vp, &syms, rendered, &mut rows);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for (i, r) in rows.iter().enumerate() {

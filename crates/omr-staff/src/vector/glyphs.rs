@@ -287,6 +287,33 @@ pub fn block_rests(vp: &VecPage, staves: &[dolce_omr_core::sheet::Staff], skip: 
     out
 }
 
+/// 按笔画认弯折的休止（转曲页）：四分、八分及更短的休止各家画法差得多，字典里没有的字体离最近的一类骑在距离上限两边
+/// （同一页同一个字形，几个对象的签名差一两格，有的认得出有的认不出），十六分的更远。字典认不出的对象，单环、填实、
+/// 落在谱表五线之内的，照位图路同一套笔画判据认（[`crate::notes::rests::outline_rest`]）。谱表外的不认：歌词的偏旁、
+/// 倚音符尾也有弯折的单环。`have`：已认出身份的符号，它们的对象不再认；`skip`：不收的框（简谱带、六线谱里的）。
+pub fn stroke_rests(vp: &VecPage, staves: &[dolce_omr_core::sheet::Staff], have: &[VSym], skip: &dyn Fn(&Rect) -> bool) -> Vec<VSym> {
+    use dolce_omr_core::sheet::score::NoteType;
+    use dolce_omr_core::source::vector::ObjSrc;
+    let named: std::collections::HashSet<u32> = have.iter().filter(|s| !s.name.is_empty()).map(|s| s.obj).collect();
+    vp.objs
+        .iter()
+        .filter(|o| matches!(o.kind, VKind::Curve | VKind::Glyph) && matches!(o.src, ObjSrc::Path(_)) && o.fill && o.twin_of.is_none() && o.rings.len() == 1)
+        .filter(|o| !named.contains(&o.id) && !skip(&o.rect))
+        .filter_map(|o| {
+            let r = o.rect;
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let st = staves.iter().find(|st| cx >= st.left && cx <= st.right && (0.0..=8.0).contains(&st.pos(cx, cy)))?;
+            let name = match crate::notes::rests::outline_rest(&o.rings, &r, st.space())? {
+                NoteType::Quarter => "restQuarter",
+                NoteType::Eighth => "rest8th",
+                NoteType::N16th => "rest16th",
+                _ => "rest32nd",
+            };
+            Some(VSym { obj: o.id, name, rect: r, dist: 0, em: 4.0 * st.space(), curved: true })
+        })
+        .collect()
+}
+
 /// 方块休止：轮廓面积占外框至少这么多（矩形）；宽、高（线距）的窗——各字体全休止宽 1~2 格、高 0.4~0.6 格
 /// （Guitar Pro 的 0.94 × 0.55 格），窗往外各放一些；贴线的边离线（谱位，半格为 1）不过这么多。
 const BLOCK_FILL: f64 = 0.9;

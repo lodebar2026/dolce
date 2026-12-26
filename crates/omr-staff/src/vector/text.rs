@@ -7,7 +7,7 @@ use super::glyphs::{music_family, VSym};
 use crate::page::Layout;
 use crate::spans::wedges::owner_row;
 use crate::text::classify::{mark_of, Mark, RowText, MARK_REACH};
-use crate::text::header::header_line_ok;
+use crate::text::header::{header_line_ok, tempo_mark};
 use crate::text::lines::{Band, GeoLine, Seg};
 use dolce_omr_core::image::Rect;
 use dolce_omr_core::sheet::score::Dir;
@@ -37,6 +37,11 @@ const TILE_DESC: f64 = 0.1;
 const GEN_GAP: f64 = 0.25;
 /// 挤着排的行词距也不到 [`GEN_GAP`]：补出的空格处的空当有这么多个字号、又是本段字母间最宽空当的两倍以上，也是词界。
 const GEN_TIGHT: f64 = 0.15;
+/// 全角句读、括号的墨只占字身的一半，另一半是字身自带的空白，量词界时算在字身里：墨靠左的右缘按左缘起一个字身算、
+/// 墨靠右的左缘按右缘倒回一个字身算（墨与字身边之间留着一点，字身按这么多个字号）。
+const FULL_BODY: f64 = 0.9;
+const FULL_LEFT: &str = "，。、；：！？）」』》〉】〕”’";
+const FULL_RIGHT: &str = "（「『《〈【〔“‘";
 /// 渲染图 / 小图拼条上算墨的灰度门槛。
 const INK_GRAY: u8 = 128;
 /// 不到一像素宽的细线抗锯齿后至少有这么黑。
@@ -57,6 +62,14 @@ struct TC {
     base: f64,
     size: f64,
     space: bool,
+}
+
+/// 量词界用的字右缘、左缘：全角句读、括号按字身算（[`FULL_BODY`]），别的字就是墨边。
+fn body_right(c: &Ch, size: f64) -> f64 {
+    if FULL_LEFT.contains(c.ch) { c.x1.max(c.x0 + FULL_BODY * size) } else { c.x1 }
+}
+fn body_left(t: &TC) -> f64 {
+    if FULL_RIGHT.contains(t.ch) { t.rect.x.min(t.rect.right() - FULL_BODY * t.size) } else { t.rect.x }
 }
 
 /// 文字层逐字成行（工作坐标）。音乐字体的字、页边外的不要。
@@ -156,8 +169,8 @@ pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<
                     }
                     // 补出来的空格：两边的字隔开不到字号的 GEN_GAP 是字距（字距大的字体），不是词界
                     if t.space && t.gen {
-                        let prev = chars.last().map_or(t.rect.x, |c| c.x1);
-                        let next = cur[k + 1..].iter().find(|u| !u.space).map_or(prev, |u| u.rect.x);
+                        let prev = chars.last().map_or(t.rect.x, |c| body_right(c, t.size));
+                        let next = cur[k + 1..].iter().find(|u| !u.space).map_or(prev, |u| body_left(u));
                         let gap = next - prev;
                         if gap < GEN_GAP * t.size && !(gap >= GEN_TIGHT * t.size && gap > 2.0 * loose) {
                             continue;
@@ -165,7 +178,7 @@ pub fn text_lines(vp: &VecPage, ocr: Option<&dyn DigitReader>, rendered: Option<
                     }
                     // 中间没有空格字（有的软件词间只留空当、不写空格；小图读的汉字后面接文字层的英文）：空当过 GEN_GAP 个字号补一个。
                     // 小图读的字之间不补（字位是按比例摊的）
-                    if !t.space && (if spaced { t.read != prev_read } else { !(t.read && prev_read) }) && chars.last().is_some_and(|c| c.ch != ' ' && t.rect.x - c.x1 >= GEN_GAP * t.size) {
+                    if !t.space && (if spaced { t.read != prev_read } else { !(t.read && prev_read) }) && chars.last().is_some_and(|c| c.ch != ' ' && body_left(t) - body_right(c, t.size) >= GEN_GAP * t.size) {
                         let x = chars.last().unwrap().x1;
                         chars.push(Ch { ch: ' ', x0: x, x1: t.rect.x });
                     }
@@ -234,11 +247,13 @@ pub fn bands(f: &Layout, lines: Vec<GeoLine>) -> Vec<Band> {
 
 /// 页眉：第一行谱上方（离谱表 `CLEAR` 格以外）的字行，按与位图同一份的筛选与分类。坐标按版面的 `up` 折回源图单位
 /// （纯矢量页是页面点；混合页是大图像素，与 OCR 那一路的页眉同一坐标系），字号乘 `pt`（源图单位 → 点）。
-pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> Vec<Credit> {
-    let Some(first) = f.staves.iter().min_by(|a, b| a.ys[0].total_cmp(&b.ys[0])) else { return Vec::new() };
+/// 其中的速度记号另交（工作坐标；同位图 `page_credits`）：印在标题那一截的「♩=63」离首行谱太远，不在它上方的带里。
+pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> (Vec<Credit>, Vec<Mark>) {
+    let Some(first) = f.staves.iter().min_by(|a, b| a.ys[0].total_cmp(&b.ys[0])) else { return (Vec::new(), Vec::new()) };
     let sp = first.space();
     let top = first.ys[0] + crate::text::header::band_lift(f, crate::text::header::first_index(f));
     let k = f.up;
+    let mut tempo: Vec<Mark> = Vec::new();
     let mut wl: Vec<WordLine> = Vec::new();
     if std::env::var("HDR_DBG").is_ok() {
         let last = f.staves.iter().map(|s| s.ys[4]).fold(f64::MIN, f64::max);
@@ -251,6 +266,11 @@ pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> Vec<Credi
         for s in &l.segs {
             let t: String = s.chars.iter().map(|c| c.ch).collect();
             let t = t.trim();
+            let marks = tempo_mark(t);
+            if !marks.is_empty() {
+                tempo.extend(marks.into_iter().map(|dir| Mark { x: s.rect.x, rect: s.rect, dir }));
+                continue;
+            }
             let gap = (top - s.rect.bottom()) / sp;
             // 首行谱上方那条带里认成谱面记号、文字指示的（「【引子】欢快 热烈地 ♩=144」）归谱面，不是页眉
             if !header_line_ok(t, gap) || (gap <= MARK_REACH && !mark_of(s, true, false, true).is_empty()) {
@@ -263,7 +283,7 @@ pub fn header(f: &Layout, vp: &VecPage, lines: &[GeoLine], pt: f64) -> Vec<Credi
     for c in out.iter_mut() {
         c.size *= pt;
     }
-    out
+    (out, tempo)
 }
 
 /// 书眉离首行谱至少这么多（相对线距）：再近的是首行谱上方的记号、小节号（「85 ♩=126」「100」）。

@@ -1,8 +1,10 @@
-//! 房子（反复的第几房）：谱表上方一条平直的长横线，左端垂着一截竖钩、钩对着一根小节线。房号不读字，在整曲拼接时按反复线推。
+//! 房子（反复的第几房）：谱表上方一条平直的长横线，左端垂着一截竖钩、钩对着一根小节线。房号在整曲拼接时定：
+//! 有读出的字（[`printed_numbers`]）用字，没有的按反复线推。
 //! 只记在印着它的那一行谱上，不往同系统别的行抄（照抄过，合唱谱多出一大批要删的房号）。
 use super::Piece;
 use crate::attrs::RowAttrs;
 use crate::page::Layout;
+use crate::text::lines::Band;
 use dolce_omr_core::sheet::element::{Probe, BG};
 
 /// 横线宽度下限（相对线距）、离两端连线最远不过、墨厚上限、两端相对谱表的高差上限（音级位置）。
@@ -32,6 +34,46 @@ pub struct Volta {
     pub x1: f64,
     pub y: f64,
     pub closed: bool,
+}
+
+/// 房号的第一个字离左端竖钩不过这么多（相对线距）。
+const NUMBER_NEAR: f64 = 3.0;
+
+/// 印在横线左端下方的房号：「1.」「1.3」「2. 4. 5」「1-3」。横线底下、谱表之上那一行里，横线罩着的字整串只是数字与分隔才算
+/// （同一行字里并排着相邻两个房子的号，按横线的范围分开）。
+pub fn printed_numbers(bands: &[Band], v: &Volta, sp: f64) -> Option<Vec<u8>> {
+    bands.iter().filter(|b| b.below == Some(v.staff)).flat_map(|b| &b.lines).filter(|l| (l.y0 + l.y1) / 2.0 > v.y && l.y0 < v.y + HOOK_MAX * sp).find_map(|l| {
+        let cs: Vec<_> = l.segs.iter().flat_map(|s| &s.chars).filter(|c| c.ch != ' ' && c.x0 >= v.x0 - HOOK_NEAR * sp && c.x1 <= v.x1).collect();
+        cs.first().filter(|c| c.x0 <= v.x0 + NUMBER_NEAR * sp)?;
+        parse_numbers(&cs.iter().map(|c| c.ch).collect::<String>())
+    })
+}
+
+/// 房号的字 → 各遍（一位数、从小到大）；夹着别的字、次序不对的是读错了，不算。
+fn parse_numbers(t: &str) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut range = false;
+    let mut joined = false;
+    for ch in t.chars() {
+        if let Some(d) = ch.to_digit(10).map(|d| d as u8) {
+            let last = out.last().copied().unwrap_or(0);
+            if joined || d <= last {
+                return None;
+            }
+            if range {
+                out.extend(last + 1..d);
+            }
+            out.push(d);
+            (range, joined) = (false, true);
+        } else if "-–~～".contains(ch) && joined {
+            (range, joined) = (true, false);
+        } else if ".．,，、".contains(ch) {
+            joined = false;
+        } else {
+            return None;
+        }
+    }
+    (!out.is_empty() && !range).then_some(out)
 }
 
 /// 横线端点 `(x, y)` 附近往下垂的竖墨：回 `(列, 底端 y)`。
@@ -101,4 +143,20 @@ pub fn voltas(f: &Layout, ink: &dyn Probe, attrs: &[RowAttrs], pieces: &[Piece])
     }
     out.sort_by(|a, b| a.staff.cmp(&b.staff).then(a.x0.total_cmp(&b.x0)));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_numbers;
+
+    #[test]
+    fn 房号的字() {
+        assert_eq!(parse_numbers("1."), Some(vec![1]));
+        assert_eq!(parse_numbers("1.3"), Some(vec![1, 3]));
+        assert_eq!(parse_numbers("2.4.5"), Some(vec![2, 4, 5]));
+        assert_eq!(parse_numbers("1-3."), Some(vec![1, 2, 3]));
+        for t in ["", ".", "13", "3.1", "0.", "1.Fine", "1-"] {
+            assert_eq!(parse_numbers(t), None, "{t}");
+        }
+    }
 }

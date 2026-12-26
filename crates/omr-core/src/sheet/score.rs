@@ -140,14 +140,14 @@ pub enum Wedge {
     Stop,
 }
 
-/// 房子的一端：第几房；止端 `closed` 即右端有收口的钩。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 房子的一端：第几遍唱（印着「1.3」的是两遍共用）；止端 `closed` 即右端有收口的钩。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ending {
-    pub number: u8,
+    pub numbers: Vec<u8>,
     pub closed: bool,
 }
 
-/// 挂在音上的一个歌词音节：第几行词（1 起，自上而下）、字（行首的印刷段号并在字前：`1.道`、`1 Be`）。
+/// 挂在音上的一个歌词音节：第几行词（1 起，自上而下）、字（印刷段号并在字前：`1.道`、`1 Be`）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Lyric {
     pub number: u8,
