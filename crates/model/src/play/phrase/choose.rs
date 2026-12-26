@@ -324,6 +324,7 @@ impl<'a> Ctx<'a> {
     /// 选好的方案里**补上双纵线断点**（见 `double_bar_cuts`），其余断点原样留着。
     /// 不放进 `cuts` 当段界：那样两边各自重新摊行长，原来断得好好的几行会跟着变（两行并成一长行）。
     /// 紧挨着补的这一刀、只隔得下不到半行的旧断点让位；旧断点是段界的不动，这一刀就不补了。
+    /// 只有被这一刀切碎的那半行例外：并进隔壁一行、重选那一处断点（见 `absorb_fragment`）。
     pub(super) fn with_double_bar_cuts(&self, nb: Vec<i64>, forced: &mut OSet) -> Vec<i64> {
         let mut bs = self.bounds_of(&nb);
         let mut changed = false;
@@ -342,8 +343,18 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             bs.retain(|&x| x == 0 || x == self.m || !near(x));
-            bs.push(b);
-            bs.sort_unstable();
+            let at = bs.partition_point(|&x| x < b);
+            let whole = self.dur_between(bs[at - 1], bs[at]);
+            bs.insert(at, b);
+            // 先右后左：右侧增删断点不影响左侧的下标
+            for right in [true, false] {
+                let (from, to) = if right { (at, at + 1) } else { (at - 1, at) };
+                if self.dur_between(bs[from], bs[to]) < whole * D8_RATIO {
+                    if let Some(v) = self.absorb_fragment(&bs, at, right) {
+                        bs = v;
+                    }
+                }
+            }
             if last.is_last {
                 forced.add(last.mi + 1);
             }
@@ -354,6 +365,39 @@ impl<'a> Ctx<'a> {
         } else {
             nb
         }
+    }
+
+    /// 双纵线那一刀（`bs[at]`）把一行切成一长一短，短的那半行（在右侧或左侧）并进隔壁一行：去掉两者之间的断点，
+    /// 隔壁那行另一头的断点在两边之间重选一处（并过来一截，原来的落点多半就不合适了）。
+    /// 「…的人。｜快来，你两手空空；｜来，…大工。主基督，｜已降生…」→「快来，…大工。｜主基督，已降生…」。
+    /// 整套评分变好才算；更远的行不动，段界不跨。
+    fn absorb_fragment(&self, bs: &[usize], at: usize, right: bool) -> Option<Vec<usize>> {
+        // 朝外第 `n` 处断点的下标
+        let outward = |n: usize| if right { Some(at + n).filter(|&k| k < bs.len()) } else { at.checked_sub(n) };
+        let fixed = |k: usize| k == 0 || k == bs.len() - 1 || self.cuts.contains(&bs[k]);
+        let gone = outward(1).filter(|&k| !fixed(k))?;
+        let next = outward(2)?;
+        let mut out = bs.to_vec();
+        let mut best = (self.quality(&self.nb_of(bs)), None);
+        let mut consider = |v: Vec<usize>| {
+            let q = self.quality(&self.nb_of(&v));
+            if q < best.0 {
+                best = (q, Some(v));
+            }
+        };
+        out.remove(gone);
+        consider(out.clone());
+        if !fixed(next) {
+            let far = bs[outward(3)?];
+            let k = if right { next - 1 } else { next };
+            for c in bs[at].min(far) + 1..bs[at].max(far) {
+                if self.decent_cut(c) {
+                    out[k] = c;
+                    consider(out.clone());
+                }
+            }
+        }
+        best.1
     }
 
     /// 全部候选断点连同凭据（见 `PhraseBreaks.cuts`）。

@@ -167,3 +167,67 @@ fn double_bar_keeps_break_before_rest() {
     let near = b.mid_breaks.iter().filter(|x| (20..24).contains(*x)).count() + b.measure_breaks.iter().filter(|&&x| x == 6).count();
     assert_eq!(near, 1, "{:?} {:?}", b.measure_breaks, b.mid_breaks);
 }
+
+/// 双纵线把一行切成一长一短时，短的那半行并进下一行、下一行的断点跟着重选：
+/// 「…人。｜快来，…空；｜来，…工。主基督，｜…」→「快来，…工。｜主基督，…」，不留半行。
+#[test]
+fn double_bar_fragment_joins_next_line() {
+    // 每项：音级、八度（`'` 高 / `.` 低）、连音线起 `(` / 止 `)`、时值（十六分为 1）、字（「爱」只占位，换成各不相同的字，免得整首都算排比句）；行末 `||` 是双纵线
+    let src = "\
+        3'1 4'1 3'1 2'(1 2')2 3'3 1'(1 1')2\n\
+        1'1 5'2 5'(1 5')1 1'1 6'3 3'(1 3')2\n\
+        3'1 4'1 3'1 2'(1 2')2 3'3 01 12爱 ||\n\
+        06 02 12爱 52爱\n\
+        5(6爱， 5)2 42爱 32爱\n\
+        24爱 12爱， 06\n\
+        5(6爱 5)2 42爱 32爱\n\
+        24爱 12爱， 04 12爱\n\
+        34爱 4(2爱 4)2 34爱\n\
+        26爱 02 1(2爱 3)2\n\
+        34爱 4(2爱 4)2 34爱\n\
+        2(6爱。 2)4 12爱 ||\n\
+        14爱， 02 5.2爱 12爱 22爱\n\
+        26爱 36爱；\n\
+        14爱， 02 5.2爱 12爱 22爱\n\
+        26爱 36爱；\n\
+        6.4爱， 02 5.2爱 6.2爱 12爱\n\
+        46爱 36爱\n\
+        2(6爱。 2)6\n\
+        06 13爱 5(1爱 5)2 ||\n\
+        5(6爱， 5)6\n\
+        06 64爱 22爱\n\
+        312爱，\n\
+        06 34爱 22爱\n\
+        16爱， 06\n\
+        3(2爱 2()4 2)6\n\
+        1(6爱。 1)6 ||";
+    let mut code = 0x4e00;
+    let ms = src
+        .lines()
+        .map(|line| {
+            let mut pos = 0.0;
+            let cs = line
+                .split_whitespace()
+                .filter(|t| *t != "||")
+                .map(|t| {
+                    let body = t[1..].trim_start_matches(['\'', '.', '(', ')']);
+                    let w = body.find(|c: char| !c.is_ascii_digit()).unwrap_or(body.len());
+                    let dur = body[..w].parse::<f64>().unwrap() / 4.0;
+                    let mut c = chord(&t[..1], 1.0, dur, pos, &body[w..].replace('爱', &char::from_u32(code).unwrap().to_string()));
+                    code += 1;
+                    c.notes[0].jp_octave = f64::from(t.contains('\'')) - f64::from(t.contains('.'));
+                    c.slur_start = t.contains('(');
+                    c.slur_ends = t.matches(')').count() as f64;
+                    pos += dur;
+                    c
+                })
+                .collect();
+            let mut m = measure(cs);
+            m.barline = line.ends_with("||").then(|| "light-light".into());
+            m
+        })
+        .collect();
+    let part = PhrasePart { measures: ms };
+    let b = compute_phrase_breaks(&part, &crate::view::phraselines::default_content_options().0);
+    assert_eq!((b.measure_breaks, b.mid_breaks), (vec![], vec![22, 41, 56, 81]));
+}
