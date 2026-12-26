@@ -8,8 +8,10 @@ use super::heads::{band, POS_MAX, POS_MIN};
 use super::RowNotes;
 use crate::attrs::lead::{acc_kind, acc_pos, acc_sized, Acc};
 use super::bridged;
-use crate::attrs::units::{clip_rows, column, merged, single, split_at, units_in, Unit};
+use crate::attrs::units::{clip_rows, column, merged, single, split_at, stems, units_in, Unit};
+use crate::frame::ink::INK;
 use crate::page::PageFrame;
+use dolce_omr_core::image::Rect;
 
 /// 记号指的音级与头的音级最多差这么多（半格为 1）。
 pub(crate) const ACC_POS_TOL: f64 = 0.8;
@@ -89,7 +91,8 @@ const REST_DOT_DY: f64 = 0.5;
 const REPEAT_NEAR: f64 = 1.3;
 
 /// 给一行谱的头挂临时记号。交回挂上的记号（和弦下标、外框）。
-pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) -> Vec<(usize, dolce_omr_core::image::Rect)> {
+/// `buried` 是 [`drop_buried_acc_heads`] 从大块墨里切出来的记号：所在的块含着头，下面按块切条时够不着的，直接拿切好的条去挂。
+pub fn marks(f: &PageFrame, si: usize, x_from: f64, buried: &[(usize, Unit, Acc)], row: &mut RowNotes) -> Vec<(usize, Rect)> {
     let s = &f.staves[si];
     let sp = s.space();
     // 临时记号
@@ -119,8 +122,8 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) -> Vec<(
     drop_acc_heads(f, row, &cands, sp);
     // 已经认成记号的墨块不再进后面的候选
     let mut used: Vec<i32> = Vec::new();
-    let mut placed: Vec<(usize, dolce_omr_core::image::Rect)> = Vec::new();
-    let mut loose: Vec<(dolce_omr_core::image::Rect, f64, Acc, Vec<i32>)> = Vec::new();
+    let mut placed: Vec<(usize, Rect)> = Vec::new();
+    let mut loose: Vec<(Rect, f64, Acc, Vec<i32>)> = Vec::new();
     for u in cands {
         let r = u.rect;
         if u.ids.iter().any(|i| used.contains(i)) {
@@ -183,7 +186,7 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) -> Vec<(
     }
     // 挂不上头的再按记号列挂（同一块墨既单拿又并进单元的只留一份）
     let mut seen: Vec<i32> = used.clone();
-    let loose: Vec<_> = loose
+    let mut loose: Vec<_> = loose
         .into_iter()
         .filter(|l| {
             let fresh = !l.3.iter().any(|i| seen.contains(i));
@@ -192,6 +195,16 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) -> Vec<(
         })
         .map(|l| (l.0, l.1, l.2))
         .collect();
+    for (_, u, kind) in buried.iter().filter(|b| b.0 == si) {
+        let (cx, cy) = (u.rect.cx(), u.rect.cy());
+        if placed.iter().any(|(_, r)| holds(r, cx, cy)) || loose.iter().any(|(r, ..)| holds(r, cx, cy)) {
+            continue;
+        }
+        match attach_acc(row, u.rect, acc_pos(u, *kind), *kind, sp) {
+            Some(ci) => placed.push((ci, u.rect)),
+            None => loose.push((u.rect, acc_pos(u, *kind), *kind)),
+        }
+    }
     attach_acc_stacked(row, &mut placed, loose, sp);
     stacked_fused(f, s, row, &mut placed, &used, sp);
     whole_beside(row, &placed, sp);
@@ -214,7 +227,7 @@ fn drop_acc_heads(f: &PageFrame, row: &mut RowNotes, cands: &[Unit], sp: f64) {
         let Some(st) = c.stem else { return true };
         let sx = st.x as f64;
         let beside = |h: &super::heads::Head| h.kind == super::heads::HeadKind::Filled && (h.x - sx).abs() >= super::HEAD_BESIDE * sp;
-        let inside = |x: f64, y: f64, r: &dolce_omr_core::image::Rect| (r.x - m..=r.right() + m).contains(&x) && (r.y - m..=r.bottom() + m).contains(&y);
+        let inside = |x: f64, y: f64, r: &Rect| (r.x - m..=r.right() + m).contains(&x) && (r.y - m..=r.bottom() + m).contains(&y);
         let whole = !c.heads.iter().any(beside) && accs.iter().any(|(r, ..)| c.heads.iter().all(|h| inside(h.x, h.y, r)) && inside(sx, st.top as f64, r) && inside(sx, st.bottom as f64, r));
         if whole {
             if dbg {
@@ -235,6 +248,110 @@ fn drop_acc_heads(f: &PageFrame, row: &mut RowNotes, cands: &[Unit], sp: f64) {
         }
         !c.heads.is_empty()
     });
+}
+
+/// 埋在大块墨里的升号、还原号被认成了音：升号两道横笔各成一个实心头、还原号的方孔成一个空心头，
+/// 两根竖笔又正好当它们的干，于是多一个和弦、少一个记号。粘着旁边的头或加线时整块不是记号的样子，
+/// [`drop_acc_heads`] 只看整块，拦不住。
+///
+/// 拿头心周围一个记号宽的窗去切（[`buried_acc`]），切出来的一条要同时：是升号或还原号，两边没切在杠或一摞头上（[`BURIED_EDGE`]），
+/// 两根竖笔挨得近（[`BURIED_LEGS`]），上下两头只有竖笔梢（[`thin_tips`]）。
+/// 只看两边干不干净不行：叠着的二分头两侧的壁连起来也是两根通高竖笔，两边又都是空的，会整个和弦读成升号。
+/// 降号只有一根竖笔，和带尾巴的头分不开，不在此列。
+/// 要在建和弦之前做：假头一进和弦，右边错开的真头会被并进去。
+pub(crate) fn drop_buried_acc_heads(f: &PageFrame, all: &mut Vec<(super::heads::Head, Option<super::stems::Stem>)>) -> Vec<(usize, Unit, Acc)> {
+    use super::heads::HeadKind;
+    let doubt = |h: &super::heads::Head| h.kind != HeadKind::Filled || h.score < ACC_HEAD_LIKE;
+    let mut found: Vec<(usize, Unit, Acc)> = Vec::new();
+    for (h, st) in all.iter() {
+        let sp = f.staves[h.staff].space();
+        if st.is_none() || !doubt(h) || found.iter().any(|(si, u, _)| *si == h.staff && holds(&u.rect, h.x, h.y)) {
+            continue;
+        }
+        if let Some((u, k)) = buried_acc(f, h, sp) {
+            if std::env::var_os("OMR_DBG").is_some() {
+                let r = u.rect;
+                eprintln!("埋着的记号 {k:?} 谱行{} 头{:.0},{:.0} {:?} {:.2} 框{:.0},{:.0} {:.2}×{:.2}", h.staff, h.x, h.y, h.kind, h.score, r.x, r.y, r.w / sp, r.h / sp);
+            }
+            found.push((h.staff, u, k));
+        }
+    }
+    all.retain(|(h, _)| !(doubt(h) && found.iter().any(|(si, u, _)| *si == h.staff && holds(&u.rect, h.x, h.y))));
+    found
+}
+
+fn holds(r: &Rect, x: f64, y: f64) -> bool {
+    (r.x..=r.right()).contains(&x) && (r.y..=r.bottom()).contains(&y)
+}
+
+/// 切记号的窗宽（格）。
+const BURIED_W: (f64, f64) = (0.7, 1.2);
+/// 窗边那一列的墨最多多长（格）：容得下粘着的一个头（一格）或几截加线，容不下杠连着头、一摞头。分真假主要靠
+/// [`BURIED_LEGS`] 与 [`thin_tips`]，这里收到只容加线的厚度会漏掉紧贴着头的记号。
+const BURIED_EDGE: f64 = 1.3;
+/// 切出来至少多高（格）：升号、还原号的竖笔都近三格；断了一截的不收。
+const BURIED_H: f64 = 2.4;
+
+/// 记号两根竖笔隔多远算到头（格）：不到大半个头宽。二分头叠着时两侧的壁也各连成一根通高的竖笔，隔的是一整个头宽。
+const BURIED_LEGS: f64 = 0.7;
+
+/// 切条的上下两头都只有竖笔梢：升号、还原号的竖笔都探出横笔之外；一头是符头的圆顶、圆底时那里是一整排宽墨。
+fn thin_tips(f: &PageFrame, r: &Rect, sp: f64) -> bool {
+    let (x0, x1) = (r.x as i64, r.right() as i64 - 1);
+    let widest = |y: i64| {
+        let (mut best, mut run) = (0, 0);
+        for x in x0..=x1 {
+            run = if f.ink.at(x, y) == INK { run + 1 } else { 0 };
+            best = best.max(run);
+        }
+        best as f64
+    };
+    let (a, b) = ((0.15 * sp).round() as i64, (0.35 * sp).round() as i64);
+    let thin = |rows: std::ops::RangeInclusive<i64>| rows.into_iter().all(|y| widest(y) <= 0.45 * sp);
+    thin(r.y as i64 + a..=r.y as i64 + b) && thin(r.bottom() as i64 - 1 - b..=r.bottom() as i64 - 1 - a)
+}
+
+/// 头心周围的墨里有没有一个升号或还原号；几个窗都切得出的取两边墨最少的（见 [`drop_buried_acc_heads`]）。
+fn buried_acc(f: &PageFrame, h: &super::heads::Head, sp: f64) -> Option<(Unit, Acc)> {
+    let s = &f.staves[h.staff];
+    let (iw, ih) = (f.ink.w, f.ink.h);
+    let (y0, y1) = ((h.y - 3.4 * sp).max(0.0), (h.y + 3.4 * sp).min(ih as f64 - 1.0));
+    let mut ids: Vec<i32> = Vec::new();
+    for y in (h.y - sp).max(0.0) as usize..=((h.y + sp) as usize).min(ih - 1) {
+        for x in (h.x - 0.5 * sp).max(0.0) as usize..=((h.x + 0.5 * sp) as usize).min(iw - 1) {
+            let l = f.labels[y * iw + x];
+            if l > 0 && !ids.contains(&l) {
+                ids.push(l);
+            }
+        }
+    }
+    let gap = ((ACC_SLIT * sp).round() as i64).max(2);
+    let mut best: Option<(i64, Unit, Acc)> = None;
+    for w in (BURIED_W.0 * sp).round() as i64..=(BURIED_W.1 * sp).round() as i64 {
+        for l in (h.x - w as f64 + 0.15 * sp).ceil() as i64..=(h.x - 0.15 * sp).floor() as i64 {
+            if l < 0 || (l + w) as usize >= iw {
+                continue;
+            }
+            let mut u = single(s, Rect::new(l as f64, y0, w as f64, y1 - y0), 0, 0.0);
+            u.ids = ids.clone();
+            let Some(u) = clip_rows(f, s, &u, h.y, gap) else { continue };
+            if u.rect.h < BURIED_H * sp {
+                continue;
+            }
+            let edge = |x: i64| column(f, &u, x).map_or(0, |(_, _, run)| run as i64);
+            let (a, b) = (edge(l), edge(l + w - 1));
+            if a.max(b) as f64 > BURIED_EDGE * sp || best.as_ref().is_some_and(|q| q.0 <= a + b) {
+                continue;
+            }
+            let Some(k) = acc_kind(f, &u, sp).filter(|k| *k != Acc::Flat) else { continue };
+            let st = stems(f, &u, 0.5);
+            let mid = |t: &(i64, i64, i64, i64)| (t.0 + t.1) as f64 / 2.0;
+            if st.len() >= 2 && mid(&st[st.len() - 1]) - mid(&st[0]) <= BURIED_LEGS * sp && thin_tips(f, &u.rect, sp) {
+                best = Some((a + b, u, k));
+            }
+        }
+    }
+    best.map(|(_, u, k)| (u, k))
 }
 
 /// 形状端正的附点：各点的中心与宽高（相对线距）。
@@ -484,7 +601,7 @@ fn shave_arc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64)
             }
             let d = cols.into_iter().max()?;
             let top = if down { y0 + d } else { y0 };
-            let r = dolce_omr_core::image::Rect::new(u.rect.x, top as f64, u.rect.w, (y1 - y0 - d) as f64);
+            let r = Rect::new(u.rect.x, top as f64, u.rect.w, (y1 - y0 - d) as f64);
             return clip_rows(f, s, &Unit { rect: r, ..u.clone() }, r.cy(), 1);
         }
     }
@@ -492,7 +609,7 @@ fn shave_arc(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, u: &Unit, sp: f64)
 }
 
 /// 一个临时记号（外框 `r`、指着的音级 `pos`）挂到它右边紧挨着、音级对得上的头。两种证据共用；挂上了回那个和弦的下标。
-pub fn attach_acc(row: &mut RowNotes, r: dolce_omr_core::image::Rect, pos: f64, kind: Acc, sp: f64) -> Option<usize> {
+pub fn attach_acc(row: &mut RowNotes, r: Rect, pos: f64, kind: Acc, sp: f64) -> Option<usize> {
     let fits: Vec<(f64, f64, usize, usize)> = row
         .chords
         .iter()
@@ -523,7 +640,7 @@ const STACK_INNER_MAX: f64 = 1.0;
 /// 挂不上头的临时记号（外框、指着的音级、种类）再按**记号列**挂：和弦的记号多了错开排成三四列，最外一列离头超出 [`ACC_GAP`]，
 /// 但它右边紧贴着（[`STACK_GAP`]）这个和弦已挂上的记号块左缘，音级又对得上这个和弦里还没带记号的头，就是它的。
 /// 最里一列要贴着头（[`STACK_INNER_MAX`]）。一列挂上了记号块就往左长，再看更外一列，直到挂不动。`placed` 是已挂上的记号（和弦下标、外框），挂上的也记进去；交回挂不上的。两种证据共用。
-pub fn attach_acc_stacked(row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr_core::image::Rect)>, loose: Vec<(dolce_omr_core::image::Rect, f64, Acc)>, sp: f64) -> Vec<(dolce_omr_core::image::Rect, f64, Acc)> {
+pub fn attach_acc_stacked(row: &mut RowNotes, placed: &mut Vec<(usize, Rect)>, loose: Vec<(Rect, f64, Acc)>, sp: f64) -> Vec<(Rect, f64, Acc)> {
     let mut left = loose;
     loop {
         let mut hit: Option<(usize, usize, usize, f64)> = None;
@@ -557,7 +674,7 @@ pub fn attach_acc_stacked(row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr
 /// 记号并进前一和弦的块，块里含着头，切条只从块里的头左缘起切，够不着；块右缘又远在后面，「块右缘外紧挨着的头」也不试。
 /// 已挂上记号的和弦，对还没带记号的头，从这个和弦记号列左缘往左 [`STACK_GAP`] 上限之内、头那一高（[`FUSED_BAND`]）找没用过的墨，
 /// 最靠右的一列当记号右缘，照贴头记号那样往左切条认（[`fused_acc`]）；音级对得上这个头才挂。
-fn stacked_fused(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, row: &mut RowNotes, placed: &mut Vec<(usize, dolce_omr_core::image::Rect)>, used: &[i32], sp: f64) {
+fn stacked_fused(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, row: &mut RowNotes, placed: &mut Vec<(usize, Rect)>, used: &[i32], sp: f64) {
     for ci in 0..row.chords.len() {
         for hi in 0..row.chords[ci].heads.len() {
             let h = &row.chords[ci].heads[hi];
@@ -588,7 +705,7 @@ fn stacked_fused(f: &PageFrame, s: &dolce_omr_core::sheet::Staff, row: &mut RowN
             if bot <= top {
                 continue;
             }
-            let u = single(s, dolce_omr_core::image::Rect::new(b.rect.x, top, b.rect.w, bot - top), id, b.area as f64);
+            let u = single(s, Rect::new(b.rect.x, top, b.rect.w, bot - top), id, b.area as f64);
             let Some((p, kind)) = fused_acc(f, s, &u, (x + 1) as f64, hy, &[], false, sp) else { continue };
             if (acc_pos(&p, kind) - hpos).abs() > ACC_POS_TOL {
                 continue;
@@ -611,7 +728,7 @@ const WHOLE_BESIDE_GAP: f64 = 1.0;
 /// 一小节里全音符后头又接两个二分，撑爆小节）。
 /// 判据：相邻两者音级差不到两级（撞头），带干的那个干朝外（在全音符下方的朝下、上方的朝上，是另一声部），
 /// 左边的右缘到右边那个最左的墨（右边的是和弦就算上它挂着的记号）不过 [`WHOLE_BESIDE_GAP`]。认作同一拍点，x 都取全音符那一列。
-fn whole_beside(row: &mut RowNotes, placed: &[(usize, dolce_omr_core::image::Rect)], sp: f64) {
+fn whole_beside(row: &mut RowNotes, placed: &[(usize, Rect)], sp: f64) {
     let whole = |c: &super::Chord| c.stem.is_none() && c.heads.iter().all(|h| h.kind == super::heads::HeadKind::Whole);
     let mut moves: Vec<(usize, f64)> = Vec::new();
     for wi in 0..row.chords.len() {

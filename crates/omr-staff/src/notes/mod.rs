@@ -677,6 +677,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         })
         .collect();
     all.extend(twins);
+    let buried = marks::drop_buried_acc_heads(f, &mut all);
     let mut rows = build_rows(&f.layout, &f.ink, all, false);
     for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of, &row_k)) {
         row.rests = rs;
@@ -694,7 +695,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         unison_pairs(&mut row.chords, |si| sps[si]);
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
-    let mut placed: Vec<_> = rows.iter_mut().enumerate().map(|(si, row)| marks::marks(f, si, from_of(si), row)).collect();
+    let mut placed: Vec<_> = rows.iter_mut().enumerate().map(|(si, row)| marks::marks(f, si, from_of(si), &buried, row)).collect();
     alike::by_example(f, &InkSum::new(&f.ink), &mut rows, &mut placed);
     marks::page_dots(f, from_of, &row_k, &mut rows);
     artics::artics(f, &mut rows);
