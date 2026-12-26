@@ -170,6 +170,8 @@ pub fn chord_rules<P: Probe + ?Sized>(f: &Layout, ink: &P, c: &mut Chord) {
 
 /// 同一根干上实心、空心混着（如符尾/弧线与谱线围出的白被当成空心头）：
 /// 有符尾或符杠的必是实心；光干的按最贴干端的头型留（干是从它起的）。
+/// 试过光干的不删、整组改成二分（全改；空心头占多数才改；贴干端的是空心且不少于一半才改），合唱谱都净亏：
+/// 混进来的实心头多半本身就是假头，留下只多出和弦音。
 pub fn resolve_mixed_kinds(c: &mut Chord) {
     if let (Some(st), true) = (c.stem, c.heads.len() >= 2) {
         let base = if c.tails > 0 || c.beamed {

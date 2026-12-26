@@ -344,6 +344,11 @@ const SIDE_W: f64 = 0.6;
 const SIDE_FLAT: f64 = 1.05;
 const SIDE_LEAN: f64 = 0.1;
 
+/// 和弦里叠着的二分：两头中心至多横差多少（格）——同列的头对得齐，差一级错到干另一侧的差一格多；
+/// 孔外到干的自由端至少还剩多长（格）——二分的干从头伸出三格上下，和弦里靠自由端的那个头也剩两格多，符尾贴着自由端
+const STACKED_DX: f64 = 0.25;
+const STACKED_REST: f64 = 1.75;
+
 /// 孔是不是往右上斜的扁白（见 [`SIDE_W`]）
 fn slanted(img: &Binary, (x, y, w, h): (i64, i64, i64, i64), sp: f64) -> bool {
     if (w as f64) < SIDE_W * sp || (w as f64) < SIDE_FLAT * h as f64 {
@@ -558,6 +563,14 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         // 楔形白的实心头总在竖向远处（干从头上伸过来）；只比左右不够，朝下的干在头左边、干右的楔形白正在那头的左右范围里。
         // 试过不比横向、同高就放：新编净亏（隔着别的音、同高的实心头旁的楔形白又放回来了）。
         // 试过左右两壁都薄（不过 0.3 格）的当整环放过：新编、望十架都净亏。
+        // 同一根干上叠着的两个二分音，邻音的内腔糊死、被种子当成了实心，它的干穿过这个孔也是「别人的干」，但孔是真的：
+        // 两头同列、干立在按朝向该在的一侧、孔是斜的扁椭圆的放过（[`STACKED_DX`]）。空当的实心头多半在干的另一侧（横距一格多），
+        // 孔是方的、直边的；八分音的尾与谱线夹的空当也同列也扁，但就在干的自由端跟前，按干端露出多长分开（[`STACKED_REST`]）
+        let slant = matches!(which, 0 | 1) && hw as f64 >= FLAT * hh as f64 && h >= HALF_HOLE_H * small_k && slanted(img, hole, sp);
+        let stacked = |b: &Head, st: &Stem| {
+            let free = if st.up { hy - st.top } else { st.bottom - hy - hh };
+            slant && (b.x - cx).abs() <= STACKED_DX * sp && st.up != ((st.x as f64) < cx) && free as f64 >= STACKED_REST * sp
+        };
         let reach = (0.5 * sp).round() as i64;
         let tol = (f.unit.thick.ceil() as i64).max(1);
         if let Some((b, _)) = beside.iter().find(|(b, st)| {
@@ -565,7 +578,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
                 let wall_col = (hx - left.1 - tol..hx + tol).contains(&st.x) || (hx + hw - tol..hx + hw + right.1 + tol).contains(&st.x);
                 let level = (b.y - (hy as f64 + hh as f64 / 2.0)).abs() < hh as f64 / 2.0 + 0.5 * sp;
                 let near = b.x >= (hx - left.1) as f64 - sp && b.x <= (hx + hw + right.1) as f64 + sp;
-                b.staff == si && b.kind == HeadKind::Filled && !(level && near) && wall_col && st.top <= hy - reach && st.bottom >= hy + hh + reach
+                b.staff == si && b.kind == HeadKind::Filled && !(level && near) && wall_col && st.top <= hy - reach && st.bottom >= hy + hh + reach && !stacked(b, &st)
             })
         }) {
             trace(hole, format!("一侧的壁是位 {} 实心头的干、上下都穿出孔外", b.pos));
