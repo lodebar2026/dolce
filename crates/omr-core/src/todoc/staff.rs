@@ -517,8 +517,13 @@ impl Builder {
                 b.style = Some(BarStyle::HeavyLight);
                 b.repeat = Some(RepeatDir::Forward);
             }
-            if let Some(e) = m.ending_start {
-                b.ending = Some(Ending::new(numbers(e.number), EndingType::Start, Some(format!("{}.", e.number))));
+            if let Some(e) = &m.ending_start {
+                // 只一遍的印「1.」，几遍共用的印「1.3」
+                let text = match e.numbers[..] {
+                    [n] => format!("{n}."),
+                    _ => e.numbers.iter().map(u8::to_string).collect::<Vec<_>>().join("."),
+                };
+                b.ending = Some(Ending::new(numbers(e), EndingType::Start, Some(text)));
             }
             barlines.push(b);
         }
@@ -656,8 +661,8 @@ impl Builder {
             if m.right.is_some() || m.repeat_end {
                 b.style = BarStyle::known(m.right.unwrap_or(om::BarStyle::LightHeavy).xml());
             }
-            if let Some(e) = m.ending_stop {
-                b.ending = Some(Ending::new(numbers(e.number), if e.closed { EndingType::Stop } else { EndingType::Discontinue }, None));
+            if let Some(e) = &m.ending_stop {
+                b.ending = Some(Ending::new(numbers(e), if e.closed { EndingType::Stop } else { EndingType::Discontinue }, None));
             }
             if m.repeat_end {
                 b.repeat = Some(RepeatDir::Backward);
@@ -721,13 +726,8 @@ fn beam_vals(es: &[&os::Event]) -> Vec<Option<Vec<BeamVal>>> {
     out
 }
 
-/// 房号（0 不算）
-fn numbers(n: u8) -> Vec<f64> {
-    if n > 0 {
-        vec![n as f64]
-    } else {
-        vec![]
-    }
+fn numbers(e: &os::Ending) -> Vec<f64> {
+    e.numbers.iter().map(|&n| n as f64).collect()
 }
 
 /// 识别结果 → 模型 + 识别 id / 符干附件。
@@ -924,7 +924,7 @@ mod tests {
         b2.post.push(Dir::Wedge(Wedge::Stop).into());
         a.pre.push(Dir::Octave(Some(1)).into());
         b2.post.push(Dir::Octave(None).into());
-        let m = OMeasure { events: vec![a, b2], ending_start: Some(OEnding { number: 1, closed: true }), ending_stop: Some(OEnding { number: 1, closed: true }), repeat_end: true, ..Default::default() };
+        let m = OMeasure { events: vec![a, b2], ending_start: Some(OEnding { numbers: vec![1], closed: true }), ending_stop: Some(OEnding { numbers: vec![1], closed: true }), repeat_end: true, ..Default::default() };
         let b = score_to_doc(&one(vec![m]));
         let song = &b.doc.songs[0];
         // 延音线连的是和弦里的 E（第二个音），圆滑线挂首音

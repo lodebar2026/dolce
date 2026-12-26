@@ -403,7 +403,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
             l.segs.retain(|s| !f.layout.tabs.iter().any(|t| t.covers(&s.rect)));
         }
         lines.retain(|l| !l.segs.is_empty());
-        let credits = text::header(&f.layout, &vp, &lines, 1.0);
+        let (credits, tempo) = text::header(&f.layout, &vp, &lines, 1.0);
         let (running, footer) = text::margins(&f.layout, &vp, &lines, 1.0);
         let labels = crate::text::staff_labels(&f.layout, &lines);
         let lines = crate::text::strip_labels(&f.layout, lines);
@@ -426,6 +426,7 @@ pub fn recognize_vector(pc: &dolce_omr_core::source::PageContent, rendered: Opti
         for (si, m) in rehearsals {
             rows[si].marks.push(m);
         }
+        crate::text::header::add_tempo(&f.layout, tempo, &mut rows);
         text::beat_units(&vp, &syms, rendered, &mut rows);
         if std::env::var("OMR_VEC_DEBUG").is_ok() {
             for (i, r) in rows.iter().enumerate() {

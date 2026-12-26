@@ -3,6 +3,7 @@
 //! 各步的算式与次序照原样，只是分段。
 use super::*;
 use crate::page::Layout;
+use crate::spans::voltas::printed_numbers;
 use dolce_omr_core::sheet::music::Time;
 use dolce_omr_core::text::hanvariant;
 
@@ -751,7 +752,8 @@ impl Asm {
         (anchors, beats, seq_len)
     }
 
-    /// 房子：记在印着它的这一行上，罩着哪几个小节。房号不读字：前一小节以反复结束线收尾的是第 2 房；
+    /// 房子：记在印着它的这一行上，罩着哪几个小节。房号先读印在横线左端下方的字（[`printed_numbers`]），
+    /// 没读出来的按反复线推：前一小节以反复结束线收尾的是第 2 房；
     /// 罩着的最后一小节以反复结束线收尾的是第 1 房；都看不出、又印在行首的是第 2 房。
     /// 横线画到行尾的先不收，下一个系统行首接着的那一条是它的续段（不另起）；下一个系统没有续段的，收在上一个系统的末小节。
     fn voltas(&mut self, sc: &Sys, k: usize, ms: &mut [Measure]) {
@@ -765,7 +767,8 @@ impl Asm {
             let e = match cont.take().filter(|_| js == 0) {
                 Some(e) => e,
                 None => {
-                    let number = if js > 0 && bs[js - 1].rep_end {
+                    let printed = printed_numbers(&sc.page.text.bands, v, sp);
+                    let guess = if js > 0 && bs[js - 1].rep_end {
                         2
                     } else if bs.get(je).is_some_and(|b| b.rep_end) {
                         1
@@ -774,8 +777,8 @@ impl Asm {
                     } else {
                         1
                     };
-                    let e = Ending { number, closed: v.closed };
-                    ms[js].ending_start = Some(e);
+                    let e = Ending { numbers: printed.unwrap_or_else(|| vec![guess]), closed: v.closed };
+                    ms[js].ending_start = Some(e.clone());
                     e
                 }
             };

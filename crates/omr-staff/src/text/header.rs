@@ -77,7 +77,7 @@ pub fn page_credits(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> 
 /// 一行是不是速度记号：等号前（去掉开括号与空格）至多一个字，或是一句速度提示（「Moderato♩=80」的音符常读丢；
 /// 「With building excitement! ♩=92」「虔誠溫柔♩=84」不必是认得的术语——后面跟着节拍器就说明了它是什么），
 /// 等号后是速度（后面可以接速度术语）。有提示的先交提示一条。
-fn tempo_mark(t: &str) -> Vec<Dir> {
+pub fn tempo_mark(t: &str) -> Vec<Dir> {
     let Some(eq) = t.find(['=', '＝']) else { return Vec::new() };
     let pre = t[..eq].trim().trim_start_matches(['(', '（']).trim();
     // 音符字形读成的那一个字：隔着空白、标点，或紧跟在汉字后面
@@ -99,6 +99,14 @@ fn tempo_mark(t: &str) -> Vec<Dir> {
     let Some((per_minute, circa)) = words::metronome(tail) else { return Vec::new() };
     let metro = Dir::Metronome { per_minute, upto: words::metronome_to(tail), circa, unit: dolce_omr_core::sheet::score::NoteType::Quarter, paren: false };
     term.map(|w| Dir::Words { text: w.to_string(), above: true, jump: None }).into_iter().chain([metro]).collect()
+}
+
+/// 页眉里的速度记号归首行谱：那行谱上方的带里已认出节拍器的不重复记；只要头一个节拍器，连同它的术语。
+pub fn add_tempo(f: &crate::page::Layout, tempo: Vec<Mark>, rows: &mut [super::classify::RowText]) {
+    let metro = |m: &Mark| matches!(m.dir, Dir::Metronome { .. });
+    let Some(row) = rows.get_mut(first_index(f)).filter(|r| !r.marks.iter().any(metro)) else { return };
+    let n = tempo.iter().position(metro).map_or(0, |k| k + 1);
+    row.marks.extend(tempo.into_iter().take(n));
 }
 
 /// 页眉候选行要不要：没有汉字、拉丁字母不到三个、也没有数字的不要；离谱表 `NEAR` 格以内（`gap`，格）像和弦 / 节拍器 / 力度 / 速度术语的不要。
