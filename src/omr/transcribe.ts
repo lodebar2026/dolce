@@ -53,7 +53,7 @@ export function transcribedScore(tr: Placed, local: RecognizedScore | null): Rec
     transcript: tr.text,
     transcriptNotes: tr.issues.map((x) => {
       const i = x.at && nearestTo(items, x.at);
-      return { kind: x.kind, text: x.note, ...(i === undefined ? {} : { i }) };
+      return { kind: x.kind, text: x.note, ...(x.msg ? { msg: x.msg } : {}), ...(i === undefined ? {} : { i }) };
     }),
   };
 }

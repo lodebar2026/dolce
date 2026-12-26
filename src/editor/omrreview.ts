@@ -9,6 +9,7 @@ import { computed, effect, signal, untracked } from "@preact/signals-core";
 import type { BeatIssue } from "../model/beatcheck";
 import { describeBeatIssue } from "../model/beatcheck";
 import type { ElementId, ScoreDoc } from "../model/doc";
+import { msgText } from "../model/msg";
 import { doubtBox, doubtItems, doubtRect, reasonsText } from "../omr/overlay";
 import type { RustReviewResult } from "../omrrust/adapter";
 import { t } from "../i18n";
@@ -159,7 +160,7 @@ export class OmrReview {
       if (x.kind === "beat" && this.omr.host.visual.beatCheck) return; // 拍数正由编辑器照现在的谱查
       if (x.i !== undefined && now?.[x.i]?.state) return;
       const id = x.i === undefined ? undefined : map?.toId[x.i];
-      add({ key: `hand:${k}`, kind: "doubt", text: x.text, ids: id === undefined ? [] : [id], box: id === undefined ? null : this.boxOfNote(id) });
+      add({ key: `hand:${k}`, kind: "doubt", text: x.msg ? msgText(x.msg) : x.text, ids: id === undefined ? [] : [id], box: id === undefined ? null : this.boxOfNote(id) });
     });
   }
 

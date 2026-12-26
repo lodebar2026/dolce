@@ -206,7 +206,7 @@ fn transcribe_file(path: &Path, ocr: &dolce_omr_core::ocr::cache::CachedOcr, rv:
         }
     };
     let doc = Doc::open(std::fs::read(path).map_err(|e| format!("读不了：{e}"))?)?;
-    let r = dolce_omr::transcribe_hand(rv, &doc, local.as_deref(), Hook::default())?;
+    let r = dolce_omr::transcribe_hand(rv, &doc, local.as_deref(), "zh", Hook::default())?;
     // 与本机识别读法不同的只报个数与位置：手写谱上多半是本机读错，逐条列会淹没别的
     let (differ, check): (Vec<_>, Vec<_>) = r.issues.iter().partition(|i| i.kind == IssueKind::Differ);
     eprintln!("[手写转写] 问了 {} 次（{} 次取自缓存），{:.0}s；待核对 {} 处", r.asked, r.cached, r.secs, check.len());

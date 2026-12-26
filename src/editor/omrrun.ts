@@ -1,7 +1,7 @@
 // 识别一批图片：排队、取消、边识别边铺原图、结果落成文档。没识别成的留着那几张原图（`failed`），由界面请用户调一调再试。
 import { signal } from "@preact/signals-core";
 import type { Binary, RecognizedScore } from "../omr";
-import { t, type MsgKey } from "../i18n";
+import { getLang, t, type MsgKey } from "../i18n";
 import { transcribedScore } from "../omr/transcribe";
 import { isCancelled, type OmrDocHandle, type PageBinary, type RecognizeResult } from "../omrrust/engine";
 import { reviewFromRust, type RustReviewResult } from "../omrrust/adapter";
@@ -25,10 +25,21 @@ export function baseTitle(name: string): string {
   return name.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
 }
 
-/** 识别端（`dolce-omr::recognize`、`dolce-omr-jianpu`）说的原因 → 界面文字；别的错原样给 */
-const REASONS: readonly (readonly [string, MsgKey])[] = [
-  ["没有找到谱表", "failed.noStaff"], ["没有找到数字行", "failed.noNumbers"], ["没有页面", "failed.noPages"], ["只有六线谱", "failed.onlyTab"],
+/** 识别端（`dolce-omr` 的 `recognize`、`llm`，`dolce-omr-jianpu`）说的原因 → 界面文字，命名组是参数；别的错原样给 */
+const REASONS: readonly (readonly [RegExp, MsgKey])[] = [
+  [/没有找到谱表/, "failed.noStaff"], [/没有找到数字行/, "failed.noNumbers"], [/没有页面|没有可转写的页/, "failed.noPages"], [/只有六线谱/, "failed.onlyTab"],
+  [/没有可读的谱/, "failed.aiNoScore"], [/一次最多 (?<max>\d+) 页，这份有 (?<n>\d+) 页/, "failed.aiPages"],
+  [/超时（(?<sec>\d+)s）/, "failed.aiTimeout"], [/agent 退出了/, "failed.aiGone"], [/起 agent「(?<cmd>[^」]*)」：(?<error>.*)/s, "failed.aiStart"],
 ];
+
+function reasonText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  for (const [re, key] of REASONS) {
+    const m = re.exec(raw);
+    if (m) return t(key, m.groups);
+  }
+  return raw;
+}
 
 export class OmrRun {
   constructor(private readonly omr: OmrController) {}
@@ -155,7 +166,7 @@ export class OmrRun {
         } catch (e) {
           // 自动转写没成（或叫停了）：本机那份已经认好，照常给
           if (!auto || g !== this.gen) throw e;
-          handSaid = this.cancelRequested ? t("omr.cancelled") : t("omr.hand.failed", { error: e instanceof Error ? e.message : String(e) });
+          handSaid = this.cancelRequested ? t("omr.cancelled") : t("omr.hand.failed", { error: reasonText(e) });
         }
       }
     } catch (e) {
@@ -201,18 +212,16 @@ export class OmrRun {
       if (g === this.gen) this.progress(t("omr.hand.asking") + t("omr.escCancel"));
     };
     say();
-    const tr = await doc.hand(agentOf(this.omr.ai.llm), local, say);
+    const tr = await doc.hand(agentOf(this.omr.ai.llm), local, getLang(), say);
     const n = tr.issues.length;
     return {
       score: transcribedScore(tr, local),
-      said: t(n ? "omr.hand.doneIssues" : "omr.hand.done", { sec: tr.secs.toFixed(0), n }) + (tr.warning ? ` ${tr.warning}` : ""),
+      said: t(n ? "omr.hand.doneIssues" : "omr.hand.done", { sec: tr.secs.toFixed(0), n }) + (tr.warning ? ` ${t("omr.hand.warning", { error: reasonText(tr.warning) })}` : ""),
     };
   }
 
   private fail(e: unknown): void {
-    const raw = e instanceof Error ? e.message : String(e);
-    const key = REASONS.find(([said]) => raw.includes(said))?.[1];
-    this.error = key ? t(key) : raw;
+    this.error = reasonText(e);
     this.omr.host.setStatus(t("omr.failed", { error: this.error }));
   }
 

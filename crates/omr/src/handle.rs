@@ -184,8 +184,8 @@ impl Handle {
     /// 手写简谱转写（桌面版，[`crate::transcribe_hand`]）：整页原图交 LLM。`score` 是编辑器手里本机识别的结果（借坐标、互证），没有就只出稿。
     /// 回 [`crate::llm::hand::HandResult`]；位置里的框是 `score` 的坐标。
     #[cfg(feature = "llm")]
-    pub fn hand(&self, rv: &crate::llm::Reviewer, score: Option<&dolce_omr_core::sheet::jianpu::RecognizedScore>, hook: Hook) -> Result<Value, String> {
-        serde_json::to_value(crate::transcribe_hand(rv, &self.doc, score, hook)?).map_err(|e| e.to_string())
+    pub fn hand(&self, rv: &crate::llm::Reviewer, score: Option<&dolce_omr_core::sheet::jianpu::RecognizedScore>, lang: &str, hook: Hook) -> Result<Value, String> {
+        serde_json::to_value(crate::transcribe_hand(rv, &self.doc, score, lang, hook)?).map_err(|e| e.to_string())
     }
 
     /// 会话操作（五线谱）。`op` 除 `omr-staff::session::Op` 的各种外，还有：

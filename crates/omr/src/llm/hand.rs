@@ -10,7 +10,7 @@ use super::acp::Block;
 use super::crop::{page_png, GrayRef};
 use super::handalign::{align, sung_rows, Conflict, NoteAt, Place, Sung};
 use super::{json_array, Answer, Reviewer};
-use dolce_model::base::msg::MsgArg;
+use dolce_model::base::msg::{Msg, MsgArg};
 use dolce_model::beatcheck::{check_measure_durations, BeatCheckOptions};
 use dolce_model::doc::{Diagnostic, Element, ElementId, MarkType, ScoreDoc};
 use dolce_model::formats::abc::lyricslot::{is_lyric_slot, LyricSlotRule};
@@ -53,7 +53,11 @@ pub struct Issue {
     pub kind: IssueKind,
     pub row: usize,
     pub bar: usize,
+    /// 中文说明：回问、命令行用
     pub note: String,
+    /// 同一句话给界面的键与参数（按界面语言出）；模型自报的存疑没有，照 `note` 给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msg: Option<Msg>,
     /// 123 稿里的位置（0 基行、UTF-16 列）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<(u32, u32)>,
@@ -88,8 +92,16 @@ pub struct HandResult {
     pub warning: Option<String>,
 }
 
-/// 转写整首。`pages`：各页灰度原图；`local`：本机识别结果，用来借坐标、互证，没有也照样出稿。
-pub fn transcribe(rv: &Reviewer, pages: &[GrayRef], local: Option<&RecognizedScore>, hook: Hook) -> Result<HandResult, String> {
+/// 模型自报的存疑用什么语言写。中文界面不加这一句：提示词不变，存着的回答才接着用得上。
+fn note_rule(lang: &str) -> &'static str {
+    match lang {
+        "en" => "\n存疑清单里的 `note` 用英文写（给不懂中文的人看）；谱里的标题、歌词等照原图，不翻译。\n",
+        _ => "",
+    }
+}
+
+/// 转写整首。`pages`：各页灰度原图；`local`：本机识别结果，用来借坐标、互证，没有也照样出稿；`lang`：界面语言（`zh` / `en`）。
+pub fn transcribe(rv: &Reviewer, pages: &[GrayRef], local: Option<&RecognizedScore>, lang: &str, hook: Hook) -> Result<HandResult, String> {
     if pages.is_empty() {
         return Err("没有可转写的页".into());
     }
@@ -104,16 +116,16 @@ pub fn transcribe(rv: &Reviewer, pages: &[GrayRef], local: Option<&RecognizedSco
         });
         r
     };
-    run(&ask, local, hook)
+    run(&ask, local, lang, hook)
 }
 
 /// 问答流程本身：`ask` 收提示词、回答案（图由外面配），测试时换成假的。
-fn run(ask: &dyn Fn(String) -> Result<Answer, String>, local: Option<&RecognizedScore>, hook: Hook) -> Result<HandResult, String> {
+fn run(ask: &dyn Fn(String) -> Result<Answer, String>, local: Option<&RecognizedScore>, lang: &str, hook: Hook) -> Result<HandResult, String> {
     let total = MAX_RECHECK + 1;
     let (mut asked, mut cached, mut secs) = (0, 0, 0.0);
     let mut once = |k: usize, prompt: String| -> Result<Draft, String> {
         hook.step(k, total, if k == 0 { "AI 转写" } else { "AI 复查" })?;
-        let a = ask(prompt)?;
+        let a = ask(prompt + note_rule(lang))?;
         if hook.cancelled() {
             return Err(CANCELLED.into());
         }
@@ -173,7 +185,7 @@ impl Draft {
             let r = rows.get(row.wrapping_sub(1))?;
             r.iter().find(|s| s.at.bar == bar && s.at.nth == nth).or(r.first()).map(|s| (s.line, s.col))
         };
-        let unsure = unsure.into_iter().map(|(row, bar, note)| Issue { kind: IssueKind::Unsure, at: at(row, bar, 1), row, bar, note }).collect();
+        let unsure = unsure.into_iter().map(|(row, bar, note)| Issue { kind: IssueKind::Unsure, at: at(row, bar, 1), row, bar, note, msg: None }).collect();
         let differ = conflicts
             .into_iter()
             .map(|Conflict { at: NoteAt { row, bar, nth }, ours, local }| Issue {
@@ -181,6 +193,7 @@ impl Draft {
                 row,
                 bar,
                 note: format!("第 {nth} 个音写的是 {}，本机识别读成 {}", digit_name(ours), digit_name(local)),
+                msg: Some(Msg::new("omr.hand.differ").arg("nth", nth as f64).arg("ours", digit_name(ours)).arg("local", digit_name(local))),
                 at: at(row, bar, nth),
             })
             .collect();
@@ -242,12 +255,14 @@ fn check(text: &str, doc: &ScoreDoc, rows: &[Vec<Sung>]) -> Vec<Issue> {
     for b in check_measure_durations(doc, &BeatCheckOptions::default()) {
         let notes: Vec<&Sung> = b.ids.iter().filter_map(|id| by_id.get(id).copied()).collect();
         let (Some(first), Some(last)) = (notes.first(), notes.last()) else { continue };
-        let on = if last.line == first.line { "" } else { "（跨到下一行）" };
+        let (on, key) = if last.line == first.line { ("", "omr.hand.beat") } else { ("（跨到下一行）", "omr.hand.beatAcross") };
+        let (want, got, raw) = (num(b.want), num(b.got), excerpt(&lines, &notes));
         out.push(Issue {
             kind: IssueKind::Beat,
             row: first.at.row,
             bar: first.at.bar,
-            note: format!("这小节{on}应有 {} 拍（四分音符为 1 拍），现在是 {} 拍：`{}`", num(b.want), num(b.got), excerpt(&lines, &notes)),
+            note: format!("这小节{on}应有 {want} 拍（四分音符为 1 拍），现在是 {got} 拍：`{raw}`"),
+            msg: Some(Msg::new(key).arg("want", want).arg("got", got).arg("raw", raw)),
             at: Some((first.line, first.col)),
         });
     }
@@ -309,7 +324,8 @@ fn syntax_issue(d: &Diagnostic, rows: &[Vec<Sung>], lines: &[&str]) -> Issue {
         }
     };
     let raw = lines.get(line as usize).copied().unwrap_or("").trim();
-    Issue { kind: IssueKind::Check, row, bar, note: format!("{what}，出在：`{raw}`"), at: Some((line, d.source.column)) }
+    let msg = Msg::new("omr.hand.syntax").arg("what", d.msg.clone()).arg("raw", raw);
+    Issue { kind: IssueKind::Check, row, bar, note: format!("{what}，出在：`{raw}`"), msg: Some(msg), at: Some((line, d.source.column)) }
 }
 
 /// 歌词比音少：一条歌词写完了，后面还有音既没有字、也没有写 `_` 或 `/`。
@@ -362,6 +378,7 @@ fn short_lyrics(doc: &ScoreDoc, rows: &[Vec<Sung>], lines: &[&str]) -> Vec<Issue
                     row: s.at.row,
                     bar: s.at.bar,
                     note: format!("第 {} 条歌词写完后，这行末尾还有 {} 个音没有字（一字多音要写 `_`，没有词的音写 `/`）：`{}`", v + 1, left.len(), w.trim()),
+                    msg: Some(Msg::new("omr.hand.shortLyrics").arg("verse", (v + 1) as f64).arg("left", left.len() as f64).arg("raw", w.trim())),
                     at: Some((s.line, s.col)),
                 });
             }
@@ -435,7 +452,7 @@ mod tests {
         let two = "M:4/4\n1 2 3 4 | 5 6 7 1 1 | 1 2 3 4 4 |]";
         let go = |a: &[&str]| {
             let seen = RefCell::new(vec![]);
-            let r = run(&fake(a, &seen), None, Hook::NONE).unwrap();
+            let r = run(&fake(a, &seen), None, "zh", Hook::NONE).unwrap();
             (r, seen.into_inner())
         };
         // 没问题就只问一次
@@ -458,5 +475,30 @@ mod tests {
         // 回问出错：留上一稿
         let (r, _) = go(&[one]);
         assert_eq!((r.issues.len(), r.warning.as_deref()), (1, Some("断了")));
+    }
+
+    /// 英文界面：每一问都交代存疑用英文写；中文界面提示词一字不多（存着的回答接着用）
+    #[test]
+    fn note_language() {
+        let one = "M:4/4\n1 2 3 4 | 5 6 7 1 1 | 1 2 3 4 |]";
+        let ask = |lang: &str| {
+            let seen = RefCell::new(vec![]);
+            run(&fake(&[one, one], &seen), None, lang, Hook::NONE).unwrap();
+            seen.into_inner()
+        };
+        let (zh, en) = (ask("zh"), ask("en"));
+        assert_eq!((zh[0].as_str(), zh.len(), en.len()), (PROMPT, 2, 2));
+        assert!(en.iter().zip(&zh).all(|(e, z)| e.strip_prefix(z.as_str()) == Some(note_rule("en"))));
+    }
+
+    /// 程序查出的都带键与参数，界面按自己的语言出
+    #[test]
+    fn issues_carry_keys() {
+        let keys = |text: &str| problems(text).iter().map(|i| i.msg.as_ref().unwrap().key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys("M:4/4\n1 2 3 4 | 5 6 7 | 1 2 3 4 |]\n"), ["omr.hand.beat"]);
+        assert_eq!(keys("M:4/4\n1 2 3 4 | 5 6 7 1 |]\nw:一二三四五六\n"), ["omr.hand.shortLyrics"]);
+        let p = problems("M:4/4\n1 2 3 4 | 5 6 7 1 |]\nw:一二三四五六七八九\n");
+        let j = serde_json::to_value(&p[0]).unwrap();
+        assert_eq!((j["msg"]["key"].as_str(), j["msg"]["args"]["what"]["key"].as_str()), (Some("omr.hand.syntax"), Some("diag.j123.lyricOverflow")), "{j}");
     }
 }

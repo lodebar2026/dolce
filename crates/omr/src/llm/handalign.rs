@@ -3,7 +3,7 @@
 //! 转写稿管「是什么」，本机识别管「在哪里」。本机认手写误读、漏认都多，所以对齐只求**不指错**：
 //! - 先整行对整行（保序），一行里对上的音不到一半就整行不给位置；
 //! - 行内按音级、时值做序列对齐，**所有最优对齐都把这个音配给同一个框**才算准（连着几个同音里漏了一个，配哪个都行，就不算准）；
-//! - 音级不同的一对，还要左右两邻都是对准的同音，才当成「同一个音、本机误读」；
+//! - 音级不同的一对，还要左右两邻都是对准的同音（行首行尾缺一邻，改看时值），才当成「同一个音、本机误读」；
 //! - 其余的音只给夹在两侧准框之间的大概范围。
 use dolce_model::doc::{Element, ElementId, ScoreDoc};
 use dolce_omr_core::image::Rect;
@@ -123,11 +123,13 @@ fn seen_rows(score: &RecognizedScore) -> Vec<Vec<Seen>> {
 const GAP: i32 = -2;
 
 /// 一对音的得分：音级为主，时值为辅（整数，好判「是不是同样好」）。
+/// 音级不同时不看时值：漏了几个音的地方，碰巧时值一样的一对会把后面整段带错一格。
 /// 不看歌词：本机漏认了音，那里的字就挂到邻近的音上，正好在最需要旁证的地方把配对带偏。
 fn pair(a: &Sung, b: &Seen) -> i32 {
-    let digit = if a.digit == b.digit { 4 } else { -2 };
-    let len = i32::from((a.quarters - b.quarters).abs() < 1e-6);
-    digit + len
+    if a.digit != b.digit {
+        return -2;
+    }
+    4 + i32::from((a.quarters - b.quarters).abs() < 1e-6)
 }
 
 /// 行内对齐：回转写稿每个音配到本机第几个（行内下标），只留所有最优对齐都一致的。
@@ -173,8 +175,11 @@ fn align_row(a: &[Sung], b: &[Seen]) -> Vec<Option<usize>> {
             if same(i) {
                 return Some(j);
             }
-            let left = if i == 0 { j == 0 } else { same(i - 1) && only[i - 1].unwrap() + 1 == j };
-            let right = if i + 1 == n { j + 1 == m } else { same(i + 1) && only[i + 1].unwrap() == j + 1 };
+            // 行首行尾那一侧没有邻音作证，光「都是头一个 / 末一个」靠不住：本机漏了行末两个音里的一个，
+            // 剩下那个就会被末一个音占去。要时值也对得上
+            let edge = (a[i].quarters - b[j].quarters).abs() < 1e-6;
+            let left = if i == 0 { j == 0 && edge } else { same(i - 1) && only[i - 1].unwrap() + 1 == j };
+            let right = if i + 1 == n { j + 1 == m && edge } else { same(i + 1) && only[i + 1].unwrap() == j + 1 };
             (left && right).then_some(j)
         })
         .collect()
@@ -331,6 +336,27 @@ mod tests {
         let (on, c) = run(text, &["1235671"]);
         assert_eq!(on, [Some(0), Some(1), Some(2), None, Some(3), Some(4), Some(5), Some(6)]);
         assert!(c.is_empty());
+    }
+
+    /// 行首行尾音级不同的一对：少一侧邻音作证，时值也不同就不收（多半是漏了一个、剩下的被占去）
+    #[test]
+    fn edge_needs_duration() {
+        let (on, c) = run("K:1=C\nM:4/4\n1 2 3 4 | 5 6 7 1 |]\n", &["12345672"]);
+        assert_eq!((on[7], c.len()), (Some(7), 1));
+        let (on, c) = run("K:1=C\nM:4/4\n1 2 3 4 | 5 6 7 - |]\n", &["1234562"]);
+        assert_eq!((on[5], on[6], c.len()), (Some(5), None, 0));
+        let (on, c) = run("K:1=C\nM:4/4\n7 - 1 2 | 3 4 5 6 |]\n", &["2123456"]);
+        assert_eq!((on[0], on[1], c.len()), (None, Some(1), 0));
+    }
+
+    /// 行末漏了几个、最后一个又误读：碰巧时值一样的一对不给准位置，免得把后面整段带错一格
+    #[test]
+    fn duration_alone_does_not_pair() {
+        // 图上是 7 1 7 6，本机只认出 7 7 7（末一个是 6 的误读）
+        let text = "K:1=C\nM:4/4\n1 2 3 4 | 7 1' 7 6 |]\n";
+        let (on, _) = run(text, &["1234777"]);
+        assert_eq!(on[..5], some(&[0, 1, 2, 3, 4])[..]);
+        assert_ne!(on[6], Some(6), "7 指到了 6 上");
     }
 
     /// 本机多认一个不带歪后面的；连着的同音漏了一个，配哪个都行的就不算准

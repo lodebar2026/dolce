@@ -1,4 +1,5 @@
 // 简谱识别结果的形状（识别在 Rust：`omr-core::sheet::jianpu` 照这里的形状写出、读回；编辑器侧核对、写出都吃它）。
+import type { ModelMsg } from "../model/msg";
 
 /** 二值图：1=前景(黑/有墨)，0=背景。row-major，w*h。 */
 export interface Binary {
@@ -213,8 +214,8 @@ export interface RecognizedScore {
    * 装不进 `rows` 的东西（房子、记号、注记）不会因此丢。
    */
   transcript?: string;
-  /** 转写稿里要用户对着原图看一眼的地方：第几个音（`flatten(rows[].nums)` 的下标；页眉的没有）、说明 */
-  transcriptNotes?: { i?: number; kind: "check" | "beat" | "unsure" | "differ"; text: string }[];
+  /** 转写稿里要用户对着原图看一眼的地方：第几个音（`flatten(rows[].nums)` 的下标；页眉的没有）、说明（有 `msg` 的按界面语言出） */
+  transcriptNotes?: { i?: number; kind: "check" | "beat" | "unsure" | "differ"; text: string; msg?: ModelMsg }[];
   dotDiam?: number; // 八度点/附点在源图的统计直径（识别模式按原图大小画点，非按字号推算）
 }
 

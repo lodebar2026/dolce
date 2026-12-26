@@ -216,6 +216,8 @@ pub struct HandReq {
     model: Option<String>,
     effort: Option<String>,
     score: Option<dolce_omr_core::sheet::jianpu::RecognizedScore>,
+    /// 界面语言：存疑说明用它写
+    lang: String,
 }
 
 /// 手写简谱转写（整页图交 agent）：进度发到 `on_progress`，[`omr_cancel`] 可取消；回应见 `dolce-omr::Handle::hand`。
@@ -228,7 +230,7 @@ pub async fn omr_hand(app: tauri::AppHandle, state: tauri::State<'_, OmrState>, 
         let send = |s: Step| {
             let _ = on_progress.send(Progress { done: s.done, total: s.total, stage: s.stage.to_string() });
         };
-        let r = e.h.hand(&rv, req.score.as_ref(), Hook { on: Some(&send), cancel: Some(&e.cancel) });
+        let r = e.h.hand(&rv, req.score.as_ref(), &req.lang, Hook { on: Some(&send), cancel: Some(&e.cancel) });
         // 回问途中取消、出错也存：已答的那几问下回不再问
         let _ = rv.save();
         r

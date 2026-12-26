@@ -1,5 +1,7 @@
 // Rust 识别的前端入口（迁移计划 P12）：桌面版走 Tauri 命令（`src-tauri/src/omr.rs`），网页版走 wasm Worker（`worker.ts`）。
 // 两边一个接口：打开文档 → 渲染 / 核对底图 / 识别（进度、取消）→ 五线谱会话。识别、判路、会话都在 Rust（`crates/omr`）。
+import type { Lang } from "../i18n";
+import type { ModelMsg } from "../model/msg";
 import type { Binary, RecognizedScore, Rect } from "../omr/types";
 import { asBuffer, tauriCore, type TauriCore } from "../common/tauricore";
 
@@ -58,8 +60,8 @@ export interface LlmSuggestion {
 /** 手写简谱的转写稿（Rust `Handle::hand`）：123 原文、要看一眼的地方、各音在原图上的位置。 */
 export interface HandTranscript {
   text: string;
-  /** `row` 谱面第几行（页眉 0）、`bar` 这行第几小节（说不出是 0），都从 1 数；`at` 是稿里的 [行, UTF-16 列]（0 基） */
-  issues: { kind: "check" | "beat" | "unsure" | "differ"; row: number; bar: number; note: string; at?: [number, number] }[];
+  /** `row` 谱面第几行（页眉 0）、`bar` 这行第几小节（说不出是 0），都从 1 数；`note` 是中文说明，`msg` 是同一句话的键与参数（模型自报的没有）；`at` 是稿里的 [行, UTF-16 列]（0 基） */
+  issues: { kind: "check" | "beat" | "unsure" | "differ"; row: number; bar: number; note: string; msg?: ModelMsg; at?: [number, number] }[];
   /** `at` 同上；`num` 对上了本机识别的第几个音（准确），`near` 是按前后推出的大概范围（近似） */
   places: { at: [number, number]; num?: number; near?: Rect }[];
   /** 真问了几次、几次用的是存着的回答、用时（秒） */
@@ -84,7 +86,7 @@ export interface OmrDocHandle {
   /** LLM 复核出建议（五线谱；只有桌面版有——网页起不了 agent 子进程）。很慢：一问几秒到几十秒 */
   llmSuggest?(agent: LlmAgent, jianpu?: { score: RecognizedScore; size: [number, number] }): Promise<{ suggestions: LlmSuggestion[] }>;
   /** 手写简谱：整页图交 LLM 转写（只有桌面版有）。`score` 是本机识别结果，借它的坐标、互相校对；没有就为 null。进度是问了几轮，`cancel` 能停 */
-  hand?(agent: LlmAgent, score: RecognizedScore | null, onProgress?: (p: EngineProgress) => void): Promise<HandTranscript>;
+  hand?(agent: LlmAgent, score: RecognizedScore | null, lang: Lang, onProgress?: (p: EngineProgress) => void): Promise<HandTranscript>;
   close(): void;
 }
 
@@ -161,10 +163,10 @@ function tauriEngine(core: TauriCore): OmrEngine {
         async llmSuggest(a, jp) {
           return (await core.invoke("omr_llm_suggest", { id, req: { agent: a.agent, model: a.model || null, effort: a.effort || null, score: jp?.score ?? null, size: jp?.size ?? null } })) as { suggestions: LlmSuggestion[] };
         },
-        async hand(a, score, onProgress) {
+        async hand(a, score, lang, onProgress) {
           const ch = new core.Channel<EngineProgress>();
           ch.onmessage = (p) => onProgress?.(p);
-          return (await core.invoke("omr_hand", { id, req: { agent: a.agent, model: a.model || null, effort: a.effort || null, score }, onProgress: ch })) as HandTranscript;
+          return (await core.invoke("omr_hand", { id, req: { agent: a.agent, model: a.model || null, effort: a.effort || null, score, lang }, onProgress: ch })) as HandTranscript;
         },
         close() {
           void core.invoke("omr_close", { id }).catch(() => undefined);
