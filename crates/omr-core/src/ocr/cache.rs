@@ -342,6 +342,11 @@ impl CachedOcr {
         self.through(content_key("P", src, &format!("s{scale}")), || OcrReq::DetectTiled(src.clone(), scale))
     }
 
+    /// 正在攒请求（分轮预取的一轮里，后面可能还有几轮）。
+    pub fn deferring(&self) -> bool {
+        self.pending.lock().is_ok_and(|p| p.is_some())
+    }
+
     /// 攒请求中且这一轮已经缺了 OCR：识别在阶段之间查它，前一阶段的结果不全就不往下算（下游拿残缺的结果切出的条
     /// 多半与最后一轮不同，白推理），回 [`DEFERRED`] 等下一轮。
     pub fn stalled(&self) -> bool {

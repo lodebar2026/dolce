@@ -189,7 +189,7 @@ fn recognize_songs(src: &BookSource, plan: &BookPlan, names: &[String], out: &Pa
             let mut pages: Vec<Page> = Vec::new();
             for c in song_clips(plan, k) {
                 let pc = src.content(c.page)?.clip(&c.rect, &c.drop);
-                if let Some(p) = recognize_source(&PageSource { raster: None, content: Some(pc), rendered: None }, Some(ocr)) {
+                if let Some(p) = recognize_source(&PageSource { raster: None, content: Some(pc), rendered: None, imaged: Default::default() }, Some(ocr)) {
                     pages.push(p);
                 }
             }

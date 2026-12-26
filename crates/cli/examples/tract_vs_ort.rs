@@ -110,11 +110,11 @@ fn run(kind: &str, f: &str, ocr: &CachedOcr) -> String {
         (0..doc.page_count())
             .map(|i| {
                 let pc = doc.content(i, ContentOpts { images: true, paths: true, text: true, outlines: true }).unwrap();
-                PageSource { raster: page_image(&pc), content: Some(pc), rendered: None }
+                PageSource { raster: page_image(&pc), content: Some(pc), rendered: None, imaged: Default::default() }
             })
             .collect()
     } else {
-        vec![PageSource { raster: Some(image_file(&bytes).unwrap()), content: None, rendered: None }]
+        vec![PageSource { raster: Some(image_file(&bytes).unwrap()), content: None, rendered: None, imaged: Default::default() }]
     };
     if kind == "jianpu" {
         let imgs: Vec<_> = srcs.into_iter().filter_map(|s| s.raster).collect();

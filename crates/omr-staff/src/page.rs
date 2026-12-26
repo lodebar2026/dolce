@@ -7,7 +7,7 @@ use crate::notes::{page_notes, RowNotes};
 use crate::frame::systems::{find_systems, join_by_bars, lend_braces, System};
 use crate::mixed::band::{self, Band};
 use crate::mixed::JpRow;
-use crate::prep::imaging::image_page;
+use crate::prep::imaging::{image_page, Imaged};
 use dolce_omr_core::image::Binary;
 use dolce_omr_core::sheet::{Staff, Unit};
 use dolce_omr_core::source::raster::SourceImage;
@@ -129,7 +129,11 @@ pub(crate) const SHORT_SEG: f64 = 1.2;
 
 /// 框架结构；页上没有谱表回 None。
 pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::CachedOcr>) -> Option<PageFrame> {
-    let im = image_page(src);
+    frame_imaged(src, image_page(src), ocr)
+}
+
+/// 成像已经做好的框架结构。
+fn frame_imaged(src: &SourceImage, im: Imaged, ocr: Option<&dolce_omr_core::ocr::cache::CachedOcr>) -> Option<PageFrame> {
     let (unit, mut staves) = im.staves?;
     let (mut bin, mut soft, up) = (im.bin, im.soft, im.up);
     crate::frame::staves::align_lefts(&bin, &mut staves);
@@ -169,7 +173,11 @@ pub fn frame_page(src: &SourceImage, ocr: Option<&dolce_omr_core::ocr::cache::Ca
 
 /// 识别一页；没有谱表回 None。
 pub fn recognize_page(src: &SourceImage, ocr: Option<&dyn DigitReader>) -> Option<Page> {
-    let mut frame = frame_page(src, ocr.and_then(|o| o.cached()))?;
+    recognize_imaged(src, image_page(src), ocr)
+}
+
+fn recognize_imaged(src: &SourceImage, im: Imaged, ocr: Option<&dyn DigitReader>) -> Option<Page> {
+    let mut frame = frame_imaged(src, im, ocr.and_then(|o| o.cached()))?;
     let attrs = attrs::page_attrs(&frame, ocr);
     // 读出了行首拍号的行，行首区里（谱号之后、拍号右缘之前）的「小节线」是拍号的竖笔（见 `attrs::lead::in_time_col`）
     for (i, a) in attrs.iter().enumerate() {
@@ -192,7 +200,8 @@ pub fn recognize_page(src: &SourceImage, ocr: Option<&dyn DigitReader>) -> Optio
     }
     let mut attrs = attrs;
     attrs::mid_changes(&frame, &mut attrs, &mut notes, ocr);
-    let spans = crate::spans::page_spans(&frame, &attrs, &notes, &text);
+    // 这一轮已经缺了 OCR：结果整份要丢，线性符号不送 OCR，不白算
+    let spans = if ocr.and_then(|o| o.cached()).is_some_and(|o| o.stalled()) { Default::default() } else { crate::spans::page_spans(&frame, &attrs, &notes, &text) };
     Some(Page { layout: frame.layout, attrs, notes, text, spans })
 }
 
@@ -203,12 +212,32 @@ pub struct PageSource {
     pub content: Option<PageContent>,
     /// 文字层有不可靠字体时渲染的灰度图：只画正文字体的字，压在字上的力度、弧、谱线都不在里面（每点 `VEC_SCALE` 像素，与矢量页工作坐标对齐），那几段字从它裁条读。
     pub rendered: Option<dolce_omr_core::ocr::surface::Gray>,
+    /// 像素层的成像结果，分轮预取的各轮共用（只看图，各轮相同）；空的用到时才做。只存找到谱表的，简谱页不白占内存。
+    pub imaged: ImagedCell,
+}
+
+/// 跨轮共用的成像结果（见 [`PageSource::imaged`]）。
+pub type ImagedCell = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<Imaged>>>>;
+
+impl PageSource {
+    /// 像素层识别：成像取共用的那份，没有就做了存下；这一轮没缺 OCR（就是最后一轮）存的那份即放掉。
+    fn recognize_raster(&self, r: &SourceImage, ocr: Option<&dyn DigitReader>) -> Option<Page> {
+        let Some(cached) = ocr.and_then(|o| o.cached()).filter(|c| c.deferring()) else { return recognize_page(r, ocr) };
+        let kept = self.imaged.lock().ok().and_then(|m| m.clone());
+        let im = kept.unwrap_or_else(|| std::sync::Arc::new(image_page(r)));
+        im.staves.as_ref()?;
+        let page = recognize_imaged(r, Imaged::clone(&im), ocr);
+        if let Ok(mut m) = self.imaged.lock() {
+            *m = cached.stalled().then_some(im);
+        }
+        page
+    }
 }
 
 /// 识别一页：谱表从哪一层找到，框架与音符就以那一层为主——先试像素层，找不到谱表再试矢量层。
 pub fn recognize_source(src: &PageSource, ocr: Option<&dyn DigitReader>) -> Option<Page> {
     if let Some(r) = src.raster.as_ref() {
-        if let Some(mut p) = recognize_page(r, ocr) {
+        if let Some(mut p) = src.recognize_raster(r, ocr) {
             // 混合页：谱面是内嵌大图、页眉页脚是文字层（干净合唱谱）。文字层按大图的像素格换进工作坐标，页眉两边合池
             if let Some(pc) = src.content.as_ref().filter(|pc| pc.chars.iter().any(|c| !c.generated)) {
                 let scale = p.layout.up * r.w as f64 / r.rect.w.max(1e-9);

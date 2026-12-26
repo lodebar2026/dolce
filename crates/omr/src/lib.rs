@@ -77,7 +77,7 @@ pub struct Doc {
     memo: Memo,
 }
 
-/// 跨轮共用的中间结果，按所选页（`Opts::pages` 展开后的文档页号）存。两样都不改结果（同一份 OCR 缓存下逐字节一致）。
+/// 跨轮共用的中间结果，按所选页（`Opts::pages` 展开后的文档页号）存。都不改结果（同一份 OCR 缓存下逐字节一致）。
 ///
 /// 不做的：简谱的准备不跟着自动档头一回试五线谱并行预做——只省一轮准备时间，五线谱页却要白算一份，整页墨层与试五线谱各页同时占内存、
 /// 还抢核（做过，合唱谱扫描件峰值驻留明显高）。自动档也不用「便宜判据先排除没有谱线的页」：放松阈值本是救淡印扫描件的，便宜判据难保不误排。
@@ -87,6 +87,8 @@ struct Memo {
     staffless: Mutex<Vec<Vec<usize>>>,
     /// 简谱像素页准备好的墨层
     jianpu: Mutex<Option<(Vec<usize>, Arc<dolce_omr_jianpu::Prepared>)>>,
+    /// 五线谱像素页的成像结果，按文档页号；最后一轮认完即放掉（见 `PageSource::imaged`）
+    imaged: Mutex<std::collections::HashMap<usize, dolce_omr_staff::page::ImagedCell>>,
 }
 
 enum Part {
@@ -197,9 +199,10 @@ impl Doc {
 
     /// 一页的识别输入（PDF 取内嵌图与矢量内容；文字层有不可靠字体的纯矢量页另渲一张只有正文字的灰度图）。
     pub fn source(&self, i: usize) -> Result<PageSource, String> {
+        let imaged = self.memo.imaged.lock().map(|mut m| m.entry(i).or_default().clone()).unwrap_or_default();
         let (doc, i) = match self.part(i)? {
             (Part::Pdf(d), j) => (d, j),
-            (Part::Image(im), _) => return Ok(PageSource { raster: Some(im.clone()), content: None, rendered: None }),
+            (Part::Image(im), _) => return Ok(PageSource { raster: Some(im.clone()), content: None, rendered: None, imaged }),
         };
         let pc = doc.content(i, ContentOpts { images: true, paths: true, text: true, outlines: true })?;
         let raster = page_image(&pc);
@@ -207,7 +210,7 @@ impl Doc {
             .then(|| doc.render_text(i, VEC_SCALE, |font| dolce_omr_core::sheet::shapes::music_family(font).is_none()).ok())
             .flatten()
             .map(|r| gray_of(&r));
-        Ok(PageSource { raster, content: Some(pc), rendered })
+        Ok(PageSource { raster, content: Some(pc), rendered, imaged })
     }
 
     /// 各页的识别输入（`pages` 空 = 全部；取不出内容的页跳过）。
@@ -257,6 +260,8 @@ pub fn recognize(doc: &Doc, ocr: &CachedOcr, opts: &Opts, hook: &Hook) -> Result
             if pages.is_empty() {
                 return Err("没有找到谱表".into());
             }
+            // 缺 OCR 的一轮只为攒请求，不往下拼整曲
+            ocr.barrier()?;
             hook.step(srcs.len(), srcs.len() + 1, "assemble")?;
             let (idx, pages): (Vec<usize>, Vec<Page>) = pages.into_iter().unzip();
             return Ok(Recognition::Staff { session: Session::new(pages, opts.title.clone()), pages: idx });

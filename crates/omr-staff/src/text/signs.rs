@@ -64,6 +64,16 @@ const LETTER_GAP: f64 = 0.4;
 const LETTER_W: f64 = 6.0;
 /// 斜体：上半截墨的重心比下半截的偏右，至少偏字宽的这么多。
 const LETTER_SLANT: f64 = 0.12;
+/// 送读前数笔画（[`lettered`]）。f、p、m 都是弯钩、横画、收笔上下至多三层，一列穿过四笔的只有零星几列；
+/// 单个 f、p 一行也至多三笔（低分辨率页上毛边会多出一笔，占不到两成的行）。汉字横画多、竖画密，占比高得多。
+/// 按单个字母数的只限比高还窄的块（`LETTER_LONE`）：f 的上钩高，「mf」的宽高比会低到 1.1，与宽的单个 f 分不开。
+/// 两个字母并排的（mf、ff、pp）总有一段行穿过三笔以上，横着长的一截弧、松叶、连字杠几乎没有。
+/// 并排的不能要求四笔：低分辨率页上 m 的几竖糊成一片（「mf」只剩三笔），真力度会被挡掉。
+/// 只为少送读（候选九成是斜着的碎墨、汉字的一截），所以各档都留足余量，拿不准的照旧送读。
+const LETTER_LONE: f64 = 0.9;
+const LETTER_COLS: (usize, f64) = (4, 0.3);
+const LETTER_ROWS: (usize, f64) = (4, 0.25);
+const LETTER_PAIR_ROWS: (usize, f64) = (3, 0.1);
 
 #[derive(Clone, Debug, Default)]
 pub struct Signs {
@@ -177,6 +187,9 @@ pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn D
         if f.blobs.iter().any(|d| (LETTER_M * sp..=2.0 * LETTER_F.0 .1 * sp).contains(&d.rect.h) && d.rect.w <= LETTER_W * sp && beside(&u, &group, d)) {
             continue;
         }
+        if !lettered(&Shape::of(f, &u, &group)) {
+            continue;
+        }
         let Some(t) = read(f, src, ocr, &group, u) else { continue };
         let Some(d) = words::dynamic(&t).filter(|_| t != "F") else { continue };
         if d.len() < group.len() {
@@ -236,6 +249,20 @@ fn slanted(f: &PageFrame, b: &Blob, sp: f64) -> bool {
         sum as f64 / n.max(1) as f64
     };
     mid(0..s.h / 2) - mid(s.h / 2..s.h) >= LETTER_SLANT * s.w as f64
+}
+
+/// 笔画多少像力度字母（判据见 [`LETTER_COLS`]）：比高还窄的按单个字母、宽过一个 p 的按两个以上字母，介于其间的两样都可能，只看列。
+fn lettered(s: &Shape) -> bool {
+    // `n` 行（列）里穿过至少 `least` 笔的占比
+    let busy = |n: usize, m: usize, least: usize, on: &dyn Fn(usize, usize) -> bool| {
+        let strokes = |i: usize| (0..m).filter(|&j| on(i, j) && (j == 0 || !on(i, j - 1))).count();
+        (0..n).filter(|&i| strokes(i) >= least).count() as f64 / n.max(1) as f64
+    };
+    let rows = |least| busy(s.h, s.w, least, &|y, x| s.at(x, y));
+    let ratio = s.w as f64 / s.h.max(1) as f64;
+    busy(s.w, s.h, LETTER_COLS.0, &|x, y| s.at(x, y)) <= LETTER_COLS.1
+        && (ratio >= LETTER_LONE || rows(LETTER_ROWS.0) <= LETTER_ROWS.1)
+        && (ratio <= LETTER_P.1 .1 || rows(LETTER_PAIR_ROWS.0) >= LETTER_PAIR_ROWS.1)
 }
 
 /// 墨块所在处下面最近的谱行；压着谱表的、下面太远的没有。
@@ -424,9 +451,13 @@ fn fraction(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader, b: &Blob, f
         (u.h <= HALF_H.1 * sp).then_some((v, u))
     };
     let (up, down) = (row(true)?, row(false)?);
-    let (a, z) = (read(f, src, ocr, &up.0, up.1)?, read(f, src, ocr, &down.0, down.1)?);
-    let (a, bass) = (chords::normalize(&a), chords::normalize(&z));
-    let ok = chords::is_whole_chord(&a) && !a.contains('/') && bass.starts_with(|c: char| ('A'..='G').contains(&c)) && matches!(&bass[1..], "" | "#" | "b");
+    // 上面不是和弦的，下面就不必送读
+    let a = chords::normalize(&read(f, src, ocr, &up.0, up.1)?);
+    if !chords::is_whole_chord(&a) || a.contains('/') {
+        return None;
+    }
+    let bass = chords::normalize(&read(f, src, ocr, &down.0, down.1)?);
+    let ok = bass.starts_with(|c: char| ('A'..='G').contains(&c)) && matches!(&bass[1..], "" | "#" | "b");
     if !ok {
         return None;
     }

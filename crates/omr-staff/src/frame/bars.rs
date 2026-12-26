@@ -5,6 +5,8 @@ use crate::frame::systems::System;
 pub use dolce_omr_core::sheet::music::BarStyle;
 use dolce_omr_core::sheet::{Staff, Unit};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// 两端可以超出首末线多少（相对线距）还算「不伸出谱表」。
 const END_TOL: f64 = 0.6;
@@ -539,7 +541,7 @@ fn own_parts<P: Probe + ?Sized>(ink: &P, v: &VSeg, s: &Staff, sp: f64, above: Op
 /// 头落在谱表外的干谱表里两侧也干净（齐唱的加线音行行同 x），所以首末线外一截也要看：竖墨伸出去的要一路通到邻行。回（各行的 x, 有没有全空的行）。
 fn faint_bars<P: Probe + ?Sized>(ink: &P, rows: &[&Staff], shift: &[f64], sp: f64) -> Vec<(Vec<f64>, bool)> {
     // 一列的墨占比：谱线上下那几行不算（谱线自己就有墨）
-    let cover = |s: &Staff, x: i64, w: i64| {
+    let measure = |s: &Staff, x: i64, w: i64| {
         let fx = x as f64;
         let ys = (s.top(fx).ceil() as i64 + 1..s.bottom(fx).floor() as i64).filter(|&y| (0..5).all(|k| (s.line_y(k, fx) - y as f64).abs() > s.thick[k] + 1.0));
         let (mut n, mut hit) = (0usize, 0usize);
@@ -549,9 +551,12 @@ fn faint_bars<P: Probe + ?Sized>(ink: &P, rows: &[&Staff], shift: &[f64], sp: f6
         }
         hit as f64 / n.max(1) as f64
     };
+    // 逐列扫，每列左右各让几列找最黑的：同一列会问上许多遍，算过的记下（键：行、列、半宽）
+    let known: RefCell<HashMap<(usize, i64, i64), f64>> = RefCell::default();
+    let cover = |k: usize, x: i64, w: i64| *known.borrow_mut().entry((k, x, w)).or_insert_with(|| measure(rows[k], x, w));
     let half = (sp * 0.5).round() as i64;
     let reach = (sp * 0.2).round() as i64;
-    let clean = |s: &Staff, x: i64| cover(s, x - half, 0) <= FAINT_SIDE && cover(s, x + half, 0) <= FAINT_SIDE;
+    let clean = |k: usize, x: i64| cover(k, x - half, 0) <= FAINT_SIDE && cover(k, x + half, 0) <= FAINT_SIDE;
     // [ya, yb] 里 x 左右各一列有墨的行占比
     let band = |x: i64, ya: f64, yb: f64| {
         let ys = ya.round() as i64..=yb.round() as i64;
@@ -580,12 +585,12 @@ fn faint_bars<P: Probe + ?Sized>(ink: &P, rows: &[&Staff], shift: &[f64], sp: f6
     for x in from.ceil() as i64..=to.floor() as i64 {
         let mut got = Vec::new();
         let (mut sum, mut pale, mut blank) = (0.0, 0usize, false);
-        for (s, d) in rows.iter().zip(shift) {
+        for (k, d) in (0..rows.len()).zip(shift) {
             let c = x + d.round() as i64;
-            let best = (-reach..=reach).map(|e| (cover(s, c + e, 1), c + e)).fold((0.0, c), |a, b| if b.0 > a.0 || (b.0 == a.0 && (b.1 - c).abs() < (a.1 - c).abs()) { b } else { a });
+            let best = (-reach..=reach).map(|e| (cover(k, c + e, 1), c + e)).fold((0.0, c), |a, b| if b.0 > a.0 || (b.0 == a.0 && (b.1 - c).abs() < (a.1 - c).abs()) { b } else { a });
             // 淡得不够数的行墨点太少，列也对不准：两侧干净就放着，位置取系统的列
             let col = if best.0 < FAINT_ROW { c } else { best.1 };
-            if !clean(s, col) {
+            if !clean(k, col) {
                 break;
             }
             if best.0 < FAINT_ROW {

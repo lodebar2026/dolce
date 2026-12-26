@@ -69,6 +69,7 @@ const SCREEN_SPOT: f64 = 0.02;
 const SCREEN_PAGE: f64 = 0.45;
 
 /// 一页成像的结果。
+#[derive(Clone)]
 pub struct Imaged {
     /// 识别用的二值图（1 = 墨）。
     pub bin: Binary,
@@ -255,9 +256,14 @@ fn fill_screened(bin: &mut Binary, gray: Option<&[u8]>, space: f64) {
     let amount: Vec<u8> = match gray {
         None => bin.data.iter().map(|&v| if v != 0 { 255 } else { 0 }).collect(),
         Some(g) => {
-            let of = |ink: u8| median_of(bin.data.iter().zip(g).filter(|(&b, _)| b == ink).map(|(_, &v)| v));
-            let (black, white) = (of(1), of(0));
-            g.iter().map(|&v| ((white - v as f64) / (white - black).max(1.0) * 255.0).clamp(0.0, 255.0) as u8).collect()
+            // 墨、纸各数一份灰度直方图，一趟数完；换算按灰度查表
+            let mut c = [[0usize; 256]; 2];
+            for (&b, &v) in bin.data.iter().zip(g) {
+                c[(b != 0) as usize][v as usize] += 1;
+            }
+            let (black, white) = (median_count(&c[1]), median_count(&c[0]));
+            let to: [u8; 256] = std::array::from_fn(|v| ((white - v as f64) / (white - black).max(1.0) * 255.0).clamp(0.0, 255.0) as u8);
+            g.iter().map(|&v| to[v as usize]).collect()
         }
     };
     let mean = box_mean(&amount, w, h, r);
@@ -342,11 +348,15 @@ fn box_mean(a: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
 
 fn median_of(it: impl Iterator<Item = u8>) -> f64 {
     let mut c = [0usize; 256];
-    let mut n = 0;
     for v in it {
         c[v as usize] += 1;
-        n += 1;
     }
+    median_count(&c)
+}
+
+/// 灰度直方图的中位。
+fn median_count(c: &[usize; 256]) -> f64 {
+    let n: usize = c.iter().sum();
     let mut k = 0;
     c.iter().position(|&m| { k += m; k * 2 >= n.max(1) }).unwrap_or(0) as f64
 }

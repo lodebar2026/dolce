@@ -120,73 +120,94 @@ pub struct Hole<'a> {
     pub px: &'a [usize],
 }
 
-/// 整页逐个孔回调：非零算墨（挡路），先从四边洪泛掉通到页外的背景，剩下的背景团（4 邻接）按块首像素的光栅序逐个交给 `f`。
+/// 整页逐个孔回调：非零算墨（挡路），通到页外的背景不算，剩下的背景团（4 邻接）按块首像素的光栅序逐个交给 `f`。
 /// 找孔、填小白缝（扫描件实心笔画里的缝、网点的白隙）、问「有没有孔」都走这一份；要改像素的调用方给 `px_cap`
-/// （只填小孔的给填的面积上限，大孔照样走完、不多记像素），只看盒与面积的给 0。
+/// （只填小孔的给填的面积上限，大孔不多记像素），只看盒与面积的给 0。
+///
+/// 按行取白段、上下行相接的并成一团，不逐像素洪泛：一页大半是连到页外的空白，洪泛每个像素都要进出一次栈，
+/// 而一张图识别里要找十来趟孔。
 pub fn for_each_hole(data: &[u8], w: usize, h: usize, px_cap: usize, mut f: impl FnMut(&Hole)) {
     if w == 0 || h == 0 {
         return;
     }
-    fn push(i: usize, blocked: &mut [u8], stack: &mut Vec<u32>) {
-        if blocked[i] == 0 {
-            blocked[i] = 1;
-            stack.push(i as u32);
+    fn root(up: &mut [u32], mut i: u32) -> u32 {
+        while up[i as usize] != i {
+            up[i as usize] = up[up[i as usize] as usize];
+            i = up[i as usize];
         }
+        i
     }
-    /// 4 邻接洪泛栈里的点，逐点交给 `visit(下标, x, y)`。
-    fn flood(w: usize, h: usize, blocked: &mut [u8], stack: &mut Vec<u32>, mut visit: impl FnMut(usize, usize, usize)) {
-        while let Some(cur) = stack.pop() {
-            let cur = cur as usize;
-            let (y, x) = (cur / w, cur % w);
-            visit(cur, x, y);
-            if x > 0 {
-                push(cur - 1, blocked, stack);
+    // 白段 (行, 首列, 末列)；并的时候总让序号小的当根，根就是团里光栅序最先的那段
+    let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+    let mut up: Vec<u32> = Vec::new();
+    let mut above = 0..0;
+    for (y, row) in data.chunks_exact(w).take(h).enumerate() {
+        let start = runs.len();
+        let mut x = 0;
+        let mut k = above.start;
+        while let Some(a) = row[x..].iter().position(|&v| v == 0).map(|d| x + d) {
+            // 空白多是长段，先十六个一跳
+            let skip = row[a..].as_chunks::<16>().0.iter().take_while(|c| **c == [0; 16]).count() * 16;
+            let e = row[a + skip..].iter().position(|&v| v != 0).map_or(w, |d| a + skip + d);
+            let i = runs.len() as u32;
+            runs.push((y as u32, a as u32, e as u32 - 1));
+            up.push(i);
+            while k < above.end && (runs[k].2 as usize) < a {
+                k += 1;
             }
-            if x + 1 < w {
-                push(cur + 1, blocked, stack);
+            let mut j = k;
+            while j < above.end && (runs[j].1 as usize) < e {
+                let (p, q) = (root(&mut up, i), root(&mut up, j as u32));
+                up[p.max(q) as usize] = p.min(q);
+                j += 1;
             }
-            if y > 0 {
-                push(cur - w, blocked, stack);
-            }
-            if y + 1 < h {
-                push(cur + w, blocked, stack);
-            }
+            x = e;
         }
+        above = start..runs.len();
     }
-    let mut blocked: Vec<u8> = data.iter().map(|&v| (v != 0) as u8).collect();
-    let mut stack: Vec<u32> = Vec::new();
-    for x in 0..w {
-        push(x, &mut blocked, &mut stack);
-        push((h - 1) * w + x, &mut blocked, &mut stack);
+    /// 一团：外接盒、面积、碰没碰页边、最后一段（接链用）
+    #[derive(Clone, Copy)]
+    struct Blob {
+        x0: u32,
+        x1: u32,
+        y1: u32,
+        area: usize,
+        edge: bool,
+        last: u32,
     }
-    for y in 0..h {
-        push(y * w, &mut blocked, &mut stack);
-        push(y * w + w - 1, &mut blocked, &mut stack);
+    let mut blobs: Vec<Blob> = Vec::new();
+    // 根段 → 团号；同团的段按序串起来
+    let mut of = vec![u32::MAX; runs.len()];
+    let mut next = vec![u32::MAX; if px_cap > 0 { runs.len() } else { 0 }];
+    let mut heads: Vec<u32> = Vec::new();
+    for (i, &(y, a, b)) in runs.iter().enumerate() {
+        let r = root(&mut up, i as u32);
+        let edge = y == 0 || y as usize == h - 1 || a == 0 || b as usize == w - 1;
+        let area = (b - a + 1) as usize;
+        if r as usize == i {
+            of[i] = blobs.len() as u32;
+            heads.push(r);
+            blobs.push(Blob { x0: a, x1: b, y1: y, area, edge, last: r });
+            continue;
+        }
+        let o = &mut blobs[of[r as usize] as usize];
+        (o.x0, o.x1, o.y1, o.area, o.edge) = (o.x0.min(a), o.x1.max(b), y, o.area + area, o.edge | edge);
+        if px_cap > 0 {
+            next[o.last as usize] = i as u32;
+        }
+        o.last = i as u32;
     }
-    flood(w, h, &mut blocked, &mut stack, |_, _, _| {});
     let mut px: Vec<usize> = Vec::new();
-    for y0 in 0..h {
-        for x0 in 0..w {
-            let i = y0 * w + x0;
-            if blocked[i] != 0 {
-                continue;
-            }
-            let (mut min_x, mut max_x, mut min_y, mut max_y, mut area) = (x0, x0, y0, y0, 0usize);
-            px.clear();
-            blocked[i] = 1;
-            stack.push(i as u32);
-            flood(w, h, &mut blocked, &mut stack, |cur, x, y| {
-                if area < px_cap {
-                    px.push(cur);
-                }
-                area += 1;
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                min_y = min_y.min(y);
-                max_y = max_y.max(y);
-            });
-            f(&Hole { x0: min_x, y0: min_y, x1: max_x, y1: max_y, area, px: &px });
+    for (o, &head) in blobs.iter().zip(&heads).filter(|(o, _)| !o.edge) {
+        px.clear();
+        let mut i = head;
+        while px.len() < px_cap && i != u32::MAX {
+            let (y, a, b) = runs[i as usize];
+            let line = y as usize * w;
+            px.extend((line + a as usize..=line + b as usize).take(px_cap - px.len()));
+            i = next[i as usize];
         }
+        f(&Hole { x0: o.x0 as usize, y0: runs[head as usize].0 as usize, x1: o.x1 as usize, y1: o.y1 as usize, area: o.area, px: &px });
     }
 }
 
@@ -277,4 +298,67 @@ pub fn hole_solidity(data: &[u8], w: usize, bx: usize, by: usize, bw: usize, bh:
         a2 += p.0 * q.1 - q.0 * p.1;
     }
     area as f64 / 1f64.max(a2.abs() as f64 / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 逐像素洪泛的写法：慢，拿来对答案。
+    fn by_flood(data: &[u8], w: usize, h: usize) -> Vec<(usize, usize, usize, usize, Vec<usize>)> {
+        let mut seen: Vec<bool> = data.iter().map(|&v| v != 0).collect();
+        let mut out = Vec::new();
+        for i in 0..w * h {
+            if seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            let (mut stack, mut px, mut edge) = (vec![i], Vec::new(), false);
+            while let Some(c) = stack.pop() {
+                px.push(c);
+                let (x, y) = (c % w, c / w);
+                edge |= x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+                let near = [(x > 0).then(|| c - 1), (x + 1 < w).then_some(c + 1), (y > 0).then(|| c.wrapping_sub(w)), (y + 1 < h).then_some(c + w)];
+                for j in near.into_iter().flatten() {
+                    if !std::mem::replace(&mut seen[j], true) {
+                        stack.push(j);
+                    }
+                }
+            }
+            if !edge {
+                px.sort_unstable();
+                let xs = || px.iter().map(|c| c % w);
+                out.push((xs().min().unwrap(), i / w, xs().max().unwrap(), px[px.len() - 1] / w, px));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn holes_match_flood() {
+        let mut s = 7u32;
+        let mut rnd = || {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            s >> 16
+        };
+        for (w, h) in [(1, 1), (1, 9), (9, 1), (3, 3), (17, 5), (40, 40), (70, 33)] {
+            for ink in [10, 35, 50, 65, 90] {
+                let data: Vec<u8> = (0..w * h).map(|_| (rnd() % 100 < ink) as u8).collect();
+                let want = by_flood(&data, w, h);
+                let mut got = Vec::new();
+                for_each_hole(&data, w, h, w * h, |o| got.push((o.x0, o.y0, o.x1, o.y1, o.px.to_vec())));
+                assert_eq!(got, want, "{w}x{h} 墨 {ink}%");
+                // 不要像素、只要前几个像素的，盒与面积照旧
+                for cap in [0, 2] {
+                    let mut k = 0;
+                    for_each_hole(&data, w, h, cap, |o| {
+                        assert_eq!((o.x0, o.y0, o.x1, o.y1, o.area), (want[k].0, want[k].1, want[k].2, want[k].3, want[k].4.len()));
+                        assert_eq!(o.px.len(), cap.min(o.area));
+                        k += 1;
+                    });
+                    assert_eq!(k, want.len());
+                }
+            }
+        }
+    }
 }

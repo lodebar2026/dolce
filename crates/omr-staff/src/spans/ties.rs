@@ -46,6 +46,8 @@ const SPAN: f64 = 0.4;
 const HIT: f64 = 0.9;
 const SEEN: f64 = 0.4;
 const HALF: f64 = 0.2;
+/// 逐列细看之前先隔这么多列抽看一遍（只为快，不改结果）。
+const PEEK: usize = 4;
 /// 左右两半的墨各自朝弧顶走的落差（相对线距）：平的是加线、延长线的断头。
 const RISE: f64 = 0.08;
 /// 已认出的弧与这一条中点高差不过这么多（相对线距）是同一条。
@@ -129,19 +131,58 @@ enum Seen {
     Blank,
 }
 
-/// 标成谱线的一段竖墨（过 (x, v)）比谱线带厚出来的弧墨：交出厚出那一侧的墨边；与弧该在的 `y` 不在线的同一侧的不算。
-fn bulge(ink: &dyn Probe, st: &Staff, x: i64, v: i64, y: f64) -> Option<f64> {
+/// 标成谱线的一段竖墨（过 (x, v)）比谱线带厚出来的弧墨：交出厚出那一侧的墨边与线心的 y。
+fn bulge(ink: &dyn Probe, st: &Staff, x: i64, v: i64) -> Option<(f64, f64)> {
     let k = (0..5).min_by(|&a, &b| (st.line_y(a, x as f64) - v as f64).abs().total_cmp(&(st.line_y(b, x as f64) - v as f64).abs()))?;
     let run = |d: i64| (1..).take_while(|n| ink.at(x, v + d * n) != BG).last().unwrap_or(0);
     let (a, b) = ((v - run(-1)) as f64, (v + run(1)) as f64);
     let (yc, t) = (st.line_y(k, x as f64), st.thick[k]);
     // 厚出来的那一侧：弧在线的上边就取上沿，下边取下沿，往里收半个笔画
     let edge = if yc - a > b - yc { (a + 0.5).min(yc) } else { (b - 0.5).max(yc) };
-    (b - a + 1.0 >= t + BULGE && (edge - yc) * (y - yc) >= 0.0).then_some(edge)
+    (b - a + 1.0 >= t + BULGE).then_some((edge, yc))
 }
 
-fn look(ink: &dyn Probe, st: Option<&Staff>, x: i64, y: f64, tol: i64, thin: f64) -> Seen {
-    let y0 = y.round() as i64;
+/// 一列在第 `y0` 行上下看到的，还没跟弧该在的精确 y 比。
+#[derive(Clone, Copy)]
+enum Cell {
+    Thin(f64),
+    /// 谱线上鼓出来的墨边、线心
+    Bulge(f64, f64),
+    Hidden,
+    Blank,
+}
+
+/// [`probe_cell`] 的账：各条试的弧走的多是同一批格子，每格只看一回墨。
+struct Looks<'a> {
+    ink: &'a dyn Probe,
+    st: Option<&'a Staff>,
+    tol: i64,
+    thin: f64,
+    x0: i64,
+    y0: i64,
+    h: usize,
+    cells: Vec<Option<Cell>>,
+}
+
+impl Looks<'_> {
+    fn at(&mut self, x: i64, y: f64) -> Seen {
+        let y0 = y.round() as i64;
+        let i = (x - self.x0) as usize * self.h + (y0 - self.y0) as usize;
+        let cell = match self.cells[i] {
+            Some(c) => c,
+            None => *self.cells[i].insert(probe_cell(self.ink, self.st, x, y0, self.tol, self.thin)),
+        };
+        match cell {
+            Cell::Thin(m) => Seen::Thin(m),
+            // 与弧该在的 y 不在线的同一侧的不算
+            Cell::Bulge(edge, yc) if (edge - yc) * (y - yc) >= 0.0 => Seen::Bulge(edge),
+            Cell::Bulge(..) | Cell::Hidden => Seen::Hidden,
+            Cell::Blank => Seen::Blank,
+        }
+    }
+}
+
+fn probe_cell(ink: &dyn Probe, st: Option<&Staff>, x: i64, y0: i64, tol: i64, thin: f64) -> Cell {
     let near = (0..=tol).flat_map(|d| [y0 - d, y0 + d]);
     let (mut hit, mut line) = (None, None);
     for v in near {
@@ -156,17 +197,17 @@ fn look(ink: &dyn Probe, st: Option<&Staff>, x: i64, y: f64, tol: i64, thin: f64
     }
     let Some(v) = hit else {
         return match (line, st) {
-            (Some(v), Some(st)) => bulge(ink, st, x, v, y).map_or(Seen::Hidden, Seen::Bulge),
-            (Some(_), None) => Seen::Hidden,
-            _ => Seen::Blank,
+            (Some(v), Some(st)) => bulge(ink, st, x, v).map_or(Cell::Hidden, |(edge, yc)| Cell::Bulge(edge, yc)),
+            (Some(_), None) => Cell::Hidden,
+            _ => Cell::Blank,
         };
     };
     let run = |d: i64| (1..).take_while(|k| ink.at(x, v + d * k) == INK).count() as i64;
     let (up, down) = (run(-1), run(1));
     if (up + down + 1) as f64 > thin {
-        return Seen::Hidden;
+        return Cell::Hidden;
     }
-    Seen::Thin(v as f64 + (down - up) as f64 / 2.0)
+    Cell::Thin(v as f64 + (down - up) as f64 / 2.0)
 }
 
 type Point = (f64, f64);
@@ -182,13 +223,23 @@ fn fit(ink: &dyn Probe, st: Option<&Staff>, y: (f64, f64), from: (f64, f64), to:
         (0..=n.max(-1.0) as i64).map(move |i| r.0 + i as f64 * STEP * sp)
     };
     let rel = |r: (f64, f64)| (r.0 * sp, r.1 * sp);
+    // 试的弧都落在这个框里（步数取整，末一步可能越过范围半步）
+    let pad = (STEP * sp).ceil() as i64 + 2;
+    let reach = out * (END_Y.1 + ARCH.1) * sp;
+    let (bx0, bx1) = (from.0.floor() as i64 - pad, to.1.ceil() as i64 + pad);
+    let (by0, by1) = ((y.0.min(y.1) + reach.min(0.0)).floor() as i64 - pad, (y.0.max(y.1) + reach.max(0.0)).ceil() as i64 + pad);
+    let h = (by1 - by0 + 1) as usize;
+    let mut looks = Looks { ink, st, tol, thin: thin * sp, x0: bx0, y0: by0, h, cells: vec![None; (bx1 - bx0 + 1).max(0) as usize * h] };
+    let mut bare: Vec<Point> = Vec::new();
+    let mut halves: [Vec<Point>; 2] = Default::default();
     let mut best: Option<(f64, (Point, Point, f64))> = None;
     for (x0, x1) in steps(from).flat_map(|a| steps(to).map(move |b| (a.round(), b.round()))) {
         if x1 - x0 < min_w {
             continue;
         }
         let width = x1 - x0 + 1.0;
-        for (ey, arch) in steps(rel(END_Y)).flat_map(|e| steps(rel(ARCH)).map(move |a| (e, a))) {
+        let few = |blank: usize| blank as f64 <= (1.0 - HIT) * width;
+        'arch: for (ey, arch) in steps(rel(END_Y)).flat_map(|e| steps(rel(ARCH)).map(move |a| (e, a))) {
             if arch > 0.6 * (x1 - x0) {
                 continue;
             }
@@ -196,12 +247,20 @@ fn fit(ink: &dyn Probe, st: Option<&Staff>, y: (f64, f64), from: (f64, f64), to:
                 let t = (x - x0) / (x1 - x0);
                 y.0 + (y.1 - y.0) * t + out * (ey + arch * 4.0 * t * (1.0 - t))
             };
+            // 先隔几列抽着看：试的弧绝大多数落在空处，抽到的空列已经超数的不必从头逐列走
+            let mut blank = 0usize;
+            for x in (x0 as i64..=x1 as i64).step_by(PEEK) {
+                blank += matches!(looks.at(x, at(x as f64)), Seen::Blank) as usize;
+                if !few(blank) {
+                    continue 'arch;
+                }
+            }
             let (mut blank, mut off, mut bulged) = (0usize, 0.0, false);
-            let mut bare: Vec<Point> = Vec::new();
-            let mut halves: [Vec<Point>; 2] = Default::default();
+            bare.clear();
+            halves.iter_mut().for_each(Vec::clear);
             for x in x0 as i64..=x1 as i64 {
                 let y = at(x as f64);
-                let seen = look(ink, st, x, y, tol, thin * sp);
+                let seen = looks.at(x, y);
                 match seen {
                     Seen::Thin(m) | Seen::Bulge(m) => {
                         if matches!(seen, Seen::Bulge(_)) { bulged = true } else { bare.push((x as f64, m)) }
@@ -212,8 +271,8 @@ fn fit(ink: &dyn Probe, st: Option<&Staff>, y: (f64, f64), from: (f64, f64), to:
                     Seen::Blank => blank += 1,
                 }
                 // 剩下的列全中也不够了
-                if blank as f64 > (1.0 - HIT) * width {
-                    break;
+                if !few(blank) {
+                    continue 'arch;
                 }
             }
             let hits = (halves[0].len() + halves[1].len()) as f64;

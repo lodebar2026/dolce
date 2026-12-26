@@ -6,6 +6,7 @@
 use dolce_omr_core::geom::median;
 use dolce_omr_core::image::Binary;
 use dolce_omr_core::sheet::{LineCurve, Staff, Unit};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// 逐列取样的步长（像素）：谱线横跨整页，抽稀不影响。
@@ -574,16 +575,19 @@ fn make_staff(bin: &Binary, hits: &[Hit], x0: usize, x1: usize, cols: usize) -> 
     // 左端被拽进黑边，系统线的窗口也跟着落进去，上下两个系统就连成一个。只看谱表里面不行：糊了的谱号、调号也填得满四个间，
     // 但它们出不了谱表多远；窗要比「方括号加系统线」两根粗竖笔宽一倍以上（一格半宽时那两笔就占过半）
     let shade_w = (space * 3.0).round().max(4.0) as i64;
-    let shaded = |x: i64| {
-        let (mut n, mut ink_n) = (0usize, 0usize);
-        // 图外算空白：图裁得紧时末端的终止线就在图边上，只数图内的几列会过半
-        for xx in x - shade_w / 2..=x + shade_w / 2 {
+    // 一列的 (行数, 墨数) 数过就记下：窗每走一步只多一列，整窗重数是同一批像素数上几十遍
+    let columns: RefCell<Vec<Option<(usize, usize)>>> = RefCell::new(vec![None; bin.w + 2 * shade_w as usize + 2]);
+    let column = |xx: i64| {
+        let count = || {
             let (a, b) = (y_at(0, xx.max(0) as usize) - space * 3.0, y_at(4, xx.max(0) as usize) + space * 3.0);
-            for y in a.round() as i64..=b.round() as i64 {
-                n += 1;
-                ink_n += bin.ink(xx, y) as usize;
-            }
-        }
+            let ys = a.round() as i64..=b.round() as i64;
+            (ys.clone().count(), ys.filter(|&y| bin.ink(xx, y)).count())
+        };
+        *columns.borrow_mut()[(xx + shade_w) as usize].get_or_insert_with(count)
+    };
+    let shaded = |x: i64| {
+        // 图外算空白：图裁得紧时末端的终止线就在图边上，只数图内的几列会过半
+        let (n, ink_n) = (x - shade_w / 2..=x + shade_w / 2).map(column).fold((0, 0), |s, c| (s.0 + c.0, s.1 + c.1));
         n > 0 && ink_n * 2 > n
     };
     let gap_max = 3.max((space * 0.5).round() as usize);

@@ -514,6 +514,8 @@ struct Shape {
     w: i64,
     h: i64,
     d: Vec<u8>,
+    /// `d` 往四周各让 `pad` 后、每点 `pad` 之内有没有墨（[`spread`]），行宽 `w + 2 * pad`。
+    near: Vec<bool>,
     /// 圆点的左上角在框里的位置（[`corner`]），对位用。
     at: (i64, i64),
 }
@@ -524,6 +526,20 @@ fn corner(ink: impl Fn(i64, i64) -> bool, r: (i64, i64, i64, i64), sp: f64) -> O
     let left = (x0..x1).find(|&x| (y0..y1).any(|y| ink(x, y)))?;
     let to = (left + (DOT_SIDE * sp).round() as i64).min(x1);
     (y0..y1).find(|&y| (left..to).any(|x| ink(x, y))).map(|y| (left, y))
+}
+
+/// 框 `(x0, y0, w, h)` 里每一点上下左右 `tol` 之内有没有非零的点（方窗膨胀，先横后竖）。
+fn spread(v: impl Fn(i64, i64) -> u8, (x0, y0, w, h): (i64, i64, i64, i64), tol: i64) -> Vec<bool> {
+    let (w, h, t) = (w as usize, h as usize, tol as usize);
+    let mut rows = vec![false; w * (h + 2 * t)];
+    for y in 0..h + 2 * t {
+        for x in 0..w + 2 * t {
+            if v(x0 + x as i64 - tol, y0 + y as i64 - tol) != 0 {
+                rows[y * w + x.saturating_sub(2 * t).min(w)..y * w + (x + 1).min(w)].fill(true);
+            }
+        }
+    }
+    (0..w * h).map(|i| (0..=2 * t).any(|j| rows[i + j * w])).collect()
 }
 
 /// 与本页已认出的带圆点的休止**同形**的补认：同一页印的是同一个字形，去线、断墨的样子各处不同，逐条量笔画的判据有的过有的不过。
@@ -542,6 +558,7 @@ fn same_shape(f: &PageFrame, x_from: &impl Fn(usize) -> f64, row_k: &[f64], rows
     for (si, row) in rows.iter().enumerate() {
         let s = &f.staves[si];
         let sp = s.space() * row_k[si];
+        let tol = ((SAME_TOL * sp).round() as i64).max(1);
         // 样子取印得一样大、离得近的几行里的，近的在前；印在谱表里的才算数
         let mut from: Vec<(usize, &Rest)> = rows
             .iter()
@@ -558,33 +575,38 @@ fn same_shape(f: &PageFrame, x_from: &impl Fn(usize) -> f64, row_k: &[f64], rows
                 let (x0, y0, sw, sh) = (r.rect.0 as i64, r.rect.1 as i64, r.rect.2 as i64, r.rect.3 as i64);
                 let d: Vec<u8> = (0..sw * sh).map(|i| at(x0 + i % sw, y0 + i / sw)).collect();
                 let c = corner(|x, y| d[(y * sw + x) as usize] == 1, (0, 0, sw, sh), sp)?;
-                Some(Shape { ntype: r.ntype, w: sw, h: sh, d, at: c })
+                let near = spread(|x, y| if x < 0 || y < 0 || x >= sw || y >= sh { 0 } else { d[(y * sw + x) as usize] }, (-tol, -tol, sw + 2 * tol, sh + 2 * tol), tol);
+                Some(Shape { ntype: r.ntype, w: sw, h: sh, d, near, at: c })
             })
             .collect();
         if shapes.is_empty() {
             continue;
         }
         let (lo, hi) = band(f, si);
-        let tol = ((SAME_TOL * sp).round() as i64).max(1);
         let shift = ((SAME_SHIFT * sp).round() as i64).max(1);
-        // (x, y) 周围 tol 之内有没有墨；碰着谱线的算有（看不出）
-        let near = |v: &dyn Fn(i64, i64) -> u8, x: i64, y: i64| (-tol..=tol).any(|j| (-tol..=tol).any(|i| v(x + i, y + j) != 0));
-        let score = |sh: &Shape, ox: i64, oy: i64| -> f64 {
+        // 挪着比的位置都在 (cx, cy) 一带，谱面那一侧「周围 tol 之内有没有墨」（碰着谱线的算有，看不出）按这一带一次算好
+        let (mw, mh) = shapes.iter().fold((0, 0), |m, s| (m.0.max(s.w), m.1.max(s.h)));
+        let score = |sh: &Shape, ox: i64, oy: i64, around: &dyn Fn(i64, i64) -> bool| -> f64 {
             let own = |x: i64, y: i64| if x < 0 || y < 0 || x >= sh.w || y >= sh.h { 0 } else { sh.d[(y * sh.w + x) as usize] };
-            let page = |x: i64, y: i64| at(ox + x, oy + y);
-            let share = |a: &dyn Fn(i64, i64) -> u8, b: &dyn Fn(i64, i64) -> u8, y0: i64, y1: i64, pad: i64| {
-                let (mut n, mut hit) = (0u32, 0u32);
-                for y in y0..y1 {
-                    for x in -pad..sh.w + pad {
-                        if a(x, y) == 1 && b(x, y) != 2 {
-                            n += 1;
-                            hit += u32::from(near(b, x, y));
+            let share = |n: u32, hit: u32| if n == 0 { 0.0 } else { hit as f64 / n as f64 };
+            // 样子的墨在谱面上有没有着落（整个、下半截）；谱面的墨在样子里有没有着落
+            let (mut all, mut low, mut back) = ((0u32, 0u32), (0u32, 0u32), (0u32, 0u32));
+            for y in -tol..sh.h + tol {
+                for x in -tol..sh.w + tol {
+                    let (a, p) = (own(x, y), at(ox + x, oy + y));
+                    if a == 1 && p != 2 {
+                        let hit = u32::from(around(ox + x, oy + y));
+                        all = (all.0 + 1, all.1 + hit);
+                        if y >= sh.h / 2 {
+                            low = (low.0 + 1, low.1 + hit);
                         }
                     }
+                    if p == 1 && a != 2 {
+                        back = (back.0 + 1, back.1 + u32::from(sh.near[((y + tol) * (sh.w + 2 * tol) + x + tol) as usize]));
+                    }
                 }
-                if n == 0 { 0.0 } else { hit as f64 / n as f64 }
-            };
-            share(&own, &page, 0, sh.h, 0).min(share(&page, &own, -tol, sh.h + tol, tol)).min(share(&own, &page, sh.h / 2, sh.h, 0))
+            }
+            share(all.0, all.1).min(share(back.0, back.1)).min(share(low.0, low.1))
         };
         for b in f.blobs.iter().filter(|b| b.cx >= x_from(si) && b.cx <= s.right && b.cy >= lo && b.cy < hi) {
             let r = b.rect;
@@ -593,11 +615,15 @@ fn same_shape(f: &PageFrame, x_from: &impl Fn(usize) -> f64, row_k: &[f64], rows
             }
             let id = b.id as i32;
             let Some(c) = corner(|x, y| f.labels[(y * w + x) as usize] == id, (r.x as i64, r.y as i64, r.right() as i64, r.bottom() as i64), sp) else { continue };
+            // 样子的左上角落在圆点往左上不过一个样子的地方，右下再出一个样子
+            let zone = (c.0 - mw - shift, c.1 - mh - shift, 2 * (mw + shift), 2 * (mh + shift));
+            let page = spread(at, zone, tol);
+            let around = |x: i64, y: i64| page[((y - zone.1) * zone.2 + x - zone.0) as usize];
             let best = shapes
                 .iter()
-                .filter(|sh| score(sh, c.0 - sh.at.0, c.1 - sh.at.1) >= SAME_ROUGH)
+                .filter(|sh| score(sh, c.0 - sh.at.0, c.1 - sh.at.1, &around) >= SAME_ROUGH)
                 .flat_map(|sh| (-shift..=shift).flat_map(move |dy| (-shift..=shift).map(move |dx| (sh, c.0 - sh.at.0 + dx, c.1 - sh.at.1 + dy))))
-                .map(|(sh, x, y)| (score(sh, x, y), sh, x, y))
+                .map(|(sh, x, y)| (score(sh, x, y, &around), sh, x, y))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             let Some((v, sh, x, y)) = best else { continue };
             let u = Rect::new(x as f64, y as f64, sh.w as f64, sh.h as f64);
