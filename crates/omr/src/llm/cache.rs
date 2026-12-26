@@ -40,7 +40,8 @@ impl AnswerCache {
         self.len() == 0
     }
 
-    /// 有新回答才写。
+    /// 有新回答才写。写前并上盘上现有的：几个进程同开一份缓存时，后写的不把先写的盖掉（丢一条就要多问一次）；
+    /// 先写临时文件再改名，别的进程读不到半份。
     pub fn save(&self) -> Result<(), String> {
         let Some(p) = &self.path else { return Ok(()) };
         let mut m = self.map.lock().unwrap();
@@ -50,7 +51,12 @@ impl AnswerCache {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("建 {}：{e}", d.display()))?;
         }
-        std::fs::write(p, serde_json::to_string_pretty(&m.0).map_err(|e| e.to_string())?).map_err(|e| format!("写 {}：{e}", p.display()))?;
+        let disk: BTreeMap<String, String> = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for (k, v) in disk {
+            m.0.entry(k).or_insert(v);
+        }
+        let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&tmp, serde_json::to_string_pretty(&m.0).map_err(|e| e.to_string())?).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| format!("写 {}：{e}", p.display()))?;
         m.1 = false;
         Ok(())
     }
@@ -87,5 +93,18 @@ mod tests {
         assert_ne!(k, key_of("gemini/default", &a));
         assert_ne!(k, key_of("claude/default", &[Block::Text("x".into()), Block::Png(vec![1, 3])]));
         assert_eq!(k, key_of("claude/default", &a));
+    }
+
+    #[test]
+    fn save_keeps_others() {
+        let p = std::env::temp_dir().join(format!("dolce-llm-cache-{}.json", std::process::id()));
+        let (a, b) = (AnswerCache::open(p.clone()), AnswerCache::open(p.clone()));
+        a.put("a".into(), "1".into());
+        b.put("b".into(), "2".into());
+        a.save().unwrap();
+        b.save().unwrap();
+        let c = AnswerCache::open(p.clone());
+        std::fs::remove_file(p).unwrap();
+        assert_eq!((c.get("a").as_deref(), c.get("b").as_deref()), (Some("1"), Some("2")));
     }
 }

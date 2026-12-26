@@ -2,7 +2,7 @@
 //!
 //! 转写稿管「是什么」，本机识别管「在哪里」。本机认手写误读、漏认都多，所以对齐只求**不指错**：
 //! - 先整行对整行（保序），一行里对上的音不到一半就整行不给位置；
-//! - 行内按音级、时值、歌词做序列对齐，**所有最优对齐都把这个音配给同一个框**才算准（连着几个同音里漏了一个，配哪个都行，就不算准）；
+//! - 行内按音级、时值做序列对齐，**所有最优对齐都把这个音配给同一个框**才算准（连着几个同音里漏了一个，配哪个都行，就不算准）；
 //! - 音级不同的一对，还要左右两邻都是对准的同音，才当成「同一个音、本机误读」；
 //! - 其余的音只给夹在两侧准框之间的大概范围。
 use dolce_model::doc::{Element, ElementId, ScoreDoc};
@@ -51,7 +51,6 @@ pub struct Sung {
     pub digit: u8,
     /// 时值（四分音符为 1）
     pub quarters: f64,
-    pub lyric: String,
 }
 
 #[derive(Clone, Debug)]
@@ -59,7 +58,6 @@ struct Seen {
     num: usize,
     digit: u8,
     quarters: f64,
-    lyric: String,
     rect: Rect,
     doubt: bool,
 }
@@ -94,8 +92,7 @@ pub fn sung_rows(doc: &ScoreDoc) -> Vec<Vec<Sung>> {
                 (.., Some(d)) => d.number as u8,
                 _ => 9,
             };
-            let lyric = c.lyrics.iter().flatten().map(|l| l.text.as_str()).next().unwrap_or("").to_string();
-            row.push(Sung { id: c.id, at: NoteAt { row: k, bar, nth }, line: src.line, col: src.column, len: src.length, digit, quarters: c.duration.divisions / dolce_model::doc::SIMPLE_DIVISIONS, lyric });
+            row.push(Sung { id: c.id, at: NoteAt { row: k, bar, nth }, line: src.line, col: src.column, len: src.length, digit, quarters: c.duration.divisions / dolce_model::doc::SIMPLE_DIVISIONS });
         }
     }
     rows
@@ -113,7 +110,7 @@ fn seen_rows(score: &RecognizedScore) -> Vec<Vec<Seen>> {
                     num += 1;
                     let base = if n.div > 0 { 0.5f64.powi(n.div as i32) } else { 1.0 + n.augment as f64 };
                     let quarters = base * (2.0 - 0.5f64.powi(n.dot as i32));
-                    Seen { num: num - 1, digit: n.digit, quarters, lyric: n.lyrics.first().cloned().unwrap_or_default(), rect: n.bbox, doubt: !n.doubt.is_empty() }
+                    Seen { num: num - 1, digit: n.digit, quarters, rect: n.bbox, doubt: !n.doubt.is_empty() }
                 })
                 .collect()
         })
@@ -122,12 +119,12 @@ fn seen_rows(score: &RecognizedScore) -> Vec<Vec<Seen>> {
 
 const GAP: i32 = -2;
 
-/// 一对音的得分：音级为主，时值、歌词字为辅（整数，好判「是不是同样好」）。
+/// 一对音的得分：音级为主，时值为辅（整数，好判「是不是同样好」）。
+/// 不看歌词：本机漏认了音，那里的字就挂到邻近的音上，正好在最需要旁证的地方把配对带偏。
 fn pair(a: &Sung, b: &Seen) -> i32 {
     let digit = if a.digit == b.digit { 4 } else { -2 };
     let len = i32::from((a.quarters - b.quarters).abs() < 1e-6);
-    let word = i32::from(!a.lyric.is_empty() && a.lyric == b.lyric);
-    digit + len + word
+    digit + len
 }
 
 /// 行内对齐：回转写稿每个音配到本机第几个（行内下标），只留所有最优对齐都一致的。
@@ -153,7 +150,7 @@ fn align_row(a: &[Sung], b: &[Seen]) -> Vec<Option<usize>> {
         }
     }
     let best = f[n][m];
-    let only: Vec<Option<usize>> = (0..n)
+    let mut only: Vec<Option<usize>> = (0..n)
         .map(|i| {
             if (0..=m).any(|j| f[i][j] + GAP + r[i + 1][j] == best) {
                 return None;
@@ -165,6 +162,7 @@ fn align_row(a: &[Sung], b: &[Seen]) -> Vec<Option<usize>> {
             }
         })
         .collect();
+    drop_loose(a, b, &mut only);
     let same = |i: usize| only[i].is_some_and(|j| a[i].digit == b[j].digit);
     (0..n)
         .map(|i| {
@@ -177,6 +175,35 @@ fn align_row(a: &[Sung], b: &[Seen]) -> Vec<Option<usize>> {
             (left && right).then_some(j)
         })
         .collect()
+}
+
+/// 去掉只有音级对得上、站不稳的配对（从 `only` 里抹成没对准）：
+/// - 本机漏了音的地方，两旁的同音会滑进空当里配错（`2 1 | 2 - -` 漏了前两个，后一个 2 就被前一个 2 占去）；
+/// - `1` 与小节线同形，漏了真的 1、又把旁边的小节线读成 1，次序上看不出破绽。
+///
+/// 这两种都要时值也对得上才留。抹掉一个，它的邻居就挨着空当了，所以反复做到不再变。
+fn drop_loose(a: &[Sung], b: &[Seen], only: &mut [Option<usize>]) {
+    let (n, m) = (a.len(), b.len());
+    loop {
+        let loose: Vec<usize> = (0..n)
+            .filter(|&i| {
+                let Some(j) = only[i] else { return false };
+                let (x, y) = (&a[i], &b[j]);
+                if x.digit != y.digit || (x.quarters - y.quarters).abs() < 1e-6 {
+                    return false;
+                }
+                let left = if i == 0 { j == 0 } else { j > 0 && only[i - 1] == Some(j - 1) };
+                let right = if i + 1 == n { j + 1 == m } else { only[i + 1] == Some(j + 1) };
+                x.digit == 1 || !left || !right
+            })
+            .collect();
+        if loose.is_empty() {
+            return;
+        }
+        for i in loose {
+            only[i] = None;
+        }
+    }
 }
 
 /// 两行像不像：对准的同音占较长一行的几成。
@@ -244,10 +271,9 @@ fn place_row(a: &[Sung], b: &[Seen], on: &[Option<usize>], places: &mut Vec<Plac
         let x1 = on.get(e).copied().flatten().map_or(area.x + area.w, |j| b[j].rect.x);
         // 行首行尾漏认的音在本机认出的范围之外，说不出在哪
         if x1 > x0 {
-            let w = (x1 - x0) / (e - i) as f64;
-            for k in i..e {
-                places.push(Place { id: a[k].id, num: None, near: Some(Rect::new(x0 + (k - i) as f64 * w, area.y, w, area.h)) });
-            }
+            // 连着漏了几个就都给整段空当：音距不匀，中间还夹着增时线、小节线，平分成格会指到邻音上
+            let near = Some(Rect::new(x0, area.y, x1 - x0, area.h));
+            places.extend(a[i..e].iter().map(|s| Place { id: s.id, num: None, near }));
         }
         i = e;
     }
@@ -321,5 +347,20 @@ mod tests {
         let (p, _) = align(&rows, &score(&["12345671", "54321712"]));
         assert!(rows[1].iter().all(|s| p.iter().all(|q| q.id != s.id)));
         assert_eq!(p.iter().find(|q| q.id == rows[2][0].id).unwrap().num, Some(8));
+    }
+
+    /// 只有音级对得上的站不稳配对抹掉：本机时值都是四分，稿里写二分的就是「时值不同」
+    #[test]
+    fn loose_pairs_dropped() {
+        // 本机漏了前两个音，只剩一个四分的 2：不许稿里二分的那个 2 占去，也不许配给前一个之外的音
+        let (on, _) = run("K:1=C\nM:4/4\n5 6 3 4 | 2 1 2 - | 3 4 5 6 |]\n", &["563423456"]);
+        assert_eq!(on[..4], some(&[0, 1, 2, 3])[..]);
+        assert_eq!(on[6], None);
+        assert_eq!(on[7..], some(&[5, 6, 7, 8])[..]);
+        // 时值不同的 1 可能是小节线，左右都紧接着对上也不收；换成别的音级就收
+        let (on, _) = run("K:1=C\nM:4/4\n5 6 1 - | 3 4 5 6 |]\n", &["5613456"]);
+        assert_eq!(on, [Some(0), Some(1), None, Some(3), Some(4), Some(5), Some(6)]);
+        let (on, _) = run("K:1=C\nM:4/4\n5 6 2 - | 3 4 5 6 |]\n", &["5623456"]);
+        assert_eq!(on, some(&[0, 1, 2, 3, 4, 5, 6]));
     }
 }

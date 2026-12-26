@@ -8,6 +8,7 @@ use dolce_model::formats::targets::{message_zh, write_music_xml_as, Encoded, OUT
 use dolce_model::toxml::{score_doc_to_music_xml, ToXmlOptions};
 use dolce_model::doc::ScoreDoc;
 use dolce_model::formats::abc::parse::parse_123;
+use dolce_omr::llm::hand::IssueKind;
 use dolce_omr::{Doc, Kind};
 use dolce_omr_core::progress::Hook;
 use dolce_omr_core::sheet::jianpu::RecognizedScore;
@@ -206,9 +207,15 @@ fn transcribe_file(path: &Path, ocr: &dolce_omr_core::ocr::cache::CachedOcr, rv:
     };
     let doc = Doc::open(std::fs::read(path).map_err(|e| format!("读不了：{e}"))?)?;
     let r = dolce_omr::transcribe_hand(rv, &doc, local.as_deref(), Hook::default())?;
-    eprintln!("[手写转写] 问了 {} 次（{} 次取自缓存），{:.0}s；待核对 {} 处", r.asked, r.cached, r.secs, r.issues.len());
-    for i in &r.issues {
+    // 与本机识别读法不同的只报个数与位置：手写谱上多半是本机读错，逐条列会淹没别的
+    let (differ, check): (Vec<_>, Vec<_>) = r.issues.iter().partition(|i| i.kind == IssueKind::Differ);
+    eprintln!("[手写转写] 问了 {} 次（{} 次取自缓存），{:.0}s；待核对 {} 处", r.asked, r.cached, r.secs, check.len());
+    for i in &check {
         eprintln!("  {}", i.describe());
+    }
+    if !differ.is_empty() {
+        let at: Vec<String> = differ.iter().map(|i| format!("{}-{}", i.row, i.bar)).collect();
+        eprintln!("  另有 {} 处与本机识别读法不同（行-小节：{}），多半是本机读错", differ.len(), at.join("、"));
     }
     if let Some(w) = &r.warning {
         eprintln!("[手写转写] {w}");

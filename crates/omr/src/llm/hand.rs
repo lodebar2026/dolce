@@ -348,6 +348,12 @@ fn short_lyrics(doc: &ScoreDoc, rows: &[Vec<Sung>], lines: &[&str]) -> Vec<Issue
                 continue;
             }
             let left: Vec<&&Sung> = slots[last + 1..].iter().filter(|s| !held.contains(&s.id)).collect();
+            // 几段合用的词只印在第一条下：别的段到合用处为止是照谱面写的。余下的音只在一个小节里时
+            // 更像数漏了一两个字，照报——误报只多问一次，漏报就错过了
+            let shared = v > 0 && left.first().zip(left.last()).is_some_and(|(a, b)| a.at.bar != b.at.bar) && left.iter().any(|s| words[&s.id].contains(&1));
+            if shared {
+                continue;
+            }
             if let Some(s) = left.first() {
                 out.push(Issue {
                     kind: IssueKind::Check,
@@ -406,6 +412,10 @@ mod tests {
     fn no_false_alarm() {
         assert_eq!(problems("M:4/4\n5 | 1 2 3 4 | 5 6 $\nw:一二三四五六七\n7 1 | 2 (3 2-) |]\nw:一二三四\n"), []);
         assert_eq!(problems("M:4/4\n1 2 3 4 | 5 6 7 1 |]\nw:一二三四五//\nw:一二三四五六七八\n").len(), 0);
+        // 第二段到合用处为止；只差末小节一两个字的照报
+        let shared = "M:4/4\n1 2 3 4 | 5 6 7 1 | 1 2 3 4 |]\nw:一二三四五六七八九十甲乙\nw:";
+        assert_eq!(problems(&format!("{shared}一二三四\n")), []);
+        assert_eq!(problems(&format!("{shared}一二三四五六七八九十\n")).len(), 1);
     }
 
     fn fake<'a>(answers: &'a [&'a str], seen: &'a RefCell<Vec<String>>) -> impl Fn(String) -> Result<Answer, String> + 'a {
