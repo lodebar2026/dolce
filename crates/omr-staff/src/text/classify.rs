@@ -32,10 +32,12 @@ const UNDER: f64 = 1.0;
 const OVER_IDLE: f64 = 0.2;
 const OVER_SUNG: f64 = 0.6;
 /// 上面那行也有音时（器乐助奏、独唱行与合唱行同时走），两行谱比着看：词与下面那行一音不落地对上、与上面那行只对上零散几个，
-/// 仍归下面那行。音节少的凑巧对得上，不看。
+/// 仍归下面那行。音节少的凑巧对得上，不看；与上面那行连着对上好几个音节的也不算零散——同一高度上前半是上面那行的末段词、
+/// 后半是下面那行的插句（「耶稣我主！　　主复活！」），整行搬走就把上面的词带下去了。
 const OVER_FULL: f64 = 0.9;
 const OVER_PART: f64 = 0.65;
 const OVER_ENOUGH: usize = 5;
+const OVER_RUN: usize = 3;
 /// 和弦记号离下面那行谱的首线不过这么多格（混排谱的和弦印在简谱行上方），且比离上面那行谱近。
 const CHORD_REACH: f64 = 9.0;
 /// 一页至少读出这么多个和弦记号才算有和弦。
@@ -193,7 +195,8 @@ fn verse_note(t: &str) -> bool {
 ///   分不出，看音——上面那行在这些音节处歇着，才是下面那行的词。上面是花括号谱行（诗歌本只有一副大谱表的，词也印在它下面）的，
 ///   看这行词是不是从上面那行一段段叠下来的。
 ///
-/// 认出一行后，紧挨着它的另一种文字的那行（中英对照）不必再有这些特征。第一页首行谱上方是页眉区，这里不知道是第几页，
+/// 认出一行后，紧挨着它的另一种文字的那行（中英对照）不必再有这些特征，只要上面那行谱唱不了它
+/// （副歌里男声的小字插句紧贴在女声的词底下，女声那行不能跟着下去）。第一页首行谱上方是页眉区，这里不知道是第几页，
 /// 装配时去掉。
 fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> Vec<usize> {
     let Some(z) = b.below else { return Vec::new() };
@@ -246,18 +249,19 @@ fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> V
         b.above.is_some_and(|a| !braced(a)) && gaps(l).1.is_some_and(|d| d <= LYRIC_FIRST)
     };
     let cand: Vec<usize> = (0..lines.len()).filter(|&i| ok(&lines[i])).collect();
-    // 底下有音的音节占几成
-    let fit = |row: &RowNotes, l: &GeoLine| {
-        let syls = syllables(&line_chars(l)).syls;
-        let hit = syls.iter().filter(|s| row.chords.iter().any(|c| (c.x - s.x).abs() <= (s.w / 2.0).max(UNDER * sp))).count();
-        hit as f64 / syls.len().max(1) as f64
+    // 各音节底下有没有音；有的占几成
+    let hits = |row: &RowNotes, l: &GeoLine| -> Vec<bool> {
+        syllables(&line_chars(l)).syls.iter().map(|s| row.chords.iter().any(|c| (c.x - s.x).abs() <= (s.w / 2.0).max(UNDER * sp))).collect()
     };
+    let share = |h: &[bool]| h.iter().filter(|&&on| on).count() as f64 / h.len().max(1) as f64;
+    let fit = |row: &RowNotes, l: &GeoLine| share(&hits(row, l));
     let up = (k > 0 || cand.iter().any(|&i| shared(&lines[i]))).then_some(b.above).flatten();
     let theirs = |l: &GeoLine| {
         let own = notes.get(z).map_or(0.0, |r| fit(r, l));
         own >= OVER_SUNG && up.and_then(|a| notes.get(a)).map_or_else(|| !stacked(l), |r| {
-            let above = fit(r, l);
-            above <= OVER_IDLE || own >= OVER_FULL && above <= OVER_PART && syllables(&line_chars(l)).syls.len() >= OVER_ENOUGH
+            let h = hits(r, l);
+            let run = h.split(|&on| !on).map(<[bool]>::len).max().unwrap_or(0);
+            share(&h) <= OVER_IDLE || own >= OVER_FULL && share(&h) <= OVER_PART && h.len() >= OVER_ENOUGH && run <= OVER_RUN
         })
     };
     let sung = |l: &GeoLine| {
@@ -275,7 +279,8 @@ fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> V
         chars.windows(3).any(|w| w[1].ch == '-' && w[0].ch.is_ascii_lowercase() && w[2].ch.is_ascii_lowercase())
     };
     let mut out: Vec<usize> = cand.iter().copied().filter(|&i| sung(&lines[i]) && theirs(&lines[i])).collect();
-    let extra: Vec<usize> = cand.into_iter().filter(|i| !out.contains(i) && out.iter().any(|&k| near(&lines[k], &lines[*i]))).collect();
+    let sung_above = |l: &GeoLine| up.and_then(|a| notes.get(a)).is_some_and(|r| fit(r, l) > OVER_PART);
+    let extra: Vec<usize> = cand.into_iter().filter(|&i| !out.contains(&i) && !sung_above(&lines[i]) && out.iter().any(|&k| near(&lines[k], &lines[i]))).collect();
     out.extend(extra);
     out.sort_unstable();
     out

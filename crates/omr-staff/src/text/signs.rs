@@ -158,10 +158,11 @@ pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn D
         }
         let mut group = vec![*b];
         let mut u = b.rect;
-        while let Some((d, _)) = near.iter().find(|(d, _)| {
+        let beside = |u: &Rect, group: &[&Blob], d: &Blob| {
             let over = u.bottom().min(d.rect.bottom()) - u.y.max(d.rect.y);
             !group.iter().any(|g| g.id == d.id) && over >= 0.5 * d.rect.h.min(u.h) && d.rect.x <= u.right() + LETTER_GAP * sp && d.rect.right() >= u.x - LETTER_GAP * sp
-        }) {
+        };
+        while let Some((d, _)) = near.iter().find(|(d, _)| beside(&u, &group, d)) {
             group.push(d);
             u = union(&group).unwrap_or(u);
             if group.len() > 3 || u.w > LETTER_W * sp {
@@ -171,6 +172,11 @@ pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn D
         if group.len() > 3 || u.w > LETTER_W * sp || group.iter().any(|b| out.used.contains(&(b.id as i32))) {
             continue;
         }
+        // 紧挨着还有别的字母、笔画的不是自成一处：斜体歌词里的 f、p（「Lift」「power」）与汉字的一截。
+        // 要在全部墨块里找——矮的字母离谱行比 f 远，过不了 [`owner`]，不在 `near` 里
+        if f.blobs.iter().any(|d| (LETTER_M * sp..=2.0 * LETTER_F.0 .1 * sp).contains(&d.rect.h) && d.rect.w <= LETTER_W * sp && beside(&u, &group, d)) {
+            continue;
+        }
         let Some(t) = read(f, src, ocr, &group, u) else { continue };
         let Some(d) = words::dynamic(&t).filter(|_| t != "F") else { continue };
         if d.len() < group.len() {
@@ -178,7 +184,9 @@ pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn D
         }
         // 单独一个 p：高矮要是 p 的（连着干的空心头高一截），贴着谱表下边的是第二声部的空心头
         let lone_p = d == "p" && (u.h > LETTER_P.0 .1 * sp || f.staves.iter().any(|s| (0.0..P_GAP * s.space()).contains(&(u.y - s.bottom(u.cx())))));
-        if lone_p {
+        // 单独一个 f 也要有 f 那么高：照 p 的高矮进来却读成 f 的，是笔画连成一块的汉字（「擔」）
+        let short_f = d == "f" && u.h < LETTER_F.0 .0 * sp;
+        if lone_p || short_f {
             continue;
         }
         if std::env::var("OMR_TEXT_DEBUG").is_ok() {
