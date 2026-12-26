@@ -554,6 +554,10 @@ impl Asm {
         if sc.sys_i == 0 && sc.rows[0] == i && row_text.lyrics.iter().any(|l| l.above) {
             row_text.to_mut().lyrics.retain(|l| !l.above);
         }
+        // 续页最上面换了一首曲子：曲名与署名挂在那行谱上（首页的是页眉）
+        if let Some(t) = row_text.title.clone().filter(|_| sc.sys_i > 0) {
+            row_text.to_mut().marks.push(t);
+        }
         attach_text(&mut ms, anchors, &rests, (i, &row_text), dx, plan.han_lines, plan.bar_nos, &bar_of, &mut self.ids);
         // 行中切换：落在哪个小节；最后一条小节线之后的（行末预告）不属于这一行
         for ch in &a.changes {

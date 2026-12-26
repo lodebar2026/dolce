@@ -80,6 +80,58 @@ pub struct RowText {
     pub marks: Vec<Mark>,
     /// 行首单独一个小写音节（「a」）：光看这一页分不清是碎墨还是词尾，拼接时上一个系统的词停在连字符上才收成歌词。
     pub tail: Option<LyricLine>,
+    /// 一页最上面那个系统上方的曲名与署名（[`take_title`]）：首页的那处是全曲页眉，装配时不收；续页的是连唱谱换曲，照文字指示挂。
+    pub title: Option<Mark>,
+}
+
+/// 连唱谱（几首短曲接成一首）换曲处印的曲名与署名（「Open Our Eyes by Bob Cull」，下一行译名与译者）：几行合成一条文字指示，
+/// 从左端起管下面那个系统。以「by 姓名」那段为准——歌词里也有 by，但后面跟的不是一串大写开头的姓名；
+/// 从它往上一行、往下几行，凡横向与它搭得着、行距不过一行字高的都归进来。取走的字从 `lines` 里去掉，不再当歌词与记号认；
+/// 署名后面粘着节拍器的，节拍器留在原处。
+fn take_title(lines: &mut Vec<GeoLine>) -> Option<Mark> {
+    let (li, si) = lines.iter().enumerate().find_map(|(li, l)| l.segs.iter().position(|s| words::byline(&s.text())).map(|si| (li, si)))?;
+    // 粘在后面的节拍器（与它前面的音符字）切出来
+    let cs = lines[li].segs[si].chars.clone();
+    let mut cut = cs.len();
+    if let Some(eq) = cs.iter().position(|c| c.ch == '=' || c.ch == '＝') {
+        cut = cs[..eq].iter().rposition(|c| c.ch == ' ').unwrap_or(eq);
+    }
+    let part = |c: &[Ch], r: Rect| Seg { rect: Rect::new(c[0].x0, r.y, (c[c.len() - 1].x1 - c[0].x0).max(0.0), r.h), chars: c.to_vec(), boxed: false };
+    if cut > 0 && cut < cs.len() {
+        let r = lines[li].segs[si].rect;
+        lines[li].segs.splice(si..=si, [part(&cs[..cut], r), part(&cs[cut..], r)]);
+    }
+    let mut picked = vec![(li, si)];
+    let mut bound = lines[li].segs[si].rect;
+    let grow = |bound: &mut Rect, r: Rect| {
+        let (x1, y1) = (bound.right().max(r.right()), (bound.y + bound.h).max(r.y + r.h));
+        *bound = Rect::new(bound.x.min(r.x), bound.y.min(r.y), 0.0, 0.0);
+        bound.w = x1 - bound.x;
+        bound.h = y1 - bound.y;
+    };
+    let h = bound.h;
+    let free = |s: &Seg| !s.boxed && s.text().chars().filter(|c| c.is_alphabetic()).count() >= 2 && marks_in(s, true, true, false).is_empty();
+    // 同一行里挨着的（词曲分两段印）与下面几行；署名独占一行（「Words by …」）的，曲名在它上面一行
+    let own_title = !dolce_omr_core::text::header::is_credit(&lines[li].segs[si].text(), true);
+    for (k, l) in lines.iter().enumerate().skip(li.saturating_sub(!own_title as usize)) {
+        let gap = if k < li { bound.y - l.y1 } else { l.y0 - (bound.y + bound.h) };
+        if gap > h {
+            if k < li { continue } else { break }
+        }
+        for (i, s) in l.segs.iter().enumerate() {
+            if (k, i) != (li, si) && s.rect.x < bound.right() + 3.0 * h && s.rect.right() > bound.x - h && free(s) {
+                picked.push((k, i));
+                grow(&mut bound, s.rect);
+            }
+        }
+    }
+    picked.sort();
+    let text = picked.iter().map(|&(k, i)| lines[k].segs[i].text().trim().to_string()).collect::<Vec<_>>().join(" ");
+    for &(k, i) in picked.iter().rev() {
+        lines[k].segs.remove(i);
+    }
+    lines.retain(|l| !l.segs.is_empty());
+    Some(Mark { x: bound.x, rect: bound, dir: Dir::Words { text, above: true, jump: None } })
 }
 
 fn line_chars(l: &GeoLine) -> Vec<Ch> {
@@ -302,7 +354,7 @@ fn part_in(text: &str) -> Option<(usize, String)> {
 /// 斜体的力度又常与后面的词粘成一个（「mfa little faster」）。所以单字母与碎渣不作数，粘在词头的力度先剥掉；
 /// 但其余的词仍要个个是术语或术语里的助词，且至少有一个真术语（助词单独凑成的「to the end」是歌词）。
 fn is_term_line(text: &str) -> bool {
-    if part_in(text).is_some() || words::instrument(text) || han_count(text) == 0 && words::sing_direction(text) {
+    if part_in(text).is_some() || words::instrument(text) || words::cue_track(text) || han_count(text) == 0 && words::sing_direction(text) {
         return true;
     }
     if text.chars().any(|c| chars::is_han(c) && !DEBRIS.contains(c)) || text.chars().count() > 40 {
@@ -317,7 +369,7 @@ fn is_term_line(text: &str) -> bool {
                 w.to_lowercase().as_str(),
                 "al" | "dal" | "da" | "con" | "ed" | "et" | "ma" | "non" | "troppo" | "in" | "del" | "alla" | "col" | "senza" | "more" | "less" | "very" | "with" | "and" | "or"
                     | "to" | "the" | "end" | "for" | "all" | "great" | "voice" | "voices" | "alto" | "soprano" | "tenor" | "bass" | "men" | "women" | "little" | "bit" | "slight" | "slightly" | "alfine" | "apoco" | "melody" | "section" | "time" | "only" | "2nd" | "1st" | "3rd" | "second" | "first"
-                    | "repeat" | "group" | "intensity" | "notes" | "cue" | "out" | "ahead" | "moving" | "bring" | "tempp"
+                    | "repeat" | "group" | "intensity" | "notes" | "cue" | "out" | "ahead" | "moving" | "bring" | "tempp" | "optional" | "tagger" | "breathing"
             )
     };
     // 斜体的词头一笔常读丢（「oco rit」）、词间的窄空白读丢（「pocorit」）：补上一个字母、或切成两截，是术语的也算
@@ -732,7 +784,7 @@ fn marks_in(seg: &Seg, above: bool, chord_ok: bool, exact: bool) -> Vec<Mark> {
         }
         return out;
     }
-    if words::instrument(t) || if exact { words::voice_label(t) } else { words::voice_label_ocr(t) } {
+    if words::instrument(t) || words::cue_track(t) || if exact { words::voice_label(t) } else { words::voice_label_ocr(t) } {
         return vec![Mark { x, rect: r, dir: Dir::Words { text: t.to_string(), above, jump: None } }];
     }
     // 声部标签后面紧跟着指示（「T.B. unison」）是两条：标签一条、指示一条
@@ -916,7 +968,13 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
         // 上下两行谱同属一个系统（高低音谱表之间的歌词带）
         // 只看两行谱的系统（四声部大谱表）：合唱谱多行系统里声部行与钢琴行之间印的中文表情指示会被收成歌词（望十架、紫袍荆冠）
         let in_system = matches!((b.above, b.below), (Some(a), Some(z)) if f.systems.iter().any(|s| s.staves.len() == 2 && s.staves.contains(&a) && s.staves.contains(&z)));
-        let lines: Vec<GeoLine> = b.lines.iter().filter_map(|l| strip_bar_numbers(f, b, l)).flat_map(|l| split_scripts(&l)).map(|l| if exact { l } else { mend(l, degrees) }).collect();
+        let mut lines: Vec<GeoLine> = b.lines.iter().filter_map(|l| strip_bar_numbers(f, b, l)).flat_map(|l| split_scripts(&l)).map(|l| if exact { l } else { mend(l, degrees) }).collect();
+        if let Some(z) = b.below.filter(|&z| !exact && f.systems.iter().any(|s| s.staves.first() == Some(&z))) {
+            if let Some(m) = take_title(&mut lines) {
+                // 整页最上面那个系统上方的可能是全曲的页眉，由装配那头看是不是首页
+                if b.above.is_none() { rows[z].title = Some(m) } else { rows[z].marks.push(m) }
+            }
+        }
         // 页脚：从版权声明那行起往下都是（版权、复印说明、网址、页码），不当歌词与记号
         let footer = lines.iter().position(|l| dolce_omr_core::text::header::is_rights(&line_chars(l).iter().map(|c| c.ch).collect::<String>())).filter(|_| b.below.is_none());
         let over_at = over_lyrics(f, b, &lines, notes);
@@ -1113,11 +1171,11 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
                             m.x = o.rect.x;
                         }
                     }
-                    let name = matches!(&m.dir, Dir::Words { text, .. } if words::part_name(text).is_some());
+                    let name = matches!(&m.dir, Dir::Words { text, .. } if words::part_name(text).is_some() || !exact && words::sing_direction(text));
                     let row = match m.dir {
                         Dir::Harmony(_) | Dir::Metronome { .. } => b.below.unwrap_or(si),
                         Dir::Words { .. } if tempo => b.below.unwrap_or(si),
-                        // 声部名、排练号总印在所管那行谱的上方：两个系统之间的一律归下面那个系统
+                        // 声部名、排练号、演唱提示（「1st verse - SA unison」）总印在所管那行谱的上方：两个系统之间的一律归下面那个系统
                         Dir::Rehearsal(_) => b.below.filter(|_| apart).unwrap_or(si),
                         _ if name => b.below.filter(|_| apart).unwrap_or(si),
                         Dir::Dynamics(_) => dyn_row(si),

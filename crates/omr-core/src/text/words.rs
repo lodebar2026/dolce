@@ -11,11 +11,11 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| {
 /// 五线谱谱面上另有的表情词：缩写（`espr.`、`Ped.`）、弦乐指明弦的 `sul G`，与英文副词（诗歌本、合唱谱的「Gently」「Freely」）。
 /// 英文副词也是常见的歌词词，只在五线谱路线（文字带分得出谱表上下的记号行）连同 [`TERM`] 一起用（[`has_staff_term`]）。
 static EXPR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger|quicken|cappella|driving|section|rehearsal|jubilation|intempo)\b|\b(?:bring out|cue notes?|optional repeat|with intensity|second (?:time|group)|a tempp|moving ahead|solo voice|great expression)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
+    Regex::new(r"(?i)\b(espr|expr|pedal|ped|delicately|sul|freely|harmonically|gently|smoothly|quietly|tenderly|prayerfully|reverently|majestically|expressively|gradually|flowing|joyful|joyfully|joyously|steady|moderately|expression|rubato|simile|descant|parts|marcato|allargando|ritardando|sostenuto|diminuendo|crescendo|anima|slowing|smoother|accented|broaden|broader|forcefully|rejoicing|building|stagger|quicken|cappella|driving|section|rehearsal|jubilation|intempo)\b|\b(?:bring out|cue notes?|optional repeat|with intensity|second (?:time|group)|first group|s?tagger breathing|a tempp|moving ahead|solo voice|great expression)\b|\b(?:1st|2nd|3rd|both) times?\b").unwrap()
 });
-/// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」），与间奏（谱上也有印作「Interelude」的）。
+/// 声部名（「Women」「Soprano 1」「Tenor & Bass」「A few sopranos」「Sopranos (or all women)」、分两队唱的「Choir I: Sop. and Ten.」），与间奏（谱上也有印作「Interelude」的）。
 static PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(?:a few |all |solo )?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?(?: ?[&+,/] ?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?)*|intere?lude)$").unwrap()
+    Regex::new(r"(?i)^(?:(?:a few |all |solo )?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?(?: ?[&+,/] ?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?|baritones?)(?: ?[1-4]| i{1,3})?)*(?: ?\((?:or )?(?:all )?(?:women|men|sopranos?|altos?|tenors?|bass(?:es)?)\))?|intere?lude|choir (?:i{1,3}|[1-3]) ?:?(?: ?(?:and |[&,] ?)?(?:sop|soprano|alto|ten|tenor|bass)s?\.?)*)$").unwrap()
 });
 /// 整串是乐器进出的提示：带正负号的缩写（「+Tpt.」「-fl.」，加进来 / 停下），或单独一个首字母大写的乐器名（「Flute」）、带点的缩写（「Vln.」）。
 /// 不带点、不带号的缩写只有两三个字母，分不出是不是碎墨，不收。
@@ -64,6 +64,19 @@ pub fn has_staff_term(text: &str) -> bool {
 /// 以演唱提示开头（`SING`）：哪一遍、哪一节、哪些声部怎么唱。
 pub fn sing_direction(text: &str) -> bool {
     SING.is_match(text)
+}
+
+/// 含「by 姓名」的署名（「Open Our Eyes by Bob Cull」「Words by WILLIAM R. FEATHERSTONE」）：`by` 后面连着两个以上大写开头的词，到段尾为止（或接着节拍器）。
+/// 歌词里的「by whom」「by the pow'r」不成立。
+pub fn byline(text: &str) -> bool {
+    static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^A-Za-z])[Bb][Yy] ?:? ?[A-Z][A-Za-z.'’-]*(?: ?[A-Z][A-Za-z.'’-]*)+(?:$| [^ ]{0,3}=)").unwrap());
+    BY.is_match(text.trim())
+}
+
+/// 整串是伴奏唱片的轨号（「CD:35」）：连唱谱在每支曲子的起头标一个。
+pub fn cue_track(text: &str) -> bool {
+    static CUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^CD ?: ?\d{1,3}$").unwrap());
+    CUE.is_match(text.trim())
 }
 
 /// 整串是乐器进出的提示（`INSTRUMENT`）。
@@ -188,6 +201,10 @@ mod tests {
         assert_eq!(part_name("Soprano 1").as_deref(), Some("Soprano 1"));
         assert_eq!(part_name("A few sopranos").as_deref(), Some("A few sopranos"));
         assert_eq!(part_name("Tenor&B ass").as_deref(), Some("Tenor & Bass"));
+        assert_eq!(part_name("Choir II: Alto,Bass").as_deref(), Some("Choir II: Alto,Bass"));
+        assert_eq!(part_name("Sopranos(or all women)").as_deref(), Some("Sopranos(or all women)"));
+        assert!(part_name("Choir of angels").is_none() && cue_track("CD:35") && !cue_track("CD"));
+        assert!(byline("Open Our Eyes by Bob Cull") && byline("Words by WILLIAM R. FEATHERSTONE") && !byline("saved by the Lamb") && !byline("by God"));
         assert_eq!(part_name("men"), None);
         assert_eq!(part_name("Men of God"), None);
         assert!(has_term("poco rit.") && has_term("D.S.") && !has_term("praise") && !has_term("divine"));
