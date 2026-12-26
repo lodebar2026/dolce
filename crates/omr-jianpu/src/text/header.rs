@@ -403,6 +403,11 @@ pub(super) fn join_boxes(ink: &Ink, ocr: &CachedOcr, mut lines: Vec<WordLine>) -
             if same_row && gap > 0.0 && gap <= hh * 1.5 && j.text.trim().chars().count() == 1 && j.text.trim().chars().all(is_han) && l.text.trim().chars().all(is_han) && ends_with_role(&l.text) {
                 return true;
             }
+            // 两字署名撑开与别行对齐（「词：道　　新」「曲：华　　章」下面是「制谱：心的归回文」）：名字的头一字贴着冒号、
+            // 末一字单成一框，空当两三字。冒号后只有一个汉字的不成人名，同排再来一个单字就是它的下半截
+            if same_row && gap > 0.0 && gap <= hh * 3.0 && ROLE_ONE_CHAR.is_match(&j.text) && l.text.trim().chars().count() == 1 && l.text.trim().chars().all(is_han) {
+                return true;
+            }
             // 署名后面紧跟一框只有职能词的（沧海一声笑「黄霑作词」|「作曲」）：det 没框进来的顿号照补
             if same_row && gap > 0.0 && gap <= hh * 1.5 && ends_with_role(&j.text) && ROLE_ONLY.is_match(&l.text) {
                 if !l.text.trim_start().starts_with(['、', '，', ',', '/', '／']) && {
@@ -1040,6 +1045,9 @@ pub(super) fn box_spaces(ink: &Ink, none: &Claims, b: &Rect, chars: &[Ch]) -> Ve
 
 /// 署名行里的职能词（有它才在汉字之间按空当补空格）。
 pub(super) static CREDIT_ROLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[词詞曲译譯编編]").unwrap());
+
+/// 职能词加冒号后只跟着一个汉字（「词：道」）：名字还缺一截。
+pub(super) static ROLE_ONE_CHAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[\p{Han}、/／]*[词詞曲譜谱译譯编編]\s*[:：]\s*\p{Han}\s*$").unwrap());
 
 /// 只有职能词（可带打头的分隔号）的一框：「作曲」「、作曲」「词曲」。
 pub(super) static ROLE_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[、，,/／]?\s*(?:[作編编]?[詞词曲])+\s*$").unwrap());

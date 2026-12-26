@@ -374,9 +374,10 @@ fn underlines(ink: &Ink, row: &RowFrame, out: &mut RowNotes) {
             };
             let lim = if prev.is_none() { h * 0.4 } else { h * 0.25 };
             let fits = prev.is_none_or(|p| l.y0 > p.y1 && l.x0 as f64 >= p.x0 as f64 - slack && l.x1 as f64 <= p.x1 as f64 + slack);
-            // 数字格切短了时它自己的底横（「2」）贴着格底、横向不出数字框
+            // 数字格切短了时它自己的底横（「1」「2」）贴着格底、横向不出数字框：不是减时线，跳过它接着往下看
+            // （到此为止的话，底横下面真的减时线就丢了：同一行里只有「1」漏线，因为只有它的底座多出格底一行）
             if prev.is_none() && blank < 1.0 && l.x0 as f64 >= n.bbox.x - 2.0 && l.x1 as f64 <= n.bbox.right() + 2.0 && ink.at((l.x0 + l.x1) / 2, l.y0 - 1) {
-                break;
+                continue;
             }
             if blank > lim || !fits {
                 // 差一点：隔得稍远（不到门的 1.8 倍），或隔得不远却宽出去了
