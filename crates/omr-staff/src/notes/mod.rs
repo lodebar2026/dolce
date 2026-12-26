@@ -1,6 +1,7 @@
 //! 音符数据（另有贴头奏法 [`artics`]、连音候选 [`tuplets`]、倚音 [`graces`]）：实心头候选（[`heads`]）、空心头与全音符（[`hollow`]）、加线作证（[`ledgers`]）→ 挂符干（[`stems`]）
 //! → 裁决（[`resolve`]：归属、争同一处墨的候选取舍、同干假头）→ 成和弦；休止（[`rests`]）、符杠符尾（[`beams`]）、临时记号与附点（[`marks`]）。
 //! 满拍裁决（[`meter`]）要小节与拍号，在整曲拼接时逐系统做（[`crate::song`]）。
+mod alike;
 mod arpeggio;
 pub mod artics;
 pub mod beams;
@@ -687,9 +688,8 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         unison_pairs(&mut row.chords, |si| sps[si]);
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
-    for (si, row) in rows.iter_mut().enumerate() {
-        marks::marks(f, si, from_of(si), row);
-    }
+    let mut placed: Vec<_> = rows.iter_mut().enumerate().map(|(si, row)| marks::marks(f, si, from_of(si), row)).collect();
+    alike::by_example(f, &InkSum::new(&f.ink), &mut rows, &mut placed);
     marks::page_dots(f, from_of, &row_k, &mut rows);
     artics::artics(f, &mut rows);
     arpeggio::arpeggios(f, &mut rows);

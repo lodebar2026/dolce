@@ -88,8 +88,8 @@ const REST_DOT_DY: f64 = 0.5;
 /// 反复点：离带反复点的小节线不到这么多（相对线距）。
 const REPEAT_NEAR: f64 = 1.3;
 
-/// 给一行谱的头挂临时记号、给和弦与休止数附点。
-pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
+/// 给一行谱的头挂临时记号。交回挂上的记号（和弦下标、外框）。
+pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) -> Vec<(usize, dolce_omr_core::image::Rect)> {
     let s = &f.staves[si];
     let sp = s.space();
     // 临时记号
@@ -195,6 +195,7 @@ pub fn marks(f: &PageFrame, si: usize, x_from: f64, row: &mut RowNotes) {
     attach_acc_stacked(row, &mut placed, loose, sp);
     stacked_fused(f, s, row, &mut placed, &used, sp);
     whole_beside(row, &placed, sp);
+    placed
 }
 
 /// 记号自己被认成了音：升号的两道横笔、降号的肚子、还原号的方孔像头，竖笔像干。一整块墨按形状就是升降还原号
