@@ -1,8 +1,7 @@
 // Rust 识别的前端入口（迁移计划 P12）：桌面版走 Tauri 命令（`src-tauri/src/omr.rs`），网页版走 wasm Worker（`worker.ts`）。
 // 两边一个接口：打开文档 → 渲染 / 核对底图 / 识别（进度、取消）→ 五线谱会话。识别、判路、会话都在 Rust（`crates/omr`）。
 import type { Lang } from "../i18n";
-import type { ModelMsg } from "../model/msg";
-import type { Binary, RecognizedScore, Rect } from "../omr/types";
+import type { Binary, HandTranscript, RecognizedScore } from "../omr/types";
 import { asBuffer, tauriCore, type TauriCore } from "../common/tauricore";
 
 export interface EngineProgress {
@@ -55,21 +54,6 @@ export interface LlmSuggestion {
   systems?: number[];
   measure?: number;
   text?: string;
-}
-
-/** 手写简谱的转写稿（Rust `Handle::hand`）：123 原文、要看一眼的地方、各音在原图上的位置。 */
-export interface HandTranscript {
-  text: string;
-  /** `row` 谱面第几行（页眉 0）、`bar` 这行第几小节（说不出是 0），都从 1 数；`note` 是中文说明，`msg` 是同一句话的键与参数（模型自报的没有）；`at` 是稿里的 [行, UTF-16 列]（0 基） */
-  issues: { kind: "check" | "beat" | "unsure" | "differ"; row: number; bar: number; note: string; msg?: ModelMsg; at?: [number, number] }[];
-  /** `at` 同上；`num` 对上了本机识别的第几个音（准确），`near` 是按前后推出的大概范围（近似） */
-  places: { at: [number, number]; num?: number; near?: Rect }[];
-  /** 真问了几次、几次用的是存着的回答、用时（秒） */
-  asked: number;
-  cached: number;
-  secs: number;
-  /** 出了稿但中途有不顺（回问失败、本机识别没成），给用户看的一句 */
-  warning?: string | null;
 }
 
 export interface OmrDocHandle {

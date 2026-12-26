@@ -7,11 +7,10 @@
 //   对不上的不给（框宽 0，各处用 `placed` 跳过），**不乱指**——指错比没有更误人。
 import { parse123 } from "../abcfamily/parse";
 import type { Element, ElementId, ScoreDoc } from "../model/doc";
-import type { HandTranscript } from "../omrrust/engine";
 import { verseBands } from "./overlay";
 import { numOf } from "./reproject";
 import { median } from "./geom";
-import { placed, rcx, rcy, type JpNum, type RecognizedScore, type Rect, type StaffRow, type TextRegion } from "./types";
+import { placed, rcx, rcy, type HandTranscript, type JpNum, type RecognizedScore, type Rect, type StaffRow, type TextRegion } from "./types";
 
 type Placed = Pick<HandTranscript, "text" | "places" | "issues">;
 interface Local {

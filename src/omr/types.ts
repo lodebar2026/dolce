@@ -238,3 +238,18 @@ export interface JpwMeta {
  *  当弧候选时底边门放宽（弧端垂到音符头顶以下，框被拉高，扁度、墨量、底边这几道门都可能漏）。 */
 export const REJOINED_ARC_ID = 6_000_000;
 export const isRejoinedArc = (k: { id: number }): boolean => k.id >= REJOINED_ARC_ID && k.id < REJOINED_ARC_ID + 1_000_000;
+
+/** 手写简谱的转写稿（Rust `Handle::hand`）：123 原文、要看一眼的地方、各音在原图上的位置。 */
+export interface HandTranscript {
+  text: string;
+  /** `row` 谱面第几行（页眉 0）、`bar` 这行第几小节（说不出是 0），都从 1 数；`note` 是中文说明，`msg` 是同一句话的键与参数（模型自报的没有）；`at` 是稿里的 [行, UTF-16 列]（0 基） */
+  issues: { kind: "check" | "beat" | "unsure" | "differ"; row: number; bar: number; note: string; msg?: ModelMsg; at?: [number, number] }[];
+  /** `at` 同上；`num` 对上了本机识别的第几个音（准确），`near` 是按前后推出的大概范围（近似） */
+  places: { at: [number, number]; num?: number; near?: Rect }[];
+  /** 真问了几次、几次用的是存着的回答、用时（秒） */
+  asked: number;
+  cached: number;
+  secs: number;
+  /** 出了稿但中途有不顺（回问失败、本机识别没成），给用户看的一句 */
+  warning?: string | null;
+}
