@@ -449,6 +449,9 @@ const SKEW_COLS: f64 = 0.4;
 const FAINT_ROW: f64 = 0.6;
 const FAINT_ALL: f64 = 0.8;
 const FAINT_SIDE: f64 = 0.1;
+/// 三行以上行行够浓（没有一行淡得不够数）、两侧又一点墨都没有的，各行平均降到这么多：虚点印的小节线一列里本来就空着两三成，
+/// 斑点、符头、横杠总会蹭着两侧一点。
+const FAINT_ALL_BARE: f64 = 0.7;
 const FAINT_START: f64 = 10.0;
 /// 靠「行行都有」补的小节线离已认出的至少这么远（相对线距）：紧跟在小节线后面的是新拍号，数字 4 的竖笔行行同 x（看哪神的羔羊第 40 小节）。
 const NEAR_BAR: f64 = 3.0;
@@ -461,10 +464,10 @@ const LINE_END: f64 = 1.5;
 /// 一个系统里竖线的歪斜（往下每像素 x 挪多少）。扫描件整页转了一点，隔着歌词的两行同一根小节线就错开一格上下，按绝对 x 归簇各行互相否掉。
 /// 三个候选：不歪、谱线斜率的反号（整页旋转）、各行左端连线（系统线印得是竖直的；旋转之外还有错切时与谱线斜率对不上）；
 /// 取让最多小节线行行对齐的那个，打平取先列的——端点量得不准时不会把本来对得上的弄歪。
-/// 回（歪斜, 与它打平的谱线斜率那一档）：小节线多半断着的页上认出的竖线太少，几个候选常常打平，第二档留给 [`faint_bars`] 自己裁。
-fn lean<P: Probe + ?Sized>(ink: &P, bars: &[Vec<Barline>], staves: &[Staff], g: &[usize], tol: f64) -> (f64, Option<f64>) {
+/// 回（歪斜, 与它打平的另外几档）：小节线多半断着的页上认出的竖线太少，几个候选常常打平，那几档留给 [`faint_bars`] 自己裁。
+fn lean<P: Probe + ?Sized>(ink: &P, bars: &[Vec<Barline>], staves: &[Staff], g: &[usize], tol: f64) -> (f64, Vec<f64>) {
     if ink.exact() {
-        return (0.0, None);
+        return (0.0, vec![]);
     }
     let mid = |i: usize| (staves[i].ys[0] + staves[i].ys[4]) / 2.0;
     let median = |v: &[f64]| dolce_omr_core::geom::median(v, 0.0);
@@ -488,8 +491,8 @@ fn lean<P: Probe + ?Sized>(ink: &P, bars: &[Vec<Barline>], staves: &[Staff], g: 
     if std::env::var("OMR_SYS_DEBUG").is_ok() {
         eprintln!("歪斜 y{:.0} 谱线 {:.4} 左端 {:.4} → {:.4}（对上 {}，不歪 {}）", staves[g[0]].ys[0], median(&tilt), median(&left), best.0, best.1, score(0.0));
     }
-    let rot = median(&tilt);
-    (best.0, (rot != best.0 && score(rot) == best.1).then_some(rot))
+    let tied = [median(&tilt), median(&left)].into_iter().filter(|&k| k != best.0 && score(k) == best.1).collect();
+    (best.0, tied)
 }
 
 /// 贯穿两行以上的竖笔歪着走，整段横跨的列远宽过笔画本身（You Are 首页大谱表的小节线跨 15 列、笔宽 4 列），
@@ -601,7 +604,12 @@ fn faint_bars<P: Probe + ?Sized>(ink: &P, rows: &[&Staff], shift: &[f64], sp: f6
             }
             got.push(col as f64);
         }
-        if got.len() < rows.len() || pale * 3 > rows.len() || sum < FAINT_ALL * (rows.len() - pale) as f64 || !(0..rows.len()).all(|k| ends(k, &got)) {
+        let bare = || rows.len() >= 3 && pale == 0 && got.iter().enumerate().all(|(k, &c)| cover(k, c as i64 - half, 0) == 0.0 && cover(k, c as i64 + half, 0) == 0.0);
+        if got.len() < rows.len() {
+            continue;
+        }
+        let dense = if bare() { FAINT_ALL_BARE } else { FAINT_ALL };
+        if pale * 3 > rows.len() || sum < dense * (rows.len() - pale) as f64 || !(0..rows.len()).all(|k| ends(k, &got)) {
             continue;
         }
         // 相邻几列都过的取合计最高的
@@ -741,9 +749,9 @@ pub fn page_barlines<P: Probe + ?Sized>(ink: &P, segs: &[VSeg], staves: &[Staff]
         if !ink.exact() {
             let rows: Vec<&Staff> = g.iter().map(|&i| &staves[i]).collect();
             let mut faint = faint_bars(ink, &rows, &shift, sp);
-            // 歪斜没分出高下的：按谱线斜率折正后整列对得上的更多，就用那一档。
+            // 歪斜没分出高下的：换一档折正后整列对得上的更多，就用那一档。
             // 只给三行以上的系统用：两行谱换一档歪斜，隔行同拍的符干就能凑成一列；三行以上全凑在一列的不是巧合
-            if let Some(k) = tied.filter(|_| rows.len() >= 3) {
+            for &k in tied.iter().filter(|_| rows.len() >= 3) {
                 let other = faint_bars(ink, &rows, &shift_of(k), sp);
                 if other.len() > faint.len() {
                     faint = other;

@@ -246,6 +246,10 @@ fn cut_clef(f: &PageFrame, s: &Staff, c: &Unit) -> Option<Unit> {
 /// 不带 8 的高音谱号下端最低到这个音级位置。
 const TREBLE_BOTTOM_MAX: f64 = 12.0;
 
+/// 谱号下面挂的 8，下端落在这两个音级位置之间。谱号自己的尾巴印得低的也探得到 12.6 上下，8 有一格多高，不会只露这么一点。
+const EIGHT_BOTTOM: f64 = 13.2;
+const EIGHT_BOTTOM_MAX: f64 = 15.4;
+
 /// 粘块里刻出来的一块，下沿探过不带 8 的高音谱号该有的，要看是不是真带 8。先要求腰（第二线上下半格）横穿三笔以上，
 /// 那是螺旋的两边夹着竖笔，没有就不是高音谱号，回 None。8 的那一段（谱号尾端以下）居中的半个宽度里有墨的原样留着；
 /// 没有墨的是没断干净的系统线（贴着左缘）把下沿拖低了，裁回谱号自己的下端。
@@ -258,7 +262,18 @@ fn settle_tail(f: &PageFrame, s: &Staff, c: Unit) -> Option<Unit> {
     }
     let (xa, xb) = ((c.rect.x + c.rect.w * 0.25) as i64, (c.rect.right() - c.rect.w * 0.25) as i64);
     let (ya, yb) = (s.y_of(c.rect.cx(), 12.6) as i64, (c.rect.bottom() as i64).min(f.ink.h as i64));
-    if (ya..yb).any(|y| (xa..xb).any(|x| c.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]))) {
+    // 谱号底下的歌词、别的墨顺着连下去，过了 8 该有的下端还不断：不是 8
+    let yc = s.y_of(c.rect.cx(), EIGHT_BOTTOM_MAX) as i64;
+    let on = yc < f.ink.h as i64 && (xa..xb).any(|x| c.ids.contains(&f.labels[yc as usize * f.ink.w + x as usize]));
+    let inked = |y: i64| (xa..xb).any(|x| c.ids.contains(&f.labels[y as usize * f.ink.w + x as usize]));
+    // 8 紧挨着谱号的尾端；中间空得比 [`EIGHT_GAP`] 还多的是下面的歌词（经系统线连成一块的）
+    let (mut gap, mut widest) = (0, 0);
+    for y in s.y_of(c.rect.cx(), 9.5) as i64..yb {
+        gap = if inked(y) { 0 } else { gap + 1 };
+        widest = widest.max(if (y + 1..yb).any(inked) { gap } else { 0 });
+    }
+    let apart = widest as f64 > EIGHT_GAP * s.space() / 2.0;
+    if !on && !apart && (ya..yb).any(inked) {
         return Some(c);
     }
     crop_bottom(f, s, &c, TREBLE_BOTTOM_MAX)
@@ -279,7 +294,7 @@ pub fn clef_shape(f: &PageFrame, u: &Unit, sp: f64) -> Option<(Clef, bool)> {
     if u.top <= -1.0 && u.top >= CLEF_TOP_MAX && u.bottom >= 8.8 && u.bottom <= 15.6 && h >= 5.0 {
         let sure = (1.9..=3.5).contains(&w) && u.top <= -1.8 && u.bottom >= 9.6;
         // 下面挂着 8（连成一块的）
-        let clef = if u.bottom >= 12.6 { Clef::TREBLE_8VB } else { Clef::TREBLE };
+        let clef = if u.bottom >= EIGHT_BOTTOM { Clef::TREBLE_8VB } else { Clef::TREBLE };
         return Some((clef, sure));
     }
     if (-1.2..=1.2).contains(&u.top) && (4.6..=7.8).contains(&u.bottom) && w >= 1.3 {
@@ -895,9 +910,31 @@ fn key_units_or_strokes(f: &PageFrame, s: &Staff, clef: Clef, us: &[Unit], from:
     let sharp = |u: &Unit| u.rect.x >= start && u.rect.x < r2 && acc_kind(f, u, s.space()) == Some(Acc::Sharp);
     if n2.unsigned_abs() > k.fifths.unsigned_abs() && !(n2 < 0 && us[from.min(us.len())..].iter().any(sharp)) {
         (n2, true, r2)
+    } else if let Some((stem, r)) = (k.fifths == 0).then(|| lone_bowl(s, clef, us, from, start)).flatten() {
+        (-1, stem, r)
     } else {
         (k.fifths, k.sure, k.right)
     }
+}
+
+/// 只有一个降号的调号，竖笔印断了、单剩肚子：紧跟着谱号的第一块（碎点不算）是肚子的大小，又正好压在第一个降号的位置上。
+/// 按单元读它够不上一个记号的高，按竖笔读没有竖笔，两样都读成没有调号。
+/// 回 (肚子左缘正上方还剩着竖笔的墨, 右缘)：剩着的才作准，不剩的只算存疑的一票，由同系统别的行定。
+fn lone_bowl(s: &Staff, clef: Clef, us: &[Unit], from: usize, start: f64) -> Option<(bool, f64)> {
+    let sp = s.space();
+    let want = clef.key_pos(false, 0)? as f64;
+    let u = us[from.min(us.len())..].iter().find(|u| u.bottom >= -1.0 && u.top <= 9.0 && u.rect.x >= start && !(u.w(sp) < 0.5 && u.h(sp) < 0.7))?;
+    let gap = (u.rect.x - start) / sp;
+    if !(0.5..=1.0).contains(&u.w(sp)) || !(0.8..=1.5).contains(&u.h(sp)) || (u.mid() - want).abs() > 0.6 || !(0.2..=KEY_GAP_FIRST).contains(&gap) {
+        return None;
+    }
+    // 右边紧接着还有墨块的，是降号更多的调号里残了的一个，不能当成只有一个
+    let more = |v: &Unit| v.rect.x > u.rect.cx() && v.rect.x < u.rect.right() + sp && v.bottom >= -1.0 && v.top <= 9.0 && (v.h(sp) >= 0.7 || v.w(sp) >= 0.5);
+    if us.iter().any(more) {
+        return None;
+    }
+    let near = |v: &&Unit| (v.rect.cx() - u.rect.x).abs() <= sp * 0.3 && v.w(sp) < 0.45 && v.rect.bottom() <= u.rect.y && v.rect.y >= u.rect.y - sp * 2.2;
+    Some((us.iter().any(|v| near(&v)), u.rect.right()))
 }
 
 /// 行中 `start`（小节线后还原号串的右缘）起的调号串：同行首调号一份读法。回 (升降数, 右缘)。

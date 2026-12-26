@@ -244,6 +244,8 @@ fn dashed_fill(bin: &Binary, s: &Staff, l: f64, r: f64) -> f64 {
 
 /// 单线谱：横线够长（不短过本页五线谱表宽的这个比例）。
 const ONE_LINE_LEN: f64 = 0.35;
+/// 单线谱：断成几截的轨迹，前一截的末点与后一截的首点横向、竖向差在这么多格以内的接成一道。
+const ONE_LINE_JOIN: (f64, f64) = (4.0, 0.25);
 /// 单线谱：沿线逐列线带里有墨的占比下限（实线连着；歌词延长的虚线一半是空）。
 const ONE_LINE_FILL: f64 = 0.85;
 /// 单线谱：小节线上下各伸出至少这么多格（照五线谱表的高度印；符干只伸一边），至多这么多格（再长是穿过两行之间的贯穿小节线）。
@@ -317,6 +319,26 @@ fn single_line_staves(bin: &Binary, staves: &[Staff], tabs: &[crate::tab::TabSta
         }
     }
     tracks.extend(open);
+    // 首尾相接、上下差不过一点的几截是同一道线：扫描件歪着走的线在台阶处、淡掉一小截处断开，只拿最长一截就丢了后半行
+    tracks.retain(|t| t.len() >= 8);
+    tracks.sort_by_key(|t| t[0].0);
+    let mut k = 0;
+    while k < tracks.len() {
+        let end = *tracks[k].last().unwrap();
+        let next = (0..tracks.len())
+            .filter(|&j| j != k && tracks[j][0].0 > end.0)
+            .filter(|&j| (tracks[j][0].0 - end.0) as f64 <= space * ONE_LINE_JOIN.0 && (tracks[j][0].1 - end.1).abs() <= dy.max(space * ONE_LINE_JOIN.1))
+            .min_by_key(|&j| tracks[j][0].0);
+        match next {
+            Some(j) => {
+                let t = std::mem::take(&mut tracks[j]);
+                tracks[k].extend(t);
+                tracks.remove(j);
+                k -= (j < k) as usize;
+            }
+            None => k += 1,
+        }
+    }
     tracks.sort_by_key(|t| std::cmp::Reverse(t.len()));
     let staff_w = median(&staves.iter().map(|s| s.right - s.left).collect::<Vec<_>>(), 0.0);
     let min_len = (space * 8.0).max(staff_w * ONE_LINE_LEN);
