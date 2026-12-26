@@ -741,9 +741,9 @@ fn drop_misread(f: &PageFrame, rows: &mut [RowNotes]) {
             let b = Rect::new(r.rect.0, r.rect.1, r.rect.2, r.rect.3);
             let over = (st.bottom as f64).min(b.bottom()) - (st.top as f64).max(b.y);
             let runs = st.x as f64 >= b.x && st.x as f64 <= b.right() && over >= REST_CROSS * b.h;
-            runs || c.heads.iter().any(|h| inside(&b, h.x, h.y))
+            runs || r.ntype != NoteType::Quarter && c.heads.iter().any(|h| inside(&b, h.x, h.y))
         };
-        row.rests.retain(|r| !matches!(r.ntype, NoteType::Eighth | NoteType::N16th | NoteType::N32nd) || !chords.iter().any(|c| crossed(r, c) && !within(r, c)));
+        row.rests.retain(|r| !matches!(r.ntype, NoteType::Quarter | NoteType::Eighth | NoteType::N16th | NoteType::N32nd) || !chords.iter().any(|c| crossed(r, c) && !within(r, c)));
         let rests = &row.rests;
         row.chords.retain(|c| {
             let Some(st) = c.stem else { return true };
