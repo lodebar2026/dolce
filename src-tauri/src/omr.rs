@@ -182,22 +182,54 @@ pub struct LlmReq {
     size: Option<(usize, usize)>,
 }
 
-/// LLM 复核建议。回答缓存在应用数据目录 `llm/` 下（同一份谱再问不重问）。
+/// 按请求里的 agent 开一个问答器：回答缓存在应用数据目录 `llm/` 下（同一份谱再问不重问）。
+fn reviewer(app: &tauri::AppHandle, agent: &str, model: Option<&str>, effort: Option<&str>) -> Result<dolce_omr::llm::Reviewer, String> {
+    use dolce_omr::llm::{acp::AgentSpec, cache::AnswerCache, Kinds, Reviewer};
+    login_path();
+    let spec = AgentSpec::parse(agent, model, effort)?;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("llm");
+    let cache = AnswerCache::open(dir.join(format!("{}.json", spec.id().replace(['/', ' '], "-"))));
+    Ok(Reviewer::new(spec, 2, cache, Kinds::parse(None)))
+}
+
+/// LLM 复核建议。
 /// 回应见 `dolce-omr::Handle::llm_suggest`（五线谱）/ `llm_suggest_jianpu`（简谱）。
 #[tauri::command]
 pub async fn omr_llm_suggest(app: tauri::AppHandle, state: tauri::State<'_, OmrState>, id: u32, req: LlmReq) -> Result<Value, String> {
-    use dolce_omr::llm::{acp::AgentSpec, cache::AnswerCache, Kinds, Reviewer};
     let e = entry(&state, id)?;
     blocking(move || {
-        login_path();
-        let spec = AgentSpec::parse(&req.agent, req.model.as_deref(), req.effort.as_deref())?;
-        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("llm");
-        let cache = AnswerCache::open(dir.join(format!("{}.json", spec.id().replace(['/', ' '], "-"))));
-        let rv = Reviewer::new(spec, 2, cache, Kinds::parse(None));
+        let rv = reviewer(&app, &req.agent, req.model.as_deref(), req.effort.as_deref())?;
         let r = match (req.score, req.size) {
             (Some(score), Some(size)) => e.h.llm_suggest_jianpu(&rv, score, size),
             _ => e.h.llm_suggest(&rv, ocr(&app).ok()),
         };
+        let _ = rv.save();
+        r
+    })
+    .await
+}
+
+/// `omr_hand` 的请求：agent 三项同 [`LlmReq`]；`score` 是编辑器手里本机识别的结果，没有就不借坐标、不互证。
+#[derive(serde::Deserialize)]
+pub struct HandReq {
+    agent: String,
+    model: Option<String>,
+    effort: Option<String>,
+    score: Option<dolce_omr_core::sheet::jianpu::RecognizedScore>,
+}
+
+/// 手写简谱转写（整页图交 agent）：进度发到 `on_progress`，[`omr_cancel`] 可取消；回应见 `dolce-omr::Handle::hand`。
+#[tauri::command]
+pub async fn omr_hand(app: tauri::AppHandle, state: tauri::State<'_, OmrState>, id: u32, req: HandReq, on_progress: Channel<Progress>) -> Result<Value, String> {
+    let e = entry(&state, id)?;
+    e.cancel.store(false, Ordering::Relaxed);
+    blocking(move || {
+        let rv = reviewer(&app, &req.agent, req.model.as_deref(), req.effort.as_deref())?;
+        let send = |s: Step| {
+            let _ = on_progress.send(Progress { done: s.done, total: s.total, stage: s.stage.to_string() });
+        };
+        let r = e.h.hand(&rv, req.score.as_ref(), Hook { on: Some(&send), cancel: Some(&e.cancel) });
+        // 回问途中取消、出错也存：已答的那几问下回不再问
         let _ = rv.save();
         r
     })

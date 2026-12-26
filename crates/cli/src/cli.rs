@@ -198,7 +198,7 @@ enum Page {
 /// 手写简谱：先在本机按简谱认一遍（只用来互证，认不出也照样转写），再整页交 LLM。存疑处与问数打到 stderr。
 fn transcribe_file(path: &Path, ocr: &dolce_omr_core::ocr::cache::CachedOcr, rv: &dolce_omr::llm::Reviewer) -> Result<Box<ScoreDoc>, String> {
     let local = match recognize_file(path, Kind::Jianpu, ocr, false, None) {
-        Ok(Got::Jianpu(s)) => Some(s),
+        Ok(Got::Jianpu { score, .. }) => Some(score),
         Ok(Got::Staff { .. }) => None,
         Err(e) => {
             eprintln!("[手写转写] 本机识别没有结果，不作互证：{e}");
@@ -321,7 +321,10 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 }
                 write_music_xml_as(o.format, &xml)
             }
-            Page::Local(Got::Jianpu(mut score)) => {
+            Page::Local(Got::Jianpu { mut score, hand }) => {
+                if hand {
+                    eprintln!("[手写谱] {name} 像是手写的，本机识别多半认不好；可改用 --kind=hand --llm=claude 转写（整页图会发给所选 agent）");
+                }
                 if let Some(r) = &ref_lyrics {
                     lc = Some(apply_ref_lyrics(&mut score, r));
                 }

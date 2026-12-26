@@ -1026,6 +1026,7 @@ dependencies = [
 name = "dolce-omr"
 version = "0.9.1"
 dependencies = [
+ "dolce-model",
  "dolce-omr-core",
  "dolce-omr-jianpu",
  "dolce-omr-staff",

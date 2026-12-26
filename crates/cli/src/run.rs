@@ -43,7 +43,8 @@ pub fn expand(inputs: &[String]) -> Vec<PathBuf> {
 /// 认完一首：五线谱给带识别 id 的 MusicXML（分谱合订另有各份：声部名与那一份的 MusicXML），简谱给识别结果。
 pub enum Got {
     Staff { xml: String, parts: Vec<(String, String)> },
-    Jianpu(Box<RecognizedScore>),
+    /// `hand`：像手写谱（印刷谱的判据认不好，该改用转写）
+    Jianpu { score: Box<RecognizedScore>, hand: bool },
 }
 
 /// 识别一个文件（判路同编辑器）；`progress`：各步进度按 JSON 一行一条写 stderr；`llm`：给了就把五线谱结果交 LLM 复核再出。
@@ -71,7 +72,8 @@ pub fn recognize_file(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache:
             if let Some(rv) = llm {
                 dolce_omr::llm_review_jianpu(rv, &file, &doc, &mut score, &binary);
             }
-            Got::Jianpu(Box::new(score))
+            let hand = dolce_omr_core::sheet::handwriting::looks_handwritten(&score, &binary);
+            Got::Jianpu { score: Box::new(score), hand }
         }
     })
 }
@@ -81,7 +83,7 @@ fn one(path: &Path, kind: Kind, ocr: &dolce_omr_core::ocr::cache::CachedOcr, pro
     Ok(match recognize_file(path, kind, ocr, progress, None)? {
         Got::Staff { xml, parts } if parts.is_empty() => json!({ "file": file, "kind": "staff", "xml": xml }),
         Got::Staff { xml, parts } => json!({ "file": file, "kind": "staff", "xml": xml, "parts": parts.iter().map(|(n, x)| json!({ "name": n, "xml": x })).collect::<Vec<_>>() }),
-        Got::Jianpu(score) => json!({ "file": file, "kind": "jianpu", "score": score }),
+        Got::Jianpu { score, .. } => json!({ "file": file, "kind": "jianpu", "score": score }),
     })
 }
 

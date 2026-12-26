@@ -36,8 +36,10 @@ pub const MAX_PAGES: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IssueKind {
-    /// 程序查出、回问后仍在的（拍数、歌词对位、语法）
+    /// 程序查出、回问后仍在的（歌词对位、语法）
     Check,
+    /// 程序查出、回问后仍不满拍或超拍的小节（编辑器自己也查拍数，开着时不重复列）
+    Beat,
     /// 模型自己说看不清的
     Unsure,
     /// 本机识别读成别的音
@@ -242,7 +244,7 @@ fn check(text: &str, doc: &ScoreDoc, rows: &[Vec<Sung>]) -> Vec<Issue> {
         let (Some(first), Some(last)) = (notes.first(), notes.last()) else { continue };
         let on = if last.line == first.line { "" } else { "（跨到下一行）" };
         out.push(Issue {
-            kind: IssueKind::Check,
+            kind: IssueKind::Beat,
             row: first.at.row,
             bar: first.at.bar,
             note: format!("这小节{on}应有 {} 拍（四分音符为 1 拍），现在是 {} 拍：`{}`", num(b.want), num(b.got), excerpt(&lines, &notes)),

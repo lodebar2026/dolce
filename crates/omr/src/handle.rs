@@ -92,7 +92,7 @@ impl Handle {
         Ok(out)
     }
 
-    /// 识别。回 `{kind: "staff", xml, review, pages}` 或 `{kind: "jianpu", score}`；取消回错误「已取消」。
+    /// 识别。回 `{kind: "staff", xml, review, pages}` 或 `{kind: "jianpu", score, hand}`（`hand`：像手写谱）；取消回错误「已取消」。
     pub fn recognize(&self, ocr: &CachedOcr, opts: &Opts, hook: &Hook) -> Result<Value, String> {
         let r = crate::recognize(&self.doc, ocr, opts, hook)?;
         let mut slot = self.rec.lock().map_err(|e| e.to_string())?;
@@ -104,8 +104,9 @@ impl Handle {
                 v
             }
             Recognition::Jianpu { score, binary } => {
+                let hand = dolce_omr_core::sheet::handwriting::looks_handwritten(&score, &binary);
                 *slot = Some(Rec::Jianpu { binary });
-                json!({ "kind": "jianpu", "score": score })
+                json!({ "kind": "jianpu", "score": score, "hand": hand })
             }
         })
     }
@@ -178,6 +179,13 @@ impl Handle {
         let summary = crate::llm::Reviewer::summary(&log);
         let suggestions: Vec<Value> = log.into_iter().filter(|e| e["ops"].as_array().is_some_and(|a| !a.is_empty())).collect();
         Ok(json!({ "suggestions": suggestions, "summary": summary }))
+    }
+
+    /// 手写简谱转写（桌面版，[`crate::transcribe_hand`]）：整页原图交 LLM。`score` 是编辑器手里本机识别的结果（借坐标、互证），没有就只出稿。
+    /// 回 [`crate::llm::hand::HandResult`]；位置里的框是 `score` 的坐标。
+    #[cfg(feature = "llm")]
+    pub fn hand(&self, rv: &crate::llm::Reviewer, score: Option<&dolce_omr_core::sheet::jianpu::RecognizedScore>, hook: Hook) -> Result<Value, String> {
+        serde_json::to_value(crate::transcribe_hand(rv, &self.doc, score, hook)?).map_err(|e| e.to_string())
     }
 
     /// 会话操作（五线谱）。`op` 除 `omr-staff::session::Op` 的各种外，还有：

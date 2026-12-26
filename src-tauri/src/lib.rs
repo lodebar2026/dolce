@@ -166,6 +166,7 @@ pub fn run() {
         omr::omr_cancel,
         omr::omr_session,
         omr::omr_llm_suggest,
+        omr::omr_hand,
         midi_play_cmd,
         midi_stop_cmd
     ]);
@@ -187,6 +188,7 @@ pub fn run() {
         omr::omr_cancel,
         omr::omr_session,
         omr::omr_llm_suggest,
+        omr::omr_hand,
         midi_play_cmd,
         midi_stop_cmd,
         bench::bench_config,

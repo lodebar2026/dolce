@@ -14,7 +14,10 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
+    #[serde(skip_serializing)]
     pub id: ElementId,
+    /// 音在 123 稿里的位置（0 基行、UTF-16 列）：编辑器自己再解析一遍稿子，元素 id 对不上，按位置认。
+    pub at: (u32, u32),
     /// 对准的：本机识别的第几个音（全曲各行拍平，与 `todoc::jianpu::Built::num_of` 同口径）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub num: Option<usize>,
@@ -259,7 +262,7 @@ fn place_row(a: &[Sung], b: &[Seen], on: &[Option<usize>], places: &mut Vec<Plac
     let mut i = 0;
     while i < a.len() {
         if let Some(j) = on[i] {
-            places.push(Place { id: a[i].id, num: Some(b[j].num), near: None });
+            places.push(Place { id: a[i].id, at: (a[i].line, a[i].col), num: Some(b[j].num), near: None });
             if a[i].digit != b[j].digit && !b[j].doubt {
                 conflicts.push(Conflict { at: a[i].at, ours: a[i].digit, local: b[j].digit });
             }
@@ -273,7 +276,7 @@ fn place_row(a: &[Sung], b: &[Seen], on: &[Option<usize>], places: &mut Vec<Plac
         if x1 > x0 {
             // 连着漏了几个就都给整段空当：音距不匀，中间还夹着增时线、小节线，平分成格会指到邻音上
             let near = Some(Rect::new(x0, area.y, x1 - x0, area.h));
-            places.extend(a[i..e].iter().map(|s| Place { id: s.id, num: None, near }));
+            places.extend(a[i..e].iter().map(|s| Place { id: s.id, at: (s.line, s.col), num: None, near }));
         }
         i = e;
     }
