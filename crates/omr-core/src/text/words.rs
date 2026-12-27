@@ -73,6 +73,19 @@ pub fn byline(text: &str) -> bool {
     BY.is_match(text.trim())
 }
 
+/// 夹着生卒年份的（「…Christopher Wordsworth (1807-1885).」）是署名、出处说明，不是歌词：歌词里没有年份区间。
+pub fn lifespan(text: &str) -> bool {
+    static YEARS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b1[4-9]\d\d ?[-–—] ?(?:1[4-9]|20)\d\d\b").unwrap());
+    YEARS.is_match(text)
+}
+
+/// 整串是几个乐器进出的提示排在一起（「-Tpt. +Tpt.」），旁边的重音、符尾读成的单个字母不算。
+pub fn instrument_row(text: &str) -> bool {
+    let toks: Vec<&str> = text.split_whitespace().collect();
+    let cue = |t: &str| t.starts_with(['+', '-', '–', '−']) && instrument(t);
+    toks.iter().any(|t| cue(t)) && toks.iter().all(|t| cue(t) || t.chars().count() == 1)
+}
+
 /// 整串是伴奏唱片的轨号（「CD:35」）：连唱谱在每支曲子的起头标一个。
 pub fn cue_track(text: &str) -> bool {
     static CUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^CD ?: ?\d{1,3}$").unwrap());

@@ -675,6 +675,11 @@ fn tidy(seg: &Seg) -> Vec<Seg> {
     }
 }
 
+/// 按空格切成一个个词。
+fn split_words(seg: &Seg) -> Vec<Seg> {
+    seg.chars.split(|c| c.ch == ' ').filter(|w| !w.is_empty()).map(|w| Seg { chars: w.to_vec(), rect: Rect::new(w[0].x0, seg.rect.y, (w[w.len() - 1].x1 - w[0].x0).max(0.0), seg.rect.h), boxed: false }).collect()
+}
+
 /// 一串字尾上的罗马级数：回（前面那截和弦几个字，级数里是不是真有罗马数字的字母）；整串都是级数的前截为 0。
 /// 手写的 I 常读成 `l`、`1`、`/`，只在本页已有够数的真级数时才跟着算（调用处看）。
 fn degree_tail(w: &str) -> Option<(usize, bool)> {
@@ -1020,9 +1025,14 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             // 和弦行优先：贴着下面那行谱、整行是和弦记号
             // 成行的和弦（见 [`chord_rows`]）不比远近：和弦总印在所管那行谱的上方，行距匀的谱面上它正落在两行谱的正中，差零点几格就归反
             let chord_zone = d_below.is_some_and(|d| d <= CHORD_REACH && (d_above.is_none_or(|a| d < a) || chord_rows.iter().any(|&(y0, y1)| l.y1.min(y1) - l.y0.max(y0) > 0.5 * l.h())));
-            let chord_line = chord_zone && chords::is_annotation_line(&unspaced(&text));
+            // 读花了的和弦行不算歌词，下面只取其中整个是和弦的词
+            let worn = chord_zone && !exact && !chords::is_annotation_line(&unspaced(&text)) && chords::is_worn_chord_line(&l.segs.iter().map(|s| s.text()).collect::<Vec<_>>().join(" "));
+            let chord_line = worn || chord_zone && chords::is_annotation_line(&unspaced(&text));
+            if !exact && words::lifespan(&text) {
+                continue;
+            }
             // 一行排着几条指示（「rit.　Alto section　poco cresc.」）：连起来长过一条指示的字数，逐段看
-            let term_line = is_term_line(&text) || !exact && l.segs.len() > 1 && l.segs.iter().all(|s| is_term_line(&s.text()));
+            let term_line = is_term_line(&text) || !exact && (l.segs.len() > 1 && l.segs.iter().all(|s| is_term_line(&s.text())) || words::instrument_row(&text));
             // 单独一个音节常只有小写矮字母，不够一行歌词的高
             let tall = b.above.is_some_and(|a| l.h() >= LYRIC_MIN_H * f.staves[a].space()) || !exact && syllable_bit(&text);
             if std::env::var("OMR_TEXT_DEBUG").is_ok() {
@@ -1153,6 +1163,8 @@ pub fn classify(f: &Layout, bands: &[Band], notes: &[RowNotes], exact: bool) -> 
             // 和弦只归下面那行谱
             let chord_ok = chord_zone;
             let segs: Vec<Seg> = if exact { l.segs.clone() } else { l.segs.iter().flat_map(|s| split_mixed(s, chord_ok)).flat_map(|s| tidy(&s)).collect() };
+            // 读花了的和弦行里整段认不出的，逐词取其中整个是和弦的
+            let segs = if worn { segs.into_iter().flat_map(|s| if mark_of(&s, to_below, chord_ok, exact).is_empty() { split_words(&s).into_iter().filter(|w| chords::is_annotation_line(&w.text())).collect() } else { vec![s] }).collect() } else { segs };
             // 从一段里切出来的力度有旁边的文字作证，不必再看字形的高矮
             let whole = |s: &Seg| exact || l.segs.iter().any(|o| o.chars.len() == s.chars.len() && o.rect.x == s.rect.x);
             for s in &segs {

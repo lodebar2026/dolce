@@ -132,6 +132,20 @@ pub fn is_annotation_line(text0: &str) -> bool {
     is_chord_coverage(cov, n)
 }
 
+/// OCR 读花了的和弦行（「G 1 Dsus4Vs 4」「Db byc Db b/b Ebsus2, sus4 Db/F b Ab C」）：覆盖率不够 [`is_annotation_line`] 的门槛，
+/// 却也不是歌词。带字母的词过半以大写根音起头，并且至少两个这样的词带着歌词里不会有的写法——数字、升降号、斜杠低音、粘着的大写。
+/// 要两个：英文歌词行里偶尔粘上一个数字（「God 2」读成「God2」）凑不出来；只有一个的，其余的词要个个以根音起头、并且有整个是和弦的。`text` 要带着词间的空格。
+pub fn is_worn_chord_line(text: &str) -> bool {
+    if text.chars().any(crate::text::chars::is_han) {
+        return false;
+    }
+    let words: Vec<Vec<char>> = text.split_whitespace().map(|w| w.trim_start_matches(|c: char| !c.is_alphanumeric()).chars().collect::<Vec<_>>()).filter(|w| w.iter().any(|c| c.is_ascii_alphabetic())).collect();
+    let rooted: Vec<&Vec<char>> = words.iter().filter(|w| ('A'..='G').contains(&w[0])).collect();
+    let marked = rooted.iter().filter(|w| w.len() > 1 && (w[1..].iter().any(|c| c.is_ascii_digit() || "#♯♭/⁴⁵⁷⁹²".contains(*c)) || w[1..].iter().any(|c| c.is_ascii_uppercase()) && w.iter().any(|c| c.is_ascii_lowercase()))).count();
+    let whole = || rooted.iter().any(|w| is_whole_chord(&w.iter().collect::<String>()));
+    marked >= 2 && rooted.len() * 2 >= words.len() || marked == 1 && words.len() >= 2 && rooted.len() == words.len() && whole()
+}
+
 /// 整串恰好是一个和弦记号。
 pub fn is_whole_chord(t: &str) -> bool {
     !t.is_empty() && TOKEN.find(t).is_some_and(|m| m.end() == t.len())
@@ -240,6 +254,12 @@ mod tests {
         assert!(split_tokens("D.C. al Fine", None).is_empty());
         assert!(split_tokens(&blank_non_chord("Verse 1=C 4/4"), None).is_empty());
         assert!(is_whole_chord("Bb/D") && !is_whole_chord("Be"));
+        for t in ["G 1 Dsus4Vs 4", "A11 Dsusu G1 EmV", "CIV Am I l D7 G Esus⁴", "Db byc Db b/b Ebsus2, sus4 Db/F b Ab C"] {
+            assert!(is_worn_chord_line(t), "{t}");
+        }
+        for t in ["God A-mighty reigns", "Glo-ry to God2 on high", "Emmanuel, God with us", "主 G7 C7"] {
+            assert!(!is_worn_chord_line(t), "{t}");
+        }
         // 和弦行里单立的连音数字（括线读成横杠）不算残渣
         assert!(is_annotation_line("G C G -2 C"));
         assert_eq!(coverage("G C G -2 C"), (1.0, 4));
