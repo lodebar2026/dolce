@@ -317,6 +317,22 @@ fn lyric_number(n: &str) -> f64 {
     }
 }
 
+/// Sibelius 的歌词行名 `part1verse0` 是印在谱表上方的那一行，不是第几段（读时先记 0）：声部里另有编了号的行，它排在那些行之后，
+/// 没有就是第 1 行。直接当 1 读会与 `verse1` 撞号，同一个音上两行都有字的把下面各行往后顶、只有一行有字的不顶，
+/// 同一行词的段号就一截一截地跳（祢真伟大）。
+fn above_row_last(part: &mut Part) {
+    let max = part.measures.iter().flat_map(|m| &m.elements).filter_map(|e| e.lyrics()).flatten().map(|l| l.number).fold(0.0, f64::max);
+    for el in part.measures.iter_mut().flat_map(|m| &mut m.elements) {
+        let ls = match el {
+            Element::Chord(c) => c.lyrics.as_mut(),
+            Element::Space(s) => s.lyrics.as_mut(),
+        };
+        for l in ls.into_iter().flatten().filter(|l| l.number == 0.0) {
+            l.number = max + 1.0;
+        }
+    }
+}
+
 /// 全声部的词都在谱表上方、段号又是 Sibelius 那种歌词行名（`part2verse6`：「谱表上方」那一行排第 6）时，段号从 1 数起：
 /// 那个 6 是行名不是第 6 段，照它转 ABC / 123 会先写五条空 `w:`，试听也对不上遍次（《靠主膀臂》副歌男声）。
 /// 写着纯数字段号的不动，那是真段号。
@@ -431,6 +447,8 @@ impl Reader {
             let mut lr = Lyric {
                 oid: Oid::NONE,
                 number: match n {
+                    // 行名 `verse0` 先记 0，读完整个声部再排（[`above_row_last`]）
+                    Some(n) if n.ends_with("verse0") => 0.0,
                     Some(n) if !n.is_empty() => lyric_number(n),
                     _ => 1.0,
                 },
@@ -1393,6 +1411,7 @@ impl Reader {
                 part.measures.push(m);
             }
             part.staff_count = staves;
+            above_row_last(&mut part);
             compact_above_verses(&mut part);
             song.parts.push(part);
         }
@@ -1433,6 +1452,28 @@ mod tests {
         assert_eq!(lyric_number("part1verse2"), 2.0);
         assert_eq!(lyric_number("chorus"), 1.0);
         assert_eq!(lyric_number("0"), 1.0);
+    }
+
+    /// 谱表上方那一行（`verse0`）排在下方各行之后，不把它们往后顶
+    #[test]
+    fn verse0_after_rows() {
+        let ly = |n: &str| format!("<lyric number=\"{n}\"><text>a</text></lyric>");
+        let note = |l: String| format!("<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type>{l}</note>");
+        let xml = |a: String, b: String| {
+            format!(
+                "<score-partwise><part-list><score-part id=\"P1\"><part-name>P</part-name></score-part></part-list>\
+                 <part id=\"P1\"><measure number=\"1\"><attributes><divisions>1</divisions></attributes>{}{}</measure></part></score-partwise>",
+                note(a),
+                note(b)
+            )
+        };
+        let nums = |x: String| -> Vec<Vec<f64>> {
+            let doc = load_score_doc(&x).expect("读得进").doc;
+            doc.songs[0].parts[0].measures[0].elements.iter().filter_map(|e| e.lyrics()).map(|l| l.iter().map(|l| l.number).collect()).collect()
+        };
+        let (v0, v1, v2) = (ly("part1verse0"), ly("part1verse1"), ly("part1verse2"));
+        assert_eq!(nums(xml(format!("{v0}{v1}{v2}"), format!("{v1}{v2}"))), [vec![3.0, 1.0, 2.0], vec![1.0, 2.0]]);
+        assert_eq!(nums(xml(v0.clone(), v0)), [[1.0], [1.0]]);
     }
 
     /// 双音震音：两个全音符各占半小节，读进 tremolo_start / tremolo_stop，写出照原样带 type 与道数

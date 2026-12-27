@@ -247,8 +247,9 @@ fn verse_note(t: &str) -> bool {
 ///   分不出，看音——上面那行在这些音节处歇着，才是下面那行的词。上面是花括号谱行（诗歌本只有一副大谱表的，词也印在它下面）的，
 ///   看这行词是不是从上面那行一段段叠下来的。
 ///
-/// 认出一行后，紧挨着它的另一种文字的那行（中英对照）不必再有这些特征，只要上面那行谱唱不了它
-/// （副歌里男声的小字插句紧贴在女声的词底下，女声那行不能跟着下去）。第一页首行谱上方是页眉区，这里不知道是第几页，
+/// 中英对照的两行是一套词：离哪行谱近看靠下的那行（靠上的那行夹在中间，常离上面更近，乘鹰上腾）。
+/// 认出一行后，紧挨着它的另一种文字的那行不必再有这些特征，只要上面那行谱唱不了它
+/// （副歌里男声的小字插句紧贴在女声的词底下，女声那行不能跟着下去），或者它的音节底下那行谱几乎个个有音。第一页首行谱上方是页眉区，这里不知道是第几页，
 /// 装配时去掉。
 fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> Vec<usize> {
     let Some(z) = b.below else { return Vec::new() };
@@ -264,11 +265,20 @@ fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> V
         let above = b.above.map(|a| (l.y0 - f.staves[a].bottom(cx.clamp(f.staves[a].left, f.staves[a].right))) / f.staves[a].space());
         ((st.top(cx.clamp(st.left, st.right)) - l.y1) / sp, above)
     };
+    let near = |a: &GeoLine, b: &GeoLine| {
+        let (u, d) = if a.y0 < b.y0 { (a, b) } else { (b, a) };
+        d.y0 - u.y1 <= LYRIC_GAP * u.h().min(d.h())
+    };
+    // 紧挨着的两行一行汉字一行拉丁
+    let paired = |a: &GeoLine, b: &GeoLine| {
+        let han = |l: &GeoLine| line_chars(l).iter().any(|c| dolce_omr_core::text::chars::is_han(c.ch));
+        near(a, b) && han(a) != han(b)
+    };
     let ok = |l: &GeoLine| {
         let (dz, da) = gaps(l);
         let text: String = line_chars(l).iter().map(|c| c.ch).collect();
         (0.0..=LYRIC_FIRST).contains(&dz)
-            && da.is_none_or(|d| dz < d)
+            && (da.is_none_or(|d| dz < d) || lines.iter().any(|o| o.y0 > l.y0 && paired(l, o) && gaps(o).1.is_none_or(|d| gaps(o).0 < d)))
             && lyric_like(&text)
             && !section_label(&text)
             && !verse_note(&text)
@@ -276,10 +286,6 @@ fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> V
             && !words::has_staff_term(&text)
             && !chords::is_annotation_line(&unspaced(&text))
             && !l.segs.iter().any(|s| mark_of(s, true, false, false).iter().any(|m| matches!(m.dir, Dir::Metronome { .. })))
-    };
-    let near = |a: &GeoLine, b: &GeoLine| {
-        let (u, d) = if a.y0 < b.y0 { (a, b) } else { (b, a) };
-        d.y0 - u.y1 <= LYRIC_GAP * u.h().min(d.h())
     };
     // 往上顺着相邻的歌词行走得到靠近上面那行谱的：上面那行好几段词往下叠，后几段离下面更近
     let stacked = |l: &GeoLine| {
@@ -332,7 +338,8 @@ fn over_lyrics(f: &Layout, b: &Band, lines: &[GeoLine], notes: &[RowNotes]) -> V
     };
     let mut out: Vec<usize> = cand.iter().copied().filter(|&i| sung(&lines[i]) && theirs(&lines[i])).collect();
     let sung_above = |l: &GeoLine| up.and_then(|a| notes.get(a)).is_some_and(|r| fit(r, l) > OVER_PART);
-    let extra: Vec<usize> = cand.into_iter().filter(|&i| !out.contains(&i) && !sung_above(&lines[i]) && out.iter().any(|&k| near(&lines[k], &lines[i]))).collect();
+    let full = |l: &GeoLine| notes.get(z).is_some_and(|r| fit(r, l) >= OVER_FULL);
+    let extra: Vec<usize> = cand.into_iter().filter(|&i| !out.contains(&i) && out.iter().any(|&k| near(&lines[k], &lines[i]) && (!sung_above(&lines[i]) || paired(&lines[k], &lines[i]) && full(&lines[i])))).collect();
     out.extend(extra);
     out.sort_unstable();
     out
