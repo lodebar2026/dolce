@@ -696,7 +696,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         row.chords.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     let mut placed: Vec<_> = rows.iter_mut().enumerate().map(|(si, row)| marks::marks(f, si, from_of(si), &buried, row)).collect();
-    alike::by_example(f, &InkSum::new(&f.ink), &mut rows, &mut placed);
+    alike::by_example(f, &InkSum::new(&f.ink), from_of, &mut rows, &mut placed);
     marks::page_dots(f, from_of, &row_k, &mut rows);
     artics::artics(f, &mut rows);
     arpeggio::arpeggios(f, &mut rows);
