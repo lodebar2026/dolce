@@ -155,6 +155,22 @@ fn follow_signs(f: &PageFrame, signs: &signs::Signs, rows: &mut [RowText]) {
     }
 }
 
+/// 延长记号 𝄐 的拱读成 C、D、A（拱里一点，或缺口朝下），成了和弦名：单独一个字母、与认出的拱是同一处的去掉。
+/// 四行谱上下都印着的一页就有四五个，过得了「整页不到三个和弦不要」那一关（[`classify`]）。
+fn drop_fermatas(f: &PageFrame, bands: &mut [lines::Band]) {
+    let marks = crate::notes::artics::fermatas(f);
+    if marks.is_empty() {
+        return;
+    }
+    let same = |s: &lines::Seg| marks.iter().any(|(r, ..)| (s.rect.x..=s.rect.right()).contains(&r.cx()) && (s.rect.y..=s.rect.bottom()).contains(&r.cy()) && r.w >= 0.5 * s.rect.w);
+    for l in bands.iter_mut().flat_map(|b| b.lines.iter_mut()) {
+        l.segs.retain(|s| s.text().trim().chars().count() != 1 || !same(s));
+    }
+    for b in bands.iter_mut() {
+        b.lines.retain(|l| !l.segs.is_empty());
+    }
+}
+
 /// 文字离记号不过这么多格算并排。
 const SIGN_NEAR: f64 = 2.5;
 
@@ -166,6 +182,7 @@ pub fn page_text(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: Opti
     let (mut bands, false_heads) = lines::page_bands(f, src, notes, &signs.used, ocr);
     bands.iter_mut().filter(|b| b.above.is_some()).flat_map(|b| b.lines.iter_mut()).for_each(|l| held_syllable(f, l));
     let octaves = octaves::take(&f.staves, &f.ink, &mut bands);
+    drop_fermatas(f, &mut bands);
     let mut rows = classify::classify(f, &bands, notes, false);
     follow_signs(f, &signs, &mut rows);
     for (staff, m) in signs.marks {

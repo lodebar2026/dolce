@@ -106,7 +106,8 @@ pub fn find(f: &PageFrame, src: &SourceImage, ocr: &dyn DigitReader) -> Signs {
 
 /// 下伸笔搭在首线上的力度（`mp`、`mf`）：排得挤的谱面上力度就压着下面那行谱的首线，切字行那边把碰着谱表的墨一律当音符、
 /// 不送检，这样的力度整个漏掉。逐块看：身子在首线上方、只有尾巴碰着谱表、没认成符头的，连同左右紧挨着、与它齐高的字母
-/// 一起读，读出来整个是两个字母以上的力度才算（单个 p 与挂短干的符头、临时号分不开）。
+/// 一起读，读出来整个是两个字母以上的力度才算（单个 p 与挂短干的符头、临时号分不开；单个 f 有弯钩与横画，
+/// 照 [`letters`] 的字形判据收）。
 pub fn dynamics(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn DigitReader, out: &mut Signs) {
     let label = |x: f64, y: f64| f.labels.get(y.max(0.0) as usize * f.ink.w + x.max(0.0) as usize).copied().unwrap_or(0);
     let headed: HashSet<i32> = notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).map(|h| label(h.x, h.y)).collect();
@@ -137,7 +138,10 @@ pub fn dynamics(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn 
             }
             // 首线横穿字母的下半截会读花（「mpp」「m」）：再只读首线以上那一截
             let clear = Rect::new(u.x, u.y, u.w, (top(b) - s.thick[0] - u.y).max(1.0));
-            let long = |r: Rect| read(f, src, ocr, &group, r).and_then(|t| words::dynamic(&t)).filter(|d| d.len() >= 2);
+            // 单独一个 f 另看字形：粗斜体、有 f 那么高，读出来是小写。首线、加线上的空心头带干也长这样，
+            // 头心没有墨、`headed` 挡不住，另看认出的头落没落在里面
+            let lone_f = group.len() == 1 && !notes.iter().flat_map(|r| &r.chords).flat_map(|c| &c.heads).any(|h| (u.x..=u.right()).contains(&h.x) && (u.y..=u.bottom()).contains(&h.y)) && (LETTER_F.0 .0 * sp..=LETTER_F.0 .1 * sp).contains(&u.h) && slanted(f, b, sp) && lettered(&Shape::of(f, &u, &group));
+            let long = |r: Rect| read(f, src, ocr, &group, r).and_then(|t| dynamic(&t).filter(|d| d.len() >= 2 || (lone_f && t == "f")));
             let Some(d) = long(u).or_else(|| long(clear)) else { continue };
             out.used.extend(group.iter().map(|b| b.id as i32));
             // 大谱表两行之间的归上面那行，与切字行那边同
@@ -191,7 +195,7 @@ pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn D
             continue;
         }
         let Some(t) = read(f, src, ocr, &group, u) else { continue };
-        let Some(d) = words::dynamic(&t).filter(|_| t != "F") else { continue };
+        let Some(d) = dynamic(&t).filter(|_| t != "F") else { continue };
         if d.len() < group.len() {
             continue;
         }
@@ -208,6 +212,14 @@ pub fn letters(f: &PageFrame, src: &SourceImage, notes: &[RowNotes], ocr: &dyn D
         out.used.extend(group.iter().map(|b| b.id as i32));
         out.marks.push((*staff, Mark { x: u.cx(), rect: u, dir: Dir::Dynamics(d.to_string()) }));
     }
+}
+
+/// 单独读的一处力度。低分辨率页上 m 的几竖糊成一片，读成 e、n、r 之类（「ep」「nf」）：
+/// 两个字母的力度以 f、p 收尾而头一个又不是 f、p、s 的只有 `mf`、`mp`，头一个字母读成这几个的也照 m 收
+/// （不收元音 a、i、o、u：斜体歌词里有「if」「of」「up」）。
+fn dynamic(t: &str) -> Option<&'static str> {
+    let blurred = |last: char| t.len() == 2 && t.ends_with(last) && t.starts_with(['e', 'n', 'r', 'w', 'x']);
+    words::dynamic(t).or_else(|| blurred('f').then_some("mf")).or_else(|| blurred('p').then_some("mp"))
 }
 
 /// 墨块归哪一行谱（[`letters`]）：谱行左右两端之间、不碰着谱表的；太远的没有。

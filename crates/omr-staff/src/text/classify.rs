@@ -445,7 +445,7 @@ fn rehearsal(t: &str) -> Option<String> {
 }
 
 /// 碎墨常读成的笔画极少的字（单独一个不当文字）。
-const DEBRIS: &str = "一二三十丨口日中甲由田曰工上下";
+const DEBRIS: &str = "〇一二三十丨口日中甲由田曰工上下";
 
 /// 印在谱行上方的中文表情 / 奏法提示（「反竹」「击两边侧板」「欢快 热烈地」）：全是汉字、不长，不是署名（职能词收尾）、段落标签；单个字不能是碎墨常读成的那几个。
 fn han_hint(t: &str) -> bool {
@@ -627,6 +627,16 @@ fn tidy(seg: &Seg) -> Vec<Seg> {
             }
         }
     }
+    // 「unis.44」「rit.----0」：碎渣紧贴在缩写点、延长虚线后面，中间没有空格的先隔开，下面照碎渣去
+    let stuck = |i: usize| {
+        let lead = cs[..i].iter().rposition(|c| c.ch.is_alphanumeric()).unwrap_or(0);
+        let digit = |c: char| c.is_ascii_digit() || DEBRIS.contains(c);
+        lead + 1 < i && digit(cs[i].ch) && cs[lead + 1..i].iter().all(|c| matches!(c.ch, '.' | '-' | '–' | '—')) && cs[..=lead].iter().rev().take_while(|c| c.ch.is_ascii_alphabetic()).count() >= 3
+    };
+    if let Some(i) = (1..cs.len()).find(|&i| stuck(i)) {
+        let x = cs[i].x0;
+        cs.insert(i, Ch { ch: ' ', x0: x, x1: x });
+    }
     // 词的起止（`a..b`）
     let mut toks: Vec<(usize, usize)> = Vec::new();
     for i in 0..cs.len() {
@@ -695,13 +705,40 @@ fn degree_tail(w: &str) -> Option<(usize, bool)> {
     })
 }
 
-/// OCR 读的一行先修两处字面：
+/// 见 [`mend`]：以根音起头的词里，上标数字换成普通数字，紧跟着又读了一遍的那个去掉。
+fn flatten_superscripts(s: &mut Seg) {
+    let digit = |c: char| "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|d| d == c).map(|i| (b'0' + i as u8) as char);
+    if !s.chars.iter().any(|c| digit(c.ch).is_some()) {
+        return;
+    }
+    let (mut rooted, mut head, mut twin) = (false, true, None);
+    let mut out: Vec<Ch> = Vec::with_capacity(s.chars.len());
+    for mut c in s.chars.drain(..) {
+        if head {
+            rooted = ('A'..='G').contains(&c.ch);
+        }
+        head = c.ch == ' ';
+        if twin.take() == Some(c.ch) {
+            continue;
+        }
+        if let Some(d) = digit(c.ch).filter(|_| rooted) {
+            c.ch = d;
+            twin = Some(d);
+        }
+        out.push(c);
+    }
+    s.chars = out;
+}
+
+/// OCR 读的一行先修几处字面：
 ///
 /// - 一个词被拆成几截的（「ri t.」「Fi n e」「M en」，斜体、粗体大字的字距宽）并回去：并起来整个是术语、跳转、声部名才算，
 ///   且各截都不过两个字母——「Men」「rit.」这样的短词才会拆成这样；
+/// - 和弦后缀的小字读成上标数字的（「Asus⁴」，有时大小两遍都读出来「Asus⁴4」）换回普通数字。只动以根音起头的词；
 /// - `degrees`：和弦后面手写的罗马级数（「DV」「Em VI」）去掉。一行里多半的词是和弦带级数才动。
 fn mend(mut l: GeoLine, degrees: bool) -> GeoLine {
     for s in l.segs.iter_mut() {
+        flatten_superscripts(s);
         let t = s.text();
         let toks: Vec<&str> = t.split_whitespace().collect();
         if toks.len() < 2 || toks.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() > 2) || !t.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '.') {
@@ -1317,6 +1354,8 @@ mod tests {
         let tidied = |t: &str| tidy(&seg(t)).iter().map(|s| s.text()).collect::<Vec<_>>();
         assert_eq!(tidied("atempo"), ["a tempo"]);
         assert_eq!(tidied("rit 0"), ["rit"]);
+        assert_eq!(tidied("unis.44"), ["unis."]);
+        assert_eq!(tidied("rit.----〇"), ["rit.----"]);
         assert_eq!(tidied("poco rit. a tempo"), ["poco rit.", "a tempo"]);
         assert_eq!(tidied("+Tpt.f"), ["+Tpt.", "f"]);
         assert_eq!(tidied("Tempo I"), ["Tempo I"]);
@@ -1326,6 +1365,8 @@ mod tests {
         assert_eq!(mended("ri t.", false), "rit.");
         assert_eq!(mended("Fi n e", false), "Fine");
         assert_eq!(mended("to me", false), "to me");
+        assert_eq!(mended("G Asus⁴ A⁷ Asus⁴4", false), "G Asus4 A7 Asus4");
+        assert_eq!(mended("grace¹ Word²", false), "grace¹ Word²");
         assert_eq!(mended("DV G I EmVL Am/l", true), "D G Em Am");
         assert_eq!(mended("G/B Dsus4", true), "G/B Dsus4");
     }

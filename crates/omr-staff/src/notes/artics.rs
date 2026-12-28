@@ -306,21 +306,27 @@ fn lone(f: &PageFrame, b: &Blob, sp: f64) -> bool {
     !f.blobs.iter().any(|d| d.id != b.id && d.rect.w.max(d.rect.h) <= LONE_BIT * sp && !is_dot(d, sp, DOT_SIZE.1) && gap(d) <= LONE * sp)
 }
 
-/// 给一页各行的和弦与休止挂奏法。
-pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
-    let mut used: Vec<u32> = Vec::new();
-    // 延长记号：拱 + 拱下（倒着的在拱上）正中的点
-    for b in &f.blobs {
-        let sp = f.unit.space;
-        let Some(up) = arch(f, b, sp) else { continue };
+/// 一页里的延长记号：拱 + 拱下（倒着的在拱上）正中的点。回拱的外框、拱顶朝上、两块墨的号。
+pub fn fermatas(f: &PageFrame) -> Vec<(dolce_omr_core::image::Rect, bool, [u32; 2])> {
+    let sp = f.unit.space;
+    let one = |b: &Blob| {
+        let up = arch(f, b, sp)?;
         let cx = b.rect.cx();
         let dot = f.blobs.iter().find(|d| {
             let t = (d.cy - b.rect.y) / b.rect.h;
             d.id != b.id && dotted(d, sp, DOT_SIZE.1, if f.clean { FERMATA_DOT_FILL } else { DOT_FILL }) && (d.cx - cx).abs() <= 0.2 * b.rect.w && if up { (0.35..=1.3).contains(&t) } else { (-0.3..=0.65).contains(&t) }
-        });
-        let Some(dot) = dot else { continue };
-        if attach_fermata(&f.layout, rows, b.rect, up) {
-            used.extend([b.id, dot.id]);
+        })?;
+        Some((b.rect, up, [b.id, dot.id]))
+    };
+    f.blobs.iter().filter_map(one).collect()
+}
+
+/// 给一页各行的和弦与休止挂奏法。
+pub fn artics(f: &PageFrame, rows: &mut [RowNotes]) {
+    let mut used: Vec<u32> = Vec::new();
+    for (r, up, ids) in fermatas(f) {
+        if attach_fermata(&f.layout, rows, r, up) {
+            used.extend(ids);
         }
     }
     // 贴头的：断奏点、保持线、重音。在和弦外沿（头缘或干端）之外
