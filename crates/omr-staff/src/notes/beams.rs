@@ -408,6 +408,8 @@ fn beyond_both<P: Probe + ?Sized>(ink: &P, (xa, ya): (i64, f64), (xb, yb): (i64,
         .map(|(_, off)| off)
 }
 
+/// 压在谱线上的单符尾没有单认：按「谱线中间一段特别厚的实墨、贴着干端」收，收进来的多半是干脚擦着的弧、邻头的边和淡印的厚谱线，净亏。
+///
 /// 给一页各行谱的和弦记符杠层数与符尾数。整页的干一起找：跨谱表的连桁，杠两头的干分属上下两行谱。
 pub fn tails<P: Probe + ?Sized>(ink: &P, rows: &mut [RowNotes], staves: &[Staff], line: f64) {
     // (行, 行内下标, 线距)，按干的 x 排

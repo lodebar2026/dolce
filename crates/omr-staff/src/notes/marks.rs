@@ -69,6 +69,8 @@ const CRUMB_BOWL: ((f64, f64), (f64, f64)) = ((0.5, 1.05), (1.1, 1.6));
 const CRUMB_GAP: f64 = 0.4;
 /// 本页端正的附点至少这么多个，才拿来作尺子找不端正的（[`worn_dots`]）。
 const WORN_MIN_SEEN: usize = 3;
+/// 制谱惯例里附点离头心多远、多宽、多高。
+const DOT_NORM: (f64, f64, f64) = (1.25, 0.42, 0.42);
 /// 不端正的附点：离头的距离与本页附点最多差多少（相对线距）；宽是本页附点的几倍；可比本页附点高出多少（线两旁各剩一截线粗，相对线距）；
 /// 占包围盒的比例；块心离间心最多多远（半格为 1，竖长的块偏向所粘的那条线）。
 const WORN_DX: f64 = 0.2;
@@ -408,17 +410,22 @@ pub fn page_dots(f: &PageFrame, from_of: impl Fn(usize) -> f64, row_k: &[f64], r
             seen.extend(near.map(|dx| (dx, d.w / row_k[si], d.h / row_k[si])));
         }
     }
+    let counted = seen.len();
+    // 一页没几个端正的点（粗线的扫描件上点都粘着谱线）：拿制谱的惯例尺寸补足，别整页都不查
+    seen.resize(counted.max(WORN_MIN_SEEN), DOT_NORM);
     let median = |k: fn(&(f64, f64, f64)) -> f64| {
         let mut v: Vec<f64> = seen.iter().map(k).collect();
         v.sort_by(f64::total_cmp);
         v[v.len() / 2]
     };
-    let ruler = (seen.len() >= WORN_MIN_SEEN).then(|| (median(|d| d.0), median(|d| d.1), median(|d| d.2)));
+    let ruler = (median(|d| d.0), median(|d| d.1), median(|d| d.2));
+    if std::env::var_os("OMR_DOT_DEBUG").is_some() {
+        eprintln!("附点尺子 {counted} 个 {ruler:?}");
+    }
     for (si, (row, dots)) in rows.iter_mut().zip(&clean).enumerate() {
-        let speck = |d: &&Dot| ruler.is_some_and(|(_, w, h)| d.w < SPECK * row_k[si] * w && d.h < SPECK * row_k[si] * h);
+        let speck = |d: &&Dot| counted >= WORN_MIN_SEEN && d.w < SPECK * row_k[si] * ruler.1 && d.h < SPECK * row_k[si] * ruler.2;
         let at: Vec<(f64, f64)> = dots.iter().filter(|d| !speck(d)).map(|d| (d.x, d.y)).collect();
         attach_dots(&f.layout, si, row, at.iter().copied());
-        let Some(ruler) = ruler else { continue };
         let worn = worn_dots(f, si, row, (ruler.0, ruler.1 * row_k[si], ruler.2 * row_k[si]));
         if !worn.is_empty() {
             for r in row.rests.iter_mut() {
