@@ -18,7 +18,7 @@ pub mod stems;
 pub mod tuplets;
 
 use crate::attrs::RowAttrs;
-use crate::frame::ink::{Blob, BG, LINE};
+use crate::frame::ink::{Blob, InkLayers, BG, INK, LINE};
 use crate::page::PageFrame;
 use heads::{Head, HeadKind, InkSum, Template};
 use ledgers::FILLED_HALF_W;
@@ -617,8 +617,15 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     let mut dashed: Vec<(Head, Stem)> = Vec::new();
     let rooted = beams::rooted(&all, &f.staves);
     let stemless = bare.clone();
+    let row_rests = rests::page_rests(f, from_of, &row_k);
+    let on_rest = |h: &Head| row_rests.get(h.staff).is_some_and(|rs| rs.iter().any(|r| (r.rect.0..=r.rect.0 + r.rect.2).contains(&h.x) && (r.rect.1..=r.rect.1 + r.rect.3).contains(&h.y)));
     for mut h in bare {
         let sp = sp_of(h.staff);
+        // 贴在邻头那根干另一侧的（二度错开）：借那根干
+        if let Some((h, st)) = across_stem(&solid, &tpl, floor, &h, all.iter().filter_map(|(g, gs)| Some((g, gs.as_ref()?))).chain(dashed.iter().map(|(g, gs)| (g, gs))), sp) {
+            dashed.push((h, st));
+            continue;
+        }
         (h.score, h.x, h.y) = tpl.best_score(&solid, h.x, h.y, sp, 1);
         if h.score < floor || all.iter().any(|(o, _)| o.staff == h.staff && (o.x - h.x).abs() < half * sp && (o.pos - h.pos).abs() <= 1) {
             continue;
@@ -634,6 +641,9 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         // 连零星几截都接不上的：杠作证补一根，头本身要认得牢（分不低于本页中位数一半的宽限）
         let sure = h.score >= floor + TPL_DROP / 2.0;
         if let Some(st) = broken.or_else(|| sure.then(|| beams::under_beam(&f.ink, &rooted, &h, edges, h.score >= floor + TPL_DROP, sp, f.unit.thick)).flatten()) {
+            dashed.push((h, st));
+        } else if sure && !on_rest(&h) && lone_oval(&f.ink, &h, half, sp, f.unit.thick) {
+            let st = ghost_stem(f, &claims, &h, edges, all.iter().filter_map(|(g, gs)| Some((g, gs.as_ref()?))), sp);
             dashed.push((h, st));
         }
     }
@@ -679,7 +689,7 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
     all.extend(twins);
     let buried = marks::drop_buried_acc_heads(f, &mut all);
     let mut rows = build_rows(&f.layout, &f.ink, all, false);
-    for (row, rs) in rows.iter_mut().zip(rests::page_rests(f, from_of, &row_k)) {
+    for (row, rs) in rows.iter_mut().zip(row_rests) {
         row.rests = rs;
     }
     drop_misread(f, &mut rows);
@@ -711,6 +721,62 @@ pub fn page_notes(f: &PageFrame, attrs: &[RowAttrs], ocr: Option<&dyn crate::att
         residual(f, attrs, &solid, &claims, &holes, scale, &mut rows);
     }
     rows
+}
+
+/// 四周空白、独自成块的斜椭圆：干整根印没了的实心头。凭形状认，不看干：左右两旁除了加线没有墨（字、临时记号的笔画、粗小节线都挨着别的墨），
+/// 上下也没有接着的墨；左上、右下两角是空的（全休止、二分休止是方块，四角都满）。
+fn lone_oval(ink: &InkLayers, h: &Head, half: f64, sp: f64, thick: f64) -> bool {
+    let (cx, cy) = (h.x.round() as i64, h.y.round() as i64);
+    let inked = |xs: std::ops::RangeInclusive<i64>, ys: std::ops::RangeInclusive<i64>| ys.map(|y| xs.clone().filter(|&x| ink.at(x, y) == INK).count()).collect::<Vec<_>>();
+    let r = (LONE_ROWS * sp).round() as i64;
+    // 两旁：有墨的行不多过一条加线
+    let side = |dir: i64| {
+        let (a, b) = (cx + dir * ((half + LONE_CLEAR.0) * sp).round() as i64, cx + dir * ((half + LONE_CLEAR.1) * sp).round() as i64);
+        let rows = inked(a.min(b)..=a.max(b), cy - r..=cy + r).into_iter().filter(|&n| n > 0).count() as f64;
+        rows <= (2.0 * thick).max(0.25 * sp) + 1.0
+    };
+    // 上下：头的中段正对着的那一条不成片（零星的加线、谱线残墨不算）
+    let q = (0.25 * sp).round() as i64;
+    let cap = |dir: i64| {
+        let (a, b) = (cy + dir * (0.7 * sp).round() as i64, cy + dir * (0.95 * sp).round() as i64);
+        inked(cx - q..=cx + q, a.min(b)..=a.max(b)).into_iter().filter(|&n| n > 0).count() as f64 <= thick + 1.0
+    };
+    // 左上、右下两角
+    let corner = |dir: i64| {
+        let (x0, y0) = (cx + dir * (0.45 * sp).round() as i64, cy + dir * (0.3 * sp).round() as i64);
+        let (x1, y1) = (x0 + dir * (0.2 * sp).round() as i64, y0 + dir * (0.2 * sp).round() as i64);
+        let n: usize = inked(x0.min(x1)..=x0.max(x1), y0.min(y1)..=y0.max(y1)).into_iter().sum();
+        (n as f64) < 0.5 * (((x1 - x0).abs() + 1) * ((y1 - y0).abs() + 1)) as f64
+    };
+    side(-1) && side(1) && cap(-1) && cap(1) && corner(-1) && corner(1)
+}
+
+/// [`lone_oval`]：看两旁时看头心上下这么多格的行；两旁从头缘外多远看到多远（相对线距）。
+const LONE_ROWS: f64 = 0.4;
+const LONE_CLEAR: (f64, f64) = (0.2, 0.45);
+
+/// 给 [`lone_oval`] 认下的头虚拟一根干：同一列上有挂着干、干朝另一头伸的头就借它的（一摞和弦里干在两头之间那截印没了）；
+/// 否则看头两侧的列上哪边留的墨多（磨剩的点、远端的旗），都没有就照记谱惯例，头在第三线及以上朝下、以下朝上。
+/// 干长照惯例一个八度，那附近留着墨的以墨为准。
+fn ghost_stem<'a>(f: &PageFrame, claims: &Claims, h: &Head, edges: (i64, i64), hosts: impl Iterator<Item = (&'a Head, &'a Stem)>, sp: f64) -> Stem {
+    let cy = h.y.round() as i64;
+    let host = hosts.filter(|(g, gs)| g.staff == h.staff && (g.x - h.x).abs() <= STACK_DX * sp && (g.pos - h.pos).abs() <= CHORD_STACK_FAR && gs.up == (h.y > g.y)).min_by_key(|(g, _)| (g.pos - h.pos).abs());
+    if let Some((_, gs)) = host {
+        return if gs.up { Stem { bottom: gs.bottom.max(cy), ..*gs } } else { Stem { top: gs.top.min(cy), ..*gs } };
+    }
+    // 头缘那一列上，从头外到五格远，有墨的行
+    let trace = |up: bool| -> Vec<i64> {
+        let x = if up { edges.1 } else { edges.0 };
+        if claims.bar_col(h.staff, x) {
+            return Vec::new();
+        }
+        let (a, b) = ((0.7 * sp) as i64, (4.5 * sp) as i64);
+        (a..=b).filter(|d| (-1..=1).any(|dx| f.ink.at(x + dx, cy + if up { -d } else { *d }) == INK)).collect()
+    };
+    let (u, d) = (trace(true), trace(false));
+    let up = if u.len() == d.len() { h.pos < 4 } else { u.len() > d.len() };
+    let long = if up { &u } else { &d }.last().copied().filter(|&v| v as f64 >= 2.5 * sp).unwrap_or((3.5 * sp).round() as i64);
+    if up { Stem { x: edges.1, top: cy - long, bottom: cy, up } } else { Stem { x: edges.0, top: cy, bottom: cy + long, up } }
 }
 
 /// 没有完整的干的头：印成一串短截的（[`stems::broken_stem`]）、磨成一串小点的（[`stems::dotted_stem`]）。
@@ -833,6 +899,33 @@ fn displaced_seconds(f: &PageFrame, solid: &crate::frame::ink::InkLayers, tpl: &
     }
     out
 }
+
+/// 挂不上干的种子 `h` 借差二度的实心邻头那根干：和弦里二度错开的头摆在干的另一侧，那一侧通常不挂干（干朝上的头在干左、错开的那个在干右），
+/// 干又断断续续的，种子自己量不出来（奇妙的祝福）。头心照干的位置摆正（离干半个头宽）、扣掉邻头再量，过了门槛才收；
+/// 干要够得到这个头。
+fn across_stem<'a>(solid: &crate::frame::ink::InkLayers, tpl: &Template, floor: f64, h: &Head, hosts: impl Iterator<Item = (&'a Head, &'a Stem)>, sp: f64) -> Option<(Head, Stem)> {
+    let half = tpl.head_width() / 2.0 * sp;
+    let hosts: Vec<(&Head, &Stem)> = hosts.filter(|(g, _)| g.staff == h.staff && (g.x - h.x).abs() <= 2.0 * sp).collect();
+    let near: Vec<(f64, f64)> = hosts.iter().filter(|(g, _)| (g.y - h.y).abs() < 1.5 * sp).map(|(g, _)| (g.x, g.y)).collect();
+    let reach = STACK_DX * sp;
+    let best = hosts
+        .iter()
+        .filter(|(g, gs)| {
+            let (x, side) = (gs.x as f64, (h.x - gs.x as f64).signum());
+            g.kind == HeadKind::Filled
+                && (g.pos - h.pos).abs() == 1
+                && (g.x - x) * side < 0.0
+                && ((h.x - x).abs() - half).abs() <= ACROSS_DX * sp
+                && (gs.top as f64 - reach..=gs.bottom as f64 + reach).contains(&h.y)
+        })
+        .map(|(_, gs)| (tpl.best_score_masked(solid, gs.x as f64 + half * (h.x - gs.x as f64).signum(), h.y, sp, 2, &near), **gs))
+        .max_by(|a, b| a.0.0.total_cmp(&b.0.0))?;
+    let ((score, x, y), st) = best;
+    let head = Head { score, x, y, ..h.clone() };
+    (score >= floor && !hosts.iter().any(|(g, _)| heads::same_ink(g, &head, sp))).then_some((head, st))
+}
+/// [`across_stem`]：种子心离干与半个头宽可以差这么多（相对线距）。
+const ACROSS_DX: f64 = 0.3;
 
 /// [`whole_seconds`]：二度错开的两个全音符头心横距上限（相对线距）。错开一个全音符宽（约一格半）；先后两个全音符之间至少隔着小节线和两三格。
 const WHOLE_SECOND_DX: f64 = 2.0;

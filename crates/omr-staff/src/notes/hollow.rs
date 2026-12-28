@@ -630,7 +630,7 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
             });
             if flat && !through {
                 second = beside_second(beside, si, pos, cx, on_left, sp);
-                if !second && hole_second(holes, hole, |x, y| s.pos(x, y), pos, on_left, sp, scale) {
+                if !second && hole_second(holes, hole, |x, y| s.pos(x, y), pos, on_left, BESIDE_DX.1 * sp, sp, scale) {
                     chord_second = Some(on_left);
                 }
                 if second || chord_second.is_some() {
@@ -644,17 +644,23 @@ pub fn hollow_heads_traced(f: &PageFrame, holes: &Holes, claims: &Claims, si: us
         }
         // 两声部同音并排：左边是实心头（干朝上），右边紧挨着一个全音符。实心头的墨、干、符尾挨着环的左壁，左壁量不准，
         // 旁边那根干或符尾也会被当成它的干。按外侧那道壁对称着量，环有全音符那么宽、孔是竖的（二分头的孔是扁的斜椭圆）、
-        // 外侧的边是鼓的（孔顶、孔底两行都比孔心那行缩进 [`BULGE`] 格以上；实心头与竖笔、断线夹出的空当，外侧是直的或斜的）就是全音符
+        // 外侧的边是鼓的（孔心以上、以下都有一行比孔心那行缩进 [`BULGE`] 格以上；实心头与竖笔、断线夹出的空当，外侧是直的或斜的）就是全音符
         // 旁边差一级的（和弦里二度错开）左右都可能，另一个头是实是空都一样：一侧撑到顶、另一侧是鼓的薄壁，
         // 比孔还窄（还原号的方孔贴着差一级的实心头，外侧的「壁」是另一个头，比孔宽）
         let thick_left = left.0 >= wall_max;
         let (out_x, out_dir, thin_side) = if right.0 < wall_max { (hx + hw - 1, 1, right) } else { (hx, -1, left) };
         let edge = |y: i64| (1..=wall_max).take_while(|&d| d <= 2 || img.ink(out_x + out_dir * d, y)).last().unwrap_or(0);
-        let bulge = (BULGE * sp).round().max(1.0) as i64;
-        let ring = hh >= hw && thin_side.0 < wall_max && edge(y) - edge(hy) >= bulge && edge(y) - edge(hy + hh - 1) >= bulge && (hw + 2 * thin_side.1) as f64 / sp >= whole_min(scale);
+        let bulge = (BULGE * sp).floor().max(1.0) as i64;
+        // 取上半、下半各行里缩得最多的那行：孔顶、孔底常压着谱线，那一行顺着线数出去，看着反而不缩
+        // 最鼓的地方取孔心上下各四分之一孔高里最宽的（孔心行按孔的外接框算，框被谱线截歪了就不在正中）
+        let peak = (y - hh / 4..=y + hh / 4).filter(|&r| !on_line(r)).map(edge).max().unwrap_or(0);
+        let shrunk = |mut rows: std::ops::Range<i64>| rows.any(|r| peak - edge(r) >= bulge);
+        let ring = hh >= hw && thin_side.0 < wall_max && shrunk(hy..y) && shrunk(y + 1..hy + hh) && (hw + 2 * thin_side.1) as f64 / sp >= whole_min(scale);
+        // 环比常见的宽（字大、墨厚）的，两头中心也离得远些：实心头半宽加环的半宽，再容四分之一格空隙
+        let beside_max = (WHOLE_BESIDE_DX.1 * sp).max((hw + 2 * thin_side.1) as f64 / 2.0 + 0.9 * sp);
         let whole_beside = ring
-            && ((out_dir > 0 && beside.iter().any(|(b, st)| b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && st.is_some_and(|st| st.up) && (WHOLE_BESIDE_DX.0 * sp..=WHOLE_BESIDE_DX.1 * sp).contains(&(cx - b.x))))
-                || (thick_left != (right.0 >= wall_max) && thin_side.1 < hw && (beside_second(beside, si, pos, cx, thick_left, sp) || hole_second(holes, hole, |x, y| s.pos(x, y), pos, thick_left, sp, scale))));
+            && ((out_dir > 0 && beside.iter().any(|(b, st)| b.staff == si && b.kind == HeadKind::Filled && b.pos == pos && st.is_some_and(|st| st.up) && (WHOLE_BESIDE_DX.0 * sp..=beside_max).contains(&(cx - b.x))))
+                || (thick_left != (right.0 >= wall_max) && thin_side.1 < hw && (beside_second(beside, si, pos, cx, thick_left, sp) || hole_second(holes, hole, |x, y| s.pos(x, y), pos, thick_left, (hw + 2 * thin_side.1) as f64, sp, scale))));
         if whole_beside {
             if out_dir > 0 {
                 left = right;
@@ -876,9 +882,10 @@ fn beside_second(beside: &[(Head, Option<Stem>)], si: usize, pos: i32, cx: f64, 
     })
 }
 
-/// 孔 `hole` 的 `on_left` 一侧另有一个头那么大的孔、差一个音级、孔心横向相距在 [`BESIDE_DX`] 内：同一根干上二度错开的两个空心头。
+/// 孔 `hole` 的 `on_left` 一侧另有一个头那么大的孔、差一个音级、孔心横向相距 [`BESIDE_DX`] 下限到 `far` 像素：同一根干上二度错开的两个空心头。
+/// 两个全音符错开的，相距一个环宽（比符头宽，过 [`BESIDE_DX`] 上限），`far` 给量到的环宽。
 #[allow(clippy::too_many_arguments)]
-fn hole_second(holes: &Holes, hole: (i64, i64, i64, i64), pos_at: impl Fn(f64, f64) -> f64, pos: i32, on_left: bool, sp: f64, scale: f64) -> bool {
+fn hole_second(holes: &Holes, hole: (i64, i64, i64, i64), pos_at: impl Fn(f64, f64) -> f64, pos: i32, on_left: bool, far: f64, sp: f64, scale: f64) -> bool {
     let cx = hole.0 as f64 + hole.2 as f64 / 2.0;
     holes.list.iter().any(|&((ox, oy, ow, oh), _, _)| {
         let (w, h) = (ow as f64 / sp, oh as f64 / sp);
@@ -886,7 +893,7 @@ fn hole_second(holes: &Holes, hole: (i64, i64, i64, i64), pos_at: impl Fn(f64, f
         let (ocx, ocy) = (ox as f64 + ow as f64 / 2.0, oy as f64 + oh as f64 / 2.0);
         let dx = if on_left { cx - ocx } else { ocx - cx };
         let at = pos_at(ocx, ocy);
-        head_like && (ox, oy, ow, oh) != hole && (at - at.round()).abs() <= GRID_TOL && (at.round() as i32 - pos).abs() == 1 && dx >= BESIDE_DX.0 * sp && dx <= BESIDE_DX.1 * sp
+        head_like && (ox, oy, ow, oh) != hole && (at - at.round()).abs() <= GRID_TOL && (at.round() as i32 - pos).abs() == 1 && dx >= BESIDE_DX.0 * sp && dx <= far
     })
 }
 

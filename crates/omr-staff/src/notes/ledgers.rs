@@ -40,9 +40,10 @@ pub fn ledger_ok(f: &PageFrame, h: &Head, half_w: f64) -> bool {
 /// 实心头的半宽（相对线距）：查加线用。
 pub const FILLED_HALF_W: f64 = 0.65;
 
-/// 相邻两条加线（最近的一条与谱表外侧那条线）的间距范围（相对线距）、各段间距之间最多差多少。
+/// 相邻两条加线（最近的一条与谱表外侧那条线）的间距范围（相对线距）、加线彼此的间距、连同紧挨谱表那一段的间距最多差多少。
 const WALK_GAP: (f64, f64) = (0.75, 1.55);
 const WALK_EVEN: f64 = 0.3;
+const WALK_FIRST: f64 = 0.5;
 /// 头心离最外一条加线不过 `WALK_ON`（相对线距）算骑在线上；离它半个加线间距（量到的，不是线距）、差不过 `WALK_HANG` 算挂在线外一级。
 /// 挂着的位置照量到的间距算：和弦名的字母圈离字脚那截横比半个间距远，单给一个固定上限会收进来。
 const WALK_ON: f64 = 0.3;
@@ -108,8 +109,10 @@ pub fn ledger_walk(f: &PageFrame, h: &Head, half_w: f64, hollow: bool) -> Option
     let lines: Vec<f64> = l.iter().filter_map(|&v| r.iter().find(|&&w| (v - w).abs() <= tol).map(|&w| (v + w) / 2.0 / sp)).collect();
     let last = *lines.last()?;
     let gaps: Vec<f64> = std::iter::once(0.0).chain(lines.iter().copied()).zip(&lines).map(|(p, q)| q - p).collect();
-    let (min, max) = gaps.iter().fold((f64::MAX, 0f64), |(m, n), &g| (m.min(g), n.max(g)));
-    if min < WALK_GAP.0 || max > WALK_GAP.1 || max - min > WALK_EVEN {
+    let span = |gs: &[f64]| gs.iter().fold((f64::MAX, 0f64), |(m, n), &g| (m.min(g), n.max(g)));
+    let ((min, max), (lo, hi)) = (span(&gaps), span(&gaps[1..]));
+    // 紧挨谱表的那一段常比加线之间的宽（谱线、加线分两次画，或扫描伸缩），多放一档；加线彼此之间照旧要匀
+    if min < WALK_GAP.0 || max > WALK_GAP.1 || hi - lo > WALK_EVEN || max - min > WALK_FIRST {
         return None;
     }
     let cy = h.y.round() as i64;
