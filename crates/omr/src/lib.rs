@@ -322,15 +322,34 @@ fn jianpu(doc: &Doc, srcs: Vec<(usize, PageSource)>, ocr: &CachedOcr, hook: &Hoo
     Ok(Recognition::Jianpu { score, binary })
 }
 
-/// 单独的六线谱（没有五线谱，还不认）掉进简谱这一路时，弦线上的品位会被当成简谱数字。认出的数字行条条都压在六线谱的弦线之间，
-/// 就是这种谱；简谱下面配六线谱的，简谱那几行在弦线外，不算。
+/// 单独的六线谱（没有五线谱，还不认）掉进简谱这一路时，弦线上的品位会被当成简谱数字。判据见 [`bare_tabs`]。
 fn only_tab(score: &RecognizedScore, binary: &Binary) -> bool {
-    let rows: Vec<f64> = score.rows.iter().map(|r| (r.top_y + r.bottom_y) / 2.0).collect();
-    if rows.is_empty() {
+    if score.rows.is_empty() {
         return false;
     }
-    let tabs = dolce_omr_staff::tab::find(binary);
-    !tabs.is_empty() && rows.iter().all(|&y| tabs.iter().any(|t| t.covers(t.left, y)))
+    let rows: Vec<(f64, usize)> = score.rows.iter().map(|r| ((r.top_y + r.bottom_y) / 2.0, r.nums.len())).collect();
+    bare_tabs(&rows, &dolce_omr_staff::tab::find(binary))
+}
+
+/// 认出的数字行 `rows`（中线 y、数字个数）里有压在弦线之间的，而过半的六线谱 `tabs`（自上而下）上方没有自己的一行简谱，就是单独的六线谱。
+/// 简谱下面配六线谱的，每条六线谱与上一条之间都夹着一行简谱；留到过半是容简谱漏认几行。
+/// 不能要求数字行条条都在弦线内：弦线外的房号「1.」「2.」也会被认成一行，整份就漏过去、品位当简谱写了出来。
+/// 只有一个数字的行不算简谱行，多半就是房号。
+fn bare_tabs(rows: &[(f64, usize)], tabs: &[dolce_omr_staff::tab::TabStaff]) -> bool {
+    let inside = |y: f64| tabs.iter().any(|t| t.covers(t.left, y));
+    if !rows.iter().any(|r| inside(r.0)) {
+        return false;
+    }
+    let mut above = f64::MIN;
+    let mut paired = 0;
+    for t in tabs {
+        let top = t.top(t.left);
+        if rows.iter().any(|&(y, n)| n > 1 && y > above && y < top && !inside(y)) {
+            paired += 1;
+        }
+        above = t.bottom(t.left);
+    }
+    paired * 2 < tabs.len()
 }
 
 /// 几页灰度图上下拼起再二值化（矢量简谱的底图）。
@@ -551,4 +570,28 @@ fn tokens(chars: &[dolce_omr_core::ocr::CharPos]) -> Vec<(String, f64)> {
         prev_latin = latin;
     }
     out.into_iter().map(|(s, a, b)| (s, (a + b) / 2.0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dolce_omr_staff::tab::TabStaff;
+
+    fn tab(top: f64) -> TabStaff {
+        TabStaff { ys: (0..6).map(|k| top + 20.0 * k as f64).collect(), space: 20.0, thick: 1.0, left: 0.0, right: 1000.0, curve: None }
+    }
+
+    #[test]
+    fn bare_tabs_by_paired_rows() {
+        let tabs = [tab(200.0), tab(500.0), tab(800.0)];
+        // 只有品位；另有房号（一行一个、同一行两个）
+        assert!(bare_tabs(&[(200.0, 16), (520.0, 16), (800.0, 16)], &tabs));
+        assert!(bare_tabs(&[(160.0, 1), (200.0, 16), (460.0, 2), (520.0, 16), (800.0, 16)], &tabs));
+        // 每条六线谱上方都有简谱；漏认一行也算
+        assert!(!bare_tabs(&[(120.0, 8), (200.0, 8), (420.0, 8), (520.0, 8), (720.0, 8), (800.0, 8)], &tabs));
+        assert!(!bare_tabs(&[(120.0, 8), (200.0, 8), (420.0, 8), (800.0, 8)], &tabs));
+        // 没有数字压在弦线上、没有六线谱
+        assert!(!bare_tabs(&[(120.0, 8)], &tabs));
+        assert!(!bare_tabs(&[(120.0, 8)], &[]));
+    }
 }

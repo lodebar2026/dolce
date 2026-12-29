@@ -109,7 +109,8 @@ The interface is available in **English and Chinese**: it follows your browser l
   When you drop an image that looks handwritten, Dolce offers to transcribe it and waits for your click (Settings can make
   this automatic). The **whole page image** is sent to the chosen agent. Command line:
   `dolce omr image.jpg --kind=hand --llm=claude`.
-- **Guitar score recognition.** For staff + tablature scores, the fret numbers on the TAB are matched to the staff
+- **Guitar score recognition (staff + tab).** Only tablature printed under a standard staff is read; **tab-only images and
+  PDFs are not recognized yet** (a Guitar Pro file can be opened directly). The fret numbers on the TAB are matched to the staff
   notes column by column, so strings and frets come out with the notes (the TAB wins when the two disagree on pitch),
   and the tuning (Drop D and the like) and written octave are inferred from the whole score.
 - **Command-line recognition.** `dolce omr images-or-PDFs… -f format -o out` batch-recognizes jianpu and staff
