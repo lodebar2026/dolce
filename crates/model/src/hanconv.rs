@@ -6,7 +6,7 @@
 //! - 文本格式**只改原文里文字所在的位置**（`convert_source_text`）：有源区间的按区间，没有的按原字符串在原文里认领；
 //!   改完重新解析，逐片与期望对照，对不上的那处撤回。
 //!
-//! 词表引擎由调用方给（`HanConv`）：网页版回调编辑器的词表（`src/common/hanconv.ts`），桌面 / 命令行用 Rust 的实现。
+//! 词表引擎由调用方给（`HanConv`）：编辑器（网页版与桌面版）回调 TS 的词表（`src/common/hanconv.ts`），命令行用 Rust 的 `hanconv_dict`。
 //! 区间、长度一律按 UTF-16（同源区间口径）。
 
 use crate::doc::*;

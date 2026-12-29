@@ -5,6 +5,7 @@
 mod cli;
 mod convert;
 mod guitar;
+mod hanzi;
 mod llm;
 mod recognize;
 mod regress;

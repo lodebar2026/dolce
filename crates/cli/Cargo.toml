@@ -4,7 +4,8 @@ description = "悦谱 Dolce 的命令行：识谱、格式转换（含排版导�
 version.workspace = true
 edition.workspace = true
 publish = true
-license = "MIT AND OFL-1.1"
+# Bravura 字体 OFL-1.1；简繁词表来自 OpenCC（Apache-2.0）
+license = "MIT AND OFL-1.1 AND Apache-2.0"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
@@ -24,7 +25,7 @@ dolce-omr = { workspace = true, features = ["parallel", "native", "book", "llm"]
 dolce-omr-jianpu = { workspace = true }
 dolce-omr-staff = { workspace = true }
 dolce-layout = { workspace = true, features = ["export-system"] }
-dolce-model = { workspace = true, features = ["gp"] }
+dolce-model = { workspace = true, features = ["gp", "hanconv-dict"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { workspace = true }
 serde_json = "1"

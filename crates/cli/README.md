@@ -20,6 +20,9 @@ cargo install dolce-cli
 dolce convert song.123 -f musicxml -o song.musicxml
 dolce convert 谱子目录/ -f abc -o 出目录/          # 批量：目录取里面认得的乐谱文件
 
+# 简繁转换（s2t 简→繁、t2s 繁→简；歌词、标题、词曲等文字，记谱代码不动；dolce omr 也可用）
+dolce convert song.123 -f 123 --hanzi=s2t -o song-繁.123
+
 # 排版导出（--view=auto|jianpu|expanded|staff|mixed、--paper、--landscape、--dpi）
 dolce convert song.123 -o song.pdf
 dolce convert song.123 --view=staff -o song.svg
@@ -50,4 +53,4 @@ dolce split songbook.pdf -o out/
 
 ## 许可
 
-代码 MIT，见仓库 [LICENSE](https://github.com/lodebar2026/dolce/blob/main/LICENSE)；内置的 Bravura 字体与元数据为 [SIL Open Font License 1.1](https://openfontlicense.org/)（故整体标 `MIT AND OFL-1.1`）。
+代码 MIT，见仓库 [LICENSE](https://github.com/lodebar2026/dolce/blob/main/LICENSE)；内置的 Bravura 字体与元数据为 [SIL Open Font License 1.1](https://openfontlicense.org/)，简繁词表来自 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）（故整体标 `MIT AND OFL-1.1 AND Apache-2.0`）。

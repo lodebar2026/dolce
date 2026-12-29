@@ -17,7 +17,8 @@ use dolce_layout::export::scene::{scene_pdf, ScenePage};
 use dolce_model::formats::abc::lex::Dialect as AbcDialect;
 use dolce_model::formats::abc::parse::parse_abc_family;
 use dolce_model::formats::capability::TargetFormat;
-use dolce_model::formats::fanqie::dialect::Dialect as FanqieDialect;
+use dolce_model::base::Msg;
+use dolce_model::formats::fanqie::dialect::{sniff_dialect, Dialect as FanqieDialect};
 use dolce_model::formats::fanqie::parse::{parse_fanqie, ParseOptions as FanqieParseOptions};
 use dolce_model::formats::jcxcodec::decode_jcx;
 use dolce_model::formats::jly::fromjly::parse_jly;
@@ -27,6 +28,7 @@ use dolce_model::formats::gp::{gp_to_score_doc, zip::read_zip_entries};
 use dolce_model::formats::midi::import::{midi_to_score_doc, MidiGrid, MidiImportOptions};
 use dolce_model::formats::targets::{message_zh, write_gp, OUT_FORMATS};
 use dolce_model::doc::ScoreDoc;
+use dolce_model::hanconv::{convert_source_text, HanDirection};
 use dolce_model::fromxml::{load_score_doc, LoadedXml};
 use dolce_model::toxml::{score_doc_to_music_xml, ToXmlOptions};
 use dolce_model::xmlsurface::Surface;
@@ -68,6 +70,8 @@ pub fn usage() -> String {
         音频：midi / mid（标准 MIDI，按演唱顺序展开、默认带声部名与逐遍歌词）
         排版：pdf（矢量 PDF）、png（光栅图）、svg（独立 SVG）、pptx（投影幻灯片）
       输入：--from=<格式> 手动指定输入格式；目录取里面支持的乐谱文件（不递归）；多文件时 -o 给目录
+      简繁：--hanzi=s2t（简→繁）|t2s（繁→简）转歌词、标题、词曲等文字，记谱代码不动；
+            输入输出是同一种文本格式时只改原文里的这些字，其余一字不动
       排版：--view=auto|jianpu|expanded|staff|mixed（缺省 auto：五线谱/MIDI 走 staff，其余走 jianpu；pptx 固定 expanded）
             --paper=<纸名>（A4 / A5 / B5 / Letter / 150×216mm / 155×240mm / 长图 / long / 16:9 / 4:3）
             --landscape（横向）  --dpi=300 / --scale=N（PNG 分辨率）
@@ -254,6 +258,8 @@ struct Opts {
     hide_bar_number: bool,
     jianpu_part: usize, // 0-based
     midi_grid: MidiGrid,
+    /// `--hanzi`：整篇简繁转换的方向
+    hanzi: Option<HanDirection>,
 }
 
 impl Default for Opts {
@@ -278,6 +284,7 @@ impl Default for Opts {
             hide_bar_number: false,
             jianpu_part: 0,
             midi_grid: MidiGrid::Mixed,
+            hanzi: None,
         }
     }
 }
@@ -340,6 +347,7 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             "--source-breaks" => o.source_breaks = true,
             "--hide-bar-number" => o.hide_bar_number = true,
             "--jianpu-part" => o.jianpu_part = parse_one_based("--jianpu-part", &need(a, it.next())?)?,
+            "--hanzi" => o.hanzi = Some(crate::hanzi::parse_direction(&need(a, it.next())?)?),
             "--midi-grid" => o.midi_grid = parse_midi_grid(&need(a, it.next())?)?,
             _ if a.starts_with("--format=") => {
                 let v = &a[9..];
@@ -360,6 +368,7 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             _ if a.starts_with("--song=") => o.song = parse_one_based("--song", &a[7..])?,
             _ if a.starts_with("--tempo=") => o.tempo = Some(parse_pos_f64("--tempo", &a[8..])?),
             _ if a.starts_with("--jianpu-part=") => o.jianpu_part = parse_one_based("--jianpu-part", &a[14..])?,
+            _ if a.starts_with("--hanzi=") => o.hanzi = Some(crate::hanzi::parse_direction(&a[8..])?),
             _ if a.starts_with("--midi-grid=") => o.midi_grid = parse_midi_grid(&a[12..])?,
             _ if a.starts_with('-') => return Err(format!("未知选项 {a}（dolce convert --help 看用法）")),
             _ => o.inputs.push(a.clone()),
@@ -395,12 +404,51 @@ fn expand_inputs(inputs: &[String], forced_from: Option<InFormat>) -> Result<Vec
     Ok(out)
 }
 
-/// 读入后的一份文档：语义模型 + 可选 MusicXML 表层与原文
+/// 读入后的一份文档：语义模型 + 可选 MusicXML 表层、原文（MIDI / Guitar Pro 没有）
 struct LoadedDoc {
     format: InFormat,
     doc: ScoreDoc,
     surface: Option<Surface>,
-    raw_xml: Option<String>,
+    raw: Option<String>,
+}
+
+impl LoadedDoc {
+    /// 输入是哪种写得回去的文本格式（`.jps` 按内容认方言）；MusicXML 与二进制格式为 None
+    fn text_format(&self) -> Option<TargetFormat> {
+        match self.format {
+            InFormat::J123 => Some(TargetFormat::J123),
+            InFormat::Abc => Some(TargetFormat::Abc),
+            InFormat::Jcx => Some(TargetFormat::Jcx),
+            InFormat::Jpwabc => Some(TargetFormat::Jpwabc),
+            InFormat::Jly => Some(TargetFormat::Jly),
+            InFormat::Tomato => Some(TargetFormat::Tomato),
+            InFormat::Shige => Some(TargetFormat::Shige),
+            InFormat::FanqieAuto => sniff_dialect(self.raw.as_deref()?).dialect.map(|d| match d {
+                FanqieDialect::Tomato => TargetFormat::Tomato,
+                FanqieDialect::Shige => TargetFormat::Shige,
+            }),
+            InFormat::MusicXml | InFormat::Mxl | InFormat::Midi | InFormat::Gp => None,
+        }
+    }
+
+    /// `--hanzi`。写回同一种文本格式时只改原文里文字所在的位置，返回改好的原文（直接落盘，注释与排版不动）；
+    /// 其余改模型，返回 None。MusicXML 改了模型就不能再原文直出，丢掉 `raw` 让写出端带表层重写。
+    fn convert_hanzi(&mut self, d: HanDirection, out: OutFormat) -> Result<Option<String>, String> {
+        if let (OutFormat::Score(tf), Some(raw)) = (out, &self.raw) {
+            if self.text_format() == Some(tf) {
+                let format = self.format;
+                let parse = |t: &str| parse_text(t, format).map_err(|e| Msg::new("engine.badInput").arg("what", format!("{format:?}")).arg("error", e));
+                let r = convert_source_text(raw, &parse, crate::hanzi::dict(d)).map_err(|e| message_zh(&e.key).into_owned())?;
+                if r.missed > 0 {
+                    eprintln!("  ! 简繁转换有 {} 处没能写回原文，保持原样", r.missed);
+                }
+                return Ok(Some(r.text));
+            }
+        }
+        crate::hanzi::convert_doc(&mut self.doc, Some(d));
+        self.raw = None;
+        Ok(None)
+    }
 }
 
 /// 读字节 → 文本（UTF-8 / UTF-16LE / UTF-16BE / GBK 自动识别，复用歌词解码口径）
@@ -465,64 +513,51 @@ fn load_input(path: &Path, forced: Option<InFormat>, midi_grid: MidiGrid) -> Res
     load_bytes(&bytes, format, stem, midi_grid)
 }
 
+/// 文本格式的原文 → 模型（简繁转换写回原文后也拿它重读核对）；MusicXML 与二进制格式不走这里
+fn parse_text(text: &str, format: InFormat) -> Result<ScoreDoc, String> {
+    Ok(match format {
+        InFormat::J123 => parse_abc_family(text, AbcDialect::J123),
+        InFormat::Abc => parse_abc_family(text, AbcDialect::Abc),
+        InFormat::Jcx => parse_abc_family(text, AbcDialect::Jcx),
+        InFormat::Jpwabc => {
+            let f = JpwFile::from_str(text).ok_or_else(|| "无法解析 .jpwabc 文件".to_string())?;
+            jpw_to_score_doc(&f).map_err(|e| format!("解析 .jpwabc 失败：{e:?}"))?
+        }
+        InFormat::FanqieAuto => parse_fanqie(text, FanqieParseOptions { dialect: None }),
+        InFormat::Tomato => parse_fanqie(text, FanqieParseOptions { dialect: Some(FanqieDialect::Tomato) }),
+        InFormat::Shige => parse_fanqie(text, FanqieParseOptions { dialect: Some(FanqieDialect::Shige) }),
+        InFormat::Jly => parse_jly(text).doc,
+        InFormat::MusicXml | InFormat::Mxl | InFormat::Midi | InFormat::Gp => return Err("不是文本格式".into()),
+    })
+}
+
 fn load_bytes(bytes: &[u8], format: InFormat, title_hint: &str, midi_grid: MidiGrid) -> Result<LoadedDoc, String> {
     match format {
-        InFormat::J123 => {
-            let text = decode_text(bytes);
-            let doc = parse_abc_family(&text, AbcDialect::J123);
-            Ok(LoadedDoc { format, doc, surface: None, raw_xml: None })
-        }
-        InFormat::Abc => {
-            let text = decode_text(bytes);
-            let doc = parse_abc_family(&text, AbcDialect::Abc);
-            Ok(LoadedDoc { format, doc, surface: None, raw_xml: None })
-        }
-        InFormat::Jcx => {
-            let text = decode_jcx(bytes);
-            let doc = parse_abc_family(&text, AbcDialect::Jcx);
-            Ok(LoadedDoc { format, doc, surface: None, raw_xml: None })
-        }
-        InFormat::Jpwabc => {
-            let text = decode_text(bytes);
-            let f = JpwFile::from_str(&text).ok_or_else(|| "无法解析 .jpwabc 文件".to_string())?;
-            let doc = jpw_to_score_doc(&f).map_err(|e| format!("解析 .jpwabc 失败：{e:?}"))?;
-            Ok(LoadedDoc { format, doc, surface: None, raw_xml: None })
-        }
-        InFormat::FanqieAuto | InFormat::Tomato | InFormat::Shige => {
-            let text = decode_text(bytes);
-            let dialect = match format {
-                InFormat::Tomato => Some(FanqieDialect::Tomato),
-                InFormat::Shige => Some(FanqieDialect::Shige),
-                _ => None,
-            };
-            let doc = parse_fanqie(&text, FanqieParseOptions { dialect });
-            Ok(LoadedDoc { format, doc, surface: None, raw_xml: None })
-        }
-        InFormat::Jly => {
-            let text = decode_text(bytes);
-            let doc = parse_jly(&text).doc;
-            Ok(LoadedDoc { format, doc, surface: None, raw_xml: None })
+        InFormat::J123 | InFormat::Abc | InFormat::Jcx | InFormat::Jpwabc | InFormat::FanqieAuto | InFormat::Tomato | InFormat::Shige | InFormat::Jly => {
+            let text = if format == InFormat::Jcx { decode_jcx(bytes) } else { decode_text(bytes) };
+            let doc = parse_text(&text, format)?;
+            Ok(LoadedDoc { format, doc, surface: None, raw: Some(text) })
         }
         InFormat::MusicXml => {
             let xml = decode_text(bytes);
             let mut loaded = load_score_doc(&xml).map_err(|e| message_zh(&e.key).into_owned())?;
             loaded.doc.source = None;
-            Ok(LoadedDoc { format, doc: loaded.doc, surface: Some(loaded.surface), raw_xml: Some(xml) })
+            Ok(LoadedDoc { format, doc: loaded.doc, surface: Some(loaded.surface), raw: Some(xml) })
         }
         InFormat::Mxl => {
             let xml = extract_mxl(bytes)?;
             let mut loaded = load_score_doc(&xml).map_err(|e| message_zh(&e.key).into_owned())?;
             loaded.doc.source = None;
-            Ok(LoadedDoc { format, doc: loaded.doc, surface: Some(loaded.surface), raw_xml: Some(xml) })
+            Ok(LoadedDoc { format, doc: loaded.doc, surface: Some(loaded.surface), raw: Some(xml) })
         }
         InFormat::Midi => {
             let opts = MidiImportOptions { grid: midi_grid, fifths: None, beats: None, beat_type: None };
             let res = midi_to_score_doc(bytes, title_hint, &opts).map_err(|m| format!("导入 MIDI 失败：{}", message_zh(&m.key)))?;
-            Ok(LoadedDoc { format, doc: res.doc, surface: None, raw_xml: None })
+            Ok(LoadedDoc { format, doc: res.doc, surface: None, raw: None })
         }
         InFormat::Gp => {
             let res = gp_to_score_doc(bytes, title_hint).map_err(|m| format!("导入 Guitar Pro 失败：{}", message_zh(&m.key)))?;
-            Ok(LoadedDoc { format, doc: res.doc, surface: None, raw_xml: None })
+            Ok(LoadedDoc { format, doc: res.doc, surface: None, raw: None })
         }
     }
 }
@@ -910,14 +945,15 @@ fn export_score_format(
     res: &mut Option<RenderResources>,
 ) -> Result<(String, Vec<u8>), String> {
     if target == TargetFormat::MusicXml {
-        // 原文件就是 MusicXML：原文直出，保留全部表层细节
-        if matches!(loaded.format, InFormat::MusicXml | InFormat::Mxl) {
-            if let Some(raw) = &loaded.raw_xml {
+        // 原文件就是 MusicXML：原文直出，保留全部表层细节；文字转过简繁的没有原文，带表层重写（下面的通用写法），不重排版面
+        let from_xml = matches!(loaded.format, InFormat::MusicXml | InFormat::Mxl);
+        if from_xml {
+            if let Some(raw) = &loaded.raw {
                 let enc = target.encode(raw.clone());
                 return Ok((enc.text, enc.bytes));
             }
         }
-        if !o.no_layout {
+        if !o.no_layout && !from_xml {
             let r = res.get_or_insert_with(RenderResources::new);
             let page = match &o.paper {
                 Some(p) => Some(staff_page_for(p, o.landscape)?),
@@ -1029,7 +1065,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
 
     for f in &files {
         let name = f.file_name().map_or_else(|| f.display().to_string(), |s| s.to_string_lossy().into_owned());
-        let loaded = match load_input(f, o.from, o.midi_grid) {
+        let input = load_input(f, o.from, o.midi_grid).and_then(|mut l| {
+            let text = o.hanzi.map(|d| l.convert_hanzi(d, out_fmt)).transpose()?.flatten();
+            Ok((l, text))
+        });
+        // `rewritten`：简繁转换直接在原文上改好的，照它落盘
+        let (loaded, rewritten) = match input {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("✗ {name}: {e}");
@@ -1055,7 +1096,14 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
 
         let result: Result<(), String> = match out_fmt {
             OutFormat::Score(tf) => {
-                export_score_format(&loaded, tf, &o, &mut res).and_then(|(text, bytes)| match &target_base {
+                let out = match rewritten {
+                    Some(text) => {
+                        let enc = tf.encode(text);
+                        Ok((enc.text, enc.bytes))
+                    }
+                    None => export_score_format(&loaded, tf, &o, &mut res),
+                };
+                out.and_then(|(text, bytes)| match &target_base {
                     Some(dst) => write_out(dst, &bytes),
                     None => {
                         let mut s = stdout.lock();
@@ -1187,6 +1235,29 @@ mod tests {
         // --song 超出范围报错，不悄悄换成最后一首
         let o_song = Opts { song: 1, ..Opts::default() };
         assert!(export_midi(&loaded, &o_song).unwrap_err().contains("--song=2"));
+    }
+
+    #[test]
+    fn hanzi_same_format_edits_source_in_place() {
+        let src = "% 注释里的国不动\nT:荣耀的国\nK:1=C\nM:4/4\n1  1 5 5 |  6 6 5 - |\nw:日 光 之 下 发 现 国\n";
+        let mut l = load_bytes(src.as_bytes(), InFormat::J123, "x", MidiGrid::Mixed).unwrap();
+        let text = l.convert_hanzi(HanDirection::S2t, OutFormat::Score(TargetFormat::J123)).unwrap().unwrap();
+        assert_eq!(text, "% 注释里的国不动\nT:榮耀的國\nK:1=C\nM:4/4\n1  1 5 5 |  6 6 5 - |\nw:日 光 之 下 發 現 國\n");
+    }
+
+    #[test]
+    fn hanzi_other_format_and_musicxml_convert_model() {
+        let o = Opts { no_layout: true, ..Opts::default() };
+        let xml_target = OutFormat::Score(TargetFormat::MusicXml);
+        let mut l = load_bytes(SAMPLE_123.as_bytes(), InFormat::J123, "x", MidiGrid::Mixed).unwrap();
+        assert!(l.convert_hanzi(HanDirection::S2t, xml_target).unwrap().is_none());
+        let (xml, _) = export_score_format(&l, TargetFormat::MusicXml, &o, &mut None).unwrap();
+        assert!(xml.contains("滿") && !xml.contains("满"));
+        // MusicXML → MusicXML 不能再原文直出
+        let mut l = load_bytes(xml.as_bytes(), InFormat::MusicXml, "x", MidiGrid::Mixed).unwrap();
+        assert!(l.convert_hanzi(HanDirection::T2s, xml_target).unwrap().is_none());
+        let (back, _) = export_score_format(&l, TargetFormat::MusicXml, &Opts::default(), &mut None).unwrap();
+        assert!(back.contains("满") && !back.contains("滿"));
     }
 
     #[test]

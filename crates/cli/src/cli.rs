@@ -15,6 +15,8 @@ use dolce_omr_core::sheet::jianpu::RecognizedScore;
 use dolce_omr_core::todoc::jianpu::recognized_to_doc;
 use dolce_omr_core::todoc::reflyrics::{apply_ref_lyrics, decode_lyrics_bytes, CheckKind, LyricCheck};
 use dolce_layout::sing::{fit_sing_doc, projection_request};
+use dolce_model::fromxml::load_score_doc;
+use dolce_model::hanconv::HanDirection;
 use dolce_model::view::singfit::{apply_sing_fit, FitKind, SingFit};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,7 +26,7 @@ use std::time::Instant;
 pub fn usage() -> String {
     let list = OUT_FORMATS.iter().map(|f| format!("{}（{}）", f.id(), f.label())).collect::<Vec<_>>().join("、");
     format!(
-        "  dolce omr <图片…|PDF…|目录…> [-f 格式] [-o 输出] [--kind=auto|staff|jianpu|hand] [--profile] [-l 歌词文件 [--lyrics-report 核对.json] [--no-sing]] [--llm=agent]
+        "  dolce omr <图片…|PDF…|目录…> [-f 格式] [-o 输出] [--kind=auto|staff|jianpu|hand] [--profile] [-l 歌词文件 [--lyrics-report 核对.json] [--no-sing]] [--hanzi=s2t|t2s] [--llm=agent]
       识谱：简谱 / 五线谱的图片（jpg/png/webp/bmp/tif）或 PDF → 各格式
       格式：{list}；缺省 shige
       路线：缺省自动（先按五线谱认，一页谱表都没有再走简谱），--kind 指定
@@ -34,6 +36,7 @@ pub fn usage() -> String {
             两边不一致处打到 stderr，--lyrics-report 另落 JSON；
             写 123 时还按歌词的段落与唱法在谱上切段落 [P:x]、写逐遍演唱顺序 %%sing
             （歌词与谱面反复对不上时以歌词为准，差异打到 stderr；--no-sing 不生成）
+      简繁：--hanzi=s2t（简→繁）|t2s（繁→简），识别完转歌词、标题、词曲等文字；缺省不转，照原图
       LLM 复核（五线谱）：--llm=claude|gemini|<ACP agent 命令> [--llm-model=模型] [--llm-effort=努力档] [--llm-kinds=s1,s2,s3,s4,s5]，
             把识别拿不准的局部（行首谱号、调号、拍号）裁图交所选 agent 看，答案经识别验收才采纳；源图局部会发给该 agent
       手写简谱：--kind=hand --llm=…，整页图交该 agent 转写，程序查语法、拍数、歌词对位后回问，仍拿不准的地方打到 stderr；
@@ -60,12 +63,12 @@ pub fn parse_format(s: &str) -> Result<TargetFormat, String> {
 }
 
 /// 简谱识别结果 → 指定格式（一律先直出模型，再走格式表）。`sing`：参照歌词，写 123 时据它生成段落与演唱顺序
-fn write_jianpu(score: &RecognizedScore, format: TargetFormat, sing: Option<&str>) -> Result<(Encoded, Option<SingFit>), String> {
-    write_doc(recognized_to_doc(score).doc, format, sing)
+fn write_jianpu(score: &RecognizedScore, format: TargetFormat, sing: Option<&str>, hanzi: Option<HanDirection>) -> Result<(Encoded, Option<SingFit>), String> {
+    write_doc(recognized_to_doc(score).doc, format, sing, hanzi)
 }
 
 /// 简谱模型 → 指定格式（识别直出的与手写转写的共用）
-fn write_doc(mut doc: ScoreDoc, format: TargetFormat, sing: Option<&str>) -> Result<(Encoded, Option<SingFit>), String> {
+fn write_doc(mut doc: ScoreDoc, format: TargetFormat, sing: Option<&str>, hanzi: Option<HanDirection>) -> Result<(Encoded, Option<SingFit>), String> {
     let fit = match sing {
         Some(text) if format == TargetFormat::J123 && !doc.songs.is_empty() => {
             let fit = with_native_env(|env| fit_sing_doc(&doc, 0, text, &projection_request(None), env));
@@ -76,11 +79,24 @@ fn write_doc(mut doc: ScoreDoc, format: TargetFormat, sing: Option<&str>) -> Res
         }
         _ => None,
     };
+    crate::hanzi::convert_doc(&mut doc, hanzi);
     if format == TargetFormat::MusicXml {
         let xml = score_doc_to_music_xml(&doc, None, &ToXmlOptions::default()).map_err(|e| e.key)?;
         return Ok((format.encode(xml), fit));
     }
     Ok((format.write(&doc, None)?, fit))
+}
+
+/// 五线谱识别的 MusicXML → 指定格式；要转简繁的先改模型再带表层写出
+fn write_staff(xml: &str, format: TargetFormat, hanzi: Option<HanDirection>) -> Result<Encoded, String> {
+    if hanzi.is_none() {
+        return write_music_xml_as(format, xml);
+    }
+    let mut l = load_score_doc(xml).map_err(|e| e.key)?;
+    l.doc.source = None;
+    crate::hanzi::convert_doc(&mut l.doc, hanzi);
+    let xml = score_doc_to_music_xml(&l.doc, Some(&l.surface), &ToXmlOptions::default()).map_err(|e| e.key)?;
+    write_music_xml_as(format, &xml)
 }
 
 /// 系统量字的排版环境（投影档算行数用；没有 SMuFL 元数据，只影响记号的紧包围盒、不影响行数）
@@ -123,13 +139,15 @@ struct Opts {
     lyrics: Option<PathBuf>,
     lyrics_report: Option<PathBuf>,
     no_sing: bool,
+    /// `--hanzi`：识别结果整篇简繁转换的方向
+    hanzi: Option<HanDirection>,
     /// LLM 复核（五线谱）：agent 与模型
     llm: Option<dolce_omr::llm::acp::AgentSpec>,
     llm_kinds: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
-    let mut o = Opts { format: TargetFormat::Shige, out: None, profile: false, kind: Kind::Auto, hand: false, inputs: vec![], lyrics: None, lyrics_report: None, no_sing: false, llm: None, llm_kinds: None };
+    let mut o = Opts { format: TargetFormat::Shige, out: None, profile: false, kind: Kind::Auto, hand: false, inputs: vec![], lyrics: None, lyrics_report: None, no_sing: false, hanzi: None, llm: None, llm_kinds: None };
     let mut it = args.iter();
     let need = |a: &str, v: Option<&String>| v.cloned().ok_or_else(|| format!("{a} 后面要跟值"));
     while let Some(a) = it.next() {
@@ -140,6 +158,8 @@ fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             "-l" | "--lyrics" => o.lyrics = Some(need(a, it.next())?.into()),
             "--lyrics-report" => o.lyrics_report = Some(need(a, it.next())?.into()),
             "--no-sing" => o.no_sing = true,
+            "--hanzi" => o.hanzi = Some(crate::hanzi::parse_direction(&need(a, it.next())?)?),
+            _ if a.starts_with("--hanzi=") => o.hanzi = Some(crate::hanzi::parse_direction(&a[8..])?),
             "-h" | "--help" => return Ok(None),
             _ if a.starts_with("--llm=") || a.starts_with("--llm-model=") || a.starts_with("--llm-effort=") => {}
             _ if a.starts_with("--llm-kinds=") => o.llm_kinds = Some(a["--llm-kinds=".len()..].to_string()),
@@ -308,18 +328,18 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         // 分谱合订：各份另写（声部名, 编码好的）
         let mut part_encs: Vec<(String, Encoded)> = Vec::new();
         let enc = match got {
-            Page::Hand(doc) => write_doc(*doc, o.format, None).map(|r| r.0),
+            Page::Hand(doc) => write_doc(*doc, o.format, None, o.hanzi).map(|r| r.0),
             Page::Local(Got::Staff { xml, parts }) => {
                 if ref_lyrics.is_some() {
                     eprintln!("[歌词核对] 参照歌词只用于简谱，五线谱未核对");
                 }
                 for (pn, px) in &parts {
-                    match write_music_xml_as(o.format, px) {
+                    match write_staff(px, o.format, o.hanzi) {
                         Ok(e) => part_encs.push((pn.clone(), e)),
                         Err(e) => eprintln!("✗ {name}（{pn}）: 转 {} 失败：{}", o.format.id(), message_zh(&e)),
                     }
                 }
-                write_music_xml_as(o.format, &xml)
+                write_staff(&xml, o.format, o.hanzi)
             }
             Page::Local(Got::Jianpu { mut score, hand }) => {
                 if hand {
@@ -329,7 +349,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                     lc = Some(apply_ref_lyrics(&mut score, r));
                 }
                 let sing = if o.no_sing { None } else { ref_lyrics.as_deref() };
-                write_jianpu(&score, o.format, sing).map(|(e, f)| {
+                write_jianpu(&score, o.format, sing, o.hanzi).map(|(e, f)| {
                     fit = f;
                     e
                 })

@@ -115,7 +115,7 @@ The interface is available in **English and Chinese**: it follows your browser l
 - **Command-line recognition.** `dolce omr images-or-PDFs… -f format -o out` batch-recognizes jianpu and staff
   images and PDFs into text notation, 123, ABC, MusicXML and the other formats, with the same recognizer and writers
   as the editor. For jianpu, `-l lyrics.txt` cross-checks against the song's lyric text (look-alike characters are
-  corrected, dropped ones filled in, and the rest reported); when writing 123 it also generates section marks and `%%sing` from the lyrics' singing order. The `dolce-cli-<version>-<platform>` packages on the
+  corrected, dropped ones filled in, and the rest reported); when writing 123 it also generates section marks and `%%sing` from the lyrics' singing order. `--hanzi=s2t|t2s` converts the result to Traditional or Simplified Chinese. The `dolce-cli-<version>-<platform>` packages on the
   releases page (macOS arm64, Windows x64, Linux x64) run as-is, without Node.
 - **Hymnal splitting.** `dolce split book.pdf -o songs/` turns a paged jianpu hymnal (scanned PDF or a
   folder of page images) into one `number title.jpg` per song: pages holding several songs are cut at the titles,
@@ -125,7 +125,7 @@ The interface is available in **English and Chinese**: it follows your browser l
   from the book's vector objects (`-f` picks the format, MusicXML by default).
 - **Command-line conversion & export.** `dolce convert scores… -f format -o out` batch-converts between
   123, ABC, jcx, JPWABC, text notation, jianpu-ly, MusicXML, MXL, MIDI and Guitar Pro (reads GP3–GP8, writes `.gp5` / `.gp`), and exports standard **MIDI**
-  (expanded in singing order with part names and per-verse lyrics) as well as typeset **vector PDF, PNG, SVG, and vector PPTX** (`--view=jianpu|expanded|staff|mixed`, `--paper`, `--style` (layer an extra .ss style sheet), `--dpi`, etc.).
+  (expanded in singing order with part names and per-verse lyrics) as well as typeset **vector PDF, PNG, SVG, and vector PPTX** (`--view=jianpu|expanded|staff|mixed`, `--paper`, `--style` (layer an extra .ss style sheet), `--dpi`, etc.). `--hanzi=s2t|t2s` converts between Simplified and Traditional Chinese along the way.
 
 **Typesetting**
 - **Four views:**

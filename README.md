@@ -61,12 +61,12 @@
   拖入图片时会自动提示像不像手写谱，点一下才转写（设置里可改成自动）。转写会把**整页图**发给所选 agent。命令行：`dolce omr 图.jpg --kind=hand --llm=claude`。
 - **吉他谱识别**：五线谱下面配六线谱 TAB 的吉他谱，TAB 上的品位逐列对上五线谱的音，弦号、品位一起识别出来（两边音高不一致以 TAB 为准），并按整份谱推出调弦（Drop D 等）与记谱八度。
 - **命令行识别**（`dolce omr 图片或 PDF… -f 格式 -o 输出`）：简谱、五线谱的图片与 PDF 批量识别成文本谱 / 123 / ABC / MusicXML 等，
-  与编辑器同一套识别与写出；简谱可用 `-l 歌词.txt` 拿同一首的歌词文本做词谱互证（形近字按歌词改、补漏字，对不上的报出来），写 123 时还按歌词的演唱顺序生成段落与 `%%sing`。
+  与编辑器同一套识别与写出；简谱可用 `-l 歌词.txt` 拿同一首的歌词文本做词谱互证（形近字按歌词改、补漏字，对不上的报出来），写 123 时还按歌词的演唱顺序生成段落与 `%%sing`；`--hanzi=s2t|t2s` 把识别结果整篇转成繁体或简体。
   发布页的 `dolce-cli-<版本>-<平台>` 包（macOS arm64、Windows x64、Linux x64）解压即用，不要 Node。
 - **歌本切分**（`dolce split 歌本.pdf -o 歌谱/`）：分页的简谱诗歌集（扫描 PDF 或页图文件夹）切成一首一张
   `曲号 曲名.jpg`，一页多首按标题切开、跨页的拼成一张，去掉页码、拼缝处保持系统间距，并按书内目录核对缺号与重号。
   转曲的矢量 PDF 出 PNG 长图（`--dpi` 定分辨率），加 `--recognize` 切完逐首按矢量对象识别（`-f` 选格式，缺省 MusicXML）。
-- **命令行格式转换与导出**（`dolce convert 曲谱… -f 格式 -o 输出`）：在 123 / ABC / jcx / JPWABC / 文本谱 / jianpu-ly / MusicXML / MXL / MIDI / Guitar Pro 之间批量互转（Guitar Pro 读 GP3–GP8、写 `.gp5` / `.gp`），并支持直接导出标准 **MIDI**（按演唱顺序展开、带声部名与逐遍歌词）以及排版成品 **矢量 PDF / PNG / SVG / 矢量 PPTX**（支持 `--view=jianpu|expanded|staff|mixed`、`--paper`、`--style`（另叠一份 .ss 样式表）、`--dpi` 等选项）。
+- **命令行格式转换与导出**（`dolce convert 曲谱… -f 格式 -o 输出`）：在 123 / ABC / jcx / JPWABC / 文本谱 / jianpu-ly / MusicXML / MXL / MIDI / Guitar Pro 之间批量互转（Guitar Pro 读 GP3–GP8、写 `.gp5` / `.gp`），并支持直接导出标准 **MIDI**（按演唱顺序展开、带声部名与逐遍歌词）以及排版成品 **矢量 PDF / PNG / SVG / 矢量 PPTX**（支持 `--view=jianpu|expanded|staff|mixed`、`--paper`、`--style`（另叠一份 .ss 样式表）、`--dpi` 等选项）；`--hanzi=s2t|t2s` 顺带简繁转换。
 
 **排版**
 - 谱面上方切换四种版面：**投影**（反复与多段歌词逐遍展开、一屏一段，适合投影；123 里写逐遍演唱顺序 `%%sing` 可定死每遍排哪几段、配哪段词；粘贴按实际唱法写全的歌词可自动切段落、生成演唱顺序，其他格式先转成 123）、**简谱**（按原谱排、多段词叠排，适合印刷）、
